@@ -167,7 +167,7 @@ let mut t = TestUi::new(Page::new(), [800., 600.]);
 t.click("Review…");
 t.key(Key::Enter);
 assert!(t.find("Write all").is_disabled);
-t.click(Find::role(Role::Input).inside(Role::Dialog));
+t.click(Find::role(Role::TextInput).inside(Role::Dialog));
 t.write("4.1");
 t.advance(Duration::from_millis(500));
 assert_eq!(t.read(|page| page.value.get()), "4.1");

@@ -29,7 +29,11 @@ pub(super) struct Pace {
     interval: f64,
     /// The last callback.
     call: Option<f64>,
+    /// The start of the last frame.
+    last: f64,
 }
+/// Seconds without a callback after which nobody can see the window.
+const UNSEEN: f64 = 0.25;
 impl Pace {
     pub fn with_callbacks(interval: f64) -> Self {
         Self::new(Signal::Callback { is_due: false }, interval)
@@ -42,6 +46,7 @@ impl Pace {
             signal,
             interval,
             call: None,
+            last: 0.,
         }
     }
     /// The compositor told the time between two refreshes.
@@ -63,6 +68,10 @@ impl Pace {
     pub fn is_waiting(&self) -> bool {
         self.signal == Signal::Callback { is_due: true }
     }
+    /// Whether the compositor does not show the window now, as far as callbacks tell.
+    pub fn is_unseen(&self, now: f64) -> bool {
+        self.is_waiting() && now > self.last + UNSEEN
+    }
     pub fn start(&self, now: f64) -> Start {
         match self.signal {
             Signal::Callback { is_due: true } => Start::Later,
@@ -72,6 +81,7 @@ impl Pace {
     }
     /// A frame that started at a time went to the window system.
     pub fn drew(&mut self, start: f64) {
+        self.last = start;
         match &mut self.signal {
             Signal::Callback { is_due } => *is_due = true,
             // The thread wakes a little late. This must not add up.
@@ -103,6 +113,7 @@ mod tests {
         pace.drew(1.);
         // A window that nobody can see gets no callback, and draws nothing.
         assert_eq!((pace.start(100.), pace.is_waiting()), (Start::Later, true));
+        assert!(pace.is_unseen(100.));
         assert!(pace.called(100.) && !pace.called(100.));
         assert_eq!(pace.start(100.), Start::Now);
         assert_eq!(pace.refresh(100.001).unwrap().target, 100. + STEP);

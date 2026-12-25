@@ -3,6 +3,7 @@
 //! A run first fills a [`Recorder`]. Only then the elements are compared and changed. So a panic
 //! in the middle of a run leaves everything as it was.
 use crate::{
+    access::Access,
     each::RowSet,
     edit::InputSpec,
     entity::Entity,
@@ -188,6 +189,7 @@ pub(crate) struct Node {
     pub content: Option<Content>,
     pub references: Option<Box<References>>,
     pub input: Option<Box<InputSpec>>,
+    pub access: Option<Rc<Access>>,
     pub site: Site,
 }
 impl Node {
@@ -302,6 +304,7 @@ impl Recorder {
             content: None,
             references: None,
             input: None,
+            access: None,
             site: Site::here(),
         });
         self.last()
@@ -369,7 +372,13 @@ impl Recorder {
     }
     /// The place of something in `around`, which finds it again in the next run: by its key, or by
     /// the line that writes it. Also returns how often this run had the same one before.
-    fn place(&mut self, around: u64, key: Option<u64>, kind: impl Hash, line: &Location<'_>) -> (u64, u32) {
+    fn place(
+        &mut self,
+        around: u64,
+        key: Option<u64>,
+        kind: impl Hash,
+        line: &Location<'_>,
+    ) -> (u64, u32) {
         let id = match key {
             Some(key) => mix((around, kind, 1u8, key)),
             None => mix((around, kind, 0u8, line.file(), line.line(), line.column())),

@@ -2,8 +2,8 @@
 //! the public interface, and the page about controls explains them.
 #![allow(dead_code, reason = "each example uses only some of them")]
 use rxui_slice::{
-    Align, Binding, Control, Cursor, ElementRef, Handler, Key, KeyEvent, Place, Slot, Task, Ui,
-    Value, scene::Paint,
+    Align, Binding, Control, Cursor, ElementRef, Handler, Key, KeyEvent, Place, Role, Slot, Task,
+    Ui, Value, scene::Paint,
 };
 use std::time::Duration;
 
@@ -40,6 +40,9 @@ impl<V: 'static> Control<V> for Checkbox {
                 .align(Align::Center)
                 .pressable()
                 .on_click(|this, _| this.on.propose(!this.on.get()))
+                .accessibility_role(Role::CheckBox)
+                .accessibility_label(&this.label)
+                .bind_accessibility_checked(|this| this.on.get())
                 .show(|ui| {
                     ui.stack()
                         .width(16.)
@@ -47,6 +50,7 @@ impl<V: 'static> Control<V> for Checkbox {
                         .border(1.)
                         .border_color(BORDER)
                         .radius(3.)
+                        .accessibility_hidden(true)
                         .bind_background(|this| if this.on.get() { ACCENT } else { INPUT })
                         .show(|ui| {
                             ui.label("✓")
@@ -78,6 +82,8 @@ impl<T: Clone + PartialEq + 'static> Select<T> {
         self.options.push((value, label.to_owned()));
         self
     }
+    /// What it shows without a choice. It is also the name for assistive technology, unless the
+    /// application sets another one with `accessibility_label`.
     pub fn placeholder(mut self, text: &str) -> Self {
         text.clone_into(&mut self.placeholder);
         self
@@ -173,72 +179,74 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Select<T> {
             set: self,
         };
         ui.control(scope, |this, ui| {
-            // The popup is inside of the control, and next to the trigger.
-            ui.row().show(|ui| {
-                ui.row()
-                    .fill_width()
-                    .paddings([10., 4., 8., 4.])
-                    .gap(8.)
-                    .align(Align::Center)
-                    .background(INPUT)
+            ui.row()
+                .paddings([10., 4., 8., 4.])
+                .gap(8.)
+                .align(Align::Center)
+                .background(INPUT)
+                .border(1.)
+                .border_color(BORDER)
+                .radius(4.)
+                .pressable()
+                .accessibility_role(Role::ComboBox)
+                .accessibility_label(&this.set.placeholder)
+                .bind_accessibility_value(|this, out| {
+                    out.push(this.chosen().map_or("", |i| &this.set.options[i].1))
+                })
+                .on_click(|this, _| match this.state.open.get() {
+                    true => this.state.open.set(false),
+                    false => this.open(),
+                })
+                .on_focus(|this, inside, _| {
+                    if !inside {
+                        this.state.open.set(false);
+                    }
+                })
+                .on_key(|this, e, cx| {
+                    let m = e.modifiers;
+                    if m.control || m.meta || m.alt {
+                        return;
+                    }
+                    if let Some(row) = this.key(e) {
+                        if this.state.open.get() {
+                            cx.reveal(&this.rows[row]);
+                        }
+                        cx.prevent_default();
+                    }
+                    if let Key::Char(_) = e.key {
+                        let end = cx.after(SEARCH, |this, _| this.state.typed.set("".into()));
+                        this.state.forget.update(|task| *task = Some(end));
+                    }
+                })
+                .show(|ui| {
+                    ui.text(|this, out| {
+                        let label = this.chosen().map(|i| &this.set.options[i].1);
+                        out.push(label.unwrap_or(&this.set.placeholder))
+                    })
+                    .bind_color(|this| if this.chosen().is_some() { TEXT } else { MUTED })
+                    .fill_width();
+                    ui.label("▾").color(MUTED);
+                });
+            let place = Place {
+                gap: 4.,
+                match_width: true,
+                ..Place::default()
+            };
+            ui.popup(&this.state.open, place, |this, ui| {
+                ui.scroll()
+                    .max_height(240.)
+                    .padding(4.)
+                    .background(PANEL)
                     .border(1.)
                     .border_color(BORDER)
-                    .radius(4.)
-                    .pressable()
-                    .on_click(|this, _| match this.state.open.get() {
-                        true => this.state.open.set(false),
-                        false => this.open(),
-                    })
-                    .on_focus(|this, inside, _| {
-                        if !inside {
-                            this.state.open.set(false);
-                        }
-                    })
-                    .on_key(|this, e, cx| {
-                        let m = e.modifiers;
-                        if m.control || m.meta || m.alt {
-                            return;
-                        }
-                        if let Some(row) = this.key(e) {
-                            if this.state.open.get() {
-                                cx.reveal(&this.rows[row]);
-                            }
-                            cx.prevent_default();
-                        }
-                        if let Key::Char(_) = e.key {
-                            let end = cx.after(SEARCH, |this, _| this.state.typed.set("".into()));
-                            this.state.forget.update(|task| *task = Some(end));
-                        }
-                    })
+                    .radius(6.)
                     .show(|ui| {
-                        ui.text(|this, out| {
-                            let label = this.chosen().map(|i| &this.set.options[i].1);
-                            out.push(label.unwrap_or(&this.set.placeholder))
-                        })
-                        .bind_color(|this| if this.chosen().is_some() { TEXT } else { MUTED })
-                        .fill_width();
-                        ui.label("▾").color(MUTED);
+                        for (i, (_, label)) in this.set.options.iter().enumerate() {
+                            option(ui, i, label, &this.rows[i]);
+                        }
                     });
-                let place = Place {
-                    gap: 4.,
-                    match_width: true,
-                    ..Place::default()
-                };
-                ui.popup(&this.state.open, place, |this, ui| {
-                    ui.scroll()
-                        .max_height(240.)
-                        .padding(4.)
-                        .background(PANEL)
-                        .border(1.)
-                        .border_color(BORDER)
-                        .radius(6.)
-                        .show(|ui| {
-                            for (i, (_, label)) in this.set.options.iter().enumerate() {
-                                option(ui, i, label, &this.rows[i]);
-                            }
-                        });
-                });
-            });
+            })
+            .accessibility_role(Role::ListBox);
         });
     }
 }
@@ -264,6 +272,10 @@ fn option<T: Clone + PartialEq>(
             }
         })
         .on_click(move |this, _| this.choose(i))
+        .accessibility_role(Role::Option)
+        .accessibility_label(label)
+        .bind_accessibility_selected(move |this| this.chosen() == Some(i))
+        .bind_accessibility_active(move |this| this.state.lit.get() == i)
         .show(|ui| {
             ui.label("✓")
                 .bind_opacity(move |this| if this.chosen() == Some(i) { 1. } else { 0. });
@@ -286,6 +298,7 @@ const KEY_STEP: f32 = 16.;
 pub struct SplitRow {
     position: Binding<SplitPosition>,
     min: [f32; 2],
+    label: String,
     commit: Option<Handler<SplitPosition>>,
     panes: [Slot; 2],
 }
@@ -297,6 +310,7 @@ pub fn split_row(
     SplitRow {
         position: position.into(),
         min: [40.; 2],
+        label: String::new(),
         commit: None,
         panes: [first, second],
     }
@@ -304,6 +318,11 @@ pub fn split_row(
 impl SplitRow {
     pub fn min(mut self, first: f32, second: f32) -> Self {
         self.min = [first, second];
+        self
+    }
+    /// The name of the bar for assistive technology.
+    pub fn label(mut self, text: &str) -> Self {
+        text.clone_into(&mut self.label);
         self
     }
     pub fn on_change(mut self, f: Handler<SplitPosition>) -> Self {
@@ -352,7 +371,7 @@ impl<V: 'static> Control<V> for SplitRow {
                         .fill_height()
                         .clip()
                         .show(|ui| ui.insert(&this.set.panes[0]));
-                    bar(ui, room);
+                    bar(ui, &this.set, room);
                     ui.stack()
                         .fill_width()
                         .fill_height()
@@ -363,13 +382,24 @@ impl<V: 'static> Control<V> for SplitRow {
         });
     }
 }
-fn bar(ui: &mut Ui<'_, SplitScope>, room: f32) {
+fn bar(ui: &mut Ui<'_, SplitScope>, set: &SplitRow, room: f32) {
     ui.stack()
         .key("bar")
         .width(BAR)
         .fill_height()
         .focusable(true)
         .cursor(Cursor::ColumnResize)
+        .accessibility_role(Role::Splitter)
+        .accessibility_label(&set.label)
+        .bind_accessibility_number(
+            move |this| this.set.first(room),
+            [set.min[0], (room - set.min[1]).max(set.min[0])],
+            KEY_STEP,
+        )
+        .on_accessibility_change(move |this, first, _| {
+            this.set.move_to(first, room);
+            this.set.commit();
+        })
         .on_pointer_down(move |this, _, cx| {
             let at = (this.set.position.get(), this.set.first(room));
             this.held.set(Some(at));
@@ -393,7 +423,11 @@ fn bar(ui: &mut Ui<'_, SplitScope>, room: f32) {
                     this.set.position.propose(before);
                 }
                 (Key::Left | Key::Right, None) => {
-                    let by = if e.key == Key::Left { -KEY_STEP } else { KEY_STEP };
+                    let by = if e.key == Key::Left {
+                        -KEY_STEP
+                    } else {
+                        KEY_STEP
+                    };
                     this.set.move_to(this.set.first(room) + by, room);
                     this.set.commit();
                 }

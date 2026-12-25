@@ -401,12 +401,18 @@ impl<T: Send> Writer<T> {
 pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
     INBOX.with(|inbox| *inbox.waker.lock().expect("lock poisoned") = Some(Arc::new(wake)));
 }
+/// Wakes this thread for a change that did not come from a [`Writer`]. In a browser, any code of
+/// the page can set a value, and no event loop looks afterwards what changed.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn wake() {
+    INBOX.with(|inbox| inbox.wake());
+}
 /// Whether a writer, a sender or a timer waits for a frame.
 pub(crate) fn is_written() -> bool {
     INBOX.with(|i| i.woken.load(Ordering::SeqCst)) || send::is_waiting() || timer::is_due()
 }
 /// How often [`receive`] ran.
-#[cfg(feature = "window")]
+#[cfg(any(feature = "window", all(target_arch = "wasm32", feature = "web")))]
 pub(crate) fn received() -> u32 {
     RECEIVED.get()
 }
@@ -441,6 +447,14 @@ pub(crate) fn receive(budget: Duration) {
     send::deliver(budget);
     timer::run_due();
     react::settle();
+    // Changes that a handler made just now are done, so they need no other frame.
+    #[cfg(target_arch = "wasm32")]
+    INBOX.with(|inbox| {
+        let is_empty = |list: &Mutex<Vec<u32>>| list.lock().expect("lock poisoned").is_empty();
+        if is_empty(&inbox.queued) && is_empty(&inbox.announced) {
+            inbox.woken.store(false, Ordering::SeqCst);
+        }
+    });
 }
 
 #[cfg(test)]

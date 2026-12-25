@@ -2,8 +2,23 @@
 
 Status: agreed. The slice, the first step below, is in progress in `crates/rxui-slice`.
 
-Two parts have a page of their own: [templates and the `ui!` macro](design-0.3-templates.md), and
-[tools](design-0.3-tools.md) for hot reload, inspecting and profiling.
+These parts have a page of their own. "Built" means that it works in the slice and has tests.
+
+| Page | Content | State |
+| --- | --- | --- |
+| [Templates](design-0.3-templates.md) | Storage of rows and the `ui!` macro | Built, without the macro |
+| [Reactions](design-0.3-reactions.md) | Messages from threads, `on_change`, `bind_*`, `derive` | Built |
+| [Dialogs](design-0.3-dialogs.md) | Dialogs, order of keys, variants of rows, `TestUi` | Built |
+| [Canvas](design-0.3-canvas.md) | Own drawing and charts | Built |
+| [Video](design-0.3-video.md) | Pictures of hardware decoders without a copy | Built |
+| [Host input](design-0.3-host-input.md) | Pointer lock, raw keys, fullscreen | Built, macOS not tried in a window |
+| [Docking](design-0.3-docking.md) | Live panels that move between windows | Built, without real windows |
+| [Web](design-0.3-web.md) | Browsers | Built |
+| [Controls](design-0.3-controls.md) and [interaction](design-0.3-interaction.md) | Ready-made controls, focus, tasks | Three controls tried |
+| [Application](design-0.3-app.md) | Start, windows, menus, embedding | Designed |
+| [Style](design-0.3-style.md) | Theme, density, icons, rich text | Designed |
+| [Migration](design-0.3-migration.md) | Moving an application from 0.2 | Designed |
+| [Tools](design-0.3-tools.md) | Hot reload, inspecting, profiling | Designed |
 
 RXUI 0.3 replaces the parts below the view API: change tracking, layout, text layout, painting
 and the GPU layer. It also changes the API: values that elements follow, an own type for each
@@ -86,9 +101,7 @@ full pass, as `cx.memo` does today.
 
 ## API
 
-Values, `each`, `when`, `part`, builders and listeners were compiled against a prototype or a mock.
-`switch`, `derive`, `ui.keep`, `ui.control` and `ui.handler` are only designed, and the slice has to
-prove them. Names can still change.
+Everything in this chapter is built in the slice. Names can still change.
 
 ### Views are built once
 
@@ -113,7 +126,7 @@ impl View for Panel {
                 ui.text(|_, signal, out| write!(out, "{:.1} V", signal.voltage.get())).width(80.);
             });
         });
-        ui.when(&self.open, |this, ui| { ui.label("Details"); });
+        ui.when(|this| this.open.get(), |_, ui| { ui.label("Details"); });
         ui.part(|this, ui| { ui.label(this.mode.name()); });
     }
 }
@@ -121,23 +134,27 @@ impl View for Panel {
 
 - **`Value<T>`** knows which properties follow it. Setting a value that is equal to the last one
   does nothing. It works for text, colors, opacity, places, sizes and the state of controls.
-- **`map`** computes a property from a value, and updates the element only if the result differs.
-  An application that gets its whole state at once can keep one `Value<Snapshot>` and `map` each
-  property from it. All its functions then run for each snapshot, which suits hundreds of
-  properties, not tens of thousands.
+- **`bind_*`** computes a property with a function of the view: `bind_opacity(|this| ...)`. Each
+  property that can follow a value has one. The function follows what it reads, and the element
+  changes only if the result differs. An application that gets its whole state at once can keep one
+  `Value<Snapshot>` and compute each property from it. All these functions then run for each
+  snapshot, which suits hundreds of properties, not tens of thousands.
 - **`each`** follows a `ListValue`, which records inserted, removed, moved and changed rows. Its
   closure runs once and records a [template](design-0.3-templates.md) of a row.
-- **`when`** adds and removes elements for a `Value<bool>`.
+- **`when(|this| ..., |this, ui| ...)`** adds and removes elements for a condition.
 - **`switch(&value, |this, item, ui| ...)`** does it for an `Option` or an enum, and gives the content
-  to the closure.
+  to the closure. Another value makes new elements. `switch_by` takes a key, and keeps the elements,
+  the focus and the caret while the key is the same.
 - **`part`** runs a closure again and writes only what differs. Each call finds the element at its
   place, by kind and key. Plain fields, `if`, `for` and recursion work in it. Docking uses a part
   with keys, because its layout is a tree.
-- **`derive`** computes a value from others, and followers of the result run only if it differs.
+- **`value.derive(f)`** and `(&a, &b).derive(f)` compute a value from others, and followers of the result run only if it differs.
   **`derive_list`** does so for rows with keys, for filtered, sorted and ranked lists.
 - **An input that gets a value** also writes it.
 - **`Value::writer`** returns a handle for other threads. It keeps the newest value and wakes the
   window once per frame, however often the thread writes.
+- **`cx.sender(|this, message, cx| ...)`** returns a handle for other threads that keeps each message.
+  **`cx.on_change(&value, |this, new, cx| ...)`** runs code after a value changed, and may set values.
 
 `cx.new` creates state and `Drop` cleans it up. `on_mount` and `on_unmount` run when a view
 appears in a window or leaves it. Elements have no public IDs, because one view can be in two
@@ -404,9 +421,10 @@ mouse and keyboard with little delay. It needs these things from the core:
   the planes and draws the same list again.
 - **A layer of the system.** Without the GPU, the video is a surface of its own below the content, on
   macOS and on Wayland. See [Windows on Linux](#windows-on-linux).
-- **Frames without a copy.** The Metal backend can import the memory of a hardware decoder. wgpu
-  accepts a texture that was made with Vulkan, so it can do the same with a little unsafe code. This
-  is not tried yet, and comes after the upload works.
+- **Frames without a copy.** `writer.import(...)` takes the memory of a hardware decoder, and
+  `writer.show(&buffer, keep)` shows it. This works with the CPU, Metal and wgpu on macOS and Linux.
+  A `Refusal` says why a buffer cannot be shown, and then the application uploads the planes. See
+  [video](design-0.3-video.md).
 - **A container that scales.** `ui.fit([1920., 1080.])` scales its content to the window with one
   entry in the scene. Text is drawn at its final size, so a new scale also writes the glyphs, but it
   runs no view and no layout. Today each size and font size is
@@ -453,8 +471,10 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
 - State belongs to the UI thread. `Value::writer` and tasks bring data from other threads.
 - `set` changes the value at once. Bindings run later, once, before the next layout. So a binding
   never sees half of an update, and ten changes in one frame cost one binding.
-- `map` takes one value, and `(&a, &b).map(...)` takes several. A binding must not set a value;
-  debug builds report it.
+- A frame runs messages of threads first, then derived values, then `on_change`, then parts and
+  bindings. A handler of `on_change` may set values. A binding must not, and debug builds report it.
+  If handlers set values in a circle, RXUI stops after 100 runs and reports it.
+- `update` always counts as a change. `modify` compares afterwards.
 - An entity still has weak references, observers and tasks that end with it.
 - A panic in a binding keeps the old property and is reported. A panic in `build` keeps the old
   elements if there are any.
@@ -463,8 +483,10 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
 
 - Styles for hover, pressed, focus and disabled are in the template. A change of state writes the
   scene and does not lay out, because these styles cannot change sizes.
-- Colors of the theme are entries of a table on the GPU. A new theme writes that table. Density
-  and fonts lay out everything once.
+- Colors of the theme are entries of a table on the GPU. A new theme writes that table.
+- Sizes of the theme are names in styles. A new density or font lays out everything once, and runs no
+  code of a view. The [page about style](design-0.3-style.md) has the names. This is not built yet.
+- The line height is a factor of the font size.
 
 ### Animation
 
@@ -488,8 +510,12 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
 - Hit testing reads the arrays of places and clips. Listeners are in the template.
 - Capture and bubbling, pointer capture, raw keyboard, focus scopes, commands and keymaps keep
   their behavior and tests.
+- The control with the focus gets a key before the elements around it. So Enter on a button presses
+  the button, and not the default button of the dialog.
 - The text editor, IME and undo stay. Their text layout moves to the trimmed copy.
-- `Application::device_event` also gets the time of the event, for relative mouse motion.
+- `on_raw_key`, `on_motion` and `on_window` give keys by place, relative motion and changes of the
+  window to elements. `WindowHandle` locks the pointer, hides the cursor and sets fullscreen. They
+  replace `Application::device_event`. See [host input](design-0.3-host-input.md).
 
 ### Overlays, docking and windows
 
@@ -497,18 +523,27 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
   closure that runs when they open.
 - **A popup is next to the element written before it.** It needs no element around both. If it is
   the first one, the element around it counts. Later, a popup can also be at the pointer, for
-  context menus, or in the middle of the window, for dialogs.
+  context menus.
 
   ```rust
   ui.button("File").on_click(|this, _| this.open.set(true));
   ui.popup(&self.open, Place::default(), |this, ui| ...);
   ```
+- **`ui.dialog(&option, |this, item, ui| ...)`** is open while the value is `Some`. It keeps the focus
+  inside, and `on_close_request` can refuse to close.
+- **All windows share one storage of elements,** which belongs to the engine and not to a window. A
+  `Movable` is a part of it with a handle. `ui.movable(&editor)` shows it, in any window. Focus, caret,
+  scroll offsets and open dialogs move with it, and a hidden one runs nothing. Docking uses this.
 
 ### Custom elements
 
-- A custom element measures itself and writes to the scene. It runs again only when its input
-  changes. Charts keep a buffer for points that are added at the end.
-- Drawing with wgpu needs the `wgpu` feature.
+- `ui.canvas(|this, c| ...)` draws lines, arcs, polygons, text and series of samples, on each
+  backend. It follows what it reads and never lays out. The points are instances of the scene.
+- A `Series` takes new samples at the end, and its scale is separate, so a sample writes only itself.
+  On the GPU, a chart can scroll for the price of a sample. The CPU has to draw it again: 0.25 ms
+  for four lines with 2,000 samples each, and 0.7 ms for four charts with eight lines of 5,000
+  samples, at a scale of 1. Moving the chart in steps is much cheaper.
+- A program can also draw with a GPU pipeline of its own. This needs the `wgpu` feature.
 
 ### Accessibility
 
@@ -517,7 +552,8 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
 
 ### Tests
 
-- `TestUi` stays, with input, `settle` and rendering. It also gives the counts of a frame.
+- `TestUi` stays, with input, `settle` and rendering. It finds elements by text, role or key, and also
+  gives the counts of a frame.
 
 ### Crates
 
@@ -543,14 +579,15 @@ nothing about elements.
 | --- | --- | --- |
 | macOS 14 or newer | The CPU, or Metal | The CPU needs much less memory. Metal is better for large windows that change completely, and keeps wgpu out of the program |
 | Linux | The CPU, or wgpu | The CPU needs much less memory and starts faster. wgpu is better for large windows that change completely |
-| Windows, browsers | wgpu | One implementation without unsafe code |
+| Browsers | The CPU, or WebGPU, or WebGL2 | The CPU has the smallest download: 755 KB with Brotli, against 811 KB with WebGPU and 1,432 KB with WebGL2 |
+| Windows | wgpu | One implementation without unsafe code. The CPU is not tried there |
 
 An application says whether it wants the GPU, once at its start, for example with
 `App::new().rendering(Rendering::Gpu)`:
 
 | Choice | Meaning |
 | --- | --- |
-| `Auto` | The default. RXUI takes what suits the platform. The proposal is the CPU on macOS and Linux |
+| `Auto` | The default. RXUI takes what suits the platform. The proposal is the CPU on macOS, on Linux and in browsers |
 | `Cpu` | Little memory and a fast start |
 | `Gpu` | For large windows that change completely in each frame |
 
@@ -729,7 +766,7 @@ X11 only ran through Xwayland.
 
 `/dev/udmabuf` would turn shared memory into a dmabuf without a graphics card. It is the cleaner way,
 but the test users could not open it. A hardware decoder can give its dmabuf to the video surface
-without any copy. This needs a new kind of picture in `VideoWriter`.
+without any copy. On the Intel machine, the application then needs 40 ms per second and not 238.
 
 ### Shaders
 
@@ -830,6 +867,12 @@ A Rust `dylib` works only with the exact compiler and features it was built with
 larger because it exports everything. We may offer it as a `dynamic` feature for development, as
 Bevy does. Applications ship statically linked.
 
+## Measuring
+
+The example `core_cost` counts instructions. Compare two versions with one codegen unit, with
+`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`. Otherwise the compiler splits the crate in another way after
+any change, which alone moves the numbers by 2 to 5%.
+
 ## What two applications showed
 
 Two real screens were built again with the slice, outside of this repository: a page of a dashboard
@@ -839,23 +882,23 @@ The model holds. Views are built once, and values update them. No code needed `c
 compiler never rejected a borrow. An ordinary message with new values for the HUD runs 83 bindings
 and no part. A new window size runs neither.
 
-The proposals below are not decided and not built. Both applications needed the first four.
+They also showed what was missing. All of it is built in the slice now:
 
-| Missing | Proposal |
+| Missing | Solution |
 | --- | --- |
-| No code runs when data arrives from another thread, and a writer keeps only the newest value | `cx.sender(\|this, message, cx\| ...)` keeps each message. `ui.on_change(&value, \|this, value, cx\| ...)` runs before the bindings of the frame and may set values |
-| A computed property has to clone each value it reads | Bindings that get the view, as rows have: `bind_disabled(\|this\| ...)`. `value.derive(f)` and `(&a, &b).derive(f)` |
-| Only blocks and text can be drawn | `ui.canvas(\|this, c\| ...)` with lines, arcs, circles, polygons and text. It follows what it reads and never lays out. A buffer of points stays on the GPU, and its scale is separate, so a new sample uploads only itself |
-| `switch` keeps the elements, the focus and the caret for another item of the same variant | `ui.switch_by(&value, key, ...)` |
-| `switch` and `popup` do not accept a `Derived` | Everything that takes a `Value` takes a `Derived` too |
-| A dialog needs an invisible anchor, does not keep the focus and cannot refuse to close | `ui.dialog(&option, \|this, item, ui\| ...)`, open while the value is `Some`, with `on_close_request` |
-| A container gets Enter before the button that has the focus | Buttons use Enter and Space first, and inputs have `on_submit` |
-| A list has one template for all rows | One template for each variant of a row |
-| Font size, line height, radius and border width cannot follow a value | They can. The line height is a factor of the font size |
-| `update` always counts as a change | `value.modify(f)` compares afterwards |
-| A label has no alignment for its text | `text_align` |
-| The host has no pointer lock, relative motion, focus loss or fullscreen | Part of the host from the start |
-| A test cannot find elements by their text | `TestUi`, from the start |
+| No code ran when data arrived from another thread | `cx.sender` and `cx.on_change` |
+| A computed property had to clone each value it read | `bind_*` and `derive`. The dashboard has 9 clones in place of 45 |
+| Only blocks and text could be drawn | `ui.canvas` |
+| `switch` kept the focus and the caret for another item of the same variant | `switch` makes new elements for another value, and `switch_by` takes a key |
+| `switch` and `popup` did not accept a `Derived` | Everything that takes a `Value` takes a `Derived` too |
+| A dialog needed an invisible anchor, did not keep the focus and could not refuse to close | `ui.dialog` with `on_close_request` |
+| A container got Enter before the button that had the focus | The control with the focus comes first, and inputs have `on_submit` |
+| A list had one template for all rows | `ui.variant` |
+| Font size, line height, radius and border width could not follow a value | They can |
+| `update` always counted as a change | `modify` |
+| A label had no alignment for its text | `text_align` |
+| The host had no pointer lock, relative motion, focus loss or fullscreen | [Host input](design-0.3-host-input.md) |
+| A test could not find elements by their text | `TestUi` |
 
 Two mistakes give no warning today, so debug builds should report them: a large part that runs again
 and changes nothing, and a derived value that reads an entity while that entity changes.
@@ -876,7 +919,8 @@ and changes nothing, and a derived value that reads an entity while that entity 
 5. **Scene and backends.** Metal and wgpu.
 6. **Controls and examples** move to the typed elements and the new layout, one group at a time.
 7. **Migration guide**, tried on two real applications, a dashboard and a HUD over live video,
-   and the release.
+   and the release. An application moves all at once on a branch, in two steps: first its plain fields
+   in one part, then values. See [migration](design-0.3-migration.md).
 8. **C++ and Python** packages, marked experimental, in a later 0.3 release.
 
 `main` stays at 0.2 and gets fixes until step 6 is done. `develop` takes them over regularly.

@@ -580,7 +580,7 @@ not be written as intended.
 | 6 | A row template has no `ui.add` and no `ui.control`. A checkbox in a row needs `ui.part`, which each row then stores | Test | First accept this. Later, `Control` for rows |
 | 7 | Content that a control inserts runs again with the control. A split with a minimum size needs `ui.sized`, so each new window width runs both panes completely | Test | Inserted content is a part of its own. It runs again only for what it reads |
 | 8 | A row that acts as a button. `focusable` with `on_click` gets no Enter and no Space, and `ui.button` has only a text | Code | `ui.pressable().show(...)`, a button with content |
-| 9 | Roles and states. `TestUi` finds the trigger of a select only as a label | Test | The branch for accessibility has roles, states and numbers with an action. `TestUi` has to use its `Role` in place of its own. Still missing there: naming the lit row of a popup while the focus is elsewhere |
+| 9 | Roles and states | Test | Done. `TestUi` finds elements by the role and name that they really have, and reads their states. `bind_accessibility_active` names the lit row of a popup while the focus is elsewhere, see [the lit entry](design-0.3-accessibility.md#the-lit-entry) |
 
 **Without these, controls are worse than in 0.2:**
 

@@ -40,18 +40,34 @@ pub struct Modifiers {
     /// Command on a Mac.
     pub meta: bool,
 }
+/// Whether keys have the meaning that they have on a Mac.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const fn has_mac_keys() -> bool {
+    cfg!(target_os = "macos")
+}
+#[cfg(target_arch = "wasm32")]
+static HAS_MAC_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether keys have the meaning that they have on a Mac. Only the browser knows it.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn has_mac_keys() -> bool {
+    HAS_MAC_KEYS.load(std::sync::atomic::Ordering::Relaxed)
+}
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+pub(crate) fn set_mac_keys(has: bool) {
+    HAS_MAC_KEYS.store(has, std::sync::atomic::Ordering::Relaxed);
+}
 impl Modifiers {
     /// Whether the key for shortcuts is held: Command on a Mac, and Control elsewhere.
-    pub const fn command(self) -> bool {
-        if cfg!(target_os = "macos") {
+    pub fn command(self) -> bool {
+        if has_mac_keys() {
             self.meta
         } else {
             self.control
         }
     }
     /// Whether the caret moves by words: with Option on a Mac, and with Control elsewhere.
-    pub const fn word(self) -> bool {
-        if cfg!(target_os = "macos") {
+    pub fn word(self) -> bool {
+        if has_mac_keys() {
             self.alt
         } else {
             self.control
@@ -109,8 +125,8 @@ impl Key {
     /// The key while the one for shortcuts is held. See [`Modifiers::command`].
     pub fn with_command(self) -> KeyEvent {
         let modifiers = Modifiers {
-            meta: cfg!(target_os = "macos"),
-            control: !cfg!(target_os = "macos"),
+            meta: has_mac_keys(),
+            control: !has_mac_keys(),
             ..Modifiers::default()
         };
         KeyEvent {
@@ -135,7 +151,7 @@ impl KeyEvent {
     fn is_text(&self) -> bool {
         let m = self.modifiers;
         // Option writes special characters on a Mac.
-        let is_alt = m.alt && !cfg!(target_os = "macos");
+        let is_alt = m.alt && !has_mac_keys();
         matches!(self.key, Key::Char(_)) && !m.control && !m.meta && !is_alt
     }
 }
@@ -167,15 +183,18 @@ impl Tree {
         self.heads[e as usize].kind == Kind::Button
             || self.style(e).look.focusable & Look::PRESSABLE != 0
     }
-    /// The next element that can get the focus, in the order of the tree. It starts again at the
-    /// end of `root`.
-    fn next_focus(&self, from: u32, root: u32, back: bool) -> Option<u32> {
+    /// The next element that can get the focus, in the order of the tree. At the end of `root`, it
+    /// starts again if `wraps` is set.
+    fn next_focus(&self, from: u32, root: u32, back: bool, wraps: bool) -> Option<u32> {
         let mut e = from;
         loop {
             e = match back {
                 false => self.after(e, root),
                 true => self.before(e, root),
             };
+            if e == root && !wraps {
+                return None;
+            }
             if self.is_focusable(e) {
                 return Some(e);
             }
@@ -256,6 +275,13 @@ impl Window {
         let &(e, birth) = self.focus.first()?;
         self.tree.is_live(e, birth).then_some(e)
     }
+    /// The input that gets text. It is another one after the input was replaced.
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    pub(crate) fn focused_input(&self) -> Option<Named> {
+        let e = self.focused()?;
+        self.tree.input(e)?;
+        (!self.tree.is_disabled(e)).then(|| self.focus[0])
+    }
     /// Gives the focus to an element or to none, and tells all elements that contain only the
     /// old or only the new one.
     pub(crate) fn set_focus(&mut self, e: Option<u32>, by_key: bool) {
@@ -304,7 +330,24 @@ impl Window {
         let from = self.focused().unwrap_or(self.tree.root);
         // In a popup, it stays there.
         let root = self.tree.popup_around(from).unwrap_or(self.tree.root);
-        let next = self.tree.next_focus(from, root, back);
+        let wraps = !self.tab_leaves || root != self.tree.root;
+        let next = self.tree.next_focus(from, root, back, wraps);
+        if next.is_some() || !wraps {
+            self.set_focus(next, next.is_some());
+        }
+        next.is_some()
+    }
+    /// Whether Tab leaves the window after the last element, and Shift+Tab before the first. The
+    /// window then has no focus, and [`Self::key_pressed`] returns false. A page needs this.
+    /// Otherwise, Tab starts again at the other end. In a popup, it always does.
+    pub fn set_tab_leaves(&mut self, leaves: bool) {
+        self.tab_leaves = leaves;
+    }
+    /// Tab came from outside to the first element, or with `back` to the last one. Returns
+    /// whether there is one.
+    pub fn focus_from_outside(&mut self, back: bool) -> bool {
+        let root = self.tree.root;
+        let next = self.tree.next_focus(root, root, back, false);
         if next.is_some() {
             self.set_focus(next, true);
         }

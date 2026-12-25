@@ -1,5 +1,6 @@
 //! What an application writes: views and builders of elements.
 use crate::{
+    access::RowFact,
     canvas::Canvas,
     each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
     edit::{InputSpec, TextChange},
@@ -261,7 +262,18 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// A function that fills a part of what is written here.
     pub(crate) fn fill(&self, f: impl Fn(&V, &mut Ui<'_, V>) + 'static) -> Fill {
         let (entity, place) = (self.entity.clone(), self.place);
-        Rc::new(move |rec| entity.read(|view| f(view, &mut Ui { rec, entity: &entity, place })))
+        Rc::new(move |rec| {
+            entity.read(|view| {
+                f(
+                    view,
+                    &mut Ui {
+                        rec,
+                        entity: &entity,
+                        place,
+                    },
+                )
+            })
+        })
     }
     /// Continues at a place that [`Self::place`] gave.
     pub(crate) fn at(rec: &'a mut Recorder, entity: &'a Entity<V>, place: u64) -> Self {
@@ -494,7 +506,11 @@ impl<'a, V: 'static> Ui<'a, V> {
             let nodes = self.rec.nodes[at..].iter_mut();
             for (n, node) in nodes.filter(|n| n.parent == parent).enumerate() {
                 // Tests find the first one by the key itself.
-                node.key = Some(if n == 0 { key } else { hash((key, n, node.key)) });
+                node.key = Some(if n == 0 {
+                    key
+                } else {
+                    hash((key, n, node.key))
+                });
             }
         }
         Element {
@@ -575,6 +591,10 @@ pub(crate) fn build<V: View>(view: &Entity<V>) -> Fill {
     Rc::new(move |rec| view.peek(|v| v.build(&mut Ui::new(rec, &view))))
 }
 impl<V: 'static, T: 'static> RowUi<'_, V, T> {
+    pub(crate) fn add_fact(&mut self, fact: RowFact<V, T>) -> u16 {
+        self.fns.facts.push(fact);
+        count(self.fns.facts.len() - 1)
+    }
     elements!();
 
     /// Gives rows of one kind a template of their own. What is written after all variants is the
@@ -691,7 +711,10 @@ macro_rules! properties {
         }
     )*};
 }
-impl<U: Surface, K> Element<'_, U, K> {
+impl<'u, U: Surface, K> Element<'u, U, K> {
+    pub(crate) fn ui(&mut self) -> &mut U {
+        self.ui
+    }
     pub(crate) fn node(&mut self) -> &mut Node {
         &mut self.ui.recorder().nodes[self.at as usize]
     }
@@ -743,14 +766,26 @@ impl<U: Surface, K> Element<'_, U, K> {
     #[track_caller]
     pub fn opacity(mut self, value: impl Property<f32>) -> Self {
         self.node().style.look.grouped = 1;
-        set(self.ui, self.at, value.prop(), Setting::Opacity, Target::Opacity);
+        set(
+            self.ui,
+            self.at,
+            value.prop(),
+            Setting::Opacity,
+            Target::Opacity,
+        );
         self
     }
     /// Moves the element on the screen without layout. A change writes only one entry.
     #[track_caller]
     pub fn translate(mut self, value: impl Property<[f32; 2]>) -> Self {
         self.node().style.look.grouped = 1;
-        set(self.ui, self.at, value.prop(), Setting::Translate, Target::Translate);
+        set(
+            self.ui,
+            self.at,
+            value.prop(),
+            Setting::Translate,
+            Target::Translate,
+        );
         self
     }
     /// Whether the element and its content get no input. They look paler, and a click on them does
@@ -761,7 +796,13 @@ impl<U: Surface, K> Element<'_, U, K> {
     #[track_caller]
     pub fn disabled(mut self, value: impl Property<bool>) -> Self {
         self.node().style.look.grouped = 1;
-        set(self.ui, self.at, value.prop(), Setting::Disabled, Target::Disabled);
+        set(
+            self.ui,
+            self.at,
+            value.prop(),
+            Setting::Disabled,
+            Target::Disabled,
+        );
         self
     }
     /// Lets `reference` name this element, beside others that name it already.
@@ -1183,7 +1224,8 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Button> {
     #[track_caller]
     pub fn bind_text(self, f: impl Fn(&V, &mut Out) -> fmt::Result + 'static) -> Self {
         let run = self.ui.writes(f);
-        self.ui.bind(self.at, run, SiteOf(Site::here()), Target::Text);
+        self.ui
+            .bind(self.at, run, SiteOf(Site::here()), Target::Text);
         self
     }
 }
@@ -1191,7 +1233,12 @@ impl<V: 'static, T: 'static> Element<'_, RowUi<'_, V, T>, kinds::Button> {
     /// The text for each row. It replaces that of [`RowUi::button`].
     #[track_caller]
     pub fn bind_text(self, f: impl Fn(&V, &Row<T>, &mut Out) -> fmt::Result + 'static) -> Self {
-        self.ui.bind_row(self.at, RowBind::Text(Box::new(f)), Site::here(), Target::Text);
+        self.ui.bind_row(
+            self.at,
+            RowBind::Text(Box::new(f)),
+            Site::here(),
+            Target::Text,
+        );
         self
     }
 }

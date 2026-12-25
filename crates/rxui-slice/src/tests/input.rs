@@ -204,7 +204,7 @@ fn the_wheel_scrolls_the_closest_area_that_can_move() {
     // What is cut away gets nothing.
     assert_eq!(click(&mut t, [5., 170.]), "");
     t.window.pointer_moved([5., 110.]);
-    assert!(!t.window.wheel([0., 5.]));
+    assert!(t.window.wheel([0., 5.]), "the listener used it");
     assert_eq!(take(&log), "wheel 5");
 }
 #[test]

@@ -33,11 +33,10 @@ const DATA = 11u;
 const GAP = 1e30;
 
 @group(0) @binding(0) var<uniform> frame: Uniforms;
-@group(0) @binding(1) var<storage, read> spaces: array<Space>;
-@group(0) @binding(2) var<storage, read> colors: array<vec4f>;
+// Bindings 1 and 2 are the tables, which `space_at` and `color_at` read. They are in
+// `webgpu_buffers.wgsl`, or in `webgpu_textures.wgsl` for WebGL2, which has no storage buffers.
 @group(0) @binding(3) var linear_sampler: sampler;
-// The instances again, for the points of a path or series.
-@group(0) @binding(4) var<storage, read> numbers: array<f32>;
+// Binding 4 has the instances again, for the points of a path or series. `number_at` reads it.
 // Coverage and color glyphs, or brightness and color of a video.
 @group(1) @binding(0) var first: texture_2d<f32>;
 @group(1) @binding(1) var second: texture_2d<f32>;
@@ -50,7 +49,7 @@ fn paint_color(paint: u32) -> vec4f {
     var color = vec4f(0.0);
     if (paint >> 31u) != 0u {
         let index = paint & 0x7fffffffu;
-        if index < frame.colors { color = colors[index]; }
+        if index < frame.colors { color = color_at(index); }
     } else {
         let bytes = vec3u(paint, paint >> 8u, paint >> 16u) & vec3u(255u);
         color = vec4f(vec3f(bytes) / 255.0, f32(paint >> 24u) / 127.0);
@@ -96,7 +95,7 @@ struct Fragment {
     let kind = space_kind >> 24u;
     let space_index = space_kind & 0xffffffu;
     if kind == 0u || kind > SERIES || space_index >= frame.spaces { return out; }
-    let space = spaces[space_index];
+    let space = space_at(space_index);
     let corner = vec2f(f32(vertex_index & 1u), f32(vertex_index >> 1u));
     let pixels = space.scale * frame.scale;
     var low = (space.offset + rect.xy * space.scale) * frame.scale;
@@ -213,7 +212,7 @@ fn premultiplied(color: vec4f, coverage: f32) -> vec4f {
 
 // The shapes of a canvas. Distances are in units of the canvas until they become a coverage.
 fn number(index: u32, n: u32) -> f32 {
-    return numbers[(index + 1u + n / DATA) * WORDS + n % DATA];
+    return number_at((index + 1u + n / DATA) * WORDS + n % DATA);
 }
 // Share of a pixel inside a line, from the distance to its middle. All in pixels.
 fn line_coverage(distance: f32, width: f32) -> f32 {
@@ -357,7 +356,7 @@ struct VideoFragment {
     @location(2) space_index: u32) -> VideoFragment {
     var out: VideoFragment;
     if space_index >= frame.spaces { return out; }
-    let space = spaces[space_index];
+    let space = space_at(space_index);
     let corner = vec2f(f32(vertex_index & 1u), f32(vertex_index >> 1u));
     let fit = min(rect.z / picture.x, rect.w / picture.y);
     var size = picture * fit;

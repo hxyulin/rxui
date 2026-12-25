@@ -1,6 +1,6 @@
 //! What all windows share: fonts, glyph textures, videos and the backend. No window system is
 //! here, so tests can draw the same frames to a texture or to memory.
-#[cfg(all(target_os = "linux", feature = "wgpu"))]
+#[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
 use super::system::gpu::Gpu;
 use super::{
     graphics::{AnyBackend, AnyScene, Graphics, GraphicsError, Target},
@@ -40,6 +40,8 @@ pub struct Canvas {
     new_draws: Vec<Draw>,
     size: [u32; 2],
     background: [f32; 4],
+    /// The window had a frame that was not drawn, so its scene lacks changes.
+    is_ahead: bool,
 }
 impl Canvas {
     /// Shows a window, above a video that fills it if there is one.
@@ -55,6 +57,7 @@ impl Canvas {
             new_draws: Vec::new(),
             size: [0; 2],
             background: [0.; 4],
+            is_ahead: false,
         }
     }
     /// Shows a window without a background, for a layer above something else. Only
@@ -72,6 +75,7 @@ impl Canvas {
     /// Whether the next frame can differ from the last one.
     pub fn needs_frame(&self) -> bool {
         self.size == [0; 2]
+            || self.is_ahead
             || self.window.needs_frame()
             || (self.video.as_ref()).is_some_and(|v| v.version() != self.version || v.is_waiting())
     }
@@ -130,12 +134,29 @@ impl Renderer {
         }
     }
     /// The device of wgpu, if that is the backend.
-    #[cfg(all(target_os = "linux", feature = "wgpu"))]
+    #[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
     pub(super) fn gpu(&mut self) -> Option<&mut Gpu> {
         match &mut self.backend {
             AnyBackend::Wgpu(gpu) => Some(gpu),
             AnyBackend::Cpu(_) => None,
         }
+    }
+    /// Uses a device that is ready. A browser gives one only later, so [`Self::new`] cannot.
+    #[cfg(all(target_arch = "wasm32", feature = "wgpu"))]
+    pub(super) fn with_gpu(engine: Engine, gpu: Gpu) -> Self {
+        Self {
+            backend: AnyBackend::Wgpu(Box::new(gpu)),
+            engine,
+            errors: 0,
+            good: 0,
+        }
+    }
+    /// Goes on with a new device after the last one was lost.
+    #[cfg(all(target_arch = "wasm32", feature = "wgpu"))]
+    pub(super) fn set_gpu(&mut self, gpu: Gpu, canvas: &mut Canvas) {
+        self.backend = AnyBackend::Wgpu(Box::new(gpu));
+        self.engine.upload_again();
+        canvas.start_again();
     }
     /// Whether [`Self::draw`] can start now without waiting for the GPU.
     pub fn ready(&mut self, canvas: &mut Canvas) -> bool {
@@ -165,6 +186,9 @@ impl Renderer {
         // A layer gives the size of an image, which can be older than the size of the window.
         let logical = size.map(|v| v as f32 / scale);
         canvas.window.resize(logical, scale);
+        if std::mem::take(&mut canvas.is_ahead) {
+            canvas.window.invalidate_scene();
+        }
         canvas.arrival = None;
         let mut has_picture = false;
         if let Some(video) = &canvas.video {
@@ -215,6 +239,11 @@ impl Renderer {
             self.errors = 0;
         }
         Ok(Some(counts))
+    }
+    /// Brings the elements of a window up to date without drawing them.
+    pub(super) fn frame_without_drawing(&mut self, canvas: &mut Canvas) {
+        canvas.window.frame(&mut self.engine);
+        canvas.is_ahead = true;
     }
     /// Gives buffers of a decoder back that only ended frames read. The host calls this when its
     /// thread wakes, because the GPU does not say when it has finished.

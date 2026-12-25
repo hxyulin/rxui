@@ -1,5 +1,6 @@
 //! Elements in dense arrays. What layout and painting read often is in arrays of its own.
 use crate::{
+    access::Changes,
     canvas::Drawing,
     each::Each,
     edit::Input,
@@ -295,6 +296,8 @@ pub(crate) struct Tree {
     pub fitted: FxHashMap<u32, Fitted>,
     /// Elements whose size decides their content and has changed.
     pub resized: Vec<u32>,
+    /// Scroll areas whose offset was too large within one of the limits of a layout.
+    pub overscrolled: Vec<u32>,
     /// Inputs whose text, caret or size changed.
     pub inputs: Vec<u32>,
     pub scene: Scene,
@@ -316,6 +319,8 @@ pub(crate) struct Tree {
     pub arrived: Vec<u16>,
     /// A movable came or went, so the window may name elements that are not in it any more.
     pub rehomed: bool,
+    /// What assistive technology has to know. A part of it belongs to all windows.
+    pub access: Changes,
     pub laid_out: u32,
     pub shaped: u32,
 }
@@ -339,12 +344,14 @@ impl Tree {
             probing: [false; 2],
             fitted: FxHashMap::default(),
             resized: Vec::new(),
+            overscrolled: Vec::new(),
             inputs: Vec::new(),
             scene: Scene::default(),
             hooks: Vec::new(),
             popups: Vec::new(),
             blocked: Vec::new(),
             focus_back: None,
+            access: Changes::default(),
             homes: Homes::default(),
             focused: Vec::new(),
             left: Vec::new(),
@@ -426,6 +433,7 @@ impl Tree {
         }
         let link = &mut self.links[e as usize];
         (link.parent, link.previous, link.next) = (parent, previous, next);
+        self.note_children(parent);
     }
     pub fn unlink(&mut self, e: u32) {
         let Link {
@@ -446,6 +454,7 @@ impl Tree {
             NONE => self.links[parent as usize].last = previous,
             _ => self.links[next as usize].previous = previous,
         }
+        self.note_children(parent);
     }
     /// Links a new element and queues it for the scene, unless its parent is new too.
     pub fn enter(&mut self, e: u32, parent: u32, next: u32) {
@@ -496,6 +505,7 @@ impl Tree {
         if head.flags & (flag::NATURAL[0] | flag::NATURAL[1]) != 0 {
             self.fitted.remove(&e);
         }
+        self.access.forget(e);
         if head.extra & ROW == 0 {
             let extra = std::mem::replace(&mut self.extras[head.extra as usize], Extra::EMPTY);
             self.free_extras.push(head.extra);
@@ -741,6 +751,7 @@ impl Tree {
             self.move_carets(e, text);
         }
         self.texts[e as usize] = Words::new(text);
+        self.note(e);
         self.mark_paint(e);
         if self.has(e, flag::STEADY) {
             return;
@@ -762,6 +773,11 @@ impl Tree {
         }
         let before = *self.styles.get(old);
         self.styles.release(old);
+        match before.look.disabled == style.look.disabled {
+            true => self.note(e),
+            // What is inside is disabled too.
+            false => self.note_all(e),
+        }
         if before.layout != style.layout {
             self.mark_layout_with_parent(e);
             self.mark_paint(e);

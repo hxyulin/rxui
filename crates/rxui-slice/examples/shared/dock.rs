@@ -138,7 +138,9 @@ pub enum Target<'a> {
 struct Panel {
     title: String,
     make: Box<dyn Fn() -> Movable>,
-    content: Movable,
+    /// A value, because a panel can be hidden and shown again between two frames. Then only this
+    /// changes.
+    content: Value<Movable>,
     keep_hidden: bool,
 }
 /// All panels, and the areas that show them. Each area is in one window.
@@ -155,7 +157,7 @@ impl Dock {
         let make = Box::new(move || Movable::new(&view));
         let panel = Panel {
             title: title.to_owned(),
-            content: make(),
+            content: Value::new(make()),
             make,
             keep_hidden,
         };
@@ -202,11 +204,11 @@ impl Dock {
                 };
                 *selected = panels.iter().position(|p| p == panel).unwrap_or(0);
                 let hidden = before.filter(|b| b != panel);
-                let mut all = self.panels.borrow_mut();
-                if let Some(old) = hidden.and_then(|b| all.get_mut(&b))
+                let all = self.panels.borrow();
+                if let Some(old) = hidden.and_then(|b| all.get(&b))
                     && !old.keep_hidden
                 {
-                    old.content = (old.make)();
+                    old.content.set((old.make)());
                 }
             }
         });
@@ -288,7 +290,7 @@ impl Dock {
     }
     /// How the panel is shown, for example in full screen instead of its area.
     pub fn content(&self, panel: &str) -> Option<Movable> {
-        self.panels.borrow().get(panel).map(|p| p.content.clone())
+        self.panels.borrow().get(panel).map(|p| p.content.get())
     }
 }
 fn change(area: &Value<Layout>, f: impl Fn(&mut Layout)) {

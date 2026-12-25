@@ -1,5 +1,6 @@
 //! Rows of a list, made from one template.
 use crate::{
+    access::{Fact, RowFact},
     entity::{Cx, Entity},
     follow::Follower,
     input::EventState,
@@ -33,7 +34,11 @@ pub(crate) trait RowSet {
     /// Returns what changed since the last call.
     fn pull(&self) -> Pulled;
     /// Returns some of the rows.
-    fn pull_range(&self, range: Range<usize>) -> Vec<RowId>;
+    fn pull_rows(&self, places: &[usize]) -> Vec<RowId>;
+    /// The place of a row, which is probably still `last`.
+    fn position(&self, id: RowId, last: usize) -> Option<usize>;
+    /// Runs a function for assistive technology.
+    fn fact(&self, fact: u16, record: u32, out: &mut Out) -> Fact;
     /// The template for row `pulled` of the last pull.
     fn template(&self, pulled: usize) -> usize;
     /// Gives row `pulled` of the last pull to a record. Returns whether its data changed.
@@ -70,6 +75,7 @@ pub struct RowFns<V: 'static, T> {
     pub(crate) listeners: Vec<RowCall<V, T>>,
     /// Rows share them, because the content of a part keeps its function.
     pub(crate) parts: Vec<Rc<RowPart<V, T>>>,
+    pub(crate) facts: Vec<RowFact<V, T>>,
     /// The first one that is true for a row chooses its template. Without any, it is the last one.
     pub(crate) variants: Vec<RowTest<T>>,
 }
@@ -81,6 +87,7 @@ impl<V, T> Default for RowFns<V, T> {
             binds: Vec::new(),
             listeners: Vec::new(),
             parts: Vec::new(),
+            facts: Vec::new(),
             variants: Vec::new(),
         }
     }
@@ -131,14 +138,25 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             Pulled::All(rows.iter().map(Row::id).collect())
         })
     }
-    fn pull_range(&self, range: Range<usize>) -> Vec<RowId> {
+    fn pull_rows(&self, places: &[usize]) -> Vec<RowId> {
         self.list.with(|rows| {
-            let rows = &rows[range];
             let mut pulled = self.pulled.borrow_mut();
             pulled.clear();
-            pulled.extend(rows.iter().cloned().map(Some));
-            rows.iter().map(Row::id).collect()
+            pulled.extend(places.iter().map(|at| Some(rows[*at].clone())));
+            places.iter().map(|at| Row::id(&rows[*at])).collect()
         })
+    }
+    fn position(&self, id: RowId, last: usize) -> Option<usize> {
+        self.list.with(|rows| {
+            let is_same = rows.get(last).is_some_and(|row| Row::id(row) == id);
+            let find = || rows.iter().position(|row| Row::id(row) == id);
+            if is_same { Some(last) } else { find() }
+        })
+    }
+    fn fact(&self, fact: u16, record: u32, out: &mut Out) -> Fact {
+        let row = self.row(record);
+        self.entity
+            .peek(|view| self.fns.facts[fact as usize].run(view, &row, out))
     }
     fn template(&self, pulled: usize) -> usize {
         let rows = self.pulled.borrow();
@@ -271,8 +289,20 @@ pub(crate) struct Each {
     pub me: Follower,
     /// The shown rows of a virtual list.
     pub range: Option<Range<usize>>,
+    /// Rows outside of the range that exist too, with their places, in order.
+    pub kept: Vec<(RowId, usize)>,
 }
 impl Each {
+    /// The places in the list of the rows that a virtual list has, in order.
+    pub fn places(&self) -> impl Iterator<Item = usize> + '_ {
+        let range = self.range.clone().unwrap_or_default();
+        let kept = |is_before: bool| {
+            let start = range.start;
+            let kept = self.kept.iter().map(|k| k.1);
+            kept.filter(move |at| (*at < start) == is_before)
+        };
+        kept(true).chain(range.clone()).chain(kept(false))
+    }
     pub fn kind_of(&self, record: u32) -> usize {
         match self.kinds.is_empty() {
             true => 0,

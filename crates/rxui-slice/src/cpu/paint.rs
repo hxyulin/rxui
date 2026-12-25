@@ -5,6 +5,7 @@ use super::{
     kernel,
     light::{Ink, Light, ONE, part, share},
     scene::{CpuScene, Found},
+    series::Near,
     shape::{CornerKey, Corners, Image, Shape, kind, space},
     stroke::{Field, Shares},
     video::{VideoPlace, VideoRows},
@@ -27,18 +28,10 @@ impl Canvas<'_> {
         let start = (y - self.top) as usize * self.stride;
         &mut self.pixels[start + left as usize..start + right as usize]
     }
-    /// Puts one color with a share for each pixel above pixels that are below each other.
-    fn mix_column(&mut self, light: &Light, [x, y]: [i32; 2], ink: &Ink, shares: &[u32]) {
+    /// The pixels from one on. Those below it are `stride` apart.
+    pub fn column(&mut self, x: i32, y: i32) -> &mut [u32] {
         let start = (y - self.top) as usize * self.stride + x as usize;
-        let pixels = self.pixels[start..].iter_mut().step_by(self.stride);
-        let full = light.mix(0, &ink.light, ONE);
-        for (pixel, share) in pixels.zip(shares) {
-            if *share == ONE {
-                *pixel = full;
-            } else if *share > 0 {
-                *pixel = light.mix(*pixel, &ink.light, *share);
-            }
-        }
+        &mut self.pixels[start..]
     }
     /// Brings red, green and blue into the order of the target.
     pub fn ordered<T: Copy>(&self, [r, g, b, a]: [T; 4]) -> [T; 4] {
@@ -88,6 +81,7 @@ pub(super) struct Painter {
     pairs: Vec<[u32; 2]>,
     video: VideoRows,
     field: Field,
+    near: Vec<Near>,
 }
 #[derive(Clone, Copy, Debug)]
 enum Hit {
@@ -214,7 +208,17 @@ impl Painter {
                     }
                 }
             }
-            kind @ (Kind::Line | Kind::Arc | Kind::Path | Kind::Series) => {
+            Kind::Series => {
+                let columns = [area.0[0], area.0[2]];
+                let line = (stock.series.lock().expect("lock poisoned")).get(
+                    &scene.instances,
+                    index,
+                    place,
+                    columns,
+                );
+                line.draw(area, light, &fill, &mut self.near, canvas);
+            }
+            kind @ (Kind::Line | Kind::Arc | Kind::Path) => {
                 let border = ink(instance.border_color);
                 let alphas = [fill.alpha, border.alpha];
                 let instances = &scene.instances;
@@ -226,17 +230,12 @@ impl Painter {
                     area,
                     alphas,
                     |y, x, shares| {
-                        if let Shares::Column(shares) = shares {
-                            return canvas.mix_column(light, [x, y], &fill, shares);
-                        }
                         let width = match shares {
-                            Shares::Column(_) => 0,
                             Shares::Fill(shares) | Shares::Line(shares) => shares.len(),
                             Shares::Both(pairs) => pairs.len(),
                         };
                         let row = canvas.row(y, x, x + width as i32);
                         match shares {
-                            Shares::Column(_) => {}
                             Shares::Fill(shares) => {
                                 kernel::mix_shares(light, row, &fill.light, shares);
                             }

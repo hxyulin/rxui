@@ -5,7 +5,7 @@ use super::{
     logged,
 };
 use crate::{
-    Binding, Control, Cursor, ElementRef, Entity, Find, Key, KeyEvent, ListValue, Movable,
+    Binding, Checked, Control, Cursor, ElementRef, Entity, Find, Key, KeyEvent, ListValue, Movable,
     PointerButton, Role, Slot, Task, TestUi, Ui, Value, View, Windows, scene::Paint,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -84,6 +84,46 @@ fn a_checkbox_follows_the_pointer_and_the_keys() {
 }
 
 #[test]
+fn controls_say_what_they_are() {
+    let (on, size) = (Value::new(false), Value::new(0));
+    let at = Value::new(SplitPosition::Pixels(100.));
+    let mut t = sized([408., 300.], {
+        let (on, size, at) = (on.clone(), size.clone(), at.clone());
+        move |ui| {
+            ui.column().show(|ui| {
+                ui.add(checkbox(&on, "Wrap"));
+                sizes(ui, &size);
+                let select = select(&size).option(1, "Small");
+                ui.add(select).accessibility_label("Other size");
+                let empty = ui.content(|_, _| ());
+                let split = split_row(&at, empty.clone(), empty);
+                ui.add(split.min(50., 100.).label("Sidebar"));
+            });
+        }
+    });
+    t.click((Role::CheckBox, "Wrap"));
+    assert_eq!(t.find(Role::CheckBox).checked, Some(Checked::Yes));
+    let trigger = t.find((Role::ComboBox, "Size"));
+    assert_eq!((&*trigger.value, trigger.expanded), ("", Some(false)));
+    assert!(t.has((Role::ComboBox, "Other size")));
+    t.click((Role::ComboBox, "Size"));
+    t.key(Key::Down);
+    t.key(Key::Enter);
+    t.key(Key::Enter);
+    t.key(Key::Down);
+    let state = |t: &TestUi<Page>, name| {
+        let option = t.find((Role::Option, name));
+        (option.selected, option.is_active)
+    };
+    // The keyboard is at another option than the chosen one.
+    assert_eq!(state(&t, "Medium"), (Some(true), false));
+    assert_eq!(state(&t, "Mega"), (Some(false), true));
+    let trigger = t.find((Role::ComboBox, "Size"));
+    assert_eq!((&*trigger.value, trigger.expanded), ("Medium", Some(true)));
+    assert_eq!(t.find((Role::Splitter, "Sidebar")).number, Some(100.));
+}
+
+#[test]
 fn an_application_can_refuse() {
     let (on, may) = (Value::new(false), Value::new(false));
     let mut t = page({
@@ -121,7 +161,10 @@ fn a_derived_value_needs_a_listener() {
     t.click("fixed");
     assert_eq!(number.get(), 1);
     let errors = logged();
-    assert!(errors.len() == 1 && errors[0].contains("on_change"), "{errors:?}");
+    assert!(
+        errors.len() == 1 && errors[0].contains("on_change"),
+        "{errors:?}"
+    );
     t.click("large");
     assert_eq!(number.get(), 5);
     assert!(logged().is_empty());
@@ -154,15 +197,15 @@ fn the_pointer_chooses_in_a_select() {
         move |ui| sizes(ui, &size)
     });
     t.click("Size");
-    assert!(t.has(Role::Popup));
+    assert!(t.has(Role::ListBox));
     t.click("Medium");
-    assert_eq!((size.get(), t.has(Role::Popup)), (2, false));
+    assert_eq!((size.get(), t.has(Role::ListBox)), (2, false));
     t.click("Medium");
     // The row and the trigger.
     assert_eq!(t.find_all("Medium").len(), 2);
     // A press at the trigger closes it, and does not open it again.
     t.click(Find::text("Medium").nth(0));
-    assert!(!t.has(Role::Popup));
+    assert!(!t.has(Role::ListBox));
 }
 
 #[test]
@@ -174,15 +217,15 @@ fn the_keys_choose_in_a_select() {
     });
     t.key(Key::Tab);
     t.key(Key::Down);
-    assert!(t.has(Role::Popup));
+    assert!(t.has(Role::ListBox));
     t.key(Key::Down);
     t.key(Key::Enter);
-    assert_eq!((size.get(), t.has(Role::Popup)), (3, false));
+    assert_eq!((size.get(), t.has(Role::ListBox)), (3, false));
     // Escape keeps the value.
     t.key(Key::Enter);
     t.key(Key::Home);
     t.key(Key::Escape);
-    assert_eq!((size.get(), t.has(Role::Popup)), (3, false));
+    assert_eq!((size.get(), t.has(Role::ListBox)), (3, false));
     t.key(Key::Char(' '));
     t.key(Key::End);
     t.key(Key::Char(' '));
@@ -219,10 +262,10 @@ fn a_select_closes_when_the_focus_leaves() {
     });
     t.key(Key::Tab);
     t.key(Key::Enter);
-    assert!(t.has(Role::Popup));
+    assert!(t.has(Role::ListBox));
     t.key(Key::Tab);
     assert_eq!(t.focused().unwrap().text, "next");
-    assert!(!t.has(Role::Popup));
+    assert!(!t.has(Role::ListBox));
 }
 
 #[test]
@@ -241,16 +284,16 @@ fn a_popup_closes_when_its_control_becomes_disabled() {
             }
         });
         t.click("Small");
-        assert!(t.has(Role::Popup));
+        assert!(t.has(Role::ListBox));
         busy.set(true);
         t.settle();
-        assert!(!t.has(Role::Popup));
+        assert!(!t.has(Role::ListBox));
         // It does not come back by itself.
         busy.set(false);
         t.settle();
-        assert!(!t.has(Role::Popup));
+        assert!(!t.has(Role::ListBox));
         t.click("Small");
-        assert!(t.has(Role::Popup));
+        assert!(t.has(Role::ListBox));
     }
 }
 
@@ -282,7 +325,8 @@ impl<V: 'static> Control<V> for Counter {
         let count = ui.keep("count", || Value::new(0));
         let shown = count.derive(move |n| format!("{}{n}", self.0));
         ui.control(count, |_, ui| {
-            ui.button(&shown).on_click(|count, _| count.update(|n| *n += 1));
+            ui.button(&shown)
+                .on_click(|count, _| count.update(|n| *n += 1));
         });
     }
 }
@@ -325,7 +369,10 @@ fn a_repeated_key_is_reported_and_all_is_shown() {
     });
     assert_eq!(t.texts(), ["x0", "x0"]);
     let errors = logged();
-    assert!(!errors.is_empty() && errors[0].contains("key"), "{errors:?}");
+    assert!(
+        !errors.is_empty() && errors[0].contains("key"),
+        "{errors:?}"
+    );
     t.click(Find::text("x0").nth(1));
     assert_eq!(t.texts(), ["x0", "x1"]);
 
@@ -373,12 +420,12 @@ fn the_builder_means_the_outermost_element() {
         }
     });
     let found = t.find(Find::key("size"));
-    assert_eq!((found.rect[2], found.role), (222., Role::Container));
+    assert_eq!((found.rect[2], found.role), (222., Role::ComboBox));
     assert_eq!(t.find(&outside).rect, found.rect);
-    // The control used the click.
+    // Both listeners are on the same element, so both run.
     t.click("Small");
-    assert!(t.has(Role::Popup));
-    assert_eq!(clicks.get(), 0);
+    assert!(t.has(Role::ListBox));
+    assert_eq!(clicks.get(), 1);
 }
 
 #[test]
@@ -554,7 +601,11 @@ fn a_pane_runs_for_what_it_reads_itself() {
             });
             let seen = log.clone();
             let second = ui.content(move |_, _| seen.add("second"));
-            ui.add(split_row(Value::new(SplitPosition::Pixels(100.)), first, second));
+            ui.add(split_row(
+                Value::new(SplitPosition::Pixels(100.)),
+                first,
+                second,
+            ));
         }
     }));
     log.take();
@@ -667,7 +718,11 @@ fn controls_work_in_a_dialog() {
                         ui.label("left");
                     });
                     let right = ui.content(|_, _| ());
-                    ui.add(split_row(Value::new(SplitPosition::Pixels(60.)), left, right));
+                    ui.add(split_row(
+                        Value::new(SplitPosition::Pixels(60.)),
+                        left,
+                        right,
+                    ));
                 });
             });
         }
@@ -683,9 +738,12 @@ fn controls_work_in_a_dialog() {
     t.click("Large");
     // Escape closes the popup first.
     t.key(Key::Escape);
-    assert!(!t.has(Role::Popup) && t.has(Role::Dialog));
+    assert!(!t.has(Role::ListBox) && t.has(Role::Dialog));
     t.drag(Find::key("bar"), [30., 0.]);
-    assert_eq!(t.find(Find::key("bar")).rect[0] - t.find("left").rect[0], 90.);
+    assert_eq!(
+        t.find(Find::key("bar")).rect[0] - t.find("left").rect[0],
+        90.
+    );
     t.key(Key::Escape);
     assert!(!t.has(Role::Dialog));
 }
@@ -795,7 +853,9 @@ fn controls_move_between_windows() {
         let window = windows.get(id).unwrap();
         let tree = &window.tree;
         let e = (0..tree.heads.len() as u32)
-            .find(|e| tree.heads[*e as usize].birth != 0 && tree.texts[*e as usize].as_str() == text)
+            .find(|e| {
+                tree.heads[*e as usize].birth != 0 && tree.texts[*e as usize].as_str() == text
+            })
             .unwrap_or_else(|| panic!("nothing shows {text:?}"));
         let [x, y, w, h] = tree.window_rect(e);
         [x + w / 2., y + h / 2.]
@@ -1029,9 +1089,7 @@ fn plain_settings_of_a_control_are_new_after_each_run() {
     impl<V: 'static> Control<V> for Colored {
         fn show(self, ui: &mut Ui<'_, V>) {
             ui.control(self, |this, ui| {
-                ui.stack()
-                    .background(this.0)
-                    .show(|ui| ui.insert(&this.1));
+                ui.stack().background(this.0).show(|ui| ui.insert(&this.1));
             });
         }
     }
@@ -1054,5 +1112,8 @@ fn plain_settings_of_a_control_are_new_after_each_run() {
     t.settle();
     // The content keeps its state although the control is made again.
     assert!(t.has("n1"));
-    assert_eq!(t.find(Find::key("box")).background, Paint::rgba(255, 0, 0, 255));
+    assert_eq!(
+        t.find(Find::key("box")).background,
+        Paint::rgba(255, 0, 0, 255)
+    );
 }

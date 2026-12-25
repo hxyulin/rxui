@@ -388,6 +388,7 @@ impl Tree {
             return false;
         }
         self.scene.spaces_changed = true;
+        self.note(e);
         if is_list {
             self.resized.push(e);
         }
@@ -637,6 +638,11 @@ impl Window {
             self.dispatch(&pressed[at..], On::Click, &event);
         }
     }
+    /// Whether an element captured the pointer. A finger then does not scroll.
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    pub(crate) fn is_captured(&self) -> bool {
+        self.pointer.captured.is_some()
+    }
     /// A button counts as released although it can still be down, because the window lost the focus
     /// or the pointer. The elements that got its press get the release, but no click.
     pub fn pointer_cancelled(&mut self, button: PointerButton) {
@@ -668,7 +674,7 @@ impl Window {
         self.dispatch(path, On::Up, &state);
     }
     /// The wheel moved at the last position. Scrolls the closest area that can move, unless a
-    /// listener prevents it. Returns whether something scrolled.
+    /// listener prevents it. Returns whether something scrolled or a listener prevented it.
     pub fn wheel(&mut self, delta: [f32; 2]) -> bool {
         let Some(position) = self.pointer.position else {
             return false;
@@ -677,7 +683,7 @@ impl Window {
         let event = EventState::new(Data::Wheel(WheelEvent { position, delta }));
         self.dispatch(&path, On::Wheel, &event);
         if event.prevented.get() {
-            return false;
+            return true;
         }
         path.iter().any(|&(e, birth)| {
             self.tree.is_live(e, birth)

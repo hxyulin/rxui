@@ -147,16 +147,28 @@ impl Screen for CpuScreen {
     }
 }
 struct WgpuScreen {
-    graphics: GraphicsContext,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
     gpu: WebGpu,
     scene: WebGpuScene,
     texture: wgpu::Texture,
 }
 impl WgpuScreen {
-    fn new([width, height]: [u32; 2]) -> Self {
+    /// `is_webgl2` limits the device to what WebGL2 has.
+    fn new([width, height]: [u32; 2], is_webgl2: bool) -> Self {
         let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
-        let gpu = WebGpu::new(graphics.device(), graphics.queue());
-        let texture = graphics.device().create_texture(&wgpu::TextureDescriptor {
+        let (device, queue) = if is_webgl2 {
+            let limits = wgpu::Limits::downlevel_webgl2_defaults();
+            let options = wgpu::DeviceDescriptor {
+                required_limits: limits,
+                ..Default::default()
+            };
+            pollster::block_on(graphics.adapter().request_device(&options)).unwrap()
+        } else {
+            (graphics.device().clone(), graphics.queue().clone())
+        };
+        let gpu = WebGpu::new(&device, &queue);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
                 width,
@@ -172,7 +184,8 @@ impl WgpuScreen {
             texture_binding_view_dimension: None,
         });
         Self {
-            graphics,
+            device,
+            queue,
             gpu,
             scene: WebGpuScene::default(),
             texture,
@@ -196,7 +209,7 @@ impl Screen for WgpuScreen {
     fn read(&mut self) -> Vec<u8> {
         let (width, height) = (self.texture.width(), self.texture.height());
         let stride = (width * 4).next_multiple_of(256);
-        let device = self.graphics.device();
+        let device = &self.device;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: u64::from(stride * height),
@@ -216,7 +229,7 @@ impl Screen for WgpuScreen {
             },
             self.texture.size(),
         );
-        self.graphics.queue().submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
         buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let bytes = buffer.slice(..).get_mapped_range().unwrap();
@@ -229,6 +242,7 @@ impl Screen for WgpuScreen {
 }
 const NAMES: &[&str] = &[
     "wgpu",
+    "WebGL2",
     "CPU",
     #[cfg(target_os = "macos")]
     "Metal",
@@ -238,7 +252,7 @@ fn new_screen(name: &str, size: [u32; 2]) -> Box<dyn Screen> {
         #[cfg(target_os = "macos")]
         "Metal" => Box::new(MetalScreen::new(size)),
         "CPU" => Box::new(CpuScreen::new(size, Format::Bgra)),
-        _ => Box::new(WgpuScreen::new(size)),
+        _ => Box::new(WgpuScreen::new(size, name == "WebGL2")),
     }
 }
 /// The first one is the reference.
@@ -1040,11 +1054,11 @@ fn video_keeps_its_aspect_and_colors() {
 fn a_new_backend_restores_the_picture_after_a_lost_device() {
     let mut engine = engine();
     let mut scene = mixed(&mut engine, 1.);
-    let mut screen = WgpuScreen::new(scene.size);
+    let mut screen = WgpuScreen::new(scene.size, false);
     scene.draw(&mut screen);
     let before = screen.read();
-    screen.graphics.device().destroy();
-    screen.graphics.device().poll(wgpu::PollType::Poll).ok();
+    screen.device.destroy();
+    screen.device.poll(wgpu::PollType::Poll).ok();
     let lost = scene.with_frame(|frame| screen.try_draw(frame));
     assert!(matches!(lost, Err(WebGpuError::DeviceLost(_))), "{lost:?}");
     engine.upload_again();
@@ -1061,7 +1075,7 @@ fn a_frame_with_everything_restores_the_picture_after_an_error() {
     let mut engine = engine();
     let scene = mixed(&mut engine, 1.);
     let bad = [Draw::Instances(0..10_000)];
-    let mut screen = WgpuScreen::new(scene.size);
+    let mut screen = WgpuScreen::new(scene.size, false);
     // A frame without the tables cannot be the first one.
     let first = screen.try_draw(&scene.unchanged());
     assert_eq!(first, Err(WebGpuError::IncompleteFrame));
@@ -1131,7 +1145,7 @@ fn ready_does_not_wait() {
         screen.metal.wait();
         assert!(screen.metal.ready(&mut screen.scene));
     }
-    let mut screen = WgpuScreen::new(scene.size);
+    let mut screen = WgpuScreen::new(scene.size, false);
     let mut refused = 0;
     for _ in 0..200 {
         if screen.gpu.ready(&mut screen.scene) {

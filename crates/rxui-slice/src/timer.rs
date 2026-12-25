@@ -62,8 +62,13 @@ fn cancel(key: Key) {
 }
 
 pub(crate) fn after(time: Duration, f: Rc<dyn Fn()>) -> (Task, End) {
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    set_now(Duration::from_secs_f64(crate::web::now()));
     let key = (ELAPSED.get().saturating_add(time), crate::follow::new_id());
     TIMERS.with_borrow_mut(|t| t.insert(key, f));
+    // Any code of a page can call this, and no event loop looks afterwards.
+    #[cfg(target_arch = "wasm32")]
+    crate::value::wake();
     (Task(key), End(key))
 }
 /// Moves the clock. It never goes back.
@@ -83,7 +88,10 @@ pub(crate) fn next() -> Option<Duration> {
 }
 /// Whether a timer waits for a frame.
 pub(crate) fn is_due() -> bool {
-    TIMERS.with_borrow(|t| t.first_key_value().is_some_and(|(key, _)| key.0 <= ELAPSED.get()))
+    TIMERS.with_borrow(|t| {
+        t.first_key_value()
+            .is_some_and(|(key, _)| key.0 <= ELAPSED.get())
+    })
 }
 /// Runs the timers that are due. Those that begin meanwhile have to wait, also without a time.
 pub(crate) fn run_due() {

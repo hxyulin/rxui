@@ -102,17 +102,24 @@ impl Tree {
         }
     }
     /// Whether a popup must not be open, because what contains it is disabled. A dialog belongs to
-    /// the window, unless a control wrote it.
+    /// the window, unless a control wrote it. The popup of a control closes with the element that it
+    /// is next to, such as the trigger of a select. A view can have a hint beside a disabled button.
     fn is_popup_disabled(&self, holder: u32, spec: &PopupSpec) -> bool {
         (!spec.is_dialog() || spec.of_control)
             && (self.style(holder).look.disabled != 0
-                || self.is_disabled(self.links[holder as usize].parent))
+                || self.is_disabled(self.links[holder as usize].parent)
+                || (spec.of_control && !spec.is_dialog() && self.is_disabled(self.anchor(holder))))
     }
     fn popup_spec(&self, holder: u32) -> Option<&Rc<PopupSpec>> {
         match &self.extra(holder)?.scope.as_ref()?.what {
             What::Popup(spec) => Some(spec),
             _ => None,
         }
+    }
+    /// The open popup of a group.
+    pub(crate) fn popup_of(&self, holder: u32) -> Option<u32> {
+        let popup = self.popups.iter().find(|p| p.holder == holder);
+        popup.map(|p| p.element)
     }
     fn holds_dialog(&self, e: u32) -> bool {
         self.heads[e as usize].kind == Kind::Group
@@ -122,7 +129,7 @@ impl Tree {
                 .is_some_and(|s| matches!(&s.what, What::Popup(spec) if spec.is_dialog()))
     }
     /// The element that a popup is next to: the last one before its holder.
-    fn anchor(&self, holder: u32) -> u32 {
+    pub(crate) fn anchor(&self, holder: u32) -> u32 {
         let mut e = holder;
         loop {
             let mut before = self.links[e as usize].previous;
@@ -167,6 +174,7 @@ impl Tree {
     pub(crate) fn remove_popup(&mut self, holder: u32) {
         if let Some(at) = self.popups.iter().position(|p| p.holder == holder) {
             let popup = self.popups.remove(at);
+            self.note_anchor(holder);
             let is_here = self.has_popup(&popup);
             let named = (popup.element, self.heads[popup.element as usize].birth);
             for other in &mut self.popups {
@@ -356,6 +364,7 @@ impl Window {
                     Some(back) if self.focused().is_none() => back.clone(),
                     _ => self.focus.clone(),
                 };
+                self.tree.note_anchor(holder);
                 let popup = Popup {
                     element,
                     holder,

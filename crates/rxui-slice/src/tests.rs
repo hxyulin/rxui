@@ -7,6 +7,8 @@ use crate::{
 };
 use std::cell::RefCell;
 
+#[cfg(feature = "accessibility")]
+mod access;
 mod canvas;
 mod cases;
 #[path = "../examples/shared/controls.rs"]
@@ -26,6 +28,7 @@ mod keys;
 mod layout;
 mod library;
 mod lists;
+mod page;
 mod popups;
 mod random;
 mod reactions;
@@ -155,6 +158,8 @@ pub(crate) struct Test<V> {
     pub window: Window,
     pub engine: FakeText,
     pub screen: Screen,
+    #[cfg(feature = "accessibility")]
+    pub reader: Option<access::Reader>,
 }
 impl<V: View> Test<V> {
     pub fn new(view: V) -> Self {
@@ -166,6 +171,8 @@ impl<V: View> Test<V> {
             window: Window::new(view, size, 1.),
             engine: FakeText::default(),
             screen: Screen::default(),
+            #[cfg(feature = "accessibility")]
+            reader: None,
         };
         test.frame();
         test
@@ -174,6 +181,10 @@ impl<V: View> Test<V> {
         let counts = self.window.frame(&mut self.engine);
         self.window.tree.check_scene();
         self.screen.draw(&self.window.scene());
+        #[cfg(feature = "accessibility")]
+        if let Some(reader) = &mut self.reader {
+            reader.update(self.window.accessibility_update());
+        }
         assert!(
             !self.window.needs_frame() || counts.values > 0,
             "a frame leaves nothing to do"

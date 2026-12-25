@@ -246,11 +246,7 @@ impl<V: 'static> Cx<'_, V> {
     /// It also ends with the entity.
     ///
     /// The host moves the clock, and tests do it with [`TestUi::advance`](crate::TestUi::advance).
-    pub fn after(
-        &mut self,
-        time: Duration,
-        f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static,
-    ) -> Task {
+    pub fn after(&mut self, time: Duration, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Task {
         let entity = self.entity.downgrade();
         let call = move || {
             if let Some(entity) = entity.upgrade() {

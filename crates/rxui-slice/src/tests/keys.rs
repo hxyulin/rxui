@@ -196,6 +196,39 @@ fn the_focus_scrolls_to_its_element() {
     assert_eq!(t.text(), "deep 2 3 4");
 }
 #[test]
+fn a_row_with_the_focus_stays_while_its_list_scrolls() {
+    struct Fields(ListValue<Value<String>>, ElementRef);
+    impl View for Fields {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.list(&self.0, 30., |ui| {
+                ui.row().show(|ui| {
+                    ui.text(|_, text, out| out.push(&text.get()));
+                    ui.button("edit");
+                });
+            })
+            .height(90.)
+            .reference(&self.1);
+        }
+    }
+    let rows = ListValue::new((0..1000).map(|i| Value::new(i.to_string())));
+    let mut t = Test::new(Fields(rows.clone(), ElementRef::new()));
+    t.window.key_pressed(Key::Tab);
+    t.frame();
+    let focused = t.window.focus[0];
+    t.view.update(|this, cx| cx.reveal_row(&this.1, 700));
+    assert_eq!(t.text(), "698 edit 699 edit 700 edit");
+    assert_eq!(t.window.focus.first(), Some(&focused));
+    // It is still the first row, also after others come before it.
+    rows.insert(0, Value::new("new".into()));
+    rows.get(1).unwrap().set("changed".into());
+    t.view.update(|this, cx| cx.reveal_row(&this.1, 0));
+    assert_eq!(t.text(), "new edit changed edit 1 edit");
+    assert_eq!(t.window.focused(), Some(focused.0));
+    rows.remove(1);
+    t.frame();
+    assert_eq!(t.window.focused(), None);
+}
+#[test]
 fn moving_the_focus_never_ends_outside_of_the_tree() {
     struct Many(Value<u64>);
     impl View for Many {

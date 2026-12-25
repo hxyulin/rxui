@@ -148,6 +148,43 @@ impl Light {
     }
 }
 
+/// A color above one pixel, for many shares. It gives the pixels of [`Light::mix`].
+#[derive(Clone, Copy)]
+pub(super) struct Over {
+    under: u32,
+    /// The light below, and what a full share adds to it.
+    light: [u32; 3],
+    more: [u32; 3],
+}
+impl Over {
+    /// Needs a pixel without alpha.
+    pub fn new(light: &Light, ink: &Ink, under: u32) -> Self {
+        let [a, b, c, _] = under.to_ne_bytes();
+        let own = [a, b, c].map(|v| u32::from(light.decode[usize::from(v)]));
+        Self {
+            under,
+            light: own.map(|v| v * ONE + ONE / 2),
+            // Less light wraps around, and does so again in the sum.
+            more: std::array::from_fn(|i| ink.light[i].wrapping_sub(own[i])),
+        }
+    }
+    /// The color above a pixel, which is mostly the same one as before.
+    #[inline(always)]
+    pub fn mix(&mut self, light: &Light, ink: &Ink, under: u32, share: u32) -> u32 {
+        if under != self.under {
+            if under.to_ne_bytes()[3] != 255 {
+                return light.mix(under, &ink.light, share);
+            }
+            *self = Self::new(light, ink, under);
+        }
+        let color = |i: usize| {
+            let sum = self.light[i].wrapping_add(self.more[i].wrapping_mul(share));
+            light.encode[(sum >> 16) as usize]
+        };
+        u32::from_ne_bytes([color(0), color(1), color(2), 255])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +195,24 @@ mod tests {
         for v in 0..=255 {
             let pixel = u32::from_ne_bytes([v, 255 - v, v / 2, v]);
             assert_eq!(light.mix(pixel, &[9, 99, 999, 65535], 0), pixel);
+        }
+    }
+    #[test]
+    fn a_color_above_a_known_pixel_is_the_same() {
+        let light = Light::new();
+        let ink = Ink {
+            light: [0, 65535, 30000, 65535],
+            alpha: ONE,
+        };
+        let mut over = Over::new(&light, &ink, u32::MAX);
+        for v in 0..=255 {
+            for alpha in [255, 100] {
+                let under = u32::from_ne_bytes([v, v / 2, 255 - v, alpha]);
+                for share in (0..=ONE).step_by(1111).chain([ONE]) {
+                    let wanted = light.mix(under, &ink.light, share);
+                    assert_eq!(over.mix(&light, &ink, under, share), wanted);
+                }
+            }
         }
     }
     #[test]

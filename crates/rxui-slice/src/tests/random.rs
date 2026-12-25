@@ -115,7 +115,8 @@ impl View for Everything {
 }
 
 fn everything(r: &mut Random) -> Test<Everything> {
-    Test::new(Everything {
+    #[cfg_attr(not(feature = "accessibility"), expect(unused_mut))]
+    let mut t = Test::new(Everything {
         signals: ListValue::new((0..r.below(12)).map(|i| signal(&format!("s{i}"), i.into()))),
         selection: Selection::new(),
         filter: Value::new(0),
@@ -125,7 +126,10 @@ fn everything(r: &mut Random) -> Test<Everything> {
         fade: Value::new(0.5),
         title: Value::new("title".to_owned()),
         plain: 3,
-    })
+    });
+    #[cfg(feature = "accessibility")]
+    t.start();
+    t
 }
 
 #[test]
@@ -179,6 +183,8 @@ fn a_changed_window_looks_like_a_new_one() {
             }
             t.frame();
             t.compare_with_new(&format!("seed {seed}, step {step}, changes{done}"));
+            #[cfg(feature = "accessibility")]
+            t.compare_access(&format!("seed {seed}, step {step}, changes{done}"));
         }
         assert_eq!(super::logged(), [""; 0], "seed {seed}");
         let now = t.window.tree.styles.len();
@@ -236,6 +242,8 @@ fn scrolling_and_resizing_leave_the_same_as_a_full_write() {
             }
             t.frame();
             if step % 4 == 3 {
+                #[cfg(feature = "accessibility")]
+                t.compare_access(&format!("seed {seed}, step {step}"));
                 let shown = t.screen.shown();
                 t.window.invalidate_scene();
                 t.frame();
