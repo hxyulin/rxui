@@ -35,7 +35,7 @@ impl<V: 'static> Ui<'_, V> {
     #[track_caller]
     pub fn dialog<T: Hash + 'static>(
         &mut self,
-        item: impl DialogState<T>,
+        item: &impl DialogState<T>,
         f: impl Fn(&V, &T, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Dialog> {
         self.dialog_by(item, |item| hash(item), f)
@@ -44,19 +44,19 @@ impl<V: 'static> Ui<'_, V> {
     #[track_caller]
     pub fn dialog_by<T: 'static, K: Hash>(
         &mut self,
-        item: impl DialogState<T>,
+        item: &impl DialogState<T>,
         key: impl Fn(&T) -> K + 'static,
         f: impl Fn(&V, &T, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Dialog> {
         let entity = self.entity().clone();
-        let (item, open) = item.parts();
+        let (item, open) = (item.clone(), item.openness());
         self.group(Content::Popup(Rc::new(PopupSpec {
             open,
             request: None,
             place: None,
             backdrop: BACKDROP,
             fill: Rc::new(move |rec| {
-                item.with(|item| {
+                item.read(|item| {
                     let Some(item) = item else { return };
                     rec.start_variant(hash(key(item)));
                     entity.read(|view| f(view, item, &mut Ui::new(rec, &entity)));

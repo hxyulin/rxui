@@ -1,0 +1,98 @@
+//! Pictures in the memory of a decoder, which nobody copies.
+use super::system::{self, Surface};
+use std::{
+    fmt,
+    sync::{Arc, Mutex},
+};
+
+/// Why a picture of a decoder cannot be shown as it is. Copying it with
+/// [`VideoWriter::send`](super::VideoWriter::send) always works.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// There is no place for such pictures. This is so on X11 with
+    /// [`Graphics::Cpu`](super::Graphics::Cpu), and if the compositor or the GPU cannot take
+    /// memory of others.
+    NoPlace,
+    /// The window system or the GPU does not know the format or the modifier. On Linux,
+    /// [`VideoWriter::formats`](super::VideoWriter::formats) says what it knows.
+    Format,
+    /// The window system or the GPU cannot be told the colors of the picture, and would show
+    /// others.
+    Colors,
+    /// It knows the format, but cannot read this memory. It can belong to another card.
+    Memory,
+    /// The description contradicts itself. A picture has an even width and height, and its format
+    /// says how many planes it has.
+    Invalid,
+}
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NoPlace => "this window system or GPU takes no memory of a decoder",
+            Self::Format => "the format or the modifier is not known",
+            Self::Colors => "the colors of the picture cannot be told",
+            Self::Memory => "the memory of the picture cannot be read",
+            Self::Invalid => "the description of the picture is not valid",
+        })
+    }
+}
+impl std::error::Error for Refusal {}
+
+/// A buffer of a decoder that the window system or the GPU knows, from
+/// [`VideoWriter::import`](super::VideoWriter::import).
+///
+/// It is cheap to clone. It keeps the memory, but not its content.
+#[derive(Clone, Debug)]
+pub struct VideoBuffer(pub(super) Arc<system::Buffer>);
+impl VideoBuffer {
+    /// Width and height in pixels.
+    pub fn size(&self) -> [u32; 2] {
+        self.0.size()
+    }
+}
+
+/// A picture in a buffer of a decoder. The decoder gets its buffer back when this is dropped.
+pub(super) struct Lent {
+    pub buffer: VideoBuffer,
+    /// Only here to be dropped. The lock makes it `Sync`.
+    _keep: Mutex<Box<dyn Send>>,
+}
+impl Lent {
+    pub fn new(buffer: &VideoBuffer, keep: impl Send + 'static) -> Self {
+        Self {
+            buffer: buffer.clone(),
+            _keep: Mutex::new(Box::new(keep)),
+        }
+    }
+}
+impl fmt::Debug for Lent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Lent").field(&self.buffer).finish()
+    }
+}
+
+/// What a layer below the content shows.
+#[derive(Clone, Debug)]
+pub(super) enum Image {
+    /// A surface of the stream with a copy.
+    Copy(Arc<Surface>),
+    Lent(Arc<Lent>),
+}
+impl Image {
+    #[cfg(target_os = "linux")]
+    pub fn size(&self) -> [u32; 2] {
+        match self {
+            Self::Copy(surface) => surface.size(),
+            Self::Lent(lent) => lent.buffer.size(),
+        }
+    }
+    /// Whether the window system may still read it.
+    #[cfg(target_os = "linux")]
+    pub fn is_in_use(&self) -> bool {
+        match self {
+            Self::Copy(surface) => surface.is_in_use(),
+            Self::Lent(lent) => lent.buffer.0.is_in_use(),
+        }
+    }
+}

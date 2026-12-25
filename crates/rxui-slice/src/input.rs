@@ -577,10 +577,14 @@ impl Window {
         {
             path = self.tree.path(e);
         }
+        self.release(&path, button);
+    }
+    /// Tells the elements that got a press that it ended.
+    pub(crate) fn release(&mut self, path: &[Named], button: PointerButton) {
         let position = self.pointer.position.unwrap_or(self.pointer.pressed_at);
         let event = PointerEvent::new(position, Some(button));
         let state = EventState::ending(Data::Pointer(Cell::new(event)));
-        self.dispatch(&path, On::Up, &state);
+        self.dispatch(path, On::Up, &state);
     }
     /// The wheel moved at the last position. Scrolls the closest area that can move, unless a
     /// listener prevents it. Returns whether something scrolled.

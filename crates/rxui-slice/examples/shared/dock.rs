@@ -325,10 +325,12 @@ impl DockArea {
             Layout::Tabs { panels, .. } => self.show_tabs(panels, path, ui),
             Layout::Split { axis, children, .. } => {
                 let of = path.clone();
-                let position = self.layout.map(move |l| match l.at(&of) {
-                    Some(Layout::Split { position, .. }) => *position,
-                    _ => 0.5,
-                });
+                let position = move |this: &Self| {
+                    this.layout.with(|l| match l.at(&of) {
+                        Some(Layout::Split { position, .. }) => *position,
+                        _ => 0.5,
+                    })
+                };
                 let is_row = *axis == Axis::Row;
                 let line = if is_row { ui.row() } else { ui.column() };
                 let (held, axis) = (path.clone(), usize::from(!is_row));
@@ -347,8 +349,8 @@ impl DockArea {
                         let [first, second] = [false, true].map(|n| [&path[..], &[n]].concat());
                         let side = ui.stack();
                         match is_row {
-                            true => side.width_fraction(position).fill_height(),
-                            false => side.fill_width().height_fraction(position),
+                            true => side.bind_width_fraction(position).fill_height(),
+                            false => side.fill_width().bind_height_fraction(position),
                         }
                         .show(|ui| self.show(&children[0], first, ui));
                         let bar = ui.block().background(Paint::rgba(60, 60, 66, 255));
@@ -386,14 +388,15 @@ impl DockArea {
                     let title = self.dock.panels.borrow();
                     let title = title.get(panel).map_or("", |p| &p.title);
                     let name = panel.clone();
-                    let color = visible.map(move |v| match v.as_ref() == Some(&name) {
+                    let visible = visible.clone();
+                    let color = move |_: &Self| match visible.with(|v| v.as_ref() == Some(&name)) {
                         true => Paint::rgba(76, 76, 84, 255),
                         false => Paint::NONE,
-                    });
+                    };
                     let name = panel.clone();
                     ui.button(title)
                         .key(panel)
-                        .background(color)
+                        .bind_background(color)
                         .on_click(move |this, _| this.dock.select(&name));
                 }
             });

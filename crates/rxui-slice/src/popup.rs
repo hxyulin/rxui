@@ -262,7 +262,7 @@ impl<V: 'static> Ui<'_, V> {
     #[track_caller]
     pub fn popup(
         &mut self,
-        open: impl OpenState,
+        open: &impl OpenState,
         place: Place,
         f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Popup> {

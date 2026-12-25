@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     ElementRef, Entity, FrameCounts, Key, KeyCode, KeyEvent, ListValue, Modifiers, Movable,
-    OpenWindow, Place, Plot, PointerButton, RawKeyEvent, Series, Stroke, Ui, Value, View, WindowId,
-    Windows,
+    OpenWindow, Place, Plot, PointerButton, RawKeyEvent, Series, Stroke, Ui, Value, View,
+    WindowChange, WindowId, Windows,
     follow::queue_len,
     scene::{Paint, VideoId},
     tree::{Kind, NONE},
@@ -197,10 +197,12 @@ impl View for Room {
         ui.row().show(|ui| {
             for place in 1..=2 {
                 ui.stack().width(150.).height(200.).clip().show(|ui| {
-                    let here = self.place.map(move |p| *p == place);
-                    ui.when(here, |this, ui| {
-                        ui.movable(&this.content);
-                    });
+                    ui.when(
+                        move |this| this.place.get() == place,
+                        |this, ui| {
+                            ui.movable(&this.content);
+                        },
+                    );
                 });
             }
         });
@@ -469,13 +471,13 @@ fn moving_builds_and_lays_out_nothing_inside() {
     t.places[0].set(2);
     let counts = t.desk.frame(t.ids[0]);
     // Two conditions ran. The row and its two stacks were laid out, nothing in the panel.
-    assert_eq!((counts.bindings, counts.parts, counts.laid_out), (0, 2, 3));
+    assert_eq!((counts.bindings, counts.parts, counts.laid_out), (2, 2, 3));
     t.places[0].set(0);
     t.places[1].set(1);
     t.desk.frame(t.ids[0]);
     let counts = t.desk.frame(t.ids[1]);
     // The part that shows the size of the window ran too.
-    assert_eq!((counts.bindings, counts.parts), (0, 2));
+    assert_eq!((counts.bindings, counts.parts), (2, 2));
     assert_eq!(take(&t.log), "");
 }
 #[test]
@@ -485,9 +487,12 @@ fn a_movable_in_a_movable_moves_with_it_and_out_of_it() {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.column().show(|ui| {
                 ui.label("outer");
-                ui.when(&self.1, |this, ui| {
-                    ui.movable(&this.0);
-                });
+                ui.when(
+                    |this| this.1.get(),
+                    |this, ui| {
+                        ui.movable(&this.0);
+                    },
+                );
             });
         }
     }
@@ -823,10 +828,12 @@ struct Around {
 impl View for Around {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         let page = |ui: &mut Ui<'_, Self>, place| {
-            let here = self.place.map(move |p| *p == place);
-            ui.when(here, |this, ui| {
-                ui.movable(&this.page);
-            });
+            ui.when(
+                move |this| this.place.get() == place,
+                |this, ui| {
+                    ui.movable(&this.page);
+                },
+            );
         };
         ui.column().show(|ui| {
             ui.text_input(&self.own).width(80.).reference(&self.input);
@@ -834,12 +841,14 @@ impl View for Around {
                 .on_click(|this, _| this.clicks.update(|c| *c += 1));
             page(ui, 1);
             page(ui, 2);
-            ui.dialog(&self.dialog, |this, _, ui| {
+            ui.dialog(&self.dialog, |_, _, ui| {
                 ui.button("front");
-                let here = this.place.map(|p| *p == 3);
-                ui.when(here, |this, ui| {
-                    ui.movable(&this.page);
-                });
+                ui.when(
+                    |this| this.place.get() == 3,
+                    |this, ui| {
+                        ui.movable(&this.page);
+                    },
+                );
             });
         });
     }
@@ -1178,6 +1187,7 @@ struct Jog {
     line: Series,
     color: Value<Paint>,
     draws: Value<u32>,
+    captures: Value<bool>,
     log: Log,
 }
 impl View for Jog {
@@ -1191,8 +1201,11 @@ impl View for Jog {
         .width(60.)
         .height(40.);
         ui.button("jog")
+            .on_window(|this, _, _| this.log.borrow_mut().push("window".into()))
             .on_pointer_down(|this, _, cx| {
-                cx.capture_pointer();
+                if this.captures.get() {
+                    cx.capture_pointer();
+                }
                 this.log.borrow_mut().push("down".into());
             })
             .on_pointer_up(|this, _, _| this.log.borrow_mut().push("up".into()))
@@ -1205,6 +1218,7 @@ fn jog() -> (Desk, [WindowId; 2], [Value<u32>; 2], Entity<Jog>) {
         line: Series::new(40),
         color: Value::new(Paint::theme(1)),
         draws: Value::new(0),
+        captures: Value::new(true),
         log: Log::default(),
     });
     let content = Movable::new(&view);
@@ -1257,9 +1271,44 @@ fn a_canvas_moves_and_gets_samples_while_hidden() {
     grow(&mut desk, "at the end");
 }
 #[test]
+fn a_reaction_of_a_hidden_panel_runs() {
+    let mut t = two();
+    let news = t.editor.peek(|e| e.news.clone());
+    t.editor.update(|_, cx| {
+        cx.on_change(&news, |this, new, _| {
+            this.log.borrow_mut().push(format!("news {new}"));
+        });
+    });
+    t.places[0].set(0);
+    t.desk.frames(false);
+    news.set(7);
+    let counts = t.desk.frame(t.ids[1]);
+    assert_eq!(take(&t.log), "news 7");
+    assert_eq!((counts.bindings, counts.parts), (0, 0));
+}
+#[test]
+fn only_the_window_that_shows_a_panel_tells_it_about_changes() {
+    let (mut desk, ids, places, view) = jog();
+    let log = view.peek(|v| v.log.clone());
+    let tell = |desk: &mut Desk| {
+        ids.map(|id| {
+            desk.on(id).window_changed(WindowChange::Focus(true));
+            take(&log)
+        })
+    };
+    assert_eq!(tell(&mut desk), ["window", ""]);
+    places[0].set(0);
+    desk.frames(false);
+    assert_eq!(tell(&mut desk), ["", ""]);
+    places[1].set(2);
+    desk.frames(false);
+    assert_eq!(tell(&mut desk), ["", "window"]);
+}
+#[test]
 fn what_is_held_is_released_after_a_move() {
-    for hides in [false, true] {
+    for (hides, captures) in [(false, false), (false, true), (true, false), (true, true)] {
         let (mut desk, ids, places, view) = jog();
+        view.peek(|v| v.captures.set(captures));
         let log = view.peek(|v| v.log.clone());
         let e = desk.find(ids[0], |_, text| text == "jog");
         let raw = |pressed| RawKeyEvent {
@@ -1277,7 +1326,7 @@ fn what_is_held_is_released_after_a_move() {
         places[0].set(0);
         places[1].set(u32::from(!hides));
         desk.frames(false);
-        // The button that asked for all events gets the release when it leaves, and only once.
+        // The button gets the release when it leaves, and only once.
         assert_eq!(take(&log), "up", "{hides}");
         let mut window = desk.on(ids[0]);
         window.pointer_released(PointerButton::Primary);
@@ -1326,16 +1375,21 @@ fn random_moves_leave_nothing_behind() {
             ui.column().show(|ui| {
                 ui.label(&self.0);
                 ui.video(VideoId(1)).width(9.).height(9.);
-                ui.text_input(self.0.map(|v| v.to_string())).width(50.);
-                ui.when(&self.2, |this, ui| {
-                    ui.label(&this.0).background(Paint::theme(1));
-                });
+                ui.text_input_with(|this, out| out.push(&this.0.get().to_string()))
+                    .width(50.);
+                ui.when(
+                    |this| this.2.get(),
+                    |this, ui| {
+                        ui.label(&this.0).background(Paint::theme(1));
+                    },
+                );
                 ui.popup(&self.2, Place::default(), |this, ui| {
                     ui.label(&this.0);
                     ui.video(VideoId(2)).height(4.);
                 });
                 ui.dialog(&self.3, |this, _, ui| {
-                    ui.text_input(this.0.map(|v| v.to_string())).width(40.);
+                    ui.text_input_with(|this, out| out.push(&this.0.get().to_string()))
+                        .width(40.);
                     ui.popup(&this.2, Place::default(), |this, ui| {
                         ui.label(&this.0);
                     });

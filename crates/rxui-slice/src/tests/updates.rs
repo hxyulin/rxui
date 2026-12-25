@@ -27,13 +27,16 @@ impl View for Counter {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.label("fixed");
         ui.label(&self.count).width(80.);
-        ui.label(self.count.map(|c| c % 2 == 0));
+        ui.label(self.count.derive(|c| c % 2 == 0));
         ui.button("more")
             .on_click(|this, _| this.count.update(|c| *c += 1));
-        ui.when(&self.open, |this, ui| {
-            ui.label("open");
-            ui.label(&this.count);
-        });
+        ui.when(
+            |this| this.open.get(),
+            |this, ui| {
+                ui.label("open");
+                ui.label(&this.count);
+            },
+        );
         ui.part(|this, ui| {
             if this.plain > 5 {
                 ui.label("large");
@@ -58,8 +61,9 @@ fn a_value_updates_only_what_follows_it() {
     count.set(4);
     count.set(3);
     let frame = t.frame();
-    assert_eq!((frame.values, frame.bindings, frame.parts), (3, 2, 0));
-    // `false` is the same text, and the other label has a fixed width.
+    // The derived value stays `false`, so its label does not run.
+    assert_eq!((frame.values, frame.bindings, frame.parts), (3, 1, 0));
+    // The label has a fixed width.
     assert_eq!((frame.laid_out, frame.texts), (0, 1));
     assert_eq!(t.screen.text(), "fixed 3 false more plain 5");
     count.set(3);
@@ -204,13 +208,13 @@ fn properties_follow_values_and_derived_values() {
             ui.stack().width(200.).height(20.).show(|ui| {
                 ui.block()
                     .height(20.)
-                    .width(self.part.map(|p| p * 200.))
-                    .background(level.map(|high| match high {
+                    .width(self.part.derive(|p| p * 200.))
+                    .background(level.derive(|high| match high {
                         true => Paint::theme(1),
                         false => Paint::theme(2),
                     }));
             });
-            ui.label((&self.part, &self.high).map(|p, h| format!("{p} {h}")));
+            ui.label((&self.part, &self.high).derive(|p, h| format!("{p} {h}")));
         }
     }
     let (part, high) = (Value::new(0.25), Value::new(false));
@@ -270,7 +274,7 @@ fn building_again_keeps_elements_and_replaces_functions() {
                     ui.label("row");
                 }
             });
-            ui.label(self.count.map(move |c| c * version));
+            ui.label(self.count.derive(move |c| c * version));
             ui.button("click").on_click(move |this, _| {
                 this.count.update(|c| *c += version);
             });
@@ -316,7 +320,8 @@ fn a_panic_in_a_binding_keeps_the_old_property() {
     struct Risky(Value<i32>);
     impl View for Risky {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.label(self.0.map(|n| 100 / n));
+            ui.label(self.0.derive(|n| 100 / n));
+            ui.text(|this, out| write!(out, "{}", 100 / this.0.get()));
             ui.label(&self.0);
         }
     }
@@ -324,10 +329,10 @@ fn a_panic_in_a_binding_keeps_the_old_property() {
     let mut t = Test::new(Risky(value.clone()));
     logged();
     value.set(0);
-    assert_eq!(t.text(), "20 0");
-    assert_eq!(logged().len(), 1);
+    assert_eq!(t.text(), "20 20 0");
+    assert_eq!(logged().len(), 2);
     value.set(4);
-    assert_eq!(t.text(), "25 4");
+    assert_eq!(t.text(), "25 25 4");
 }
 #[test]
 fn a_panic_in_a_part_keeps_its_elements() {
@@ -363,9 +368,12 @@ fn debug_builds_find_plain_fields() {
             ui.part(|this, ui| {
                 ui.label(format!("part {}", this.plain));
             });
-            ui.when(&self.shown, |_, ui| {
-                ui.label("right");
-            });
+            ui.when(
+                |this| this.shown.get(),
+                |_, ui| {
+                    ui.label("right");
+                },
+            );
         }
     }
     let shown = Value::new(false);
@@ -415,15 +423,19 @@ fn a_control_calls_the_application() {
         ui.control(combo, |ui| {
             ui.button("choose")
                 .on_click(|this, _| this.open.update(|o| *o = !*o));
-            ui.when(&open, move |_, ui| {
-                for (i, item) in items.iter().enumerate() {
-                    ui.button(*item)
-                        .on_click(move |this: &mut Combo, _: &mut Cx<'_, Combo>| {
-                            this.open.set(false);
-                            this.choose.call(i);
-                        });
-                }
-            });
+            ui.when(
+                move |_| open.get(),
+                move |_, ui| {
+                    for (i, item) in items.iter().enumerate() {
+                        ui.button(*item).on_click(
+                            move |this: &mut Combo, _: &mut Cx<'_, Combo>| {
+                                this.open.set(false);
+                                this.choose.call(i);
+                            },
+                        );
+                    }
+                },
+            );
         });
     }
     struct Form(Value<usize>);
@@ -445,14 +457,17 @@ fn state_ends_with_its_part() {
     struct Guarded(Value<bool>, Rc<()>);
     impl View for Guarded {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.when(&self.0, |this, ui| {
-                let guard = this.1.clone();
-                ui.keep("guard", || guard);
-                let content = ui.content(|_, ui| {
-                    ui.label("content");
-                });
-                ui.control((), |ui| ui.insert(&content));
-            });
+            ui.when(
+                |this| this.0.get(),
+                |this, ui| {
+                    let guard = this.1.clone();
+                    ui.keep("guard", || guard);
+                    let content = ui.content(|_, ui| {
+                        ui.label("content");
+                    });
+                    ui.control((), |ui| ui.insert(&content));
+                },
+            );
         }
     }
     let (on, guard) = (Value::new(true), Rc::new(()));
@@ -477,9 +492,12 @@ fn views_and_controls_know_when_they_appear_and_leave() {
                 this.2.set(true);
             });
             ui.on_unmount(|this, _| this.0.borrow_mut().push(format!("-{}", this.1)));
-            ui.when(&self.2, |_, ui| {
-                ui.label("mounted");
-            });
+            ui.when(
+                |this| this.2.get(),
+                |_, ui| {
+                    ui.label("mounted");
+                },
+            );
         }
     }
     struct Outer {
@@ -557,7 +575,7 @@ fn a_control_gets_new_arguments_and_keeps_its_state() {
                 let left = format!("-{}{}", this.2, this.1);
                 this.3.borrow_mut().push(left);
             });
-            ui.button(count.map(move |n| format!("{key}{n}")))
+            ui.button(count.derive(move |n| format!("{key}{n}")))
                 .on_click(|this, _| this.0.update(|n| *n += this.1));
         });
     }
@@ -667,12 +685,15 @@ fn a_video_is_between_what_is_below_and_above() {
             ui.fit([200., 100.]).height(200.).show(|ui| {
                 ui.label("below");
                 ui.video(VideoId(3)).margin(10.).background(Paint::theme(1));
-                ui.label(&self.1).offset(self.0.map(|x| [*x, 0.]));
+                ui.label(&self.1).offset(self.0.derive(|x| [*x, 0.]));
             });
             ui.scroll().fill_width().height(100.).show(|ui| {
-                ui.when(&self.2, |_, ui| {
-                    ui.video(VideoId(4)).height(80.);
-                });
+                ui.when(
+                    |this| this.2.get(),
+                    |_, ui| {
+                        ui.video(VideoId(4)).height(80.);
+                    },
+                );
                 ui.block().height(200.);
                 ui.label("end");
             });
@@ -747,13 +768,19 @@ fn a_condition_can_be_computed_and_runs_only_if_it_differs() {
     impl View for Many {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             let n = self.0.clone();
-            ui.when(derive(move || n.get() > 5), |_, ui| {
-                ui.label("derived");
-            });
-            ui.when(self.0.map(|n| *n > 2), |this, ui| {
-                this.1.set(this.1.get() + 1);
-                ui.label("many");
-            });
+            ui.when(
+                move |_| n.get() > 5,
+                |_, ui| {
+                    ui.label("derived");
+                },
+            );
+            ui.when(
+                |this| this.0.get() > 2,
+                |this, ui| {
+                    this.1.set(this.1.get() + 1);
+                    ui.label("many");
+                },
+            );
         }
     }
     let mut t = Test::new(Many(Value::new(0), Cell::new(0)));
@@ -772,9 +799,12 @@ fn conditional_content_follows_notify() {
     struct Plain(Value<Option<bool>>, u32, ListValue<u32>);
     impl View for Plain {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.when(self.0.map(Option::is_some), |this, ui| {
-                ui.label(format!("when{}", this.1));
-            });
+            ui.when(
+                |this| this.0.with(Option::is_some),
+                |this, ui| {
+                    ui.label(format!("when{}", this.1));
+                },
+            );
             ui.switch(&self.0, |this, _, ui| {
                 ui.label(format!("switch{}", this.1));
             });

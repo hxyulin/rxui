@@ -125,9 +125,10 @@ the new place, in the same order as before:
 | A panel with an open dialog cannot move | Closing a window has to work, and code can move panels |
 | The order of opening decides over all windows | A dialog could be below the one that contains its panel |
 
-**Held buttons and keys.** An element that captured the pointer gets `on_pointer_up` when its panel
-leaves the window, and no click. A held raw key goes on to the elements that got its press, wherever
-they are.
+**Held buttons and keys.** If a button is held in a panel that leaves the window, the elements in the
+panel that got the press get `on_pointer_up` at once, and no click. For elements around it the press
+goes on, so a dock can move a panel while it captures the pointer. The release of a raw key goes to
+the elements that got its press, wherever they are.
 
 **Canvases.** A canvas keeps its shapes. Samples that arrive while it is hidden are drawn when it is
 shown, without running its function.
@@ -148,15 +149,15 @@ of instructions with a stand-in for text, and contain 6.5 for the counter itself
 | Step | Instructions |
 | --- | --- |
 | Switch between tabs, 40 labels each | 89 |
-| Switch between tabs, 400 labels each | 527 |
-| Move 40 labels to other tabs of the window | 256 |
-| Move 400 labels to other tabs of the window | 1113 |
-| Move 400 labels to another window, both frames | 1146 |
-| For comparison: open, draw and close a window with 400 labels | 1943 |
-| One splitter step with ten panels of 40 labels | 951 |
-| Change one label in a hidden tab | 10.0 |
-| Change one value that nothing follows | 10.0 |
-| Change one label that is visible | 14.3 |
+| Switch between tabs, 400 labels each | 528 |
+| Move 40 labels to other tabs of the window | 251 |
+| Move 400 labels to other tabs of the window | 1111 |
+| Move 400 labels to another window, both frames | 1149 |
+| For comparison: open, draw and close a window with 400 labels | 2025 |
+| One splitter step with ten panels of 40 labels | 949 |
+| Change one label in a hidden tab | 10.2 |
+| Change one value that nothing follows | 10.3 |
+| Change one label that is visible | 14.6 |
 
 - In the moves, the panel gets another size, so its rows are laid out. With the same size, only
   what is around it is laid out.
@@ -183,8 +184,8 @@ ranges and movables.
   or a dialog is open is such a value.
 - `Popup::before` and the list of popups can name elements of other windows. `has_popup` and
   `is_here` ask for this one. A new kind of element in the layer has to be in `Tree::around`.
-- It has to be decided whether a reaction to a change runs while its panel is hidden. The rule for
-  bindings would let it wait. Work that must not wait belongs to the entity.
+- Bindings, parts, conditions and what a popup shows wait while their panel is hidden. Handlers of
+  `cx.on_change` and `cx.sender` belong to the entity and never wait.
 
 ## Limits
 

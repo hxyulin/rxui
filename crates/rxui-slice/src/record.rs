@@ -13,7 +13,7 @@ use crate::{
     scene::Paint,
     style::Style,
     tree::Kind,
-    value::{Derived, Map, Value},
+    value::{Derived, Value},
     words::{Out, Words},
 };
 use std::{
@@ -122,6 +122,8 @@ pub(crate) enum Content {
     /// A view. It runs once, and what it reads does not matter.
     Build(Fill),
     Part(Fill),
+    /// A part that shows only while the condition is true.
+    When(Rc<dyn Fn() -> bool>, Fill),
     Sized(SizedFill),
     Canvas(crate::canvas::Draw),
     Popup(Rc<PopupSpec>),
@@ -296,8 +298,9 @@ impl<T: fmt::Debug> fmt::Debug for Prop<T> {
         }
     }
 }
-/// What a builder accepts for a property: a fixed value, a [`Value`], a [`Derived`] or a
-/// [`Map`]. Values can be borrowed or moved.
+/// What a builder accepts for a property: a fixed value, a [`Value`] or a [`Derived`]. Values can be
+/// borrowed or moved. For a function of the view, use the `bind_` methods, such as
+/// [`bind_width`](crate::Element::bind_width).
 pub trait Property<T> {
     /// Converts it.
     fn prop(self) -> Prop<T>;
@@ -330,19 +333,14 @@ impl<T: Clone + 'static> Property<T> for Derived<T> {
         (&self).prop()
     }
 }
-impl<T> Property<T> for Map<T> {
-    fn prop(self) -> Prop<T> {
-        Prop::Bound(self.0)
-    }
-}
 
 /// A text for [`IntoText`].
 pub enum TextSource {
     Fixed(Words),
     Bound(Run),
 }
-/// What a label accepts: a text, formatted arguments, a [`Value`], a [`Derived`] or a [`Map`].
-/// Values can be borrowed or moved.
+/// What a label accepts: a text, formatted arguments, a [`Value`] or a [`Derived`]. Values can be
+/// borrowed or moved. [`Ui::text`](crate::Ui::text) takes a function instead.
 pub trait IntoText {
     #[doc(hidden)]
     fn text(self) -> TextSource;
@@ -400,11 +398,6 @@ impl InputText for Derived<String> {
         (&self).source()
     }
 }
-impl InputText for Map<String> {
-    fn source(self) -> (TextSource, InputSpec) {
-        (self.text(), InputSpec::default())
-    }
-}
 fn show(value: &impl fmt::Display, out: &mut Out) -> Setting {
     // Only a `Display` that reports an error of its own gets here.
     write!(out, "{value}").expect("formatting a value works");
@@ -430,10 +423,5 @@ impl<T: fmt::Display + 'static> IntoText for Value<T> {
 impl<T: fmt::Display + 'static> IntoText for Derived<T> {
     fn text(self) -> TextSource {
         (&self).text()
-    }
-}
-impl<T: fmt::Display + 'static> IntoText for Map<T> {
-    fn text(self) -> TextSource {
-        TextSource::Bound(Rc::new(move |out| show(&(self.0)(), out)))
     }
 }

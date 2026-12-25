@@ -528,13 +528,15 @@ impl Window {
 
         let tree = &self.tree;
         let is_here = |&(e, birth): &Named| tree.is_live(e, birth) && tree.is_here(e);
-        // What asked for all events until the release gets that now.
-        let mut lost = None;
-        if let Some(captured) = self.pointer.captured.filter(|c| !is_here(c)) {
-            let mut held = self.pointer.held.iter();
-            lost = held.find(|h| h.1.contains(&captured)).map(|h| h.0);
-            if lost.is_none() {
-                self.pointer.captured = None;
+        self.pointer.captured = self.pointer.captured.filter(is_here);
+        // What got a press and left gets the release now. For the others, the press goes on.
+        let mut lost = Vec::new();
+        for (button, path) in &mut self.pointer.held {
+            let left: Vec<_> = path
+                .extract_if(.., |e| tree.is_live(e.0, e.1) && !tree.is_here(e.0))
+                .collect();
+            if !left.is_empty() {
+                lost.push((*button, left));
             }
         }
         self.pointer.selecting = self.pointer.selecting.filter(is_here);
@@ -551,8 +553,8 @@ impl Window {
         if let Some((element, root)) = self.came_with_focus.take() {
             self.take_focus_along(element, root);
         }
-        if let Some(button) = lost {
-            self.pointer_cancelled(button);
+        for (button, path) in lost {
+            self.release(&path, button);
         }
     }
     fn settle_focus(&mut self) {

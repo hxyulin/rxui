@@ -6,17 +6,27 @@ use crate::{
     each::Each,
     follow::{self, Follower, Track, touched},
     record::{Bound, Content, NO_PARENT, Node, Setting, Site},
-    tree::{NONE, What},
+    tree::{Condition, NONE, What},
     window::Window,
     words::Out,
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
+/// A part with fewer elements costs too little for a warning.
+const LARGE: usize = 32;
+/// How often a large part can change nothing before the warning. A listener in it can have changed,
+/// which nobody sees.
+const IDLE_RUNS: u32 = 3;
+
 pub(crate) struct Checks {
     on: bool,
+    /// The next part runs because something changed that it reads.
+    expects_change: bool,
+    /// How often parts ran one after the other without a change.
+    idle_runs: HashMap<Site, u32>,
     /// The state of [`touched`] at the last check.
     at: u32,
     reported: HashSet<Site>,
@@ -25,9 +35,19 @@ impl Default for Checks {
     fn default() -> Self {
         Self {
             on: true,
+            expects_change: false,
+            idle_runs: HashMap::new(),
             at: 0,
             reported: HashSet::new(),
         }
+    }
+}
+impl Checks {
+    pub fn expect_change(&mut self) {
+        self.expects_change = self.on;
+    }
+    pub fn take_expected(&mut self) -> bool {
+        std::mem::take(&mut self.expects_change)
     }
 }
 const PLAIN: &str = "a plain field changed, but nothing follows it here. Make it a `Value`, or \
@@ -45,6 +65,27 @@ impl Window {
     /// Turns the check of debug builds on or off. It costs as much as building everything.
     pub fn set_checks(&mut self, on: bool) {
         self.checks.on = on;
+    }
+    /// Warns if a large part ran again and again, but nothing differs.
+    pub(crate) fn check_part(&mut self, e: u32, nodes: &[Node]) {
+        let scope = self.tree.extra(e).and_then(|x| x.scope.as_ref());
+        let Some(site) = scope.map(|s| s.site).filter(|_| nodes.len() >= LARGE) else {
+            return;
+        };
+        if self.difference(e, nodes, site).is_some() {
+            self.checks.idle_runs.remove(&site);
+            return;
+        }
+        let runs = self.checks.idle_runs.entry(site).or_default();
+        *runs += 1;
+        if *runs == IDLE_RUNS {
+            log::warn!(
+                "{site}: a part with {} elements ran {IDLE_RUNS} times and changed nothing. It \
+                 reads something that changes often. Read it in a binding, or derive what the part \
+                 needs",
+                nodes.len()
+            );
+        }
     }
     pub(crate) fn check(&mut self) {
         let now = touched();
@@ -89,12 +130,16 @@ impl Window {
             }
             let mut rec = self.recorder(scope.states.clone());
             rec.last_variant = scope.variant;
+            // `cx.notify()` runs the content of a part again, but not its condition.
+            let differs = |c: &Condition| quietly(|| (c.run)()).is_some_and(|new| new != c.is_met);
             let message = match &scope.what {
                 What::Build(_) => PLAIN,
+                _ if scope.condition.as_deref().is_some_and(differs) => PLAIN,
                 _ => FORGOTTEN,
             };
             let size = self.tree.geometry[e as usize].size;
             let done = quietly(|| match &scope.what {
+                What::Part(_) if scope.condition.as_ref().is_some_and(|c| !(c.run)()) => {}
                 What::Build(fill) | What::Part(fill) => fill(&mut rec),
                 What::Sized(fill) => fill(&mut rec, size),
                 What::Each(_) | What::Popup(_) | What::Canvas(..) | What::Movable(_) => {}

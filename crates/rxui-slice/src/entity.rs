@@ -3,7 +3,10 @@ use crate::{
     follow::{self, Follow, Followed, request_sweep},
     input::EventState,
     native::WindowHandle,
+    react,
     refs::{ElementRef, Request, request, request_blur},
+    send::{self, Sender},
+    value::Source,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -11,10 +14,16 @@ use std::{
     rc::{Rc, Weak},
 };
 
+/// Something that ends with an entity, by its `Drop`.
+pub(crate) trait Attached {
+    /// Whether it can still do something.
+    fn is_live(&self) -> bool;
+}
 struct Inner<V> {
     follow: Follow,
     place: Place,
     value: RefCell<V>,
+    attached: RefCell<Vec<Box<dyn Attached>>>,
 }
 impl<V> Followed for Inner<V> {
     fn follow(&self) -> &Follow {
@@ -68,6 +77,7 @@ impl<V: 'static> Entity<V> {
             follow,
             place,
             value: RefCell::new(value),
+            attached: RefCell::default(),
         }))
     }
     /// Reads the state. A part that calls this runs again after `cx.notify()` of the entity.
@@ -112,12 +122,25 @@ impl<V: 'static> Entity<V> {
         )
     }
     /// Reads without following.
+    #[inline]
     pub(crate) fn peek<R>(&self, f: impl FnOnce(&V) -> R) -> R {
-        f(&self
-            .0
-            .value
-            .try_borrow()
-            .expect("the entity is not updated further up the call stack"))
+        let value = self.0.value.try_borrow();
+        if value.is_err() {
+            follow::leave_derive();
+        }
+        f(&value.expect("the entity is not updated further up the call stack"))
+    }
+    fn attach(&self, new: impl Attached + 'static) {
+        let mut attached = self.0.attached.borrow_mut();
+        let mut ended = Vec::new();
+        // What ended stays until the list has doubled.
+        if attached.len() == attached.capacity() {
+            ended = attached.extract_if(.., |a| !a.is_live()).collect();
+        }
+        attached.push(Box::new(new));
+        drop(attached);
+        // This may run code of the application.
+        drop(ended);
     }
     pub(crate) fn follow(&self) {
         if self.0.follow.read() {
@@ -168,6 +191,52 @@ impl<V: 'static> Cx<'_, V> {
     /// Makes an entity.
     pub fn new_entity<T: 'static>(&mut self, value: T) -> Entity<T> {
         Entity::new(value)
+    }
+    /// Runs `f` for each message that another thread sends. This happens before the bindings of a
+    /// frame, or without a frame if the window is hidden.
+    ///
+    /// The sender ends with the entity. It holds up to 65,536 messages, and refuses more. A frame
+    /// handles messages for about 2 ms, and later ones wait for the next frame. Senders take
+    /// turns, so an important message needs a sender of its own to overtake a flood.
+    ///
+    /// If only the newest value counts, use [`Value::writer`](crate::Value::writer).
+    pub fn sender<M: Send + 'static>(
+        &mut self,
+        f: impl Fn(&mut V, M, &mut Cx<'_, V>) + 'static,
+    ) -> Sender<M> {
+        self.sender_with_limit(send::LIMIT, f)
+    }
+    /// Like [`Self::sender`], with another number of messages that can wait, at least one.
+    pub fn sender_with_limit<M: Send + 'static>(
+        &mut self,
+        limit: usize,
+        f: impl Fn(&mut V, M, &mut Cx<'_, V>) + 'static,
+    ) -> Sender<M> {
+        let (sender, end) = send::sender(self.entity.downgrade(), limit, f);
+        self.entity.attach(end);
+        sender
+    }
+    /// Runs `f` with a copy of the new value after `source` changed: a [`Value`](crate::Value), a
+    /// [`Derived`](crate::Derived), a list or a [`Selection`](crate::Selection). This happens
+    /// before the bindings of the frame, so what `f` sets shows in the same frame.
+    ///
+    /// - It does not run for the first value.
+    /// - It runs once for all changes since the last frame, also if the value is back at its start.
+    ///   If each change matters, use [`Self::sender`].
+    /// - It ends with the entity, and also works while no window shows the entity. Do not call this
+    ///   in a function that runs again and again, because each call adds a handler.
+    /// - A handler runs at most 100 times in one frame. If handlers change values in a circle, they
+    ///   stop then, and an error is logged.
+    #[track_caller]
+    pub fn on_change<S: Source>(
+        &mut self,
+        source: &S,
+        f: impl Fn(&mut V, <S::Item as ToOwned>::Owned, &mut Cx<'_, V>) + 'static,
+    ) where
+        S::Item: ToOwned,
+    {
+        let handler = react::on_change(self.entity.downgrade(), source, f);
+        self.entity.attach(handler);
     }
     /// Gives the keyboard focus to an element, and scrolls to it. The element can also be one that
     /// the next frame creates.
@@ -233,6 +302,10 @@ impl Drop for Updating {
     fn drop(&mut self) {
         UPDATING.set(UPDATING.get() - 1);
     }
+}
+/// Whether an entity is being updated.
+pub(crate) fn is_updating() -> bool {
+    UPDATING.get() > 0
 }
 /// Runs functions now, or after the outermost update.
 pub(crate) fn defer(calls: Vec<Rc<dyn Fn()>>) {

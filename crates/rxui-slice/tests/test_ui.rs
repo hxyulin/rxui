@@ -42,7 +42,7 @@ impl View for Names {
                             .reference(&self.input);
                         ui.button("Add")
                             .key("add")
-                            .disabled(self.text.map(String::is_empty))
+                            .bind_disabled(|this| this.text.with(String::is_empty))
                             .on_click(|this, _| {
                                 let name = this.text.update(std::mem::take);
                                 this.names.insert(0, name);
@@ -58,9 +58,12 @@ impl View for Names {
                     .height(100.);
                     ui.label("quiet").opacity(0.5).color(Paint::theme(3));
                 });
-            ui.when(&self.covered, |_, ui| {
-                ui.block().background(Paint::theme(1));
-            });
+            ui.when(
+                |this| this.covered.get(),
+                |_, ui| {
+                    ui.block().background(Paint::theme(1));
+                },
+            );
         });
     }
 }

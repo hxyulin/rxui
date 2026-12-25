@@ -49,11 +49,14 @@ impl Chart {
 impl View for Chart {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.label("above").height(20.);
-        ui.when(&self.shown, |_, ui| {
-            ui.canvas(Self::draw).on_pointer_down(|this, e, _| {
-                this.pressed.set(e.target);
-            });
-        });
+        ui.when(
+            |this| this.shown.get(),
+            |_, ui| {
+                ui.canvas(Self::draw).on_pointer_down(|this, e, _| {
+                    this.pressed.set(e.target);
+                });
+            },
+        );
         ui.label("below").height(20.);
     }
 }

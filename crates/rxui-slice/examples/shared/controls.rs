@@ -35,7 +35,7 @@ pub fn stepper<V: 'static>(
                 changed.call(new);
             });
         }
-        ui.label(value.map(|v| v.to_string())).tabular();
+        ui.label(value).tabular();
     });
 }
 
