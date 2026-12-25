@@ -1,8 +1,7 @@
 # RXUI 0.3 controls
 
-Part of the [0.3 design](design-0.3.md). Status: the way to write a control and most of the
-[ready-made controls](#the-ready-made-controls) are built and tested in `crates/rxui-slice`. The table, the
-tree, the toolbar, menus and toasts are a proposal here.
+Part of the [0.3 design](design-0.3.md). Status: the way to write a control and the
+[ready-made controls](#the-ready-made-controls) are built and tested in `crates/rxui-slice`.
 
 ## How a control is written
 
@@ -235,8 +234,13 @@ changed.
 | Text input in a field | 1,803 | 19.2 | 15.3 |
 | Callout | 884 | 13.6 | |
 | Split with two labels | 4,395 | 43 | 20.2 |
+| Toolbar, 10 buttons | 42,000 | 317 | 11.9 |
+| Menu, closed, 10 items | 6,100 | 41 | 11.4 |
+| Toasts, none | 11,200 | 56 | |
 
-A change runs only the bindings of its control. A pane of a split is a part of its own.
+A change runs only the bindings of its control. A pane of a split is a part of its own. The last three are from
+one control in a window of its own. The change of a toolbar and of an open menu is a check mark. To open the menu
+costs 220 thousand instructions, and to show a toast 110.
 
 **A mark should change its color and not its opacity.** Each element with a changing opacity has an entry in a
 table, and one change goes through the whole table. With 10,000 checkboxes in one window, a click cost 4,800
@@ -361,13 +365,13 @@ value. "Keeps" is what `ui.keep` holds.
 | Field | `field("Name", \|ui\| { ui.text_input(&self.name); }).help("..").error(&mistake)` | Names and describes the control. `.beside(80.)` puts the label at the left |
 | Callout | `callout(Tone::Danger, "..").title("..").action("Retry", listener)` | `.on_dismiss(..)` adds a button to close it |
 | Progress, spinner | `progress(&part)`, `spinner()` | From 0 to 1. A spinner draws ten times per second |
-| Table | See below | Not built |
-| Tree | `tree(&nodes, \|ui\| ..)` | Not built. A list over the open nodes. The application has `TreeState`, with open nodes and selection |
-| Toolbar | `toolbar(\|bar\| { bar.item(..); })` | Not built. What does not fit goes into a menu. One Tab stop |
-| Menu | `ui.menu(&open, &menu)`, `ui.context_menu(..)` | Not built. The model of 0.2 stays, for native menus too. A context menu is at the pointer |
-| Toasts | `toasts(&self.toasts)` | Not built. A list of the application. One control in the corner of a window. Time stops under the pointer |
+| Table | `table(&rows, 22.).column("id", "ID", Width::fixed(80.), \|_, row, out\| ..)` | See [below](#a-table) |
+| Tree | `tree(&self.files, \|ui\| ..).selection(&self.chosen)` | `files` is a `TreeState`, see [below](#a-tree) |
+| Toolbar | `toolbar(\|bar\| { bar.item(..); bar.menu(..); })` | What does not fit goes into a menu, see [below](#menus-and-toolbars) |
+| Menu | `menu(&open, &file)`, `context_menu(&at, &file)` | `file` is a `Menu`, as for the menu bar. See [below](#menus-and-toolbars) |
+| Toasts | `toasts(&self.toasts)` | A `ListValue<Toast>` of the application, see [below](#toasts) |
 
-Three calls differ from the first proposal:
+Some calls differ from the first proposal:
 
 - **The label of a combobox is a function that returns a `String`.** It was `|item, out|`. The search needs the
   text, and an application cannot read an `Out`.
@@ -375,8 +379,13 @@ Three calls differ from the first proposal:
   `.on_query(..)` tells what to search for.
 - **A `field` takes its content as a function.** So it works for inputs, which are methods of `Ui`, and it can
   set the mistake at the first element of its content.
+- **A menu is `ui.add(menu(..))`,** and not `ui.menu(..)`. So it is as any other control, and an application can
+  copy it.
+- **The selection of a tree is not in `TreeState`.** `.selection(..)` takes a `Selection` or a `MultiSelection`, as
+  a table does.
 
-A badge, a key cap and a separator are a few lines of `Ui`, so they are no controls.
+A hover card is `ui.hover_card` of the core. A badge, a key cap and a separator are a few lines of
+`Ui`, so they are no controls.
 
 ### One Tab stop for several options
 
@@ -388,8 +397,8 @@ draws the border of the focus itself. The group names itself with `accessibility
 ### Only the public API
 
 The example `control_pictures` compiles the sources of `src/controls` as its own code. So it does not build if
-a control uses something that an application cannot use, a method included. It also draws all controls in all
-themes. `cargo test` builds it.
+a control uses something that an application cannot use, a method included. It also draws the controls in all
+themes, and `data_pictures` draws the table, the tree, the toolbar, menus and toasts. `cargo test` builds both.
 
 Options use the type of the application, such as an enum, and not a `Key` as in 0.2. So the application needs no
 conversion, and a missing case is visible in a `match`.
@@ -409,20 +418,134 @@ ui.add(
 );
 ```
 
-- It is a `ui.list` below a row of headers. It takes a `ListValue`, a derived list or `LazyList`.
+- It is a `ui.list` below a row of headers. It takes a `ListValue`, a derived list or a `LazyList`.
 - **A column width is a value.** Cells follow it, so moving an edge runs one binding for each visible cell and no
-  template. The application can store the widths.
-- `sort` is a `Value<Option<Sort>>`. A click on a header changes it, and the application sorts with
-  `derive_list`. The table does not sort by itself.
-- `column_with(.., |ui| ...)` takes elements for a cell.
-- Headers follow the horizontal offset with a `ScrollHandle`. The list scrolls only vertically, so it is inside
-  of a scroll area for the other axis.
+  template. The application can store the widths. `Width::fixed(80.)` has no edge to drag.
+- **`Width::fill(min)`** takes the room that is left. If the columns need more than the window has, the table scrolls
+  sideways, and the headers follow.
+- An edge can be dragged, and it has the focus for the arrow keys. `on_commit` gets the column and its width at the
+  end. A `Binding` with `on_propose` can refuse or limit a width.
+- **`sort` is a `Value<Option<Sort<K>>>`,** where `K` is the type of the keys of the columns. A click on a header
+  changes it: up, down, and then none. The application sorts with `derive_list`. The table does not sort by itself.
+  `.on_propose(..)` gets the wish instead, and `.unsorted()` turns it off for one column.
+- `column_with(.., |ui| ...)` takes elements for a cell. They are in the template of the row.
 - `selection` takes a `Selection` or a `MultiSelection`, see [above](#a-list-with-a-selection).
+- `on_open` runs after a double click, and after Enter if there is a selection.
+- `search_by(|row| ..)` selects a row by typing. It looks at all rows, and finds nothing in a `LazyList`.
 
-The struct of a table has the type of the view, because its functions get the view. A small test compiled this.
-Rust finds the type for a function that ignores the view, as above. A function that uses it has to name it:
-`|this: &Self, row, out|`. For the same reason, `on_propose` of a control takes `ui.listener(...)` and not a
-closure.
+The struct of a table has the type of the view, because its functions get the view. Rust finds the type for a
+function that ignores the view, as above. A function that uses it has to name it: `|this: &Self, row, out|`. For
+the same reason, `on_propose` of a control takes `ui.listener(...)` and not a closure.
+
+10,000 rows with 8 columns, of which 26 rows are visible. The numbers are thousands of instructions:
+
+| | Memory | Create | One cell | Select a row | Scroll by 3 pixels | Scroll by a page | Move an edge | Sort |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ui.list` with 8 texts | 185 KB | 818 | 10.8 | 14.1 | 19.5 | 582 | | |
+| Table | 441 KB | 1,655 | 10.8 | 14.2 | 20.8 | 801 | 771 | 3,370 |
+
+The sort is mostly `sort_by_key` of the application.
+
+**Limits:** columns cannot change their order by dragging. The bar for vertical scrolling is at the end of the
+columns, so a table that scrolls sideways can hide it.
+
+### A tree
+
+```rust,ignore
+// In the struct of the view. A node names the one around it by its key.
+files: TreeState::new(&nodes, |file| file.id, |file| file.parent),
+
+ui.add(
+    tree(&self.files, |ui| {
+        ui.text(|_, file, out| out.push(&file.name));
+    })
+    .selection(&self.chosen)
+    .search_by(|file| file.name.clone()),
+);
+```
+
+- The nodes are a flat `ListValue` in any order. Nodes around the same one keep the order of the list.
+- **`TreeState` holds which nodes are open,** by key. So this can be stored, with `open_nodes` and `replace_open`.
+  `uncover(&key)` opens all nodes around one, and returns its row for `cx.reveal_row`.
+- `TreeState::with_branches` also tells which nodes are branches. An empty folder or one that is not loaded yet
+  then has an arrow.
+- `on_propose` gets the key and whether it should open. The application can load the nodes first.
+- It is a list over the open nodes, so only visible ones have elements.
+
+| Key | Effect |
+| --- | --- |
+| Right | Opens a branch. At an open one, goes to its first node |
+| Left | Closes a branch. Else goes to the node around it |
+| Enter, double click | `on_open`. Without it, opens or closes a branch. At a leaf, Enter goes on to the dialog |
+| Others | As in a [list with a selection](#a-list-with-a-selection) |
+
+With 11,000 nodes of which 6,000 are shown, a tree takes 344 KB and 4,244 thousand instructions to create. A
+selected node costs 14 thousand. To open or close a branch costs 4,010, because it looks at all nodes. This is about
+one millisecond.
+
+**Limits:** a tree has one column. Assistive technology reads the level and whether a node is open. It cannot open
+a node by itself yet, only select it.
+
+### Menus and toolbars
+
+```rust,ignore
+let file = Menu::new("File")
+    .item(MenuItem::command(&self.save).icon(Icon::SAVE))
+    .item(MenuItem::new("Grid").checked(&self.has_grid).on_click(ui.listener(|this, (), _| this.toggle())))
+    .separator()
+    .submenu(recent);
+
+ui.button("File").on_click(|this, _| this.is_open.set(true));
+ui.add(menu(&self.is_open, &file));
+
+ui.column().on_context_menu(|this, e, _| this.menu_at.set(Some(e.position))).show(..);
+ui.add(context_menu(&self.menu_at, &file));
+
+ui.add(toolbar(|bar| {
+    bar.item(MenuItem::command(&self.save).icon(Icon::SAVE));
+    bar.separator();
+    bar.menu(recent);
+    bar.content(ui.content(|this, ui| { ui.text_input(&this.query); }));
+}));
+```
+
+- **One `Menu` is enough** for the menu bar of macOS, a menu in the window and a context menu. A toolbar takes the
+  same items.
+- An item has a `Command` or its own listener. A command goes to the element that had the focus before the menu
+  opened. The item shows the key of the command, and is disabled with it.
+- `checked` and `disabled` take a value, which the item follows while the menu is open.
+- A menu is next to **the element before it**, as each popup. For entries that depend on something, build it in a
+  `ui.part`.
+- Arrow keys, Home, End and letters move. Right and Left open and close a submenu, and Escape closes one level. A
+  menu closes when the window loses the focus.
+- The way of the pointer into a submenu may cross other items. They wait for 300 ms.
+- `MenuRole::Minimize` and `Zoom` do not show in the window, because only macOS can do them.
+
+A toolbar is one Tab stop, and arrow keys move between its buttons. Content such as an input is a stop of its own.
+Tab comes back to the button that had the focus last. A press on a button does not take the focus, so a command goes
+to the editor. An item with an icon shows only the icon, and its title as a tooltip.
+
+What does not fit goes into the menu "More", from the end. Content is never moved there.
+
+**Limits:** a menu has no items in a warning color and no headings. It does not choose by a press, a drag and a
+release. There is no menu bar in the window and no vertical toolbar. The texts "More" and "Dismiss" are English.
+
+### Toasts
+
+```rust,ignore
+this.toasts.push(Toast::new("Deleted").tone(Tone::Success).action("Undo", undo));
+
+ui.add(toasts(&self.toasts)); // Once in a window, at the end of its outermost stack.
+```
+
+- The list belongs to the application. A toast removes itself after 5 seconds, or after `.timeout(..)`. With
+  `.timeout(None)` it stays until the user closes it.
+- The time of a toast stops while the pointer is over it or the focus is in it, and starts again after that.
+- `.on_propose(..)` gets the row that should go, and the application removes it.
+- They are at the bottom right. `.align_self(..)` after `ui.add` chooses another corner.
+- Assistive technology reads each one, without a new focus.
+
+**Limits:** a dialog is above them, so show a mistake of a dialog in the dialog.
 
 ## Left out
 

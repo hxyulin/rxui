@@ -441,8 +441,8 @@ ui.add(checkbox(&self.wrap, "Wrap lines"));
 ui.add(stepper(&self.count, "Count")).width(160.);
 ```
 
-The library has buttons and text inputs. `ui.button(..)` can be `primary()`, `quiet()` or `danger()`. The other
-[ready-made controls](#not-built-yet) are not built. The examples of the crate have a checkbox, a select and a split.
+Buttons and text inputs are methods of `ui`. `ui.button(..)` can be `primary()`, `quiet()` or `danger()`. See
+[Ready-made controls](#ready-made-controls) for the others.
 
 ### Own controls
 
@@ -500,7 +500,7 @@ ui.dialog(&self.review, |this, review, ui| { .. });
 | `.backdrop(color)` | The color behind a dialog |
 | `.on_close_request(\|this, cx\| ..)` | Runs before Escape or a press outside closes. `cx.prevent_default()` refuses |
 
-Without settings, a popup is directly below and starts at the same edge.
+`.at([x, y])` puts it at a point of the window. Without settings, a popup is directly below and starts at the same edge.
 
 RXUI closes a popup by setting the value to `false`, and a dialog by setting it to `None`. Escape closes the one in
 front. A press outside closes a popup, but not a dialog.
@@ -595,7 +595,9 @@ To ask before a window closes or the application quits, a view adds
 | `ui.button("Save").command(&command)` | Runs it, and is disabled with it |
 | `command.hint()` | The key as a text, for a label |
 | `cx.set_menus(MenuBar::standard().menu(Menu::new("View").item(MenuItem::command(&zoom))))` | The menu bar of macOS |
-| `MenuItem::new(title).on_click(listener)`, `.checked(bool)`, `.disabled(bool)` | An item without a command |
+| `MenuItem::new(title).on_click(listener)` | An item without a command |
+| `.checked(&value)`, `.disabled(&value)`, `.icon(Icon::SAVE)` | Of an item. The first two also take a `bool`. Only menus in the window and toolbars show the icon |
+| `menu.entries()`, `item.choose(cx)` and others | To show a menu in an own control |
 
 In a browser, `web::WebCanvas::new("element-id").font(..).spawn(|| entity)` starts the same view.
 
@@ -690,6 +692,11 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | Select, combobox | `select(&size).option(..)`, `combobox(&items, \|item\| item.name.clone())` |
 | Tabs, disclosure | `tabs(&page).tab(Page::Log, "Log")`, `disclosure(&open, "Advanced")` |
 | Split | `split_row(&position, first, second)`, `split_column(..)` |
+| Table | `table(&rows, 22.).column(key, "Name", Width::fill(80.), \|_, row, out\| ..).sort(&sort).selection(&selection)` |
+| Tree | `tree(&state, \|ui\| ..).selection(&selection)`, with `TreeState::new(&nodes, key, parent)` |
+| Menu | `menu(&is_open, &menu)`, `context_menu(&at, &menu)` with a `Value<Option<[f32; 2]>>` |
+| Toolbar | `toolbar(\|bar\| { bar.item(item); bar.menu(menu); bar.separator(); bar.content(content); })` |
+| Toasts | `toasts(&list)` with `Toast::new("Saved").tone(..).action("Undo", listener).timeout(..)` |
 | Field, callout | `field("Name", \|ui\| ..).error(&mistake)`, `callout(Tone::Danger, "..")` |
 | Progress, spinner | `progress(&part)`, `spinner()` |
 
@@ -698,10 +705,6 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | What | Calls |
 | --- | --- |
 | Layout | `ui.wrap()`, `ui.grid()`, `ui.divider()` |
-| Table, tree | `table(&rows, 22.).column(..).sort(&sort).selection(&selection)`, `tree(&nodes, \|ui\| ..)` |
-| Menu in the window | `ui.menu(&open, &menu)`, `ui.context_menu(&menu)` |
-| Others | `toolbar`, `toasts` |
 
-[Controls](design-0.3-controls.md#the-ready-made-controls) describes them. All controls work with `Binding`,
-`on_propose` and `Prop` as above. The macro `ui!` is a shorter form of the same calls and is not decided. See
+The macro `ui!` is a shorter form of the same calls and is not decided. See
 [Templates](design-0.3-templates.md#the-macro).
