@@ -259,12 +259,12 @@ impl Tree {
             }
         }
         self.scene.data.extend(rings.into_iter().map(|[x, y, width, height]| {
-            let [left, right] = [x - 3., x + width + 3.].map(|x| snap(at[0] + x));
+            let [left, right] = [x - 2.5, x + width + 2.5].map(|x| snap(at[0] + x));
             Instance {
-                rect: [left, at[1] + y, right - left, height],
+                rect: [left, at[1] + y - 1., right - left, height + 2.],
                 shape: [3.; 4],
                 border_color: theme::FOCUS,
-                border: 2.,
+                border: 1.5,
                 ..pixel
             }
         }));
