@@ -703,6 +703,7 @@ fn glyphs_survive_a_larger_texture() {
 }
 
 /// A backend and its targets, for tests with several windows.
+#[cfg(any(target_os = "macos", feature = "hal"))]
 trait Offscreen: Sized {
     type Gpu: Backend;
     fn gpu() -> Self::Gpu;

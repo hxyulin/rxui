@@ -566,8 +566,8 @@ not call into Python unless a view or a listener has to run.
 
 - **C++:** a shared library with a C interface, and a header that wraps it in classes. An
   application can change its compiler or C++ library without a new RXUI.
-- **Python:** a PyO3 module that uses the Rust crate directly. It releases the interpreter lock
-  while it waits and draws.
+- **Python:** a PyO3 module that uses the Rust crate directly. It releases the interpreter lock once
+  per frame, while it waits. Drawing takes about 10 µs, and getting the lock back can take over 5 ms.
 
 Both follow the same model as Rust. In Python:
 
@@ -580,7 +580,7 @@ class Panel(View):
 
     def build(self, ui):
         ui.label(self.count.format("Count: {}"))
-        ui.label(self.voltage.format("{:.1} V"))
+        ui.label(self.voltage.format("{:.1f} V"))
         ui.button("Increase", on_click=self.increase)
         with ui.row(gap=6):
             ui.text_input(self.filter)
@@ -597,6 +597,30 @@ What this asks of the core:
   header and the Python types are generated. The Rust API stays written by hand, and a test
   compares it with the table.
 - A panic never crosses the C interface. It becomes an error.
+
+Trials of both bindings, on the branch `slice/bindings`, drew the same screen as Rust with the same
+pixels. They work on the core as it is, but each had to build the same layer again. So the real core
+needs these things from the start:
+
+- **A layer below `Ui<V>` without generic types.** It adds, opens and closes an element, sets a
+  property, listens and fills a part. The Rust API is written on top of it.
+- **Listeners without a view.** They get no `&mut V`, and still can ask for `notify()`.
+- **A way to give up a run.** After an error in a callback, the old elements stay. This must not
+  need a panic, so that it works with `panic = "abort"`.
+- **A receiver for errors** that the core only logs today.
+- **Places in the source from outside,** so that warnings name the file of the user.
+- **Formats read at run time.** Rust needs them for translated texts too.
+- **Frames without a window** as a public type, for tests in each language.
+
+| Thousands of instructions | Rust | C++ | Python |
+| --- | ---: | ---: | ---: |
+| Create the screen with 1,000 rows | 6,275 | 6,764 | 7,922 |
+| Change one formatted value | 93 | 93 | 99 |
+| Click with a listener | 120 | 123 | 134 |
+
+The C library is 2.1 MB with Metal and 4.6 MB with wgpu, optimized for size and stripped. A Python
+thread that is always busy delays a frame by about 8 ms, unless the application lowers
+`sys.setswitchinterval`.
 
 Building a description of 400 labels with keys and widths took 27 µs in Rust and 119 µs from
 Python 3.15 through PyO3. So building and `part` in Python are fast enough for clicks and
