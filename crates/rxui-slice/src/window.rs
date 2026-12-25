@@ -40,8 +40,10 @@ pub struct FrameCounts {
     pub values: u32,
     /// Bindings that ran.
     pub bindings: u32,
-    /// Builds, parts and lists that ran.
+    /// Builds, parts and lists that ran, without canvases.
     pub parts: u32,
+    /// Canvases that ran.
+    pub canvases: u32,
     /// Elements that got limits.
     pub laid_out: u32,
     /// Calls of the text engine, to measure or for glyphs.
@@ -214,7 +216,8 @@ impl Window {
     /// Whether the next frame can differ from the last one.
     ///
     /// Debug builds also want one after each listener that used its view, to look for a change
-    /// without `cx.notify()`. See [`Self::set_checks`].
+    /// without `cx.notify()`, and after a change of something that `build` read. See
+    /// [`Self::set_checks`].
     pub fn needs_frame(&self) -> bool {
         let scene = &self.tree.scene;
         let homes = &self.tree.homes;
@@ -803,7 +806,7 @@ impl Window {
             return self.run_popup(e);
         }
         if scope.is_some_and(|s| matches!(s.what, What::Canvas(..))) {
-            self.counts.parts += 1;
+            self.counts.canvases += 1;
             return self.run_canvas(e);
         }
         let Some(mut scope) = self.tree.extra_mut(e).and_then(|x| x.scope.take()) else {
@@ -817,7 +820,7 @@ impl Window {
         scope.birth = new_birth();
         let me = scope_follower(window, e, scope.birth);
         let track = match scope.what {
-            What::Build(_) => Track::Off,
+            What::Build(_) => Track::Build,
             _ => Track::Fresh,
         };
         let is_shown = scope.condition.as_ref().is_none_or(|c| c.is_met);
@@ -836,7 +839,7 @@ impl Window {
             self.tree.need_extra(e).scope = Some(scope);
             return;
         }
-        let old_states = std::mem::replace(&mut scope.states, rec.states);
+        let old_states = std::mem::replace(&mut scope.states, rec.take_states());
         let other = scope.variant != rec.variant;
         scope.variant = rec.variant;
         let old_hooks = std::mem::replace(&mut scope.hooks, rec.hooks.clone());

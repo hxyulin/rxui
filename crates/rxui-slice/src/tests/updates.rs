@@ -403,6 +403,63 @@ fn debug_builds_find_plain_fields() {
     assert_eq!(logged(), [""; 0]);
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn debug_builds_find_a_value_that_only_build_reads() {
+    struct Wrong {
+        shown: Value<u32>,
+        unused: Value<u32>,
+        first: Value<u32>,
+        bound: Value<u32>,
+        rows: ListValue<u32>,
+    }
+    impl View for Wrong {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.label(format!("wrong {}", self.shown.get()));
+            // It is read, but nothing would look different.
+            self.unused.get();
+            let first = ui.keep("first", || self.first.get());
+            ui.label(format!("first {first}"));
+            ui.label(&self.bound);
+            let shown = self.shown.get();
+            ui.each(&self.rows, |row| {
+                row.label(format!("row {shown}"));
+            });
+        }
+    }
+    let [shown, unused, first, bound] = [(); 4].map(|()| Value::new(1));
+    let mut t = Test::new(Wrong {
+        shown: shown.clone(),
+        unused: unused.clone(),
+        first: first.clone(),
+        bound: bound.clone(),
+        rows: ListValue::new([1]),
+    });
+    logged();
+    for value in [&unused, &first, &bound] {
+        value.set(2);
+        assert!(t.window.needs_frame());
+        t.frame();
+        assert!(!t.window.needs_frame());
+    }
+    assert_eq!(logged(), [""; 0]);
+    // No listener changes it, and nothing follows it.
+    shown.set(2);
+    assert!(t.window.needs_frame());
+    t.frame();
+    let found = logged();
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].contains("updates.rs:") && found[0].contains("`ui.keep`"));
+    // The place is reported once.
+    shown.set(3);
+    t.frame();
+    assert_eq!(logged(), [""; 0]);
+    // Without the check, nothing asks for a frame.
+    t.window.set_checks(false);
+    shown.set(4);
+    assert!(!t.window.needs_frame());
+}
+
 #[test]
 fn a_control_calls_the_application() {
     /// A combobox: its open state and highlight are its own.

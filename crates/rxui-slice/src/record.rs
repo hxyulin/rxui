@@ -242,23 +242,48 @@ pub(crate) struct Hook {
     pub leaves: bool,
     pub call: Rc<dyn Fn()>,
 }
-/// Collects elements in the order of the calls, parents before their children.
-pub struct Recorder {
-    pub(crate) nodes: Vec<Node>,
-    parent: u32,
+/// What places keep. It is apart from the rest, so that the arguments of `ui.add` can use
+/// `ui.keep`.
+#[derive(Default)]
+struct Kept {
     /// States of the last run.
     old: Vec<State>,
     /// Where the next one of them probably is.
     next_old: usize,
-    pub(crate) states: Vec<State>,
-    pub(crate) hooks: Vec<Hook>,
+    states: Vec<State>,
     /// How often each place and each key was used so far.
     uses: FxHashMap<u64, u32>,
+    /// The last key of `keep` that no control has taken yet.
+    key: Option<u64>,
+}
+impl Kept {
+    /// Counts a use, and returns the number of earlier ones.
+    fn count(&mut self, id: u64) -> u32 {
+        let uses = self.uses.entry(id).or_default();
+        *uses += 1;
+        *uses - 1
+    }
+    fn old(&mut self, id: u64) -> Option<Rc<dyn Any>> {
+        // Most runs ask in the order of the last one.
+        let (before, after) = self.old.split_at(self.next_old.min(self.old.len()));
+        let found = after.iter().position(|s| s.id == id);
+        let at = match found {
+            Some(at) => before.len() + at,
+            None => before.iter().position(|s| s.id == id)?,
+        };
+        self.next_old = at + 1;
+        Some(self.old[at].value.clone())
+    }
+}
+/// Collects elements in the order of the calls, parents before their children.
+pub struct Recorder {
+    pub(crate) nodes: Vec<Node>,
+    parent: u32,
+    kept: RefCell<Kept>,
+    pub(crate) hooks: Vec<Hook>,
     pub(crate) undo: Undo,
     /// The element of the last control of `ui.add`, if only its order tells it apart from others.
     pub(crate) repeated: Option<u32>,
-    /// The last key of `keep` that no control has taken yet.
-    key: Option<u64>,
     pub(crate) window_size: Value<[f32; 2]>,
     /// The content of a different variant shares no elements.
     pub(crate) variant: u64,
@@ -270,14 +295,13 @@ impl Recorder {
         Self {
             nodes: Vec::new(),
             parent: NO_PARENT,
-            old: states,
-            next_old: 0,
-            states: Vec::new(),
+            kept: RefCell::new(Kept {
+                old: states,
+                ..Kept::default()
+            }),
             hooks: Vec::new(),
-            uses: FxHashMap::default(),
             undo: Undo::default(),
             repeated: None,
-            key: None,
             window_size,
             variant: 0,
             last_variant: 0,
@@ -288,7 +312,7 @@ impl Recorder {
     pub(crate) fn start_variant(&mut self, variant: u64) {
         self.variant = variant;
         if variant != self.last_variant {
-            self.old.clear();
+            self.kept.get_mut().old.clear();
         }
     }
     #[track_caller]
@@ -326,33 +350,20 @@ impl Recorder {
     pub(crate) fn template(&self) -> Self {
         Self::new(Vec::new(), self.window_size.clone())
     }
-    /// Counts a use, and returns the number of earlier ones.
-    fn count(&mut self, id: u64) -> u32 {
-        let uses = self.uses.entry(id).or_default();
-        *uses += 1;
-        *uses - 1
-    }
-    fn old(&mut self, id: u64) -> Option<Rc<dyn Any>> {
-        // Most runs ask in the order of the last one.
-        let (before, after) = self.old.split_at(self.next_old.min(self.old.len()));
-        let found = after.iter().position(|s| s.id == id);
-        let at = match found {
-            Some(at) => before.len() + at,
-            None => before.iter().position(|s| s.id == id)?,
-        };
-        self.next_old = at + 1;
-        Some(self.old[at].value.clone())
+    /// The states of this run, for the next one.
+    pub(crate) fn take_states(&mut self) -> Vec<State> {
+        std::mem::take(&mut self.kept.get_mut().states)
     }
     #[track_caller]
     pub(crate) fn keep<S: Clone + 'static>(
-        &mut self,
+        &self,
         owner: u64,
         key: impl Hash,
         init: impl FnOnce() -> S,
     ) -> S {
         let key = crate::source::hash(key);
         let mut id = mix((owner, key, TypeId::of::<S>()));
-        let uses = self.count(id);
+        let uses = self.kept.borrow_mut().count(id);
         if uses > 0 {
             report(
                 Site::here(),
@@ -361,13 +372,16 @@ impl Recorder {
             );
             id = mix((id, uses));
         }
-        let value = self.old(id).unwrap_or_else(|| Rc::new(init()));
+        let old = self.kept.borrow_mut().old(id);
+        // This is code of the application, which can keep something else.
+        let value = old.unwrap_or_else(|| Rc::new(init()));
         let kept = value
             .downcast_ref::<S>()
             .expect("the ID contains the type")
             .clone();
-        self.key = Some(key);
-        self.states.push(State { id, value });
+        let all = &mut *self.kept.borrow_mut();
+        all.key = Some(key);
+        all.states.push(State { id, value });
         kept
     }
     /// The place of something in `around`, which finds it again in the next run: by its key, or by
@@ -383,7 +397,7 @@ impl Recorder {
             Some(key) => mix((around, kind, 1u8, key)),
             None => mix((around, kind, 0u8, line.file(), line.line(), line.column())),
         };
-        let uses = self.count(id);
+        let uses = self.kept.get_mut().count(id);
         (mix((id, uses)), uses)
     }
     /// The place of a control that `ui.add` shows, and whether only its order tells it apart from
@@ -391,7 +405,7 @@ impl Recorder {
     #[track_caller]
     pub(crate) fn added<C>(&mut self, around: u64, key: Option<u64>) -> (u64, bool) {
         // A key of the application is not one of the control.
-        self.key = None;
+        self.kept.get_mut().key = None;
         let line = Location::caller();
         let (place, uses) = self.place(around, key, type_name::<C>(), line);
         if key.is_some() && uses > 0 {
@@ -409,9 +423,9 @@ impl Recorder {
     /// A key of `keep` directly before it finds it again. Without one, its line does.
     #[track_caller]
     pub(crate) fn control<S: 'static>(&mut self, around: u64, value: S) -> Entity<S> {
-        let key = self.key.take();
+        let key = self.kept.get_mut().key.take();
         let (place, _) = self.place(around, key, TypeId::of::<S>(), Location::caller());
-        let known = self.old(place).and_then(Entity::from_state);
+        let known = self.kept.get_mut().old(place).and_then(Entity::from_state);
         let entity = match known {
             Some(entity) => {
                 let old = entity.replace(value);
@@ -422,7 +436,7 @@ impl Recorder {
             None => Entity::of_control(value, place),
         };
         let value = entity.state();
-        self.states.push(State { id: place, value });
+        self.kept.get_mut().states.push(State { id: place, value });
         entity
     }
 }

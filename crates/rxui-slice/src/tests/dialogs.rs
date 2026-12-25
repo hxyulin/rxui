@@ -1,6 +1,6 @@
 use crate::{
-    Align, ElementRef, Find, Key, KeyEvent, Place, Role, TestUi, Ui, Value, View, derive,
-    scene::Paint,
+    Align, ElementRef, Find, Key, KeyEvent, ListValue, Place, Role, TestUi, Ui, Value, View,
+    derive, scene::Paint,
 };
 
 /// A page with a menu that opens a dialog, which opens another one and has a popup.
@@ -454,4 +454,70 @@ fn sizes_of_text_and_borders_follow_values() {
     let look = t.window.tree.style(e).look;
     assert_eq!((look.radius, look.border), (20., 20.));
     t.compare_with_new("another size");
+}
+
+/// A dialog with controls that Space changes.
+struct Options {
+    open: Value<Option<()>>,
+    on: Value<bool>,
+    rows: ListValue<u32>,
+    saved: Value<u32>,
+}
+impl View for Options {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.dialog(&self.open, |this, (), ui| {
+            for (name, role) in [
+                ("check", Role::CheckBox),
+                ("switch", Role::Switch),
+                ("radio", Role::RadioButton),
+                ("tool", Role::Button),
+            ] {
+                ui.row()
+                    .pressable()
+                    .on_click(|this, _| this.on.modify(|on| *on = !*on))
+                    .accessibility_role(role)
+                    .show(|ui| {
+                        ui.label(name);
+                    });
+            }
+            ui.each(&this.rows, |row| {
+                row.row()
+                    .pressable()
+                    .accessibility_role(Role::CheckBox)
+                    .on_click(|this, _, _| this.on.modify(|on| *on = !*on))
+                    .show(|row| {
+                        row.label("in a list");
+                    });
+            });
+            ui.button("save")
+                .default_button()
+                .on_click(|this, _| this.saved.update(|n| *n += 1));
+        });
+    }
+}
+#[test]
+fn enter_on_a_checkbox_presses_the_default_button() {
+    let view = Options {
+        open: Value::new(Some(())),
+        on: Value::new(false),
+        rows: ListValue::new([1]),
+        saved: Value::new(0),
+    };
+    let mut t = TestUi::new(view, [300., 300.]);
+    let state = |t: &TestUi<Options>| t.read(|o| (o.on.get(), o.saved.get()));
+    for (n, name) in ["check", "switch", "radio", "in a list"].iter().enumerate() {
+        let saved = n as u32;
+        t.click(*name);
+        assert_eq!(state(&t), (true, saved), "{name}");
+        t.key(Key::Char(' '));
+        assert_eq!(state(&t), (false, saved), "{name}");
+        assert!(t.key(Key::Enter));
+        assert_eq!(state(&t), (false, saved + 1), "{name}");
+    }
+    // Everything else keeps both keys.
+    t.click("tool");
+    t.key(Key::Enter);
+    assert_eq!(state(&t), (false, 4));
+    t.key(Key::Char(' '));
+    assert_eq!(state(&t), (true, 4));
 }

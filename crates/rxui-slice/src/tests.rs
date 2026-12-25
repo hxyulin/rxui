@@ -32,6 +32,7 @@ mod page;
 mod popups;
 mod random;
 mod reactions;
+mod setup;
 mod traps;
 mod updates;
 mod variants;

@@ -7,7 +7,7 @@ use crate::{
     entity::{Cx, Entity, Handler},
     focus::{KeyEvent, RawKeyEvent},
     input::{Cursor, EventState, On, PointerEvent, WheelEvent},
-    list::{ListSource, Row},
+    list::{ListSource, Row, derive_rows},
     movable::Movable,
     native::{MotionEvent, WindowChange},
     record::{
@@ -19,6 +19,7 @@ use crate::{
     source::hash,
     style::{Align, Justify, Length, Look},
     tree::Kind,
+    value::Source,
     words::{Out, Words},
 };
 use std::{fmt, hash::Hash, marker::PhantomData, rc::Rc};
@@ -388,6 +389,17 @@ impl<'a, V: 'static> Ui<'a, V> {
         let content = self.template(&list, f);
         self.group(content)
     }
+    /// Shows a vector as a list. `key` names each item, so that its row stays when others come or go.
+    /// Same as [`Self::each`] with [`derive_rows`](crate::derive_rows), which see.
+    #[track_caller]
+    pub fn each_by<S: Source<Item = Vec<T>>, T: Clone + PartialEq + 'static, K: Hash + Eq>(
+        &mut self,
+        source: &S,
+        key: impl Fn(&T) -> K + 'static,
+        f: impl FnOnce(&mut RowUi<'_, V, T>),
+    ) -> Element<'_, Self, kinds::Group> {
+        self.each(&derive_rows(source, key), f)
+    }
     /// Shows the rows of a list that are in or near the visible area. It scrolls, and all rows
     /// have the same height.
     ///
@@ -524,10 +536,13 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// [`ElementRef`]. `init` runs only the first time. Later runs of the part or the view get a
     /// clone of the same thing. It ends with the part of the view that uses it.
     ///
+    /// It also keeps the first state of something else: `ui.keep("start", || self.count.get())`
+    /// does not change afterwards, and debug builds do not warn about it.
+    ///
     /// Each control has keys of its own. If one part uses a key twice for the same type, this is
     /// reported, and the second one keeps something of its own.
     #[track_caller]
-    pub fn keep<S: Clone + 'static>(&mut self, key: impl Hash, init: impl FnOnce() -> S) -> S {
+    pub fn keep<S: Clone + 'static>(&self, key: impl Hash, init: impl FnOnce() -> S) -> S {
         self.rec.keep(self.place, key, init)
     }
     /// Creates elements whose listeners and parts get `value` instead of the view. `f` gets it too.
@@ -820,6 +835,10 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
     }
     /// Makes the element act as a button: it can have the keyboard focus, Enter and Space click it,
     /// and a click that its [`on_click`](Element::on_click) gets ends there. It keeps its look.
+    ///
+    /// With the role of a checkbox, a switch or a radio button, only Space clicks it. Enter then
+    /// presses the [`default_button`](Element::default_button) of the dialog. See
+    /// [`accessibility_role`](Element::accessibility_role).
     ///
     /// `ui.row().pressable().on_click(..).show(..)` is a button with any content.
     pub fn pressable(mut self) -> Self {

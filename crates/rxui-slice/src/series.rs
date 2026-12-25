@@ -31,7 +31,7 @@ impl Followed for Inner {
 
 /// The last samples of something that is measured at equal steps.
 ///
-/// A clone is another handle to the same samples. [`Canvas::series`](crate::Canvas::series) draws
+/// A clone is another handle to the same samples, and [`Self::snapshot`] copies them. [`Canvas::series`](crate::Canvas::series) draws
 /// them, and follows them without running the closure of the canvas again.
 ///
 /// Drawing takes time in proportion to the samples in a column of pixels. With far more samples
@@ -67,6 +67,19 @@ impl Series {
                 end: 0,
                 start: 0,
                 origin: 0,
+            }),
+        }))
+    }
+    /// Copies the samples with their numbers into a series of its own, for example to freeze a
+    /// chart. In a binding or a part, it follows this series like [`Self::samples`].
+    pub fn snapshot(&self) -> Self {
+        self.follow();
+        let ring = self.0.ring.borrow();
+        Self(Rc::new(Inner {
+            follow: Follow::new(),
+            ring: RefCell::new(Ring {
+                values: ring.values.clone(),
+                ..*ring
             }),
         }))
     }
@@ -146,6 +159,11 @@ impl Series {
     pub(crate) fn known(&self) -> Range<u64> {
         let ring = self.0.ring.borrow();
         ring.start..ring.end
+    }
+    /// Notes that something reads this series and does not follow it.
+    #[cfg(debug_assertions)]
+    pub(crate) fn read_loosely(&self) {
+        self.0.follow.read_loosely();
     }
     /// The first sample after the last [`Self::clear`].
     pub(crate) fn origin(&self) -> u64 {
