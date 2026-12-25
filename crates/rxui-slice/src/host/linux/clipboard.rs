@@ -46,8 +46,8 @@ impl Clipboard for SystemClipboard {
     }
     fn write(&mut self, text: &str) -> bool {
         match self {
+            // It offers the text with the last event of the user, and gets no answer.
             Self::Wayland(seats) => {
-                // The library keeps the text and has no answer.
                 seats.board.store(text);
                 true
             }

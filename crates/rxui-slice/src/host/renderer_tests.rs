@@ -28,7 +28,7 @@ fn video_count(renderer: &Renderer) -> usize {
         AnyBackend::Cpu(cpu) => cpu.video_count(),
     }
 }
-fn a_video_ends_with_its_stream(graphics: Graphics) {
+fn a_video_ends_with_its_stream(graphics: Rendering) {
     let mut renderer = Renderer::new(Engine::new(), graphics).unwrap();
     let shown = [(); 2].map(|()| Value::new(None));
     let mut windows = shown.each_ref().map(|shown| {
@@ -97,11 +97,11 @@ fn a_video_ends_with_its_stream(graphics: Graphics) {
 }
 #[test]
 fn a_video_ends_with_its_stream_with_the_cpu() {
-    a_video_ends_with_its_stream(Graphics::Cpu);
+    a_video_ends_with_its_stream(Rendering::Cpu);
 }
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires a native GPU; run with -- --ignored"]
 fn a_video_ends_with_its_stream_with_metal() {
-    a_video_ends_with_its_stream(Graphics::Metal);
+    a_video_ends_with_its_stream(Rendering::Gpu);
 }

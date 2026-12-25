@@ -1,7 +1,7 @@
 //! Tooltips, hover cards, and content that takes no input.
 use crate::{
     Entity, Key, ListValue, Movable, PointerButton, Role, Side, TestUi, Ui, Value, View,
-    WindowChange,
+    WindowEvent,
 };
 use std::time::Duration;
 
@@ -105,7 +105,7 @@ fn a_press_a_key_and_the_wheel_close_it() {
         |t: &mut TestUi<Bar>| {
             t.scroll("Save", [0., 10.]);
         },
-        |t: &mut TestUi<Bar>| t.window_changed(WindowChange::Focus(false)),
+        |t: &mut TestUi<Bar>| t.window_event(WindowEvent::Focus(false)),
     ] {
         t.hover("Plain");
         t.advance(ms(400));
@@ -117,7 +117,7 @@ fn a_press_a_key_and_the_wheel_close_it() {
         // It does not come back while the pointer stays.
         t.advance(ms(2000));
         assert!(!t.has("Save the file"));
-        t.window_changed(WindowChange::Focus(true));
+        t.window_event(WindowEvent::Focus(true));
     }
 }
 #[test]

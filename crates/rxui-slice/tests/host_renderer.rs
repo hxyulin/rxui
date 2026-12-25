@@ -3,10 +3,10 @@
 #[cfg(target_os = "macos")]
 use rxui_slice::metal::{MetalError, OffscreenTexture};
 use rxui_slice::{
-    Entity, FrameCounts, Ui, Value, View, Window,
+    Entity, FrameCounts, Rendering, Ui, Value, View, Window,
     cpu::{CpuError, CpuTarget, Format},
     engine::Engine,
-    host::{Canvas, Graphics, GraphicsError, Picture, Renderer, VideoStream, VideoWriter},
+    host::{Canvas, GraphicsError, Picture, Renderer, VideoStream, VideoWriter},
     scene::{Paint, VideoId},
 };
 use std::rc::Rc;
@@ -76,10 +76,10 @@ struct Test {
 }
 impl Test {
     /// Two windows with one entity. The first one also has a video.
-    fn new(graphics: Graphics) -> Self {
+    fn new(rendering: Rendering) -> Self {
         let mut engine = Engine::new();
         engine.load_font(FONT.to_vec()).unwrap();
-        let mut renderer = Renderer::new(engine, graphics).unwrap();
+        let mut renderer = Renderer::new(engine, rendering).unwrap();
         let text = Value::new("One".to_owned());
         let view = Entity::new(Hud { text: text.clone() });
         let (stream, video) = VideoStream::new(VideoId(1), || ());
@@ -134,14 +134,14 @@ fn picture(luma: u8) -> Picture {
 #[test]
 #[ignore = "requires a native GPU; run with -- --ignored"]
 fn a_new_picture_runs_no_view_and_no_layout_with_metal() {
-    a_new_picture_runs_no_view_and_no_layout(Graphics::Metal);
+    a_new_picture_runs_no_view_and_no_layout(Rendering::Gpu);
 }
 #[test]
 fn a_new_picture_runs_no_view_and_no_layout_with_the_cpu() {
-    a_new_picture_runs_no_view_and_no_layout(Graphics::Cpu);
+    a_new_picture_runs_no_view_and_no_layout(Rendering::Cpu);
 }
-fn a_new_picture_runs_no_view_and_no_layout(graphics: Graphics) {
-    let mut t = Test::new(graphics);
+fn a_new_picture_runs_no_view_and_no_layout(rendering: Rendering) {
+    let mut t = Test::new(rendering);
     assert!(t.draw(0).unwrap().is_some() && t.draw(1).unwrap().is_some());
     assert!(!t.needs_frame(0));
     // Nothing changed, so nothing is drawn.
@@ -167,14 +167,14 @@ fn a_new_picture_runs_no_view_and_no_layout(graphics: Graphics) {
 #[test]
 #[ignore = "requires a native GPU; run with -- --ignored"]
 fn errors_restore_all_windows_and_end_when_they_go_on_with_metal() {
-    errors_restore_all_windows_and_end_when_they_go_on(Graphics::Metal);
+    errors_restore_all_windows_and_end_when_they_go_on(Rendering::Gpu);
 }
 #[test]
 fn errors_restore_all_windows_and_end_when_they_go_on_with_the_cpu() {
-    errors_restore_all_windows_and_end_when_they_go_on(Graphics::Cpu);
+    errors_restore_all_windows_and_end_when_they_go_on(Rendering::Cpu);
 }
-fn errors_restore_all_windows_and_end_when_they_go_on(graphics: Graphics) {
-    let mut t = Test::new(graphics);
+fn errors_restore_all_windows_and_end_when_they_go_on(rendering: Rendering) {
+    let mut t = Test::new(rendering);
     t.video.send(picture(200));
     for at in [0, 1] {
         t.draw(at).unwrap();
@@ -184,9 +184,9 @@ fn errors_restore_all_windows_and_end_when_they_go_on(graphics: Graphics) {
     // last picture.
     for expected in [false, true] {
         let error = t.fail(1);
-        let invalid = match graphics {
+        let invalid = match rendering {
             #[cfg(target_os = "macos")]
-            Graphics::Metal => MetalError::InvalidTarget.into(),
+            Rendering::Gpu => MetalError::InvalidTarget.into(),
             _ => CpuError::InvalidTarget.into(),
         };
         assert_eq!(error, invalid);
@@ -227,14 +227,14 @@ impl View for Screens {
 #[test]
 #[ignore = "requires a native GPU; run with -- --ignored"]
 fn elements_show_streams_with_metal() {
-    elements_show_streams(Graphics::Metal);
+    elements_show_streams(Rendering::Gpu);
 }
 #[test]
 fn elements_show_streams_with_the_cpu() {
-    elements_show_streams(Graphics::Cpu);
+    elements_show_streams(Rendering::Cpu);
 }
-fn elements_show_streams(graphics: Graphics) {
-    let mut renderer = Renderer::new(Engine::new(), graphics).unwrap();
+fn elements_show_streams(rendering: Rendering) {
+    let mut renderer = Renderer::new(Engine::new(), rendering).unwrap();
     let [(first, one), (second, two)] = [1, 2]
         .map(|id| VideoStream::new(VideoId(id), || ()))
         .map(|(s, w)| (Rc::new(s), w));

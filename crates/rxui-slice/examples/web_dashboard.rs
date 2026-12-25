@@ -16,8 +16,8 @@ mod dashboard;
 #[cfg(target_arch = "wasm32")]
 fn main() {
     use rxui_slice::{
-        Entity,
-        web::{Rendering, WebCanvas, log_panics},
+        Entity, Rendering,
+        web::{WebCanvas, log_panics},
     };
     log_panics();
     let query = web_sys::window().and_then(|page| page.location().search().ok());

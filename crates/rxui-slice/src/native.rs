@@ -3,14 +3,17 @@
 //! A call only leaves a wish. The host fulfills it after the current listener, see
 //! `host/capture.rs`.
 use crate::{
+    app::{self, Request},
     focus::Modifiers,
     input::{Data, EventState, Named, On},
-    refs::current_place,
+    refs::{current_place, in_window},
     window::Window,
+    windows::WindowId,
 };
 use std::{
     cell::{Cell, RefCell},
     fmt,
+    hash::{Hash, Hasher},
     rc::{Rc, Weak},
 };
 
@@ -49,13 +52,13 @@ impl MotionEvent {
         Self { delta, time }
     }
 }
-/// Something about the window changed, whoever caused it.
+/// Something happened to the window, whoever caused it.
 ///
 /// A panel that moved to another window also hears what differs there, see
 /// [`Movable`](crate::Movable).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum WindowChange {
+pub enum WindowEvent {
     /// The window got the keyboard focus, or lost it. All held keys and buttons were released
     /// before the loss.
     Focus(bool),
@@ -76,6 +79,7 @@ pub(crate) enum Wish {
     Lock,
     Unlock,
     Fullscreen(bool),
+    Drag,
 }
 /// What an application can know about a window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -84,8 +88,12 @@ pub(crate) struct Known {
     pub lock: PointerLock,
     pub is_fullscreen: bool,
 }
-#[derive(Default)]
 pub(crate) struct Shared {
+    /// Names the window. No other window ever has it, unlike the number of the queue, which the
+    /// next window gets.
+    pub id: WindowId,
+    /// The title changed to this.
+    pub new_title: RefCell<Option<String>>,
     wishes: RefCell<Vec<Wish>>,
     known: Cell<Known>,
     /// The system has a request for the pointer, and has not answered.
@@ -120,7 +128,14 @@ thread_local! {
 }
 /// Makes what a window shares with its handles.
 pub(crate) fn enter(window: u16) -> (Rc<Shared>, Rc<Place>) {
-    let shared = Rc::<Shared>::default();
+    let shared = Rc::new(Shared {
+        id: WindowId::new(),
+        new_title: RefCell::default(),
+        wishes: RefCell::default(),
+        known: Cell::default(),
+        is_waiting: Cell::default(),
+        asked_by: Cell::default(),
+    });
     WINDOWS.with_borrow_mut(|all| {
         all.retain(|w| w.0 != window && w.1.strong_count() > 0);
         all.push((window, Rc::downgrade(&shared)));
@@ -174,6 +189,11 @@ impl PartialEq for WindowHandle {
         Rc::ptr_eq(&self.0, &other.0)
     }
 }
+impl Hash for WindowHandle {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Rc::as_ptr(&self.0).hash(state);
+    }
+}
 impl Eq for WindowHandle {}
 impl fmt::Debug for WindowHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -181,6 +201,14 @@ impl fmt::Debug for WindowHandle {
     }
 }
 impl WindowHandle {
+    /// The window that is this place.
+    pub(crate) fn of(place: &Rc<Place>) -> Self {
+        Self(place.clone())
+    }
+    /// The window that this handle means now, for a request that waits.
+    pub(crate) fn target(&self) -> Weak<Shared> {
+        self.0.window.borrow().clone()
+    }
     /// The window whose listener runs now.
     pub(crate) fn current() -> Option<Self> {
         let place = current_place();
@@ -188,6 +216,26 @@ impl WindowHandle {
             let mut all = all.iter().filter_map(Weak::upgrade);
             all.find(|p| p.id == place).map(Self)
         })
+    }
+    /// Runs `f` as a listener of this place.
+    pub(crate) fn inside<R>(&self, f: impl FnOnce() -> R) -> R {
+        let found = WINDOWS.with_borrow(|all| {
+            let window = self.0.window.borrow();
+            all.iter().find(|w| w.1.ptr_eq(&window)).map(|w| w.0)
+        });
+        in_window(found.unwrap_or(0), self.0.id, f)
+    }
+    pub(crate) fn is_same_window(&self, other: &Self) -> bool {
+        self.is_open() && self.0.window.borrow().ptr_eq(&other.0.window.borrow())
+    }
+    /// The window that this handle means now, also after the movable goes to another one.
+    pub(crate) fn pinned(&self) -> Self {
+        Self(Rc::new(Place {
+            id: self.0.id,
+            window: self.0.window.clone(),
+            hides_cursor: Cell::new(false),
+            known: Cell::new(None),
+        }))
     }
     fn shared(&self) -> Option<Rc<Shared>> {
         self.0.window.borrow().upgrade()
@@ -226,12 +274,45 @@ impl WindowHandle {
     pub fn set_fullscreen(&self, is_fullscreen: bool) {
         self.wish(Wish::Fullscreen(is_fullscreen));
     }
+    /// Moves the window with the pointer until the button is released. A listener for a pressed
+    /// button calls this, usually on the title bar of a window
+    /// [without a frame](crate::WindowOptions::frame). The system then has the pointer, so the
+    /// elements get no release of the button.
+    pub fn drag(&self) {
+        self.wish(Wish::Drag);
+    }
     /// Hides the pointer above the window without locking it. In a movable, this goes along to
     /// another window, and pauses while nothing shows the movable.
     pub fn set_cursor_hidden(&self, is_hidden: bool) {
         self.0.hides_cursor.set(is_hidden);
         #[cfg(target_arch = "wasm32")]
         crate::value::wake();
+    }
+    /// Whether the window is there. It is also `true` between [`crate::Cx::open_window`] and the
+    /// moment when the window appears. A part does not follow this.
+    pub fn is_open(&self) -> bool {
+        self.shared().is_some()
+    }
+    fn ask(&self, request: impl FnOnce(Weak<Shared>) -> Request) {
+        let window = self.0.window.borrow().clone();
+        if window.strong_count() > 0 {
+            app::request(request(window));
+        }
+    }
+    /// Closes the window after the current listener, without asking its views.
+    pub fn close(&self) {
+        self.ask(Request::Close);
+    }
+    /// Closes the window if no view refuses, like the button in the title bar. See
+    /// [`Cx::on_close_request`](crate::Cx::on_close_request).
+    pub fn request_close(&self) {
+        self.ask(Request::AskToClose);
+    }
+    /// Brings the window to the front, and gives it the keyboard.
+    ///
+    /// Wayland decides whether that happens. Often it only marks the window in the task bar.
+    pub fn focus(&self) {
+        self.ask(Request::BringToFront);
     }
     /// Whether the window has the keyboard focus. A part does not follow this.
     pub fn has_focus(&self) -> bool {
@@ -260,6 +341,11 @@ impl Window {
     /// What the application knows about the window.
     pub(crate) fn known(&self) -> Known {
         self.native.known.get()
+    }
+    pub(crate) fn cancel_buttons(&mut self) {
+        while let Some((button, _)) = self.pointer.held.last() {
+            self.pointer_cancelled(*button);
+        }
     }
     /// Whether something in the window hides the pointer.
     pub(crate) fn hides_cursor(&self) -> bool {
@@ -290,26 +376,40 @@ impl Window {
                 continue;
             }
             let changes = [
-                (before.lock != now.lock).then_some(WindowChange::Lock(now.lock)),
-                (before.has_focus != now.has_focus).then_some(WindowChange::Focus(now.has_focus)),
+                (before.lock != now.lock).then_some(WindowEvent::Lock(now.lock)),
+                (before.has_focus != now.has_focus).then_some(WindowEvent::Focus(now.has_focus)),
                 (before.is_fullscreen != now.is_fullscreen)
-                    .then_some(WindowChange::Fullscreen(now.is_fullscreen)),
+                    .then_some(WindowEvent::Fullscreen(now.is_fullscreen)),
             ];
             for change in changes.into_iter().flatten() {
-                self.tell_change(change, Some(place.id));
+                self.tell(change, Some(place.id));
             }
         }
     }
     /// Tells all listeners, or those in one place.
-    fn tell_change(&mut self, change: WindowChange, place: Option<u16>) {
+    fn tell(&mut self, event: WindowEvent, place: Option<u16>) {
         // This is rare, so no list of these elements is kept.
         let mut listeners: Vec<Named> = self.tree.listening(On::Window);
         if let Some(place) = place {
             listeners.retain(|e| self.tree.queue_of(e.0) == place);
         }
         for e in listeners {
-            self.dispatch_to(e, On::Window, &EventState::new(Data::Window(change)));
+            self.dispatch_to(e, On::Window, &EventState::new(Data::Window(event)));
         }
+    }
+    /// The handle that [`crate::Cx::window`] gives to a view of this window.
+    pub fn handle(&self) -> WindowHandle {
+        WindowHandle::of(&self.place)
+    }
+    /// Whether Cmd+W and Cmd+Q on macOS, and Ctrl+W and Ctrl+Q elsewhere, close the window and quit
+    /// the application. They only do so if nothing else used the key. Without a host, nothing can
+    /// close the window, so this is off at first.
+    pub fn set_shortcuts(&mut self, are_on: bool) {
+        self.has_shortcuts = are_on;
+    }
+    /// The title, if it changed since the last call.
+    pub(crate) fn take_title(&mut self) -> Option<String> {
+        self.native.new_title.take()
     }
     /// The mouse moved while the pointer is locked. The elements get it that also get raw keys.
     pub fn motion(&mut self, event: MotionEvent) {
@@ -317,29 +417,29 @@ impl Window {
         self.dispatch(&path, On::Motion, &EventState::new(Data::Motion(event)));
     }
     /// Tells all elements that listen, also disabled ones, that something about the window changed.
-    pub fn window_changed(&mut self, change: WindowChange) {
-        if change == WindowChange::Focus(false) {
+    pub fn window_event(&mut self, event: WindowEvent) {
+        if event == WindowEvent::Focus(false) {
             self.dismiss_tooltip();
             self.set_modifiers(Modifiers::default());
         }
-        if change == WindowChange::Focus(true) {
+        if event == WindowEvent::Focus(true) {
             self.make_active();
         }
         let mut known = self.known();
-        match change {
-            WindowChange::Focus(has_focus) => known.has_focus = has_focus,
-            WindowChange::Lock(lock) => known.lock = lock,
-            WindowChange::LockRefused => {}
-            WindowChange::Fullscreen(is_on) => known.is_fullscreen = is_on,
+        match event {
+            WindowEvent::Focus(has_focus) => known.has_focus = has_focus,
+            WindowEvent::Lock(lock) => known.lock = lock,
+            WindowEvent::LockRefused => {}
+            WindowEvent::Fullscreen(is_on) => known.is_fullscreen = is_on,
         }
-        if matches!(change, WindowChange::Lock(_) | WindowChange::LockRefused) {
+        if matches!(event, WindowEvent::Lock(_) | WindowEvent::LockRefused) {
             self.native.is_waiting.set(false);
         }
         self.native.known.set(known);
         for place in self.tree.homes.places(self.id) {
             place.known.set(Some(known));
         }
-        self.tell_change(change, None);
+        self.tell(event, None);
         self.run_requests();
     }
 }

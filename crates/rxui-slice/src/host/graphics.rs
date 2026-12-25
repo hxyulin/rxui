@@ -7,36 +7,26 @@ use crate::metal::{Metal, MetalError, MetalScene, MetalTarget};
 #[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
 use crate::webgpu::{WebGpuError, WebGpuScene};
 use crate::{
+    app::Rendering,
     cpu::{Area, Cpu, CpuError, CpuScene, CpuTarget},
     scene::{Backend, Counts, Frame, GlyphUpload, Nv12, VideoId},
 };
 use std::fmt;
 
-/// What draws the windows of a host.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Graphics {
-    /// The GPU on macOS.
-    #[cfg(target_os = "macos")]
-    Metal,
-    /// The GPU on Linux and in browsers.
-    #[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
-    Wgpu,
-    /// The CPU, which needs much less memory. Nothing in the process uses the GPU then.
-    Cpu,
-}
-
 /// Why a backend could not draw.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum GraphicsError {
-    /// From [`Graphics::Metal`].
+    /// From the GPU on macOS.
     #[cfg(target_os = "macos")]
     Metal(MetalError),
-    /// From [`Graphics::Wgpu`].
+    /// From the GPU on Linux and in browsers.
     #[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
     Wgpu(WebGpuError),
-    /// From [`Graphics::Cpu`].
+    /// From the CPU.
     Cpu(CpuError),
+    /// This build has no backend for a GPU.
+    NoGpu,
 }
 impl fmt::Display for GraphicsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -46,6 +36,7 @@ impl fmt::Display for GraphicsError {
             #[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
             Self::Wgpu(error) => error.fmt(f),
             Self::Cpu(error) => error.fmt(f),
+            Self::NoGpu => f.write_str("this build has no backend for a GPU"),
         }
     }
 }
@@ -71,13 +62,13 @@ impl From<CpuError> for GraphicsError {
 /// What a frame is drawn to. It has to belong to the backend.
 #[derive(Debug)]
 pub enum Target<'a> {
-    /// For [`Graphics::Metal`].
+    /// For the GPU on macOS.
     #[cfg(target_os = "macos")]
     Metal(MetalTarget<'a>),
-    /// For [`Graphics::Wgpu`].
+    /// For the GPU on Linux and in browsers.
     #[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
     Wgpu(&'a wgpu::TextureView),
-    /// For [`Graphics::Cpu`].
+    /// For the CPU.
     Cpu(CpuTarget<'a>),
 }
 #[cfg(target_os = "macos")]
@@ -126,13 +117,32 @@ impl AnyScene {
     }
 }
 impl AnyBackend {
-    pub fn new(graphics: Graphics) -> Result<Self, GraphicsError> {
-        Ok(match graphics {
+    /// Fails without a GPU, unlike [`Self::gpu_or_cpu`].
+    pub fn new(rendering: Rendering) -> Result<Self, GraphicsError> {
+        match rendering {
+            Rendering::Auto | Rendering::Cpu => Ok(Self::Cpu(Box::default())),
             #[cfg(target_os = "macos")]
-            Graphics::Metal => Self::Metal(Box::new(Metal::new()?)),
+            Rendering::Gpu => Ok(Self::Metal(Box::new(Metal::new()?))),
             #[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
-            Graphics::Wgpu => Self::Wgpu(Box::new(Gpu::new()?)),
-            Graphics::Cpu => Self::Cpu(Box::default()),
+            Rendering::Gpu => Ok(Self::Wgpu(Box::new(Gpu::new()?))),
+            #[cfg(not(any(target_os = "macos", feature = "wgpu")))]
+            Rendering::Gpu => Err(GraphicsError::NoGpu),
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn gpu_or_cpu() -> Self {
+        #[cfg(all(target_os = "linux", feature = "wgpu"))]
+        let gpu = Gpu::new().map_err(GraphicsError::from).and_then(|gpu| {
+            match gpu.is_real() || std::env::var_os("RXUI_SLICE_GPU").is_some() {
+                true => Ok(Self::Wgpu(Box::new(gpu))),
+                false => Err(WebGpuError::Gpu("only the CPU acts as one".into()).into()),
+            }
+        });
+        #[cfg(not(all(target_os = "linux", feature = "wgpu")))]
+        let gpu = Self::new(Rendering::Gpu);
+        gpu.unwrap_or_else(|error| {
+            log::warn!("no usable GPU, so the CPU draws: {error}");
+            Self::Cpu(Box::default())
         })
     }
     /// Creates a backend in place of a broken one.
@@ -140,7 +150,7 @@ impl AnyBackend {
         match self {
             #[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
             Self::Wgpu(gpu) => Ok(Self::Wgpu(Box::new(gpu.again()?))),
-            _ => Self::new(self.graphics()),
+            _ => Self::new(self.rendering()),
         }
     }
     /// Replaces the picture of a video, also by one of a decoder.
@@ -188,13 +198,12 @@ impl AnyBackend {
             Self::Cpu(_) => {}
         }
     }
-    pub fn graphics(&self) -> Graphics {
+    /// [`Rendering::Cpu`] or [`Rendering::Gpu`].
+    pub fn rendering(&self) -> Rendering {
         match self {
-            #[cfg(target_os = "macos")]
-            Self::Metal(_) => Graphics::Metal,
-            #[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
-            Self::Wgpu(_) => Graphics::Wgpu,
-            Self::Cpu(_) => Graphics::Cpu,
+            Self::Cpu(_) => Rendering::Cpu,
+            #[cfg(any(target_os = "macos", feature = "wgpu"))]
+            _ => Rendering::Gpu,
         }
     }
 }

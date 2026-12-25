@@ -2,6 +2,7 @@
 use crate::{
     access::RowFact,
     canvas::Canvas,
+    close,
     each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
     edit::{AreaSpec, InputSpec},
     entity::{Cx, Entity, Handler},
@@ -11,7 +12,7 @@ use crate::{
     key::KeyId,
     list::{ListSource, Row, derive_rows},
     movable::Movable,
-    native::{MotionEvent, WindowChange},
+    native::{MotionEvent, WindowEvent},
     record::{
         Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, OfView, OwnSpec,
         Prop, Property, Recorder, Run, Setting, Shows, Site, Slot, Target, TextSource, report,
@@ -642,7 +643,19 @@ impl<'a, V: 'static> Ui<'a, V> {
 }
 pub(crate) fn build<V: View>(view: &Entity<V>) -> Fill {
     let view = view.clone();
-    Rc::new(move |rec| view.peek(|v| v.build(&mut Ui::new(rec, &view))))
+    Rc::new(move |rec| {
+        let id = view.id();
+        if close::is_asked(id) {
+            for (leaves, call) in [(false, close::entered as fn(u32)), (true, close::left)] {
+                rec.hooks.push(Hook {
+                    owner: view.place(),
+                    leaves,
+                    call: Rc::new(move || call(id)),
+                });
+            }
+        }
+        view.peek(|v| v.build(&mut Ui::new(rec, &view)));
+    })
 }
 impl<V: 'static, T: 'static> RowUi<'_, V, T> {
     pub(crate) fn add_fact(&mut self, fact: RowFact<V, T>) -> u16 {
@@ -1357,7 +1370,7 @@ listeners! {
     on_motion MotionEvent, Motion false motion;
     /// The focus, the pointer lock or fullscreen of the window changed. Each element that listens
     /// gets this, wherever the focus is.
-    on_window WindowChange, Window false window;
+    on_window WindowEvent, Window false window;
     /// The keyboard focus came to the element or into it, or left it.
     on_focus bool, Focus false inside;
 }

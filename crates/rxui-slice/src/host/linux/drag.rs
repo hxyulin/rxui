@@ -15,6 +15,10 @@ use winit::{
     window::{Window, WindowId},
 };
 
+/// Seconds between two looks for news of a drag. winit does not wake for them, because they are in
+/// a queue that it does not know.
+const LOOK: f64 = 1. / 120.;
+
 /// Drags between windows on Wayland.
 pub(super) struct Router {
     adapter: WaylandAdapter,
@@ -37,6 +41,9 @@ impl Router {
     }
     pub fn remove(&mut self, window: WindowId) {
         self.adapter.unregister(window);
+    }
+    pub fn wakes_at(&self) -> Option<f64> {
+        self.source.map(|_| super::now() + LOOK)
     }
 }
 impl Shown {

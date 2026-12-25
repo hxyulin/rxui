@@ -18,6 +18,8 @@
 #[cfg(target_arch = "wasm32")]
 mod bitmap;
 #[cfg(target_arch = "wasm32")]
+mod clipboard;
+#[cfg(target_arch = "wasm32")]
 mod field;
 #[cfg(all(target_arch = "wasm32", feature = "wgpu"))]
 mod gpu;
@@ -25,6 +27,8 @@ mod gpu;
 mod input;
 #[cfg(target_arch = "wasm32")]
 mod page;
+#[cfg(target_arch = "wasm32")]
+mod settings;
 // Other systems compile it only for its tests.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod translate;
@@ -88,6 +92,8 @@ pub(crate) fn now() -> f64 {
 }
 
 #[cfg(target_arch = "wasm32")]
+pub(crate) use clipboard::read_clipboard;
+#[cfg(target_arch = "wasm32")]
 pub use graphics::GraphicsError;
 #[cfg(target_arch = "wasm32")]
-pub use page::{Rendering, WebApp, WebCanvas, WebError, log_panics};
+pub use page::{WebApp, WebCanvas, WebError, log_panics};

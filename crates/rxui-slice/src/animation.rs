@@ -8,6 +8,7 @@
 //! everything again when an entry in the table of colors changes.
 use crate::{
     scene::{Paint, Space},
+    settings,
     style::Look,
     timer,
     tree::{Kind, NONE, Own, Scope, Tree, What, flag},
@@ -171,7 +172,6 @@ impl Movement {
 }
 
 thread_local! {
-    static REDUCED: Cell<bool> = const { Cell::new(false) };
     /// The values that move.
     static VALUES: RefCell<Vec<Rc<dyn Step>>> = const { RefCell::new(Vec::new()) };
     /// Whether there are such values. Each frame asks, and this has no destructor to look after.
@@ -179,13 +179,9 @@ thread_local! {
     /// When they moved last.
     static STEPPED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
 }
-/// With `on`, everything that would move is at its target at once, on this thread. This is for users
-/// who ask their system for less motion.
-pub fn set_reduce_motion(on: bool) {
-    REDUCED.set(on);
-}
+/// With this, everything that would move is at its target at once.
 fn is_reduced() -> bool {
-    REDUCED.get()
+    settings::reduces_motion()
 }
 /// Something that moves with the clock of the thread.
 trait Step {

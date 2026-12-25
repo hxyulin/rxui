@@ -296,7 +296,7 @@ fn a_password_shows_dots_and_keeps_its_secret() {
     }
     let secret = Value::new("two words".to_owned());
     let mut t = TestUi::new(Login(secret.clone()), [400., 300.]);
-    t.window().set_clipboard(OwnClipboard::default());
+    crate::embed::set_clipboard(OwnClipboard::default());
     t.key(Key::Tab);
     assert_eq!(t.texts(), ["•••••••••"]);
     assert_eq!(t.find(Role::PasswordInput).text, "•••••••••");
@@ -343,7 +343,7 @@ fn random_edits_of_lines_agree_with_a_simple_model() {
         let view = Note::new("start\nline");
         let value = view.text.clone();
         let mut t = TestUi::of(&Entity::new(view), [400., 300.]);
-        t.window().set_clipboard(OwnClipboard::default());
+        crate::embed::set_clipboard(OwnClipboard::default());
         t.key(Key::Tab);
         for step in 0..60 {
             let what = r.below(12);

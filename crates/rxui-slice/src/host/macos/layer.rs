@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     host::{
-        GraphicsError, HostError, Refresh, Target,
+        AppError, GraphicsError, Refresh, Target,
         hardware::Image as Picture,
         surfaces::{NoSurface, Surfaces},
         video::Spot,
@@ -304,30 +304,30 @@ impl Layer {
         window: &Window,
         device: &ProtocolObject<dyn MTLDevice>,
         wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self, HostError> {
+    ) -> Result<Self, AppError> {
         Self::new(window, Content::Metal(MetalContent::new(device, wake)))
     }
     /// Layers for surfaces that the CPU fills. A video is below the content.
-    pub fn cpu(window: &Window) -> Result<Self, HostError> {
+    pub fn cpu(window: &Window) -> Result<Self, AppError> {
         let content = Content::Cpu {
             stage: Stage::new(),
             surfaces: Surfaces::default(),
         };
         Self::new(window, content)
     }
-    fn new(window: &Window, content: Content) -> Result<Self, HostError> {
-        let main = MainThreadMarker::new().ok_or(HostError::Unsupported)?;
+    fn new(window: &Window, content: Content) -> Result<Self, AppError> {
+        let main = MainThreadMarker::new().ok_or(AppError::Unsupported)?;
         let Ok(RawWindowHandle::AppKit(handle)) = window.window_handle().map(|h| h.as_raw()) else {
-            return Err(HostError::Unsupported);
+            return Err(AppError::Unsupported);
         };
         // SAFETY: The handle points to the NSView of the window, which lives as long as
         // `window` is borrowed. This is the main thread.
         let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
         // Since macOS 14.
         if !view.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
-            return Err(HostError::Unsupported);
+            return Err(AppError::Unsupported);
         }
-        let native = view.window().ok_or(HostError::Unsupported)?;
+        let native = view.window().ok_or(AppError::Unsupported)?;
         // The layer is set first, so the view does not create one. AppKit keeps the frame of
         // the layer equal to the view.
         view.setLayer(Some(match &content {
@@ -382,7 +382,7 @@ impl Layer {
     }
     /// An image for the first frame, before the window is visible. It does not wait, because no
     /// image is in use. Returns `None` later, because further images come from the other thread.
-    pub fn first_image(&mut self, size: [u32; 2]) -> Result<Option<Image>, HostError> {
+    pub fn first_image(&mut self, size: [u32; 2]) -> Result<Option<Image>, AppError> {
         match &self.content {
             Content::Metal(metal) if metal.supply.is_some() => Ok(None),
             Content::Metal(metal) => {
@@ -423,12 +423,12 @@ impl Layer {
     }
     /// An image of a size, if one is free. Otherwise, `wake` runs when Metal has one, and a
     /// surface can be free at the next refresh.
-    pub fn take_image(&mut self, size: [u32; 2]) -> Result<Option<Image>, HostError> {
+    pub fn take_image(&mut self, size: [u32; 2]) -> Result<Option<Image>, AppError> {
         match &mut self.content {
             Content::Metal(metal) => Ok(metal.supply().take(size).map(Image::Drawable)),
             Content::Cpu { surfaces, .. } => match surfaces.take(size, Surface::bgra) {
                 Ok(at) => Ok(at.map(Image::Surface)),
-                Err(NoSurface) => Err(HostError::NoSurface),
+                Err(NoSurface) => Err(AppError::NoSurface),
             },
         }
     }

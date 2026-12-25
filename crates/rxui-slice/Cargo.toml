@@ -20,6 +20,7 @@ window = [
     "accessibility",
     "dep:accesskit_winit",
     "dep:winit",
+    "dep:rfd",
     "dep:arboard",
     "dep:draglet",
     "dep:memmap2",
@@ -31,6 +32,7 @@ window = [
     "dep:wayland-client",
     "dep:wayland-protocols",
     "dep:x11rb",
+    "dep:zbus",
     "dep:block2",
     "dep:objc2-app-kit",
     "dep:objc2-core-foundation",
@@ -40,7 +42,11 @@ window = [
     "dep:objc2-quartz-core",
     "objc2-metal/block2",
     "objc2-metal/objc2-io-surface",
+    "objc2-foundation/NSAppleEventDescriptor",
+    "objc2-foundation/NSAppleEventManager",
+    "objc2-foundation/NSArray",
     "objc2-foundation/NSNotification",
+    "objc2-foundation/NSProcessInfo",
     "objc2-foundation/NSObjCRuntime",
     "objc2-foundation/NSOperation",
     "objc2-foundation/block2",
@@ -65,6 +71,11 @@ unicode-segmentation = "1.13.3"
 wgpu = { workspace = true, optional = true }
 winit = { workspace = true, optional = true }
 
+# Dialogs for files, and the thread that waits for them.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+pollster = { version = "1.0.1", optional = true }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"], optional = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6.2", optional = true }
 objc2 = "0.6.5"
@@ -74,14 +85,20 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSAccessibilityConstants",
     "NSAccessibilityProtocols",
     "NSApplication",
+    "NSCell",
     "NSColor",
+    "NSColorSpace",
     "NSEvent",
+    "NSMenu",
+    "NSMenuItem",
+    "NSPanel",
     "NSPasteboard",
     "NSResponder",
     "NSScreen",
     "NSTextInputContext",
     "NSView",
     "NSWindow",
+    "NSWorkspace",
     "objc2-core-foundation",
     "objc2-quartz-core",
 ], optional = true }
@@ -151,7 +168,6 @@ draglet = { workspace = true, features = ["wayland"], optional = true }
 # The version of wgpu. Asks Vulkan which memory of a decoder it can read.
 ash = { version = "0.38.0", default-features = false, optional = true }
 memmap2 = { version = "0.9.12", optional = true }
-pollster = { version = "1.0.1", optional = true }
 rustix = { version = "1.1.7", default-features = false, features = ["std", "event", "fs", "time"], optional = true }
 # Only for X11. See `src/host/linux/shm.rs` for Wayland.
 # 0.7.3 needs another version of the toolkit than winit.
@@ -162,6 +178,8 @@ wayland-client = { version = "0.31.15", optional = true }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"], optional = true }
 # The state of a window and relative motion on X11, which winit does not tell well. softbuffer uses it too.
 x11rb = { version = "0.14.0", default-features = false, features = ["xinput"], optional = true }
+# The settings of the desktop. The adapter for accessibility already has it.
+zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "0.2.129", optional = true }
@@ -186,6 +204,7 @@ web-sys = { version = "0.3.106", optional = true, features = [
     "ImageData",
     "InputEvent",
     "KeyboardEvent",
+    "MediaQueryList",
     "MouseEvent",
     "Navigator",
     "Node",
@@ -217,6 +236,8 @@ taffy = { workspace = true, features = ["taffy_tree"] }
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # Buffers as a decoder has them.
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["CVPixelBufferPool"] }
+# Makes events of keys.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSGraphicsContext"] }
 # Draws layers into a texture, also without a screen.
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "CARenderer",
@@ -228,7 +249,7 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 # Gets the pictures of a decoder in another program.
 rustix = { version = "1.1.7", default-features = false, features = ["net", "time"] }
 
-# Only the Metal backend, some loops of the CPU backend, and the layers, surfaces and notices of a window may allow unsafe code, in their own modules.
+# Only the Metal backend, some loops of the CPU backend, the layers, surfaces and notices of a window, and the menus and the question to quit on macOS may allow unsafe code, in their own modules.
 [lints.rust]
 missing_docs = "warn"
 unsafe_code = "deny"
@@ -237,6 +258,10 @@ unsafe_op_in_unsafe_fn = "deny"
 [lints.clippy]
 all = "warn"
 undocumented_unsafe_blocks = "warn"
+
+[[example]]
+name = "app_window"
+required-features = ["window"]
 
 [[example]]
 name = "hud_window"
@@ -275,4 +300,8 @@ harness = false
 
 [[test]]
 name = "macos_accessibility"
+harness = false
+
+[[test]]
+name = "macos_quit"
 harness = false

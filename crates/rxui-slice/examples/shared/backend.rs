@@ -4,7 +4,7 @@
     unused_imports,
     reason = "not every example needs all of it"
 )]
-use rxui_slice::host::Graphics;
+use rxui_slice::{App, Rendering};
 
 /// The word after an option.
 pub fn value(name: &str) -> Option<String> {
@@ -14,19 +14,20 @@ pub fn value(name: &str) -> Option<String> {
 pub fn has(name: &str) -> bool {
     std::env::args().any(|a| a == name)
 }
-/// The backend of `--backend cpu|gpu`. The GPU is the default if it can be used.
-pub fn graphics() -> Result<Graphics, String> {
-    let gpu = GPU.ok_or("this build has no GPU backend");
+/// An application with a font of this computer, drawn as [`rendering`] says.
+pub fn app(id: &str) -> Result<App, String> {
+    let (font, family) = super::usage::font();
+    Ok(App::new(id)
+        .font_file(font)
+        .font_family(family)
+        .rendering(rendering()?))
+}
+/// From `--backend cpu|gpu`.
+pub fn rendering() -> Result<Rendering, String> {
     match value("--backend").as_deref() {
-        None => Ok(GPU.unwrap_or(Graphics::Cpu)),
-        Some("gpu" | "metal" | "wgpu") => Ok(gpu?),
-        Some("cpu") => Ok(Graphics::Cpu),
+        None => Ok(Rendering::Auto),
+        Some("gpu" | "metal" | "wgpu") => Ok(Rendering::Gpu),
+        Some("cpu") => Ok(Rendering::Cpu),
         _ => Err("--backend needs cpu or gpu".into()),
     }
 }
-#[cfg(target_os = "macos")]
-const GPU: Option<Graphics> = Some(Graphics::Metal);
-#[cfg(all(target_os = "linux", feature = "wgpu"))]
-const GPU: Option<Graphics> = Some(Graphics::Wgpu);
-#[cfg(not(any(target_os = "macos", all(target_os = "linux", feature = "wgpu"))))]
-const GPU: Option<Graphics> = None;

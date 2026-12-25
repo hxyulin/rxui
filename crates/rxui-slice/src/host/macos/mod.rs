@@ -10,38 +10,52 @@ mod drag;
 mod fullscreen;
 mod hardware;
 mod layer;
+mod menu;
 pub(super) mod notices;
 mod pacing;
 mod pasteboard;
+mod quit;
+mod settings;
 mod stage;
 mod surface;
 #[cfg(test)]
 mod tests;
+mod wheel;
 
 use super::{
-    Accessibility, Canvas, ContentId, Create, Graphics, GraphicsError, HostError, Input, Message,
-    Refresh, Renderer, Report, Shell, WindowOptions,
+    Accessibility, AppError, Canvas, ContentId, GraphicsError, Input, Message, Refresh, Renderer,
+    Report, Shell,
     capture::{Lock, Native},
     drag::is_drop,
-    guarded, sleep, time,
-    video::{VideoStream, VideoWriter},
+    guarded,
+    life::{self, Screens},
+    sleep, time,
+    video::{Maker, VideoStream},
     waker,
 };
-use crate::{MotionEvent, Window, scene::VideoId};
+use crate::{
+    MenuBar, MotionEvent, Rendering, Window,
+    app::{self, Opening},
+    clipboard,
+};
 use fullscreen::{Step, Watch};
 pub use hardware::Source;
 pub(super) use hardware::{Buffer, Importer};
 pub use layer::now;
 use layer::{Image, Layer};
+use menu::{Choice, Menus};
+use objc2::MainThreadMarker;
 use pacing::{Pace, Start};
 use pasteboard::Pasteboard;
 use std::sync::{Arc, Mutex};
 pub(super) use surface::Surface;
+pub(super) use wheel::wheel_step;
 use winit::{
     application::ApplicationHandler,
-    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
+    dpi::{PhysicalPosition, PhysicalSize},
     event::{DeviceEvent, DeviceId, StartCause, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopBuilder},
+    platform::macos::EventLoopBuilderExtMacOS as _,
     window::{CursorGrabMode, Fullscreen, WindowId},
 };
 
@@ -49,6 +63,10 @@ use winit::{
 /// a refresh, and a video often has a picture only for every second one.
 const IDLE_REFRESHES: u32 = 8;
 
+/// Ends what the system could still call.
+pub(super) fn forget() {
+    quit::remove();
+}
 /// Creates what the first frame would create otherwise.
 fn prepare(renderer: &mut Renderer) -> Result<(), GraphicsError> {
     if let Some(metal) = renderer.metal() {
@@ -82,6 +100,9 @@ impl Native for System<'_> {
     }
     fn set_fullscreen(&mut self, is_fullscreen: bool) {
         (self.0).set_fullscreen(is_fullscreen.then_some(Fullscreen::Borderless(None)));
+    }
+    fn drag(&mut self) -> Result<(), String> {
+        self.0.drag_window().map_err(|error| error.to_string())
     }
 }
 
@@ -120,6 +141,9 @@ impl Shown {
     /// Does what the application asked for. Returns whether it asked for anything.
     fn fulfill(&mut self, window: &mut Window) -> bool {
         self.input.show_cursor(window, &self.native);
+        if let Some(title) = window.take_title() {
+            self.native.set_title(&title);
+        }
         let system = &mut System(&self.native);
         self.input.fulfill(window, system, now())
     }
@@ -156,29 +180,45 @@ pub(super) struct State {
     presented: Arc<Mutex<Vec<(u64, f64)>>>,
     /// When a waiting change can be drawn, if the display does not call before.
     next_start: Option<f64>,
+    mtm: MainThreadMarker,
+    menus: Menus,
 }
 impl State {
-    pub fn new(mut shell: Shell, _: &EventLoop<Message>) -> Result<Self, HostError> {
+    /// Changes what winit does by default.
+    pub fn prepare(builder: &mut EventLoopBuilder<Message>) {
+        // Its "Quit" ends the process without a question.
+        builder.with_default_menu(false);
+    }
+    pub fn new(mut shell: Shell, _: &EventLoop<Message>) -> Result<Self, AppError> {
         prepare(&mut shell.renderer)?;
+        clipboard::set_clipboard(Pasteboard::general());
+        let mtm = MainThreadMarker::new().ok_or(AppError::Unsupported)?;
+        crate::settings::on_first_use(settings::follow);
+        let wake = waker(shell.proxy.clone());
+        let ask = wake.clone();
+        let can_ask = quit::install(mtm, move || {
+            app::request(app::Request::AskToQuit);
+            ask();
+        });
+        if !can_ask {
+            log::warn!("the Dock and the end of a session quit without a question");
+        }
         Ok(Self {
+            mtm,
+            menus: Menus::new(mtm, wake),
             shell,
             windows: Vec::new(),
             presented: Arc::default(),
             next_start: None,
         })
     }
-    /// Makes a video, which has a layer of its own if the CPU draws.
-    pub fn video(
-        &self,
-        id: VideoId,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> (VideoStream, VideoWriter) {
-        match self.shell.renderer.graphics() {
-            Graphics::Metal => VideoStream::for_content(id, Importer::Metal, wake),
-            Graphics::Cpu => {
-                VideoStream::for_layers(id, Box::new(Surface::nv12), Importer::Layer, wake)
-            }
-        }
+    /// Makes videos, which have a layer of their own if the CPU draws.
+    pub fn video_maker(&mut self) -> Maker {
+        let rendering = self.shell.renderer.rendering();
+        Box::new(move |id, wake| match rendering {
+            Rendering::Gpu => VideoStream::for_content(id, Importer::Metal, wake),
+            _ => VideoStream::for_layers(id, Box::new(Surface::nv12), Importer::Layer, wake),
+        })
     }
     pub fn take_presented(&mut self) {
         let presented = std::mem::take(&mut *self.presented.lock().expect("lock poisoned"));
@@ -190,18 +230,10 @@ impl State {
             self.shell.report(Report::Presented { frame, time });
         }
     }
-    fn open(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        options: WindowOptions,
-        create: Create,
-    ) -> Result<(), HostError> {
-        let attributes = winit::window::Window::default_attributes()
-            .with_title(options.title)
-            .with_inner_size(LogicalSize::new(options.size[0], options.size[1]))
-            .with_fullscreen((options.is_fullscreen).then_some(Fullscreen::Borderless(None)))
-            .with_visible(false);
-        let native = (event_loop.create_window(attributes)).map_err(HostError::Window)?;
+    fn open(&mut self, event_loop: &ActiveEventLoop, opening: Opening) -> Result<(), AppError> {
+        let attributes = life::attributes(&self.shell, event_loop, &opening);
+        let options = opening.options.clone();
+        let native = (event_loop.create_window(attributes)).map_err(AppError::Window)?;
         let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         let wake = waker(self.shell.proxy.clone());
         let layer = match self.shell.renderer.metal() {
@@ -211,14 +243,11 @@ impl State {
         let (size, scale) = (native.inner_size(), native.scale_factor());
         let logical = size.to_logical::<f32>(scale);
         let contents = &mut self.shell.contents;
-        let content = create(
-            &mut contents.0,
-            [logical.width, logical.height],
-            scale as f32,
-        );
+        let logical = [logical.width, logical.height];
+        let content = opening.open(&mut contents.0, logical, scale as f32);
         let window = contents.get(content);
-        window.set_colors(options.background, &options.colors);
-        window.set_clipboard(Pasteboard::general());
+        window.set_time(time());
+        window.set_shortcuts(self.shell.has_shortcuts);
         let mut input = Input::new(true);
         if options.is_fullscreen {
             input.capture.fullscreen_started(now());
@@ -233,7 +262,7 @@ impl State {
             number: self.shell.opened,
             size: [0; 2],
             scale: 1.,
-            pace: Pace::new(self.shell.renderer.graphics() == Graphics::Metal),
+            pace: Pace::new(self.shell.renderer.rendering() == Rendering::Gpu),
             refresh: None,
             idle: 0,
             input,
@@ -253,7 +282,7 @@ impl State {
     }
     /// Draws the changes of a window into an image, if there is one, and shows them with a new
     /// picture of a video in its own layer. Returns whether something was new.
-    fn draw(&mut self, at: usize, image: Option<&Image>) -> Result<bool, HostError> {
+    fn draw(&mut self, at: usize, image: Option<&Image>) -> Result<bool, AppError> {
         let start = now();
         self.shell.frames += 1;
         let frame = self.shell.frames;
@@ -283,7 +312,7 @@ impl State {
         if counts.is_some() {
             shown.layer.set_background(shown.canvas.background());
         }
-        let is_metal = self.shell.renderer.graphics() == Graphics::Metal;
+        let is_metal = self.shell.renderer.rendering() == Rendering::Gpu;
         let is_new = counts.is_some() && (is_metal || !shown.canvas.damage().is_empty());
         let follower = shown.canvas.follower.as_mut();
         let spot = follower.as_ref().map(|f| f.spot());
@@ -318,7 +347,7 @@ impl State {
         });
         Ok(true)
     }
-    fn recover(&mut self, error: GraphicsError) -> Result<(), HostError> {
+    fn recover(&mut self, error: GraphicsError) -> Result<(), AppError> {
         let canvases = self.windows.iter_mut().map(|shown| &mut shown.canvas);
         if self.shell.renderer.recover(error, canvases)? {
             prepare(&mut self.shell.renderer)?;
@@ -332,7 +361,7 @@ impl State {
         Ok(())
     }
     /// Draws a window if it has changes and its refresh has room for a frame.
-    fn turn_window(&mut self, at: usize) -> Result<(), HostError> {
+    fn turn_window(&mut self, at: usize) -> Result<(), AppError> {
         let shown = &mut self.windows[at];
         let window = self.shell.contents.get(shown.content);
         let called = shown.layer.take_refresh();
@@ -378,7 +407,7 @@ impl State {
         Ok(())
     }
     /// Draws the windows that can have a frame now, and says which ones need further calls.
-    fn turn(&mut self) -> Result<(), HostError> {
+    fn turn(&mut self) -> Result<(), AppError> {
         self.next_start = None;
         for at in 0..self.windows.len() {
             self.turn_window(at)?;
@@ -417,14 +446,15 @@ impl State {
         Ok(())
     }
 }
-impl State {
-    /// Releases all keys and the pointer after a panic of a listener.
-    fn let_go(&mut self) {
-        for shown in &mut self.windows {
-            let system = &mut System(&shown.native);
-            let window = self.shell.contents.get(shown.content);
-            (shown.input).let_go_after_panic(window, system);
-        }
+impl Screens for State {
+    fn shell(&mut self) -> &mut Shell {
+        &mut self.shell
+    }
+    fn open(&mut self, event_loop: &ActiveEventLoop, opening: Opening) -> Result<(), AppError> {
+        self.open(event_loop, opening)
+    }
+    fn place(&self, content: ContentId) -> Option<usize> {
+        self.windows.iter().position(|w| w.content == content)
     }
     fn close(&mut self, at: usize) {
         let shown = &mut self.windows[at];
@@ -434,6 +464,32 @@ impl State {
         let shown = self.windows.remove(at);
         // The application can send its movables to another window here.
         self.shell.contents.0.close(shown.content);
+    }
+    fn native(&self, at: usize) -> &winit::window::Window {
+        &self.windows[at].native
+    }
+    fn position(&self, at: usize) -> Option<[f64; 2]> {
+        let native = &self.windows[at].native;
+        let scale = native.scale_factor();
+        let position = native.outer_position().ok()?;
+        Some([position.x, position.y].map(|v| f64::from(v) / scale))
+    }
+    fn end(&mut self, event_loop: &ActiveEventLoop) {
+        if quit::is_waiting() {
+            quit::answer(self.mtm, true);
+        } else {
+            event_loop.exit();
+        }
+    }
+}
+impl State {
+    /// Releases all keys and the pointer after a panic of a listener.
+    fn let_go(&mut self) {
+        for shown in &mut self.windows {
+            let system = &mut System(&shown.native);
+            let window = self.shell.contents.get(shown.content);
+            (shown.input).let_go_after_panic(window, system);
+        }
     }
     fn fulfill(&mut self) -> bool {
         let mut any = false;
@@ -459,9 +515,9 @@ impl ApplicationHandler<Message> for State {
             state.message(event_loop, message)
         });
     }
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, _: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         guarded(self, Self::let_go, |state| {
-            state.event(event_loop, id, &event);
+            state.event(id, &event);
         });
     }
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
@@ -491,12 +547,31 @@ impl ApplicationHandler<Message> for State {
     }
 }
 impl State {
+    /// Does what the user chose in the menus, and shows new ones.
+    fn serve_menus(&mut self) {
+        for choice in self.menus.take_chosen() {
+            let mut windows = self.windows.iter().filter(|w| w.input.keyboard.is_active);
+            let window = windows.next().map(|w| w.content);
+            let window = window.map(|id| self.shell.contents.get(id));
+            match (choice, window) {
+                (Choice::Quit, _) => app::request(app::Request::AskToQuit),
+                (Choice::Role(role), Some(window)) => window.choose_role(role),
+                (Choice::Role(_), None) => {}
+                (Choice::Item(item), Some(window)) => {
+                    window.set_time(time());
+                    window.choose_item(&item);
+                }
+                (Choice::Item(item), None) => item.run(),
+            }
+        }
+        if let Some(menus) = crate::menu::take_new() {
+            self.menus.show(&menus, self.shell.has_shortcuts);
+        }
+    }
     fn start(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.set_control_flow(ControlFlow::Wait);
-        for (options, create) in std::mem::take(&mut self.shell.waiting) {
-            let result = self.open(event_loop, options, create);
-            self.shell.check(event_loop, result);
-        }
+        self.menus.show(&MenuBar::usual(), self.shell.has_shortcuts);
+        life::start(self, event_loop);
     }
     fn message(&mut self, event_loop: &ActiveEventLoop, message: Message) {
         match message {
@@ -519,10 +594,12 @@ impl State {
             }
         }
     }
-    fn event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: &WindowEvent) {
+    fn event(&mut self, id: WindowId, event: &WindowEvent) {
         let Some(at) = self.windows.iter().position(|w| w.native.id() == id) else {
             return;
         };
+        self.shell.places.is_changed |=
+            matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_));
         let shown = &mut self.windows[at];
         let window = self.shell.contents.get(shown.content);
         window.set_time(time());
@@ -532,17 +609,14 @@ impl State {
         }
         let window = self.shell.contents.get(shown.content);
         match event {
-            WindowEvent::CloseRequested => {
-                self.close(at);
-                if self.windows.is_empty() {
-                    event_loop.exit();
-                }
-                return;
-            }
+            // `finish` serves it.
+            WindowEvent::CloseRequested => window.handle().request_close(),
             WindowEvent::Resized(size) => shown.resize(*size, shown.native.scale_factor()),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 shown.resize(shown.native.inner_size(), *scale_factor);
             }
+            // The colors of the system change with it.
+            WindowEvent::ThemeChanged(_) => crate::settings::set_system(settings::read()),
             // After `Occluded`, `about_to_wait` asks the system whether the window is visible.
             _ => (shown.input).event(
                 window,
@@ -569,10 +643,16 @@ impl State {
         for shown in &mut self.windows {
             shown.turn_files(self.shell.contents.get(shown.content));
         }
+        self.serve_menus();
         self.fulfill();
+        life::serve(self, event_loop);
+        if quit::is_waiting() && !self.shell.life.is_over && !app::has_requests() {
+            // A view refused.
+            quit::answer(self.mtm, false);
+        }
         let mut result = self.turn();
         // A binding or a mounted view can ask for something too, and the answer can change values.
-        if result.is_ok() && self.fulfill() {
+        if result.is_ok() && (self.fulfill() | life::serve(self, event_loop)) {
             result = self.turn();
         }
         self.shell.check(event_loop, result);
@@ -582,6 +662,8 @@ impl State {
         let windows = self.windows.iter().map(|w| (&w.input, w.content));
         let contents = &mut self.shell.contents;
         sleep(event_loop, contents, windows, start.min_by(f64::total_cmp));
+        self.serve_menus();
+        life::wake_again(&self.shell);
         self.shell.report(Report::Sleep);
     }
 }

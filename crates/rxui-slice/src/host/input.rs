@@ -24,6 +24,48 @@ pub enum TestInput {
     Wheel([f32; 2]),
 }
 
+/// What a step of the wheel means for its gesture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WheelStep {
+    /// Fingers came to a touchpad.
+    Start,
+    /// Any other step. A wheel with notches has only these, so its gesture ends with the time.
+    Move,
+    /// The fingers left, and the system can go on with the movement.
+    #[cfg_attr(
+        target_os = "linux",
+        allow(dead_code, reason = "Linux leaves that to the application")
+    )]
+    Leave,
+    End,
+}
+impl From<TouchPhase> for WheelStep {
+    /// For systems that do not go on after the fingers left. X11 always tells `Moved`.
+    fn from(phase: TouchPhase) -> Self {
+        match phase {
+            TouchPhase::Started => Self::Start,
+            TouchPhase::Moved => Self::Move,
+            TouchPhase::Ended | TouchPhase::Cancelled => Self::End,
+        }
+    }
+}
+/// Moves what is below the pointer, or what the gesture moved before.
+fn wheel(window: &mut Window, step: WheelStep, delta: [f32; 2]) {
+    if step == WheelStep::Start {
+        window.end_wheel();
+        window.wheel_held(true);
+    }
+    // The system tells the phases with steps that move nothing.
+    if delta != [0.; 2] {
+        window.wheel(delta);
+    }
+    match step {
+        WheelStep::Leave => window.wheel_held(false),
+        WheelStep::End => window.end_wheel(),
+        WheelStep::Start | WheelStep::Move => {}
+    }
+}
+
 /// What a window remembers of its input.
 #[derive(Debug, Default)]
 pub(super) struct Input {
@@ -158,18 +200,80 @@ impl Input {
                 }
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
-                if *phase == TouchPhase::Started {
-                    window.wheel_held(true);
-                }
-                window.wheel(match delta {
+                let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => [-x * WHEEL_STEP, -y * WHEEL_STEP],
                     MouseScrollDelta::PixelDelta(by) => [by.x, by.y].map(|v| -v as f32 / scale),
-                });
-                if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                    window.wheel_held(false);
-                }
+                };
+                #[cfg(target_os = "macos")]
+                let step = super::system::wheel_step(*phase);
+                #[cfg(target_os = "linux")]
+                let step = WheelStep::from(*phase);
+                wheel(window, step, delta);
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Entity, ScrollHandle, Ui, View, engine::tests::engine};
+
+    /// An area of 100 pixels with more below it, in one that moves too.
+    #[derive(Default)]
+    struct Page {
+        outer: ScrollHandle,
+        inner: ScrollHandle,
+    }
+    impl View for Page {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.scroll()
+                .scroll_handle(&self.outer)
+                .height(200.)
+                .show(|ui| {
+                    ui.scroll()
+                        .scroll_handle(&self.inner)
+                        .height(100.)
+                        .show(|ui| {
+                            ui.block().height(140.);
+                        });
+                    ui.block().height(1000.);
+                });
+        }
+    }
+    #[test]
+    fn a_gesture_of_a_touchpad_moves_one_area() {
+        use WheelStep::{End, Leave, Move, Start};
+        let page = Entity::new(Page::default());
+        let mut window = Window::new(&page, [200., 200.], 1.);
+        let mut engine = engine();
+        window.frame(&mut engine);
+        window.pointer_moved([50., 50.]);
+        let mut time = 1.;
+        let mut step = |after: f64, step, by| {
+            time += after;
+            window.set_time(std::time::Duration::from_secs_f64(time));
+            wheel(&mut window, step, [0., by]);
+            window.frame(&mut engine);
+            page.read(|p| [&p.outer, &p.inner].map(|handle| handle.offset()[1]))
+        };
+        step(0., Start, 0.);
+        assert_eq!(step(0.01, Move, 60.), [0., 40.]);
+        // The fingers rest, and then go on.
+        assert_eq!(step(2., Move, 30.), [0., 40.]);
+        // The momentum belongs to the same area.
+        step(0.01, Leave, 0.);
+        assert_eq!(step(0.02, Move, 30.), [0., 40.]);
+        step(0.01, End, 0.);
+        // The next gesture chooses again, also soon after the last one.
+        step(0.01, Start, 0.);
+        assert_eq!(step(0.01, Move, 30.), [30., 40.]);
+        step(0.01, End, 0.);
+        // A wheel with notches has no phases, so the time decides.
+        assert_eq!(step(0.01, Move, -10.), [30., 30.]);
+        assert_eq!(step(0.1, Move, 30.), [30., 40.]);
+        assert_eq!(step(0.1, Move, 30.), [30., 40.]);
+        assert_eq!(step(0.2, Move, 30.), [60., 40.]);
     }
 }

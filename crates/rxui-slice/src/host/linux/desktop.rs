@@ -140,6 +140,21 @@ impl Desktop {
         let mut states = states.value32().into_iter().flatten();
         Ok(states.any(|state| state == self.fullscreen))
     }
+    /// The width of the border at the left, and the height of the title bar.
+    fn frame(&self, window: u32) -> Result<[i32; 2], Error> {
+        let name = self.connection.intern_atom(true, b"_NET_FRAME_EXTENTS")?;
+        let name = name.reply()?.atom;
+        let kind = AtomEnum::CARDINAL;
+        let sides = self
+            .connection
+            .get_property(false, window, name, kind, 0, 4)?
+            .reply()?;
+        let sides: Vec<_> = sides.value32().into_iter().flatten().collect();
+        Ok(match sides[..] {
+            [left, _, top, _] => [left as i32, top as i32],
+            _ => [0; 2],
+        })
+    }
     fn set_fullscreen(&self, window: u32, is_on: bool) -> Result<(), Error> {
         // The last number says that this is an application.
         let data = [u32::from(is_on), self.fullscreen, 0, 1, 0];
@@ -167,6 +182,17 @@ impl X11Window {
             desktop: desktop.zip(number),
             native,
         }
+    }
+    /// Where the frame of the window is. The answer of winit can be from the time before the window
+    /// had a frame. This asks the server.
+    pub fn position(&self) -> Option<[f64; 2]> {
+        let inner = self.native.inner_position().ok()?;
+        let (desktop, window) = self.desktop.as_ref()?;
+        let [left, top] = desktop
+            .frame(*window)
+            .inspect_err(|error| log::warn!("the frame of a window is unknown: {error}"))
+            .ok()?;
+        Some([inner.x - left, inner.y - top].map(f64::from))
     }
     pub fn desktop(&self) -> Option<&Desktop> {
         self.desktop.as_ref().map(|(desktop, _)| &**desktop)
@@ -225,6 +251,9 @@ impl Native for X11Window {
         {
             log::warn!("fullscreen did not change: {error}");
         }
+    }
+    fn drag(&mut self) -> Result<(), String> {
+        self.native.drag_window().map_err(|error| error.to_string())
     }
 }
 

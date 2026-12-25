@@ -18,11 +18,9 @@ fn main() {
 #[cfg(all(target_os = "linux", feature = "window"))]
 mod linux {
     use rxui_slice::{
-        Entity, Ui, View,
-        engine::Engine,
+        App, Entity, Ui, View, WindowOptions,
         host::{
-            Colors, Dmabuf, DmabufFormat, DmabufPlane, Graphics, Host, Matrix, Picture, Refusal,
-            Report, WindowOptions,
+            Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix, Picture, Refusal, Report, video,
         },
     };
     use std::{cell::Cell, os::fd::AsFd as _, rc::Rc, time::Duration};
@@ -35,8 +33,8 @@ mod linux {
     }
 
     pub fn a_refusal_says_why_and_a_copy_still_works() {
-        let mut host = Host::new(Engine::new(), Graphics::Cpu).unwrap();
-        let (stream, writer) = host.video();
+        let mut host = App::new("org.example.test").host().unwrap();
+        let (stream, writer) = video();
         let formats = writer.formats().to_vec();
         let known = *(formats.iter())
             .find(|f| f.format == DmabufFormat::NV12)
@@ -81,11 +79,7 @@ mod linux {
             assert_eq!(import(known, [64, 64], None), Err(Refusal::Memory));
         }
         // A stream of a window without layers would say `NoPlace`.
-        let options = WindowOptions {
-            video: Some(stream),
-            ..WindowOptions::default()
-        };
-        host.open(options, &Entity::new(Empty));
+        let options = WindowOptions::new("Video").video(stream);
         let shown = Rc::new(Cell::new(0));
         host.on_report({
             let shown = shown.clone();
@@ -110,7 +104,10 @@ mod linux {
             }
             stopper.stop();
         });
-        host.run().unwrap();
+        host.run(move |cx| {
+            cx.open_window(options, &Entity::new(Empty));
+        })
+        .unwrap();
         source.join().unwrap();
         assert!(shown.get() > 5, "{} copies were shown", shown.get());
     }

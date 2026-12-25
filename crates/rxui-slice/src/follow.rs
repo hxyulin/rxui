@@ -561,7 +561,8 @@ pub(crate) fn open_queue() -> u16 {
     })
 }
 pub(crate) fn close_queue(window: u16) {
-    QUEUES.with_borrow_mut(|q| q[window as usize] = None);
+    // A window that never opened can end together with the thread, after the queues.
+    let _ = QUEUES.try_with(|q| q.borrow_mut()[window as usize] = None);
 }
 /// Whether a queue is not empty, without the changes that derived values can cause.
 pub(crate) fn has_changes(queue: u16) -> bool {

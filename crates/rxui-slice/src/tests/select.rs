@@ -88,7 +88,7 @@ fn a_drag_selects_across_labels() {
     // The button is not a part of it, and the drag was no click.
     assert_eq!(t.read(|p| p.clicks), 0);
     assert!(t.key(Key::Char('c').with_command()));
-    assert_eq!(t.window().clipboard.read().unwrap(), all);
+    assert_eq!(t.clipboard().unwrap(), all);
     assert!(!t.window().needs_frame());
 }
 #[test]
@@ -176,7 +176,7 @@ fn an_input_keeps_its_keys() {
     assert_eq!(selected(&mut t), "");
     t.key(Key::Char('a').with_command());
     t.key(Key::Char('c').with_command());
-    assert_eq!(t.window().clipboard.read().unwrap(), "12 main road");
+    assert_eq!(t.clipboard().unwrap(), "12 main road");
 }
 #[test]
 fn a_selection_has_a_bar_for_each_line_and_direction() {

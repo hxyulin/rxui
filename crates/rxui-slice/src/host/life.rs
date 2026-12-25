@@ -1,0 +1,163 @@
+//! Windows that open and close while the application runs, for all systems.
+use super::{AppError, Shell, files};
+use crate::{
+    WindowId as ContentId, Windows,
+    app::{self, Opening, Stage},
+    files::FileRequest,
+};
+use winit::event_loop::ActiveEventLoop;
+
+/// The windows of one system.
+pub(super) trait Screens {
+    fn shell(&mut self) -> &mut Shell;
+    /// Shows a window. After an error, a part of it can be there.
+    fn open(&mut self, event_loop: &ActiveEventLoop, opening: Opening) -> Result<(), AppError>;
+    /// The place of a window in the list of the system.
+    fn place(&self, content: ContentId) -> Option<usize>;
+    fn close(&mut self, at: usize);
+    fn native(&self, at: usize) -> &winit::window::Window;
+    /// Where the frame of a window is, in the units of [`super::places`], if the system tells it.
+    fn position(&self, at: usize) -> Option<[f64; 2]>;
+    /// Keeps a window until a dialog above it is closed. AppKit does that itself.
+    #[cfg(target_os = "linux")]
+    fn kept(&self, at: usize) -> std::sync::Arc<winit::window::Window>;
+    /// The application has quit.
+    fn end(&mut self, event_loop: &ActiveEventLoop) {
+        event_loop.exit();
+    }
+}
+struct Desk<'a, S> {
+    screens: &'a mut S,
+    event_loop: &'a ActiveEventLoop,
+    /// An error of the first window ends the application.
+    is_first: bool,
+}
+impl<S: Screens> Stage for Desk<'_, S> {
+    fn contents(&mut self) -> &mut Windows {
+        &mut self.screens.shell().contents.0
+    }
+    fn open(&mut self, opening: Opening) {
+        let name = opening.options.saved_as.clone();
+        let before: Vec<_> = self.contents().ids().collect();
+        let result = self.screens.open(self.event_loop, opening);
+        let is_first = std::mem::take(&mut self.is_first);
+        let mut new: Vec<_> = self.contents().ids().collect();
+        new.retain(|id| !before.contains(id));
+        let Err(error) = result else {
+            if let (Some(name), Some(&content)) = (name, new.first()) {
+                let shell = self.screens.shell();
+                shell.places.opened(&shell.id, content, name);
+            }
+            return;
+        };
+        for id in new {
+            Stage::close(self, id);
+        }
+        if is_first {
+            self.screens.shell().check(self.event_loop, Err(error));
+        } else {
+            log::error!("a window did not open: {error}");
+        }
+    }
+    fn close(&mut self, id: ContentId) {
+        match self.screens.place(id) {
+            Some(at) => {
+                let mut places = std::mem::take(&mut self.screens.shell().places);
+                places.closing(id, self.screens.native(at), self.screens.position(at));
+                self.screens.shell().places = places;
+                self.screens.close(at);
+            }
+            None => self.contents().close(id),
+        }
+    }
+    fn bring_to_front(&mut self, id: ContentId) {
+        let Some(at) = self.screens.place(id) else {
+            return;
+        };
+        let native = self.screens.native(at);
+        native.set_minimized(false);
+        native.focus_window();
+        // winit cannot do it on Wayland. This asks the compositor, which decides what happens.
+        #[cfg(target_os = "linux")]
+        if !native.has_focus() {
+            native.request_user_attention(Some(winit::window::UserAttentionType::Informational));
+        }
+    }
+    fn ask_for_files(&mut self, id: Option<ContentId>, request: FileRequest) {
+        let at = id.and_then(|id| self.screens.place(id));
+        let native = at.map(|at| self.screens.native(at));
+        #[cfg(target_os = "linux")]
+        let keep = at.map(|at| self.screens.kept(at));
+        #[cfg(target_os = "macos")]
+        let keep = ();
+        files::show(request, native, self.event_loop, keep);
+    }
+}
+/// Runs the function that starts the application.
+pub(super) fn start(screens: &mut impl Screens, event_loop: &ActiveEventLoop) {
+    if let Some(run) = screens.shell().start.take() {
+        let root = screens.shell().root.clone();
+        root.update(|(), cx| run(cx));
+    }
+    serve(screens, event_loop);
+}
+/// Opens, closes and quits as the application asked. Returns whether it asked for anything.
+pub(super) fn serve(screens: &mut impl Screens, event_loop: &ActiveEventLoop) -> bool {
+    if screens.shell().places.is_changed {
+        let mut places = std::mem::take(&mut screens.shell().places);
+        places.look(|id| {
+            let at = screens.place(id)?;
+            Some((screens.native(at), screens.position(at)))
+        });
+        screens.shell().places = places;
+    }
+    let mut life = std::mem::take(&mut screens.shell().life);
+    let any = life.serve(&mut Desk {
+        screens,
+        event_loop,
+        is_first: life.opened == 0,
+    });
+    let is_over = life.is_over;
+    screens.shell().life = life;
+    if is_over {
+        screens.end(event_loop);
+    }
+    any
+}
+/// Wakes the thread again if something is left to serve.
+pub(super) fn wake_again(shell: &Shell) {
+    if app::has_requests() {
+        shell.proxy.send_event(super::Message::Wake).ok();
+    }
+}
+/// The part of the options that all systems have.
+pub(super) fn attributes(
+    shell: &Shell,
+    event_loop: &ActiveEventLoop,
+    opening: &Opening,
+) -> winit::window::WindowAttributes {
+    use winit::{
+        dpi::LogicalSize,
+        window::{Fullscreen, WindowLevel},
+    };
+    let options = &opening.options;
+    let size = |[width, height]: [f32; 2]| LogicalSize::new(width, height);
+    let mut attributes = winit::window::Window::default_attributes()
+        .with_title(options.title.get())
+        .with_inner_size(size(options.size))
+        .with_resizable(options.is_resizable)
+        .with_fullscreen((options.is_fullscreen).then_some(Fullscreen::Borderless(None)))
+        .with_decorations(options.has_frame)
+        .with_window_level(match options.is_on_top {
+            true => WindowLevel::AlwaysOnTop,
+            false => WindowLevel::Normal,
+        })
+        .with_visible(false);
+    if let Some(min) = options.min_size {
+        attributes = attributes.with_min_inner_size(size(min));
+    }
+    if let Some(max) = options.max_size {
+        attributes = attributes.with_max_inner_size(size(max));
+    }
+    (shell.places).restore(&shell.id, options, attributes, event_loop)
+}

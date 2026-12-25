@@ -1,9 +1,8 @@
 //! Movements of values and elements.
 use super::{docking::Desk, *};
 use crate::{
-    ListValue, Movable, Pose, Role, Spring, TestUi, Ui, Value,
+    ListValue, Movable, Pose, Role, Spring, SystemState, TestUi, Ui, Value,
     scene::{Paint, Space},
-    set_reduce_motion,
 };
 use std::{fmt::Write as _, time::Duration};
 
@@ -324,7 +323,10 @@ fn less_motion_ends_everything_at_once() {
     t.read(|p| p.fade.animate_to(0., Spring::default()));
     t.update(|p, _| p.is_on.set(true));
     run(&mut t, 2);
-    set_reduce_motion(true);
+    t.set_system(SystemState {
+        reduce_motion: true,
+        ..SystemState::default()
+    });
     t.advance(FRAME);
     assert_eq!(t.read(|p| p.fade.get()), 0.);
     assert!(is_idle(&mut t));
@@ -333,7 +335,6 @@ fn less_motion_ends_everything_at_once() {
     assert_eq!(t.read(|p| p.fade.get()), 1.);
     t.update(|p, _| p.shown.set(false));
     assert!(left(&mut t).is_empty() && is_idle(&mut t));
-    set_reduce_motion(false);
 }
 
 struct Room(Movable, Value<bool>);

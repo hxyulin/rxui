@@ -1,4 +1,4 @@
-//! Windows on macOS and Linux, drawn with the GPU or the CPU, see [`Graphics`].
+//! Windows on macOS and Linux, drawn with the GPU or the CPU, see [`Rendering`].
 //!
 //! All windows, events and frames belong to the main thread. It never waits for the GPU or the
 //! screen: a frame starts when there is a free image and the backend has a free buffer. Otherwise
@@ -11,12 +11,16 @@
 //! What all systems share is here: input, content, videos and reports. Each system has a module
 //! with its `State`, which opens the windows and decides when a frame starts.
 mod access;
+mod app;
 mod capture;
 mod drag;
+mod files;
 mod graphics;
 mod hardware;
 mod input;
 mod keyboard;
+mod life;
+mod places;
 mod renderer;
 mod surfaces;
 #[cfg(target_os = "linux")]
@@ -29,10 +33,12 @@ mod unseen;
 mod video;
 
 use crate::{
-    Entity, FrameCounts, View, Window, WindowId as ContentId, Windows, scene::VideoId, set_waker,
+    Cx, Entity, FrameCounts, Rendering, Window, WindowId as ContentId, Windows, app::Life,
+    clipboard, settings, value::set_waker,
 };
 use access::Accessibility;
-pub use graphics::{Graphics, GraphicsError, Target};
+pub use app::{App, AppIcon};
+pub use graphics::{GraphicsError, Target};
 pub use hardware::{Refusal, VideoBuffer};
 use input::Input;
 pub use input::TestInput;
@@ -40,7 +46,6 @@ pub use renderer::{Canvas, Renderer};
 use std::{
     fmt,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
-    rc::Rc,
     time::Duration,
 };
 use system::State;
@@ -48,7 +53,7 @@ use system::State;
 pub use system::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix};
 pub use system::{Source, now};
 use unseen::Unseen;
-pub use video::{Arrival, Picture, VideoStream, VideoWriter};
+pub use video::{Arrival, Picture, VideoStream, VideoWriter, video};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 
 /// One call of the display, on the clock of [`now`].
@@ -61,11 +66,11 @@ pub struct Refresh {
     pub target: f64,
 }
 
-/// Why the host stopped.
+/// Why an application could not start, or ended.
 #[derive(Debug)]
 #[non_exhaustive]
-pub enum HostError {
-    /// The host needs macOS 14, or Linux with Wayland or X11. On macOS, it also needs the main
+pub enum AppError {
+    /// RXUI needs macOS 14, or Linux with Wayland or X11. On macOS, it also needs the main
     /// thread.
     Unsupported,
     /// The event loop failed.
@@ -76,8 +81,11 @@ pub enum HostError {
     Graphics(GraphicsError),
     /// The system has no memory for the content of a window.
     NoSurface,
+    /// The font with this number has no face that can be used. The first call of [`App::font`]
+    /// is 0.
+    InvalidFont(usize),
 }
-impl fmt::Display for HostError {
+impl fmt::Display for AppError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unsupported => f.write_str("this system or thread cannot show windows"),
@@ -85,42 +93,14 @@ impl fmt::Display for HostError {
             Self::Window(error) => write!(f, "no window: {error}"),
             Self::Graphics(error) => write!(f, "drawing failed: {error}"),
             Self::NoSurface => f.write_str("no memory for the content of a window"),
+            Self::InvalidFont(at) => write!(f, "font number {at} has no usable face"),
         }
     }
 }
-impl std::error::Error for HostError {}
-impl From<GraphicsError> for HostError {
+impl std::error::Error for AppError {}
+impl From<GraphicsError> for AppError {
     fn from(error: GraphicsError) -> Self {
         Self::Graphics(error)
-    }
-}
-
-/// How a window looks.
-#[derive(Clone, Debug)]
-pub struct WindowOptions {
-    /// The text in the title bar.
-    pub title: String,
-    /// The window covers the whole screen.
-    pub is_fullscreen: bool,
-    /// Width and height of the content in logical pixels.
-    pub size: [f32; 2],
-    /// Straight sRGB color behind everything.
-    pub background: [f32; 4],
-    /// The colors of the theme as straight sRGB.
-    pub colors: Vec<[f32; 4]>,
-    /// A video that fills the window below the elements.
-    pub video: Option<Rc<VideoStream>>,
-}
-impl Default for WindowOptions {
-    fn default() -> Self {
-        Self {
-            title: String::new(),
-            is_fullscreen: false,
-            size: [800., 600.],
-            background: [0., 0., 0., 1.],
-            colors: Vec::new(),
-            video: None,
-        }
     }
 }
 
@@ -159,7 +139,7 @@ pub enum Report {
     /// frames waited behind each other.
     LeftOut,
     /// A frame was on the screen. This comes when the thread wakes for another reason. On
-    /// macOS with [`Graphics::Cpu`] and on X11 it never comes, because the system does not tell
+    /// macOS with [`Rendering::Cpu`] and on X11 it never comes, because the system does not tell
     /// the time.
     Presented {
         /// The number of the frame.
@@ -172,8 +152,7 @@ pub enum Report {
 }
 
 type Reporter = Box<dyn FnMut(Report)>;
-/// Opens the content of a window with a size and scale.
-type Create = Box<dyn FnOnce(&mut Windows, [f32; 2], f32) -> ContentId>;
+type Start = Box<dyn FnOnce(&mut Cx<'_, ()>)>;
 
 enum Message {
     Wake,
@@ -208,15 +187,25 @@ struct Shell {
     /// The elements of all windows, so that a [`Movable`](crate::Movable) can go from one to
     /// another.
     contents: Contents,
-    /// Windows to open when the host runs.
-    waiting: Vec<(WindowOptions, Create)>,
+    /// Starts the application.
+    start: Option<Start>,
+    /// What `start` gets.
+    root: Entity<()>,
+    life: Life,
+    places: places::Places,
+    /// See [`App::shortcuts`].
+    has_shortcuts: bool,
+    /// See [`App::new`].
+    id: String,
+    #[cfg_attr(target_os = "macos", allow(dead_code, reason = "the bundle has it"))]
+    icon: Option<AppIcon>,
     /// The number of the next window.
     opened: usize,
     /// The number of the last frame.
     frames: u64,
     unseen: Unseen,
     report: Option<Reporter>,
-    failure: Option<HostError>,
+    failure: Option<AppError>,
     proxy: EventLoopProxy<Message>,
 }
 impl Shell {
@@ -226,7 +215,7 @@ impl Shell {
         }
     }
     /// Ends the host after an error.
-    fn check(&mut self, event_loop: &ActiveEventLoop, result: Result<(), HostError>) {
+    fn check(&mut self, event_loop: &ActiveEventLoop, result: Result<(), AppError>) {
         if let Err(error) = result {
             self.failure = Some(error);
             event_loop.exit();
@@ -243,7 +232,7 @@ impl Contents {
     }
 }
 /// Wakes the UI thread from any thread.
-fn waker(proxy: EventLoopProxy<Message>) -> impl Fn() + Send + Sync + 'static {
+fn waker(proxy: EventLoopProxy<Message>) -> impl Fn() + Clone + Send + Sync + 'static {
     move || {
         proxy.send_event(Message::Wake).ok();
     }
@@ -253,7 +242,6 @@ fn waker(proxy: EventLoopProxy<Message>) -> impl Fn() + Send + Sync + 'static {
 pub struct Host {
     event_loop: EventLoop<Message>,
     state: State,
-    videos: u32,
 }
 impl fmt::Debug for Host {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -261,19 +249,35 @@ impl fmt::Debug for Host {
     }
 }
 impl Host {
-    /// Creates a host on the main thread, which draws all its windows in one way.
+    /// Creates a host on the main thread, which draws all its windows in one way. Usually
+    /// [`App::host`] does this.
     ///
     /// # Errors
     ///
     /// Fails if this is not the main thread, or if there is no window system or no GPU for
-    /// `graphics`.
-    pub fn new(engine: crate::engine::Engine, graphics: Graphics) -> Result<Self, HostError> {
-        let event_loop = (EventLoop::with_user_event().build()).map_err(HostError::EventLoop)?;
+    /// [`Rendering::Gpu`].
+    pub fn new(engine: crate::engine::Engine, rendering: Rendering) -> Result<Self, AppError> {
+        Self::with(|| Ok(Renderer::new(engine, rendering)?))
+    }
+    /// Draws with the GPU, or with the CPU if there is none.
+    fn with_gpu(engine: crate::engine::Engine) -> Result<Self, AppError> {
+        Self::with(|| Ok(Renderer::with_gpu_or_cpu(engine)))
+    }
+    fn with(renderer: impl FnOnce() -> Result<Renderer, AppError>) -> Result<Self, AppError> {
+        let mut builder = EventLoop::with_user_event();
+        State::prepare(&mut builder);
+        let event_loop = builder.build().map_err(AppError::EventLoop)?;
         set_waker(waker(event_loop.create_proxy()));
         let shell = Shell {
-            renderer: Renderer::new(engine, graphics)?,
+            renderer: renderer()?,
             contents: Contents::default(),
-            waiting: Vec::new(),
+            start: None,
+            root: Entity::new(()),
+            life: Life::default(),
+            places: places::Places::default(),
+            has_shortcuts: true,
+            id: String::new(),
+            icon: None,
             opened: 0,
             frames: 0,
             unseen: Unseen::default(),
@@ -281,30 +285,10 @@ impl Host {
             failure: None,
             proxy: event_loop.create_proxy(),
         };
-        Ok(Self {
-            state: State::new(shell, &event_loop)?,
-            event_loop,
-            videos: 0,
-        })
-    }
-    /// Shows a view in a window when the host runs. The host ends with its last window.
-    ///
-    /// A [`Movable`](crate::Movable) can go from any window to any other one.
-    pub fn open<V: View>(&mut self, options: WindowOptions, view: &Entity<V>) {
-        let view = view.clone();
-        let create: Create = Box::new(move |all, size, scale| all.open(&view, size, scale));
-        self.state.shell.waiting.push((options, create));
-    }
-    /// Makes a video for [`Ui::video`](crate::Ui::video), which shows it as an element, or for
-    /// [`WindowOptions::video`]. It is gone when nobody keeps the stream.
-    pub fn video(&mut self) -> (Rc<VideoStream>, VideoWriter) {
-        self.videos += 1;
-        let id = VideoId(self.videos);
-        let wake = waker(self.event_loop.create_proxy());
-        let (stream, writer) = self.state.video(id, wake);
-        let stream = Rc::new(stream);
-        self.state.shell.renderer.add_video(&stream);
-        (stream, writer)
+        let mut state = State::new(shell, &event_loop)?;
+        let proxy = event_loop.create_proxy();
+        video::set_maker(state.video_maker(), move || Box::new(waker(proxy.clone())));
+        Ok(Self { state, event_loop })
     }
     /// Sets what gets reports about each frame.
     pub fn on_report(&mut self, f: impl FnMut(Report) + 'static) {
@@ -318,18 +302,26 @@ impl Host {
     pub fn tester(&self) -> Tester {
         Tester(self.event_loop.create_proxy())
     }
-    /// Runs until all windows are closed.
+    /// See [`App::run`].
     ///
     /// # Errors
     ///
-    /// Fails if a window cannot be created, or if drawing fails again and again.
-    pub fn run(self) -> Result<(), HostError> {
+    /// Fails if the first window cannot open, or if drawing fails again and again.
+    pub fn run(self, start: impl FnOnce(&mut Cx<'_, ()>) + 'static) -> Result<(), AppError> {
         let mut state = self.state;
+        state.shell.start = Some(Box::new(start));
         let result = self.event_loop.run_app(&mut state);
         state.take_presented();
+        // They hold connections of the system.
+        video::forget_maker();
+        system::forget();
+        clipboard::use_own();
+        settings::forget();
+        // What still runs cannot open a window any more.
+        crate::app::forget_requests();
         match state.shell.failure {
             Some(error) => Err(error),
-            None => result.map_err(HostError::EventLoop),
+            None => result.map_err(AppError::EventLoop),
         }
     }
 }
