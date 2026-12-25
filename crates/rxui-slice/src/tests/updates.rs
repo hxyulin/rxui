@@ -111,7 +111,7 @@ fn a_view_in_two_placements_shares_values_but_not_state() {
     }
     impl View for Child {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            let opened = ui.state("opened", || Counter::new());
+            let opened = ui.state("opened", Counter::new);
             ui.label(&self.text);
             ui.control(&opened, |ui| {
                 ui.button(&ui.entity().peek(|c| c.count.clone()))

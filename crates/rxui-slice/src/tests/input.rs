@@ -191,7 +191,7 @@ fn the_wheel_scrolls_the_closest_area_that_can_move() {
     assert_eq!(click(&mut t, [5., 5.]), "in2");
     assert!(t.window.wheel([0., 1000.]));
     assert_eq!(click(&mut t, [5., 55.]), "in4");
-    assert_eq!(t.window.wheel([0., 0.]), false);
+    assert!(!t.window.wheel([0., 0.]));
     t.frame();
     // Now the outer one moves: 60 + 140 of content in 100.
     assert!(t.window.wheel([0., 60.]));

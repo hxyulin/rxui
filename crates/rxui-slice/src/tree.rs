@@ -8,7 +8,6 @@ use crate::{
     style::{Length, Style, Styles},
     words::Words,
 };
-use std::rc::Rc;
 
 pub(crate) const NONE: u32 = u32::MAX;
 
@@ -132,7 +131,7 @@ pub(crate) struct ViewBind {
 pub(crate) enum What {
     Build(crate::record::Fill),
     Part(crate::record::Fill),
-    Sized(Rc<dyn Fn(&mut crate::record::Recorder, [f32; 2])>),
+    Sized(crate::record::SizedFill),
     Each(Box<Each>),
 }
 /// Content of an element that runs again.
@@ -141,6 +140,10 @@ pub(crate) struct Scope {
     pub what: What,
     pub states: Vec<State>,
     pub variant: u64,
+    #[cfg_attr(
+        not(debug_assertions),
+        expect(dead_code, reason = "only the check in debug builds reads it")
+    )]
     pub site: Site,
 }
 /// What only some elements have.

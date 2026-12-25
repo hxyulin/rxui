@@ -161,7 +161,7 @@ impl<A: 'static, B: 'static, C: 'static, R: 'static, F: Fn(&A, &B, &C) -> R + 's
     }
 }
 
-/// A value that is computed from others. See [`derive`].
+/// A value that is computed from others. See [`derive()`].
 pub struct Derived<T> {
     value: Value<T>,
     slot: Rc<DeriveSlot>,

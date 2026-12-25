@@ -489,8 +489,8 @@ impl Tree {
         let size =
             [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, content[a] + padding[a])));
         let room = less(size, padding);
-        for axis in 0..2 {
-            if inner[axis].is_infinite() {
+        for (axis, inner) in inner.iter().enumerate() {
+            if inner.is_infinite() {
                 self.fill_late(text, e, axis, axis, room);
             }
         }

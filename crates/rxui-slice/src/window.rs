@@ -1,11 +1,11 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
-    each::{Each, Part, PartBind, Pulled, Record, Step},
+    each::{Each, Part, PartBind, Pulled, Record},
     entity::{Entity, run_deferred},
     follow::{self, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
     input::Pointer,
-    list::RowId,
-    record::{Bound, Content, NO_PARENT, Node, Recorder, Setting, Site},
+    list::{RowId, Step},
+    record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, Setting, Site},
     scene::{Draw, Frame, GlyphUpload},
     text::TextEngine,
     tree::{Kind, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower},
@@ -78,6 +78,10 @@ impl Window {
     /// Shows a view. `size` is in logical pixels, and `scale_factor` is the number of physical
     /// pixels for each.
     pub fn new<V: View>(view: &Entity<V>, size: [f32; 2], scale_factor: f32) -> Self {
+        Self::with_content(build(view), size, scale_factor)
+    }
+    /// The part of `new` that does not depend on the type of the view.
+    fn with_content(content: Fill, size: [f32; 2], scale_factor: f32) -> Self {
         let mut tree = Tree::new();
         tree.scene.size = size;
         tree.scene.scale_factor = scale_factor;
@@ -103,7 +107,7 @@ impl Window {
             checks: Default::default(),
         };
         let mut rec = window.recorder(Vec::new());
-        rec.add(Kind::Group, Words::EMPTY).content = Some(Content::Build(build(view)));
+        rec.add(Kind::Group, Words::EMPTY).content = Some(Content::Build(content));
         let nodes = rec.nodes;
         window.apply(ROOT, nodes);
         window
@@ -386,14 +390,14 @@ impl Window {
         while e != NONE {
             let extra = self.tree.extra(e);
             let scope = extra.and_then(|x| x.scope.as_ref());
-            let same_content = match (scope.map(|s| &s.what), content) {
+            let same_content = matches!(
+                (scope.map(|s| &s.what), content),
                 (None, None)
-                | (Some(What::Build(_)), Some(Content::Build(_)))
-                | (Some(What::Part(_)), Some(Content::Part(_)))
-                | (Some(What::Sized(_)), Some(Content::Sized(_)))
-                | (Some(What::Each(_)), Some(Content::Each(..))) => true,
-                _ => false,
-            };
+                    | (Some(What::Build(_)), Some(Content::Build(_)))
+                    | (Some(What::Part(_)), Some(Content::Part(_)))
+                    | (Some(What::Sized(_)), Some(Content::Sized(_)))
+                    | (Some(What::Each(_)), Some(Content::Each(..)))
+            );
             if self.tree.heads[e as usize].kind == node.kind
                 && extra.and_then(|x| x.key) == node.key
                 && same_content

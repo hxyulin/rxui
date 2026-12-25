@@ -227,10 +227,9 @@ impl<V: View> Test<V> {
         all
     }
     pub fn find(&self, text: &str) -> u32 {
-        let found = self.elements().into_iter();
-        found
-            .filter(|e| self.window.tree.texts[*e as usize].as_str() == text)
-            .next()
+        self.elements()
+            .into_iter()
+            .find(|e| self.window.tree.texts[*e as usize].as_str() == text)
             .unwrap_or_else(|| panic!("no element shows {text:?}"))
     }
     /// Left, top, width and height in the window, without scrolling.

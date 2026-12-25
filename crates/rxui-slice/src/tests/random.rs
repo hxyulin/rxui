@@ -83,19 +83,23 @@ impl View for Everything {
     }
 }
 
+fn everything(r: &mut Random) -> Test<Everything> {
+    Test::new(Everything {
+        signals: ListValue::new((0..r.below(12)).map(|i| signal(&format!("s{i}"), i.into()))),
+        filter: Value::new(0),
+        open: Value::new(false),
+        width: Value::new(30.),
+        fade: Value::new(0.5),
+        title: Value::new("title".to_owned()),
+        plain: 3,
+    })
+}
+
 #[test]
 fn a_changed_window_looks_like_a_new_one() {
     for seed in 0..60 {
         let r = &mut Random(seed * 77 + 5);
-        let mut t = Test::new(Everything {
-            signals: ListValue::new((0..r.below(12)).map(|i| signal(&format!("s{i}"), i.into()))),
-            filter: Value::new(0),
-            open: Value::new(false),
-            width: Value::new(30.),
-            fade: Value::new(0.5),
-            title: Value::new("title".to_owned()),
-            plain: 3,
-        });
+        let mut t = everything(r);
         super::logged();
         let styles = t.window.tree.styles.len();
         for step in 0..60 {
@@ -148,5 +152,48 @@ fn a_changed_window_looks_like_a_new_one() {
             now < styles + 40,
             "styles are given back: {styles}, now {now}"
         );
+    }
+}
+
+#[test]
+fn scrolling_and_resizing_leave_the_same_as_a_full_write() {
+    for seed in 0..60 {
+        let r = &mut Random(seed * 31 + 9);
+        let mut t = everything(r);
+        for i in 0..60 {
+            t.view
+                .peek(|v| v.signals.push(signal("many", f64::from(i))));
+        }
+        for step in 0..80 {
+            match r.below(6) {
+                0 => {
+                    let size = [100. + r.below(400) as f32, 100. + r.below(700) as f32];
+                    t.window.resize(size, 1. + r.below(2) as f32);
+                }
+                1 => {
+                    let at = [r.below(400) as f32, r.below(600) as f32];
+                    t.window.pointer_moved(at);
+                }
+                2 => t.view.peek(|v| {
+                    let at = r.below(v.signals.len() as u32) as usize;
+                    v.signals.remove(at);
+                    v.signals.insert(at / 2, signal("new", f64::from(step)));
+                }),
+                3 => t.view.peek(|v| v.width.set(r.below(300) as f32)),
+                _ => {
+                    // The scroll area is beside the list of all rows.
+                    let scroll = t.rect(t.kind(crate::tree::Kind::Scroll));
+                    t.window.pointer_moved([scroll[0] + 5., scroll[1] + 5.]);
+                    t.window.wheel([0., r.below(500) as f32 - 200.]);
+                }
+            }
+            t.frame();
+            if step % 4 == 3 {
+                let shown = t.screen.shown();
+                t.window.invalidate_scene();
+                t.frame();
+                assert_eq!(shown, t.screen.shown(), "seed {seed}, step {step}");
+            }
+        }
     }
 }

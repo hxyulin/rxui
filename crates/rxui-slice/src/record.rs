@@ -16,19 +16,18 @@ use std::{
     any::{Any, TypeId},
     fmt::{self, Write},
     hash::{DefaultHasher, Hash, Hasher},
-    panic::Location,
     rc::Rc,
 };
 
 /// Where something was written. Only debug builds store it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct Site(#[cfg(debug_assertions)] &'static Location<'static>);
+pub(crate) struct Site(#[cfg(debug_assertions)] &'static std::panic::Location<'static>);
 impl Site {
     #[track_caller]
     pub fn here() -> Self {
         Self(
             #[cfg(debug_assertions)]
-            Location::caller(),
+            std::panic::Location::caller(),
         )
     }
 }
@@ -75,6 +74,8 @@ impl Setting {
 pub type Run = Rc<dyn Fn(&mut Out) -> Setting>;
 /// Writes the content of a part.
 pub(crate) type Fill = Rc<dyn Fn(&mut Recorder)>;
+/// The same for a content that depends on the size of its element.
+pub(crate) type SizedFill = Rc<dyn Fn(&mut Recorder, [f32; 2])>;
 
 #[derive(Clone)]
 pub(crate) enum Bound {
@@ -99,7 +100,7 @@ pub(crate) enum Content {
     /// A view. It runs once, and what it reads does not matter.
     Build(Fill),
     Part(Fill),
-    Sized(Rc<dyn Fn(&mut Recorder, [f32; 2])>),
+    Sized(SizedFill),
     Each(Rc<Vec<Node>>, Rc<dyn RowSet>),
     /// Number of the part in the [`RowSet`].
     Row(u16),

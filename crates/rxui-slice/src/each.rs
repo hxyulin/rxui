@@ -3,7 +3,7 @@ use crate::{
     entity::{Cx, Entity},
     follow::Follower,
     input::EventState,
-    list::{Change, ListValue, Row, RowId},
+    list::{ListValue, Row, RowId, Step},
     record::{Fill, Run, Setting, Site},
     scene::Paint,
     view::Ui,
@@ -16,14 +16,7 @@ use std::{
     rc::Rc,
 };
 
-/// A change of the rows, without their type. The new row of a step is in the [`RowSet`].
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Step {
-    Insert(usize, RowId),
-    Remove(usize),
-    Move(usize, usize),
-    Set(usize),
-}
+/// What changed. The new row of a step is in the [`RowSet`].
 #[derive(Debug)]
 pub(crate) enum Pulled {
     Steps(Vec<Step>),
@@ -110,19 +103,10 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
     fn pull(&self) -> Pulled {
         let mut pulled = self.pulled.borrow_mut();
         pulled.clear();
-        if let Some(changes) = self.list.changes_since(&self.seen) {
-            let steps = changes.into_iter().map(|change| {
-                let (step, row) = match change {
-                    Change::Insert(at, row) => (Step::Insert(at, Row::id(&row)), Some(row)),
-                    Change::Remove(at) => (Step::Remove(at), None),
-                    Change::Move(from, to) => (Step::Move(from, to), None),
-                    Change::Set(at, row) => (Step::Set(at), Some(row)),
-                };
-                pulled.push(row);
-                step
-            });
-            return Pulled::Steps(steps.collect());
+        if let Some(steps) = self.list.changes_since(&self.seen, &mut pulled) {
+            return Pulled::Steps(steps);
         }
+        pulled.clear();
         self.list.with(|rows| {
             pulled.extend(rows.iter().cloned().map(Some));
             Pulled::All(rows.iter().map(Row::id).collect())

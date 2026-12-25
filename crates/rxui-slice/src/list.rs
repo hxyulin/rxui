@@ -54,12 +54,14 @@ impl<T: fmt::Debug> fmt::Debug for Row<T> {
     }
 }
 
-/// One change, in the order in which they happened. `R` is a handle to a row.
-pub(crate) enum Change<R> {
-    Insert(usize, R),
+/// One change, in the order in which they happened. It does not know the type of the rows, so
+/// the code for it exists once.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Step {
+    Insert(usize, RowId),
     Remove(usize),
     Move(usize, usize),
-    Set(usize, R),
+    Set(usize),
 }
 /// The log must not keep the data of rows that are gone.
 struct WeakRow<T>(RowId, Weak<T>);
@@ -76,22 +78,26 @@ struct Rows<T> {
     rows: Vec<Row<T>>,
     free: Vec<u32>,
     slots: u32,
-    changes: Vec<Change<WeakRow<T>>>,
+    changes: Vec<Step>,
+    /// The new row of each change, if it has one.
+    changed: Vec<Option<WeakRow<T>>>,
     /// Number of the first change in `changes`. A follower that saw less compares all rows.
     first: u64,
 }
 impl<T> Rows<T> {
-    fn record(&mut self, change: Change<WeakRow<T>>) {
+    fn record(&mut self, change: Step, row: Option<WeakRow<T>>) {
         // Comparing all rows costs about as much as this many changes.
         if self.changes.len() > self.rows.len() / 4 + 32 {
             self.forget();
         }
         self.changes.push(change);
+        self.changed.push(row);
     }
     fn forget(&mut self) {
         // One more, so that a follower that saw everything until now also compares.
         self.first += self.changes.len() as u64 + 1;
         self.changes.clear();
+        self.changed.clear();
     }
     fn new_id(&mut self) -> RowId {
         let slot = self.free.pop().unwrap_or_else(|| {
@@ -169,6 +175,7 @@ impl<T: 'static> ListValue<T> {
             free: Vec::new(),
             slots: 0,
             changes: Vec::new(),
+            changed: Vec::new(),
             first: 0,
         };
         all.rows = rows
@@ -229,7 +236,7 @@ impl<T: 'static> ListValue<T> {
                 data: Rc::new(data),
             };
             let id = row.id;
-            all.record(Change::Insert(index, WeakRow::new(&row)));
+            all.record(Step::Insert(index, id), Some(WeakRow::new(&row)));
             all.rows.insert(index, row);
             id
         })
@@ -247,7 +254,7 @@ impl<T: 'static> ListValue<T> {
         let row = self.change(|all| {
             let row = all.rows.remove(index);
             all.free.push(row.id.slot);
-            all.record(Change::Remove(index));
+            all.record(Step::Remove(index), None);
             row
         });
         if self.0.selection.row.get() == Some(row.id) {
@@ -264,7 +271,7 @@ impl<T: 'static> ListValue<T> {
             self.change(|all| {
                 let row = all.rows.remove(from);
                 all.rows.insert(to, row);
-                all.record(Change::Move(from, to));
+                all.record(Step::Move(from, to), None);
             });
         }
     }
@@ -276,7 +283,7 @@ impl<T: 'static> ListValue<T> {
         self.change(|all| {
             all.rows[index].data = Rc::new(data);
             let row = WeakRow::new(&all.rows[index]);
-            all.record(Change::Set(index, row));
+            all.record(Step::Set(index), Some(row));
         });
     }
     /// Replaces all rows. A row with the same key as an old one stays the same row, and counts
@@ -339,25 +346,27 @@ impl<T: 'static> ListValue<T> {
         self.0.selection.row.get() == Some(row.id)
     }
 
-    /// Gives the changes since `seen`, or none if all rows have to be compared.
-    pub(crate) fn changes_since(&self, seen: &Cell<Option<u64>>) -> Option<Vec<Change<Row<T>>>> {
+    /// Gives the changes since `seen`, or none if all rows have to be compared. `new` gets the
+    /// new row of each change.
+    pub(crate) fn changes_since(
+        &self,
+        seen: &Cell<Option<u64>>,
+        new: &mut Vec<Option<Row<T>>>,
+    ) -> Option<Vec<Step>> {
         self.follow();
         let all = self.0.rows.borrow();
         let end = all.first + all.changes.len() as u64;
         let from = seen
             .replace(Some(end))
-            .and_then(|s| s.checked_sub(all.first))?;
-        let changes = all.changes.get(from as usize..)?.iter();
-        changes
-            .map(|change| {
-                Some(match change {
-                    Change::Insert(at, row) => Change::Insert(*at, row.upgrade()?),
-                    Change::Remove(at) => Change::Remove(*at),
-                    Change::Move(from, to) => Change::Move(*from, *to),
-                    Change::Set(at, row) => Change::Set(*at, row.upgrade()?),
-                })
-            })
-            .collect()
+            .and_then(|s| s.checked_sub(all.first))? as usize;
+        let steps = all.changes.get(from..)?;
+        for row in &all.changed[from..] {
+            new.push(match row {
+                Some(row) => Some(row.upgrade()?),
+                None => None,
+            });
+        }
+        Some(steps.to_vec())
     }
     pub(crate) fn selected_now(&self) -> Option<RowId> {
         self.0.selection.row.get()
