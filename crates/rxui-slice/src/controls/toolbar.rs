@@ -4,7 +4,7 @@ use crate::{
     Align, Content, Control, Derived, Element, ElementRef, Icon, Key, KeyEvent, Menu, MenuItem,
     Role, ScrollAxes, ScrollBars, ScrollHandle, Ui, Value, derive, kinds, theme,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 const GAP: f32 = 2.;
 const PADDING: f32 = 4.;
@@ -142,6 +142,10 @@ struct BarState {
     is_open: Value<bool>,
     /// None if it is in content or elsewhere.
     focused: Value<Option<Place>>,
+    /// The button that had it last. Tab comes back to it.
+    last: Value<Option<Place>>,
+    /// Tab moves the focus to the end only to leave from there.
+    leaves: Rc<Cell<bool>>,
 }
 struct Scope {
     set: Toolbar,
@@ -174,8 +178,8 @@ impl Scope {
             Place::More => &self.state.more.element,
         }
     }
-    /// The button at the end of those beside each other, from where Tab leaves them.
-    fn end_of_run(&self, from: Place, is_back: bool) -> Option<Place> {
+    /// The buttons beside this one, up to the next content.
+    fn run(&self, from: Place) -> Vec<Place> {
         let shown = self.shown.get();
         let is_content = |at: &usize| matches!(self.set.entries[*at], Entry::Content(_));
         let mut run = Vec::new();
@@ -185,20 +189,24 @@ impl Scope {
                 break;
             }
         }
-        if shown.has_more && (from == Place::More || run.last() == self.last(&shown).as_ref()) {
+        let last = shown.entries.last().map(|at| Place::Entry(*at));
+        if shown.has_more && (from == Place::More || run.last() == last.as_ref()) {
             run.push(Place::More);
         }
         run.retain(|place| self.can_focus(*place));
-        if is_back { run.first() } else { run.last() }.copied()
-    }
-    fn last(&self, shown: &Shown) -> Option<Place> {
-        shown.entries.last().map(|at| Place::Entry(*at))
+        run
     }
     /// Where a key moves the focus. Tab goes on from there.
     fn key(&self, e: &KeyEvent) -> Option<Place> {
         let now = self.state.focused.get()?;
         if e.key == Key::Tab {
-            return self.end_of_run(now, e.modifiers.shift);
+            // From an end of its buttons, Tab leaves the toolbar.
+            let run = self.run(now);
+            return if e.modifiers.shift {
+                run.first().copied()
+            } else {
+                run.last().copied()
+            };
         }
         let places = self.places();
         let at = places.iter().position(|place| *place == now)?;
@@ -253,6 +261,8 @@ impl<V: 'static> Control<V> for Toolbar {
                     let Some(place) = this.key(e).filter(|_| is_plain) else {
                         return;
                     };
+                    let is_new = this.state.focused.get() != Some(place);
+                    this.state.leaves.set(is_new && e.key == Key::Tab);
                     cx.focus(this.element(place));
                     if e.key != Key::Tab {
                         cx.prevent_default();
@@ -381,9 +391,19 @@ fn focus_stop<'u, 'a>(
     button
         .reference(element)
         .on_pointer_down(|_, _, cx| cx.prevent_default())
-        .on_focus(move |this, inside, _| {
-            if inside {
-                this.state.focused.set(Some(place));
+        .on_focus(move |this, inside, cx| {
+            if !inside {
+                return;
+            }
+            if this.state.leaves.take() {
+                return this.state.focused.set(Some(place));
+            }
+            let last = this.state.last.get().filter(|last| *last != place);
+            let comes_in = this.state.focused.get().is_none();
+            this.state.focused.set(Some(place));
+            match last.filter(|last| comes_in && this.run(place).contains(last)) {
+                Some(last) => cx.focus(this.element(last)),
+                None => this.state.last.set(Some(place)),
             }
         })
 }

@@ -5,6 +5,8 @@
 mod menu;
 mod rows;
 mod table;
+mod toast;
+mod tone;
 mod toolbar;
 mod tree;
 mod typed;
@@ -12,6 +14,8 @@ mod typed;
 pub use menu::{MenuPopup, context_menu, menu};
 pub use rows::{RowSelection, TableRows};
 pub use table::{Sort, Table, Width, table};
+pub use toast::{Toast, Toasts, toasts};
+pub use tone::Tone;
 pub use toolbar::{Toolbar, toolbar};
 pub use tree::{Tree, TreeState, tree};
 
@@ -19,6 +23,8 @@ pub use tree::{Tree, TreeState, tree};
 mod menu_tests;
 #[cfg(test)]
 mod table_tests;
+#[cfg(test)]
+mod toast_tests;
 #[cfg(test)]
 mod toolbar_tests;
 #[cfg(test)]

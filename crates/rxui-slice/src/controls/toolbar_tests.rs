@@ -108,9 +108,11 @@ fn the_keyboard_moves_in_it_and_tab_leaves_it() {
     assert_eq!(go(Key::Tab.into()), "Print");
     assert_eq!(go(Key::Right.into()), "Close");
     assert_eq!(go(Key::Tab.with_shift()), "Find");
-    assert_eq!(go(Key::Tab.into()), "Print");
+    // It comes back to the last button, from both sides.
+    assert_eq!(go(Key::Tab.into()), "Close");
+    assert_eq!(go(Key::Left.into()), "Print");
     assert_eq!(go(Key::Tab.into()), "Editor");
-    assert_eq!(go(Key::Tab.with_shift()), "Close");
+    assert_eq!(go(Key::Tab.with_shift()), "Print");
     assert_eq!(go(Key::Home.into()), "Bold");
     assert_eq!(go(Key::Right.into()), "View");
     assert_eq!(go(Key::Down.into()), "View");
