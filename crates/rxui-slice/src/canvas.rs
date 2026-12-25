@@ -239,6 +239,17 @@ impl Plot {
     fn head(&self, series: &Series) -> Instance {
         series.head((series.known().start as f64 - self.start(series)) as f32)
     }
+    /// How many samples each point of the line stands for. `raster` is the number of physical pixels
+    /// per unit. A column gets at least four points, because the line would look different with
+    /// fewer.
+    fn every(&self, series: &Series, raster: f32) -> u32 {
+        let [_, step, ..] = self.scale(series);
+        let samples = 1. / (step * raster);
+        match samples.is_finite() {
+            true => ((samples / 4.) as u32).max(1),
+            false => 1,
+        }
+    }
     /// Left end of the line, the step, the value at the top and the height of 1.
     fn scale(&self, series: &Series) -> [f32; 4] {
         let [_, _, w, h] = self.area;
@@ -274,6 +285,9 @@ enum Shape {
         /// Number of its instance among those of the element, and the samples written so far.
         slot: u32,
         written: Range<u64>,
+        /// The space of that instance, and how many samples each point of the line stands for.
+        space: u32,
+        every: u32,
     },
 }
 /// What a canvas drew last.
@@ -543,6 +557,8 @@ impl Canvas {
                 stroke,
                 slot: 0,
                 written: 0..0,
+                space: 0,
+                every: 1,
             });
         }
     }
@@ -732,12 +748,17 @@ impl Drawing {
                     stroke,
                     slot,
                     written,
+                    space: written_space,
+                    every,
                 } => {
                     *slot = (out.len() - first) as u32;
                     *written = series.known();
-                    out.push(series_instance(series, plot, *stroke, space));
-                    out.push(plot.head(series));
-                    series.write(0..series.entries(), out);
+                    (*written_space, *every) = (space, plot.every(series, raster));
+                    out.extend(series_start(series, plot, *stroke, space, *every));
+                    match every {
+                        1 => series.write(0..series.entries(), out),
+                        _ => series.write_thin(*every, out),
+                    }
                 }
             }
         }
@@ -750,15 +771,26 @@ impl Drawing {
             let Shape::Series {
                 series,
                 plot,
+                stroke,
                 slot,
                 written,
-                ..
+                space,
+                every,
             } = shape
             else {
                 continue;
             };
             let known = series.known();
             if *written == known {
+                continue;
+            }
+            if *every > 1 {
+                let start = series_start(series, plot, *stroke, *space, *every);
+                write(*slot, &start);
+                series.thin_entries_since(*every, written, |entry, entries| {
+                    write(*slot + 2 + entry as u32, entries);
+                });
+                *written = known;
                 continue;
             }
             write(*slot + 1, &[plot.head(series)]);
@@ -772,15 +804,33 @@ impl Drawing {
         }
     }
 }
-fn series_instance(series: &Series, plot: &Plot, stroke: Stroke, space: u32) -> Instance {
-    Instance {
+/// The first two entries of a series with a point for each `every` samples.
+fn series_start(
+    series: &Series,
+    plot: &Plot,
+    stroke: Stroke,
+    space: u32,
+    every: u32,
+) -> [Instance; 2] {
+    let [mut left, mut step, high, unit] = plot.scale(series);
+    let mut head = plot.head(series);
+    if every > 1 {
+        // The place 0 of the line is a sample, which can be between two points.
+        let (start, every) = (plot.start(series), f64::from(every));
+        let point = (start / every).floor();
+        left += ((point * every - start) * f64::from(step)) as f32;
+        step *= every as f32;
+        head = series.thin_head(every as u32, point);
+    }
+    let line = Instance {
         rect: plot.area,
-        shape: plot.scale(series),
+        shape: [left, step, high, unit],
         color: stroke.color,
         border: stroke.width,
         space_kind: Instance::pack(space, Kind::Series),
         ..Instance::default()
-    }
+    };
+    [line, head]
 }
 fn distance(p: Point, a: Point, b: Point) -> f32 {
     let [dx, dy] = [b[0] - a[0], b[1] - a[1]];

@@ -97,34 +97,79 @@ impl Area {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Damage {
     pub areas: Vec<Area>,
+    /// How often [`Self::EXTRA`] doubled, because there were too many areas.
+    doublings: u32,
 }
 impl Damage {
     /// More areas cost more to look up than they save.
-    const MOST: usize = 24;
+    const MOST: usize = 32;
     /// Pixels that drawing an area costs in addition to its own.
     const EXTRA: usize = 1000;
 
     pub fn clear(&mut self) {
         self.areas.clear();
+        self.doublings = 0;
     }
     /// Adds an area, and joins it with others if one larger area is less work.
+    ///
+    /// If there are too many, each one has to be worth more from then on. So areas near each other
+    /// join first, and two far ones never have to because one of them came last.
     pub fn add(&mut self, mut area: Area) {
         if area.is_empty() {
             return;
         }
         // What was added last is often near.
-        while let Some(at) = (self.areas.iter()).rposition(|a| Self::is_better(*a, area)) {
+        while let Some(at) = (self.areas.iter()).rposition(|a| self.is_better(*a, area)) {
             area = area.around(self.areas.swap_remove(at));
         }
-        if self.areas.len() == Self::MOST {
-            let growth = |a: &Area| a.around(area).pixels() - a.pixels();
-            let nearest = (0..self.areas.len()).min_by_key(|&i| growth(&self.areas[i]));
-            let nearest = self.areas.swap_remove(nearest.expect("there are some"));
-            return self.add(nearest.around(area));
+        if self.areas.len() < Self::MOST {
+            self.areas.push(area);
+            return;
         }
-        self.areas.push(area);
+        // Areas have less than 2^42 pixels, so at some time all of them join.
+        self.doublings += 1;
+        for area in std::mem::take(&mut self.areas) {
+            self.add(area);
+        }
+        self.add(area);
     }
-    fn is_better(a: Area, b: Area) -> bool {
-        a.around(b).pixels() <= a.pixels() + b.pixels() + Self::EXTRA
+    fn is_better(&self, a: Area, b: Area) -> bool {
+        a.around(b).pixels() <= a.pixels() + b.pixels() + (Self::EXTRA << self.doublings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_areas_join_with_their_neighbors() {
+        let mut damage = Damage::default();
+        // Four groups of 25 small areas in the corners of a large window, in turns.
+        for i in 0..25 {
+            for [x, y] in [[0, 0], [3000, 0], [0, 2000], [3000, 2000]] {
+                let [x, y] = [x + i % 5 * 60, y + i / 5 * 60];
+                damage.add(Area([x, y, x + 10, y + 10]));
+            }
+        }
+        assert!(damage.areas.len() <= Damage::MOST);
+        let pixels: usize = damage.areas.iter().map(|a| a.pixels()).sum();
+        assert!(pixels <= 4 * 250 * 250, "{damage:?}");
+        // The next frame starts with the old price.
+        damage.clear();
+        damage.add(Area([0, 0, 10, 10]));
+        damage.add(Area([60, 0, 70, 10]));
+        assert_eq!(damage.areas.len(), 1);
+        damage.add(Area([200, 0, 210, 10]));
+        assert_eq!(damage.areas.len(), 2);
+    }
+    #[test]
+    fn the_farthest_areas_join_at_last() {
+        let mut damage = Damage::default();
+        for i in 0..200 {
+            let [x, y] = [i * 7919 % 200, i * 104_729 % 199].map(|v| v * 10_000 - 1_000_000);
+            damage.add(Area([x, y, x + 1, y + 1]));
+        }
+        assert!((1..=Damage::MOST).contains(&damage.areas.len()));
     }
 }

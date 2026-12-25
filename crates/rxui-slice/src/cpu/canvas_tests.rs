@@ -192,3 +192,87 @@ fn wrong_numbers_do_not_panic() {
         scene.draw(&mut cpu, Format::Rgba);
     }
 }
+
+/// White lines on black with all samples, and with four points per column or a bit more. For most
+/// signals, the difference is smaller than that of a line that moves by a quarter of a pixel.
+#[test]
+fn a_thin_series_looks_like_all_samples() {
+    let mut cpu = cpu(&mut Random(1));
+    let mut picture = |step: f32, left: f32, width: f32, entries: Vec<Instance>| {
+        let mut instances = vec![Instance {
+            rect: [10., 10., 280., 180.],
+            shape: [left, step, 100., 1.8],
+            color: Paint::rgba(255, 255, 255, 255),
+            border: width,
+            space_kind: Instance::pack(0, Kind::Series),
+            ..Instance::default()
+        }];
+        instances.extend(entries);
+        let scene = Scene {
+            draws: vec![Draw::Instances(0..instances.len() as u32)],
+            instances,
+            spaces: vec![space([0.; 2], 1., 1., [0., 0., 300., 200.])],
+            background: [0., 0., 0., 1.],
+        };
+        scene.draw(&mut cpu, Format::Rgba)
+    };
+    type Signal = fn(f32, &mut Random) -> f32;
+    // `x` is a place in pixels.
+    // The last number is the most that the pixels of the line may differ on average, of 255.
+    let signals: [(&str, f32, Signal); 9] = [
+        ("smooth", 0.5, |x, _| 50. + 40. * (x * 0.08).sin()),
+        ("steep", 1.0, |x, _| 50. + 45. * (x * 0.6).sin()),
+        ("ramp", 16.0, |x, _| x % 97.),
+        ("some noise", 20.0, |x, r| {
+            50. + 40. * (x * 0.08).sin() + r.place(4)
+        }),
+        ("noise", 7.0, |_, r| r.place(100)),
+        ("steps", 25.0, |x, _| if x % 30. < 15. { 20. } else { 80. }),
+        (
+            "fast steps",
+            9.0,
+            |x, _| if x % 3. < 1.5 { 20. } else { 80. },
+        ),
+        (
+            "spikes",
+            28.0,
+            |_, r| if r.below(400) == 0 { 95. } else { 5. },
+        ),
+        ("gaps", 12.0, |x, r| {
+            if x % 20. < 5. || r.below(300) == 0 {
+                f32::NAN
+            } else {
+                50. + 40. * (x * 0.2).sin()
+            }
+        }),
+    ];
+    for (name, most, signal) in signals {
+        for per_pixel in [8., 11.7, 23., 150.] {
+            for width in [1.5, 3.] {
+                let r = &mut Random(7);
+                let count = (280. * per_pixel) as usize;
+                let series = Series::new(count);
+                // The ring begins somewhere, and so do the buckets.
+                series.extend((0..count + 1234).map(|i| signal(i as f32 / per_pixel, r)));
+                let mut all = vec![series.head(0.)];
+                series.write(0..series.entries(), &mut all);
+                let step = 1. / per_pixel;
+                let raw = picture(step, 0., width, all);
+                let every = (per_pixel / 4.) as u32;
+                let start = series.samples().start as f64;
+                let point = (start / f64::from(every)).floor();
+                let mut few = vec![series.thin_head(every, point)];
+                series.write_thin(every, &mut few);
+                let left = (point * f64::from(every) - start) as f32 * step;
+                let thin = picture(step * every as f32, left, width, few);
+                let lit = raw.iter().filter(|v| **v & 255 > 0).count();
+                let differences = raw
+                    .iter()
+                    .zip(&thin)
+                    .map(|(a, b)| (a & 255).abs_diff(b & 255));
+                let mean = differences.sum::<u32>() as f32 / lit as f32;
+                assert!(mean <= most, "{name}, {per_pixel}, {width}: {mean}");
+            }
+        }
+    }
+}
