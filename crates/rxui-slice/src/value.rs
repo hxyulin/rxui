@@ -84,11 +84,12 @@ impl<T: 'static> Value<T> {
     {
         let mut old = self.0.value.borrow_mut();
         if *old != value {
-            let old = std::mem::replace(&mut *old, value);
+            let retired = std::mem::replace(&mut *old, value);
+            drop(old);
             count_set();
             self.0.follow.changed();
             // Dropping it may run code of the application, which may read this value.
-            drop(old);
+            drop(retired);
         }
     }
     /// Changes the value in place. It counts as changed in any case. See also [`Self::modify`].
@@ -136,12 +137,17 @@ impl<T: 'static> Value<T> {
             slot: slot.clone(),
             value: Rc::downgrade(&self.0),
         });
+        let mut retired = Vec::new();
         WRITERS.with_borrow_mut(|writers| {
             // Ends of writers or values that are gone stay until the map has doubled.
             if writers.len() == writers.capacity() {
-                writers.retain(|_, end| end.is_live());
+                retired.extend(
+                    writers
+                        .extract_if(|_, end| !end.is_live())
+                        .map(|(_, end)| end),
+                );
             }
-            writers.insert(id, end);
+            writers.insert(id, end)
         });
         Writer {
             slot,
@@ -253,9 +259,10 @@ impl<T: PartialEq + 'static, F: Fn() -> T> Derive for DeriveNode<T, F> {
             let new = self.slot.track(&self.f);
             let mut old = value.value.borrow_mut();
             if *old != new {
-                let old = std::mem::replace(&mut *old, new);
-                value.follow.changed();
+                let retired = std::mem::replace(&mut *old, new);
                 drop(old);
+                value.follow.changed();
+                drop(retired);
             }
         }
     }
@@ -384,7 +391,12 @@ impl<T> fmt::Debug for Writer<T> {
 impl<T: Send> Writer<T> {
     /// Replaces the value in the next frame. The thread of the value wakes once per frame.
     pub fn set(&self, value: T) {
-        *self.slot.newest.lock().expect("lock poisoned") = Some(value);
+        let _retired = self
+            .slot
+            .newest
+            .lock()
+            .expect("lock poisoned")
+            .replace(value);
         if self.slot.queued.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -399,7 +411,13 @@ impl<T: Send> Writer<T> {
 /// Sets the function that wakes this thread when a [`Writer`] or a [`Sender`](crate::Sender) has
 /// something. Any thread may call it.
 pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
-    INBOX.with(|inbox| *inbox.waker.lock().expect("lock poisoned") = Some(Arc::new(wake)));
+    let _old = INBOX.with(|inbox| {
+        inbox
+            .waker
+            .lock()
+            .expect("lock poisoned")
+            .replace(Arc::new(wake))
+    });
 }
 /// Wakes this thread for a change that did not come from a [`Writer`]. In a browser, any code of
 /// the page can set a value, and no event loop looks afterwards what changed.

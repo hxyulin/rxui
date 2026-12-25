@@ -296,9 +296,10 @@ impl<T: 'static> ListValue<T> {
     /// If there is no such row.
     pub fn set(&self, index: usize, data: T) {
         self.change(|all| {
-            all.rows[index].data = Rc::new(data);
+            let old = std::mem::replace(&mut all.rows[index].data, Rc::new(data));
             let row = WeakRow::new(&all.rows[index]);
             all.record(Step::Set(index), Some(row));
+            old
         });
     }
     /// Replaces all rows. A row with the same key as an old one stays the same row, and counts
@@ -402,9 +403,11 @@ impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> Derive for ListNode<T, F> {
         let mut all = list.rows.borrow_mut();
         let same = |(a, b): (&Row<T>, &Row<T>)| a.id == b.id && Rc::ptr_eq(&a.data, &b.data);
         if all.rows.len() != new.len() || !all.rows.iter().zip(&new).all(same) {
-            all.rows = new;
+            let old = std::mem::replace(&mut all.rows, new);
             all.forget();
+            drop(all);
             list.follow.changed();
+            drop(old);
         }
     }
 }

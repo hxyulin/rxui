@@ -174,6 +174,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             items.resize_with(record as usize + 1, || None);
         }
         let old = items[record as usize].replace(row.clone());
+        drop(items);
         !old.is_some_and(|old| std::ptr::eq(&*old, &*row))
     }
     fn release(&self, record: u32) {
