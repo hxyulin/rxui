@@ -169,6 +169,8 @@ The steps `import` and `show` stay the same.
 
 - A stream is made before the host runs.
 - A picture begins at the left top corner of its memory. Other crops need two more numbers.
+- The backend frees the last picture of a stream with the next frame of any window after the stream was
+  dropped and no window shows it. A backend of an application does this in `Backend::remove_video`.
 - A buffer belongs to the stream that imported it. Two windows need two imports.
 - AMD as decoder and drawing GPU was tested with memory in rows, not with a real decoder.
 - On Intel, memory in rows was tested in the same way. The decoder there always wrote tiles.

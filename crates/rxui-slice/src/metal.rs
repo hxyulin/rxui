@@ -290,6 +290,10 @@ impl Metal {
         Ok(())
     }
     /// Lets go of everything that only ended frames read.
+    #[cfg(all(test, feature = "window"))]
+    pub(crate) fn video_count(&self) -> usize {
+        self.videos.len()
+    }
     #[cfg(feature = "window")]
     pub(crate) fn free_finished(&mut self) {
         self.collect();
@@ -720,6 +724,9 @@ impl Backend for Metal {
                 }
             }
         })
+    }
+    fn remove_video(&mut self, video: VideoId) {
+        self.videos.remove(&video);
     }
 }
 

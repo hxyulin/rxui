@@ -273,6 +273,13 @@ pub trait Backend {
     ) -> Result<Counts, Self::Error>;
     /// Replaces the picture of a video. The next [`Self::draw`] shows it.
     fn set_video(&mut self, video: VideoId, picture: &Nv12<'_>) -> Result<(), Self::Error>;
+    /// Forgets the picture of a video, because its stream has ended in all windows. Frames that
+    /// still run keep what they read. The same name can come back with [`Self::set_video`].
+    ///
+    /// A backend without this method keeps the last picture of each stream.
+    fn remove_video(&mut self, video: VideoId) {
+        let _ = video;
+    }
 }
 
 const _: () = {

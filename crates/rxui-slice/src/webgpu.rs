@@ -942,6 +942,9 @@ impl Backend for WebGpu {
         write_texture(&self.queue, chroma, half, picture.chroma);
         Ok(())
     }
+    fn remove_video(&mut self, video: VideoId) {
+        self.videos.remove(&video);
+    }
 }
 
 /// The background as premultiplied linear light.
