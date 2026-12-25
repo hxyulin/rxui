@@ -43,7 +43,7 @@
 //! assert_eq!(shown(&value), 1.);
 //! ```
 use crate::{
-    DerivedList, Gradient, Icon, ListValue, RowUi, Selection, Size, Ui,
+    DerivedList, Gradient, Icon, ListValue, MultiSelection, RowUi, Rows, Selection, Size, Ui,
     scene::Paint,
     value::{Derived, Value},
 };
@@ -55,7 +55,9 @@ impl<T> Sealed for Value<T> {}
 impl<T> Sealed for Derived<T> {}
 impl<T> Sealed for ListValue<T> {}
 impl<T> Sealed for DerivedList<T> {}
+impl<S> Sealed for Rows<S> {}
 impl Sealed for Selection {}
+impl Sealed for MultiSelection {}
 impl<V> Sealed for Ui<'_, V> {}
 impl<V, T> Sealed for RowUi<'_, V, T> {}
 impl Sealed for str {}

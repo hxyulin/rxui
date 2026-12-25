@@ -5,7 +5,7 @@
 //! ends for any reason, and after a panic of a listener. It gives the pointer back to the system
 //! before it calls any listener.
 use super::input::Input;
-use crate::{MotionEvent, PointerLock, RawKeyEvent, Window, WindowChange, native::Wish};
+use crate::{Modifiers, MotionEvent, PointerLock, RawKeyEvent, Window, WindowChange, native::Wish};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Seconds until the host looks at the window itself, if the system does not tell the end of a
@@ -205,6 +205,9 @@ impl Input {
     /// The window got the keyboard, or lost it. A window that closes loses it too.
     pub fn focus(&mut self, has_focus: bool, window: &mut Window, native: &mut impl Native) {
         self.keyboard.set_active(has_focus);
+        if !has_focus {
+            window.set_modifiers(Modifiers::default());
+        }
         match has_focus {
             true => self.tell(window),
             false => self.let_go(window, native),

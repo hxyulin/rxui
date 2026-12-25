@@ -53,6 +53,8 @@ pub(super) fn light() -> Theme {
             theme::SUCCESS_SUBTLE,
             tint(0x218358, 0xFFFFFF, SUBTLE_LIGHT),
         ),
+        (theme::SCROLL_BAR, SCROLL_BAR_LIGHT[0]),
+        (theme::SCROLL_BAR_HELD, SCROLL_BAR_LIGHT[1]),
         (theme::POPOVER_SHADOW_COLOR, SHADOW_LIGHT[0]),
         (theme::MODAL_SHADOW_COLOR, SHADOW_LIGHT[1]),
     ])
@@ -95,6 +97,8 @@ pub(super) fn dark() -> Theme {
         (theme::DANGER_SUBTLE, tint(0xE5484D, 0x17181B, SUBTLE_DARK)),
         (theme::WARNING_SUBTLE, tint(0xF5A524, 0x17181B, SUBTLE_DARK)),
         (theme::SUCCESS_SUBTLE, tint(0x30A46C, 0x17181B, SUBTLE_DARK)),
+        (theme::SCROLL_BAR, SCROLL_BAR_DARK[0]),
+        (theme::SCROLL_BAR_HELD, SCROLL_BAR_DARK[1]),
         (theme::POPOVER_SHADOW_COLOR, SHADOW_DARK[0]),
         (theme::MODAL_SHADOW_COLOR, SHADOW_DARK[1]),
     ])
@@ -138,6 +142,8 @@ pub(super) fn high_contrast() -> Theme {
         (theme::DANGER_SUBTLE, hex(0x400000)),
         (theme::WARNING_SUBTLE, hex(0x402600)),
         (theme::SUCCESS_SUBTLE, hex(0x003818)),
+        (theme::SCROLL_BAR, hex(0xB0B0B0)),
+        (theme::SCROLL_BAR_HELD, hex(0xFFFFFF)),
         (theme::POPOVER_SHADOW_COLOR, [0.; 4]),
         (theme::MODAL_SHADOW_COLOR, [0.; 4]),
     ])

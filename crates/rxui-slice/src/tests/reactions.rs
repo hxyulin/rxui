@@ -253,7 +253,7 @@ fn handlers_run_once_for_all_changes_and_in_order() {
     // Back at the start still counts as a change of the value, but the derived one stays.
     a.set(4);
     a.set(3);
-    selection.select(list.get(0).map(|r| crate::Row::id(&r)));
+    selection.set(list.get(0).map(|r| crate::Row::id(&r)));
     assert_eq!(take(), "a3 selectedtrue");
     a.set(4);
     assert_eq!(take(), "a4 odd0");

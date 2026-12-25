@@ -1,6 +1,6 @@
 //! A screen like that of one large dashboard application: navigation, tools, cards, charts, a
 //! table with states, tabs, and content above other content.
-use rxui_slice::{Align, Justify, ListValue, Role, Row, Selection, Ui, Value, View, scene::Paint};
+use rxui_slice::{Align, Justify, ListValue, Role, Selection, Ui, Value, View, scene::Paint};
 
 const BACK: Paint = Paint::rgba(16, 18, 23, 255);
 const CARD: Paint = Paint::rgba(27, 30, 38, 255);
@@ -137,7 +137,7 @@ impl Dashboard {
                     false => Paint::NONE,
                 })
                 .bind_accessibility_selected(|this, row| this.selection.is_selected(row))
-                .on_click(|this, row, _| this.selection.select(Some(Row::id(row))))
+                .on_click(|this, row, _| this.selection.select(row))
                 .show(|ui| {
                     ui.text(|_, row, out| out.push(&row.name)).width(160.);
                     ui.row()

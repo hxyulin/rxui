@@ -34,6 +34,21 @@ pub(crate) struct Spot {
     window: Rect,
     pub raster: f32,
 }
+impl Spot {
+    /// Moves the edges of a rectangle, given as left, top, width and height, to whole pixels.
+    pub fn snapped(&self, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
+        if self.raster <= 0. {
+            return [x, y, w, h];
+        }
+        let snap = |v: f32| (v * self.raster).round() / self.raster;
+        [
+            snap(x),
+            snap(y),
+            snap(x + w) - snap(x),
+            snap(y + h) - snap(y),
+        ]
+    }
+}
 
 /// A video in the scene. An instance that draws nothing keeps its place in the order.
 struct Video {
@@ -71,6 +86,8 @@ pub(crate) struct Scene {
     pub blinking: Option<u32>,
     /// Canvases with new samples.
     pub grown: Vec<u32>,
+    /// Scroll areas whose bars can differ.
+    pub bars: Vec<u32>,
     pub size: [f32; 2],
     pub scale_factor: f32,
     glyphs: Vec<Glyph>,
@@ -80,6 +97,12 @@ impl Scene {
     /// Draws the rooms of elements that are gone no more.
     pub fn take_back(&mut self, rooms: Vec<Room>) {
         self.dead.extend(rooms);
+    }
+    /// Replaces the content of a room, which has no more than `content`.
+    pub fn write(&mut self, room: Room, content: &[Instance]) {
+        self.start_write(room.at);
+        self.data.extend_from_slice(content);
+        self.finish_write(room.at + room.capacity);
     }
     fn is_mostly_unused(&self) -> bool {
         self.unused > self.end / 2 + 1024
@@ -213,8 +236,19 @@ impl Tree {
             if room.capacity > 0 {
                 self.scene.dead.push(room);
             }
+            if let Some(room) = self.bars_in_scene(e) {
+                self.scene.dead.push(room);
+            }
             self.heads[e as usize].flags &= !flag::WRITTEN;
         }
+    }
+    /// The room of the scroll bars of an element that is in the scene, if it has any.
+    pub fn bars_in_scene(&self, e: u32) -> Option<Room> {
+        if !self.heads[e as usize].kind.scrolls() {
+            return None;
+        }
+        let room = self.area(e)?.bars.room;
+        (room.capacity > 0).then_some(room)
     }
     /// Takes an element with its content out of the scene.
     pub fn leave_scene(&mut self, e: u32) {
@@ -279,6 +313,7 @@ impl Tree {
     }
     /// Where the content of an element is. None if the element is not in the scene, or is
     /// written anyway.
+    #[inline]
     fn content_spot(&self, e: u32) -> Option<Spot> {
         // This is `content_of`, but every binding gets here, so one walk does both.
         let (mut parent, mut space, mut at) = (e, NONE, [0.; 2]);
@@ -305,6 +340,12 @@ impl Tree {
         })
     }
 
+    /// Where an element itself is, if it is in the scene and nothing around it moves.
+    pub fn spot_of(&self, e: u32) -> Option<Spot> {
+        let around = self.content_spot(self.links[e as usize].parent)?;
+        Some(self.child_spot(e, around))
+    }
+
     /// Brings the scene up to date.
     pub fn paint(&mut self, text: &mut dyn TextEngine) {
         self.scene.writes.clear();
@@ -329,6 +370,7 @@ impl Tree {
         for e in std::mem::take(&mut self.scene.grown) {
             self.write_samples(e);
         }
+        self.paint_bars();
         self.scene.writes.retain(|w| !w.data.is_empty());
         #[cfg(debug_assertions)]
         self.scene.check_writes();
@@ -527,6 +569,9 @@ impl Tree {
             self.write_tree(text, child, self.child_spot(child, inside));
             child = self.links[child as usize].next;
         }
+        if self.heads[e as usize].kind.scrolls() {
+            self.write_bars(e, spot);
+        }
     }
     /// Writes a new tree and draws it at its place in the order.
     fn insert_tree(&mut self, text: &mut dyn TextEngine, e: u32, spot: Spot) {
@@ -600,6 +645,9 @@ impl Tree {
                         false => self.write_moved(text, child, spot),
                     }
                     child = self.links[child as usize].next;
+                }
+                if self.heads[e as usize].kind.scrolls() {
+                    self.write_bars_again(e, spot);
                 }
             }
             (true, false) => self.take_out(e),
@@ -691,6 +739,9 @@ impl Tree {
     fn last_end(&self, e: u32) -> Option<u32> {
         if !self.has(e, flag::WRITTEN) {
             return None;
+        }
+        if let Some(room) = self.bars_in_scene(e) {
+            return Some(room.at + room.capacity);
         }
         let mut child = self.links[e as usize].last;
         while child != NONE {
@@ -1189,6 +1240,9 @@ impl Tree {
             while child != NONE {
                 collect(tree, child, all);
                 child = tree.links[child as usize].next;
+            }
+            if tree.has(e, flag::WRITTEN) {
+                all.extend(tree.bars_in_scene(e));
             }
         }
         fn check(tree: &Tree, e: u32, spot: Spot) {

@@ -1,5 +1,8 @@
 use super::{Test, logged};
-use crate::{ListValue, Row, Selection, Ui, Value, View, derive_list, scene::Paint, tree::Kind};
+use crate::{
+    Find, Key, ListValue, Place, PointerButton, Role, Row, Selection, TestUi, Ui, Value, View,
+    derive_list, scene::Paint, tree::Kind,
+};
 use std::fmt::Write;
 
 pub(super) struct Signal {
@@ -46,7 +49,7 @@ impl View for Panel {
                     .width(80.);
                     ui.button("+").on_click(|this, signal, _| {
                         this.clicked.set(signal.name.clone());
-                        this.selection.select(Some(Row::id(signal)));
+                        this.selection.select(signal);
                     });
                 });
         });
@@ -110,7 +113,7 @@ fn a_reused_slot_starts_new() {
     let old = list.get(1).unwrap();
     let selection = t.view.peek(|v| v.selection.clone());
     t.click("b");
-    selection.select(Some(Row::id(&old)));
+    selection.select(&old);
     t.frame();
     let place = t.find("b");
     assert!(t.window.tree.has(place, crate::tree::flag::HOVER));
@@ -141,9 +144,9 @@ fn a_selection_updates_two_rows() {
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     let (mut t, list) = panel(&names);
     let selection = t.view.peek(|v| v.selection.clone());
-    selection.select(Some(Row::id(&list.get(2).unwrap())));
+    selection.select(&list.get(2).unwrap());
     assert_eq!(t.frame().bindings, 1);
-    selection.select(Some(Row::id(&list.get(7).unwrap())));
+    selection.select(&list.get(7).unwrap());
     let frame = t.frame();
     assert_eq!((frame.bindings, frame.laid_out), (2, 0));
     t.compare_with_new("selection");
@@ -193,11 +196,11 @@ fn two_views_of_one_list_have_two_selections() {
         shown.iter().filter(|s| s.color == Paint::theme(n)).count()
     };
     let (first, second, gap) = a.view.peek(|v| (v.1.clone(), v.2.clone(), v.3.clone()));
-    first.select(id(3));
+    first.set(id(3));
     assert_eq!((a.frame().bindings, b.frame().bindings), (1, 0));
     // Both selections of one list work, and a hidden or missing row costs nothing.
-    second.select(id(5));
-    first.select(id(4));
+    second.set(id(5));
+    first.set(id(4));
     assert_eq!(a.frame().bindings, 3);
     assert_eq!((colored(&a, 1), colored(&a, 2), colored(&b, 1)), (1, 1, 0));
     // The list keeps its selections when its template is replaced or its rows change.
@@ -205,7 +208,7 @@ fn two_views_of_one_list_have_two_selections() {
         gap.set(i as f32);
         list.move_row(i % 7, i % 11);
         a.frame();
-        first.select(id(i % 5));
+        first.set(id(i % 5));
         assert!(a.frame().bindings <= 2);
         a.compare_with_new("two selections");
     }
@@ -213,7 +216,7 @@ fn two_views_of_one_list_have_two_selections() {
     list.remove(29 % 5);
     a.frame();
     assert_eq!(colored(&a, 1), 0);
-    first.select(None);
+    first.set(None);
     assert_eq!(a.frame().bindings, 0);
 }
 #[test]
@@ -431,10 +434,10 @@ fn a_virtual_list_creates_only_rows_near_the_view() {
     assert!(count < 60, "{count} elements");
     assert!(t.screen.text().starts_with("0 end 1 end 2 end 3 end 4 end"));
     t.window.pointer_moved([5., 5.]);
-    // Within the created rows, scrolling writes one entry.
+    // Within the created rows, scrolling writes one entry and the two scroll bars.
     t.window.wheel([0., 20.]);
     let frame = t.frame();
-    assert_eq!((frame.bindings, frame.instances), (0, 0));
+    assert_eq!((frame.bindings, frame.instances), (0, 2));
     assert!(t.screen.text().starts_with("1 end 2 end"));
     t.window.wheel([0., 50_000. * 20.]);
     let frame = t.frame();
@@ -445,6 +448,8 @@ fn a_virtual_list_creates_only_rows_near_the_view() {
     assert!(t.text().ends_with("99999 end"));
     list.push(100_000);
     list.remove(0);
+    // The visible rows keep their place.
+    assert!(t.text().ends_with("98 end 99999 end"));
     t.window.wheel([0., 1e9]);
     assert!(t.text().ends_with("99999 end 100000 end"));
     list.replace([7], |n| *n);
@@ -473,7 +478,7 @@ fn scrolling_writes_rows_that_come_near() {
     );
     assert_eq!(t.screen.text(), "0 1 2 3 4 after");
     t.window.wheel([0., 60.]);
-    assert_eq!(t.frame().instances, 0);
+    assert_eq!(t.frame().instances, 2);
     assert_eq!(t.screen.text(), "3 4 5 6 7 after");
     let mut most = 0;
     for step in 0..60 {
@@ -481,7 +486,7 @@ fn scrolling_writes_rows_that_come_near() {
         t.window.wheel([0., by]);
         let frame = t.frame();
         most = most.max(frame.draws);
-        let at = t.window.tree.extra(t.kind(Kind::Scroll)).unwrap().scroll[1];
+        let at = t.window.tree.offset(t.kind(Kind::Scroll))[1];
         let rows = (at / 20.) as u32..((at + 100.) / 20.).ceil() as u32;
         let rows: String = rows.map(|n| format!("{n} ")).collect();
         assert_eq!(t.screen.text(), format!("{rows}after"), "step {step}");
@@ -546,4 +551,95 @@ fn a_list_keeps_its_offset_when_something_appears_beside_it() {
     let size = t.window.tree.geometry[list as usize].size[1];
     let scroll = t.window.tree.extra(list).unwrap().scroll;
     assert_eq!(scroll, [0., 15. * 20. - size]);
+}
+
+/// Rows with a button that opens a popup with an input, and an area to drag.
+struct Editors {
+    rows: ListValue<u32>,
+    text: Value<String>,
+    open: Value<Option<u32>>,
+    dragged: Value<f32>,
+}
+impl View for Editors {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.list(&self.rows, 20., |ui| {
+            ui.part(|_, row, ui| {
+                let id = **row;
+                let open = ui.keep("open", || Value::new(false));
+                ui.row().show(|ui| {
+                    let opens = open.clone();
+                    ui.button(format!("edit{id}"))
+                        .on_click(move |_, _| opens.set(true));
+                    ui.label(format!("drag{id}"))
+                        .on_pointer_down(|_, _, cx| cx.capture_pointer())
+                        .on_pointer_move(|this, e, _| {
+                            if let Some(by) = e.drag {
+                                this.dragged.set(by[1]);
+                            }
+                        });
+                    ui.popup(&open, Place::default(), |this, ui| {
+                        ui.text_input(&this.text).key("editor").width(80.);
+                    });
+                });
+            });
+        })
+        .height(100.);
+        ui.dialog(&self.open, |_, _, ui| {
+            ui.label("dialog");
+        });
+    }
+}
+fn editors() -> (TestUi<Editors>, ListValue<u32>) {
+    let rows = ListValue::new(0..1000);
+    let view = Editors {
+        rows: rows.clone(),
+        text: Value::default(),
+        open: Value::new(None),
+        dragged: Value::new(0.),
+    };
+    (TestUi::new(view, [400., 300.]), rows)
+}
+/// Whether there is an element with a text, also if it is not visible.
+fn exists(t: &mut TestUi<Editors>, text: &str) -> bool {
+    t.window().tree.texts.iter().any(|t| t.as_str() == text)
+}
+#[test]
+fn a_popup_of_a_row_stays_when_the_row_leaves() {
+    let (mut t, rows) = editors();
+    t.click("edit3");
+    t.click(Find::key("editor"));
+    t.write("abc");
+    for n in 5000..5060 {
+        rows.insert(0, n);
+    }
+    t.write("def");
+    assert_eq!(t.read(|v| v.text.get()), "abcdef");
+    // Without the focus, it is open too.
+    t.window().set_focus(None, false);
+    t.scroll(Role::List, [0., 9000.]);
+    t.scroll(Role::List, [0., 5000.]);
+    assert_eq!(t.window().tree.popups.len(), 1);
+    assert!(exists(&mut t, "edit3"));
+    t.key(Key::Escape);
+    t.scroll(Role::List, [0., 500.]);
+    // Its row is not needed any more.
+    assert_eq!(t.window().tree.popups.len(), 0);
+    assert!(!exists(&mut t, "edit3"));
+}
+#[test]
+fn a_drag_in_a_row_goes_on_when_the_row_leaves() {
+    let (mut t, rows) = editors();
+    let at = t.find("drag2").center();
+    t.window().pointer_moved(at);
+    t.window().pointer_pressed(PointerButton::Primary);
+    for n in 5000..5060 {
+        rows.insert(0, n);
+    }
+    t.frame();
+    assert!(exists(&mut t, "drag2"));
+    t.window().pointer_moved([at[0], at[1] + 30.]);
+    assert_eq!(t.read(|v| v.dragged.get()), 30.);
+    t.window().pointer_released(PointerButton::Primary);
+    t.scroll(Role::List, [0., 500.]);
+    assert!(!exists(&mut t, "drag2"));
 }

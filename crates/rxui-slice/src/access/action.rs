@@ -6,15 +6,13 @@ use super::{
 };
 use crate::{
     each::Each,
+    focus::Modifiers,
     input::{Data, EventState, On},
     tree::Kind,
     window::Window,
 };
 use accesskit::{Action, ActionData, ActionRequest, ScrollUnit};
 use std::ops::Range;
-
-/// How far one line scrolls.
-const LINE: f32 = 40.;
 
 impl Window {
     /// Does what assistive technology asks for. Call [`Self::frame`] afterwards. Returns whether
@@ -170,7 +168,9 @@ impl Window {
         }
         let path = self.tree.path(e);
         self.close_popups_outside(&path);
-        self.dispatch(&path, On::Click, &EventState::new(Data::None));
+        if !self.dispatch(&path, On::Click, &EventState::new(Data::None)) {
+            self.choose_clicked(&path, Modifiers::default());
+        }
         true
     }
     fn change_number(&mut self, e: u32, new: impl FnOnce(f64, f64) -> f64) -> bool {
@@ -200,25 +200,22 @@ impl Window {
         if !self.tree.heads[e as usize].kind.scrolls() {
             return false;
         }
-        let size = self.tree.geometry[e as usize].size;
-        let step = |axis: usize| match data {
-            Some(ActionData::ScrollUnit(ScrollUnit::Item)) => {
-                let row = self.tree.style(e).layout.row_height;
-                if axis == 1 && row > 0. { row } else { LINE }
-            }
-            _ => size[axis],
+        let size = self.tree.view_of(e).map(f64::from);
+        let step = |by: f64, axis: usize| match data {
+            Some(ActionData::ScrollUnit(ScrollUnit::Item)) => self.tree.line_step(e, by, axis),
+            _ => size[axis] * by,
         };
         let delta = match action {
-            Action::ScrollLeft => [-step(0), 0.],
-            Action::ScrollRight => [step(0), 0.],
-            Action::ScrollUp => [0., -step(1)],
-            Action::ScrollDown => [0., step(1)],
+            Action::ScrollLeft => [step(-1., 0), 0.],
+            Action::ScrollRight => [step(1., 0), 0.],
+            Action::ScrollUp => [0., step(-1., 1)],
+            Action::ScrollDown => [0., step(1., 1)],
             Action::SetScrollOffset => {
                 let Some(ActionData::SetScrollOffset(to)) = data else {
                     return false;
                 };
-                let now = self.tree.extra(e).map_or([0.; 2], |x| x.scroll);
-                let delta = [to.x as f32 - now[0], to.y as f32 - now[1]];
+                let now = self.tree.offset(e);
+                let delta = [to.x - now[0], to.y - now[1]];
                 if delta.iter().any(|d| d.is_nan()) {
                     return false;
                 }

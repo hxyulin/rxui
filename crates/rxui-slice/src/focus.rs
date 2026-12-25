@@ -2,6 +2,7 @@
 use crate::{
     access::Role,
     input::{Data, EventState, Named, On, Reach},
+    list::RowId,
     refs::{Request, take_requests},
     style::Look,
     tree::{Kind, NONE, Tree, flag},
@@ -317,7 +318,7 @@ impl Tree {
     }
     /// Scrolls the areas around an element, or around a row of a virtual list, until it is
     /// visible. Returns whether anything moved.
-    fn reveal(&mut self, e: u32, row: Option<usize>) -> bool {
+    fn reveal(&mut self, e: u32, row: Option<RowId>) -> bool {
         let g = self.geometry[e as usize];
         let mut rect = [0., 0., g.size[0], g.size[1]];
         if let Some(link) = self.focused_link {
@@ -325,10 +326,18 @@ impl Tree {
         }
         let mut moved = false;
         if let Some(row) = row {
-            let height = self.style(e).layout.row_height;
-            let top = (row as f64 * f64::from(height)) as f32;
-            rect = [0., top, 0., height];
-            moved |= self.reveal_in(e, &mut rect);
+            let place = self.each(e).and_then(|each| {
+                let first = each.row_at(self.one_height(e), self.offset(e)[1]);
+                self.row_place(e, each.rows.position(row, first)?)
+            });
+            let Some([top, height]) = place else {
+                return false;
+            };
+            let (old, view) = (self.offset(e)[1], f64::from(self.view_of(e)[1]));
+            // The start wins if the row is larger than the list.
+            let to = old.max(top + height - view).min(top);
+            moved |= self.scroll_by(e, [0., to - old]);
+            rect = [0., (top - self.offset(e)[1]) as f32, 0., height as f32];
         }
         self.reveal_rect(e, rect) || moved
     }
@@ -350,12 +359,12 @@ impl Tree {
     }
     /// Scrolls one area. Afterwards `rect` is relative to the area instead of its content.
     fn reveal_in(&mut self, area: u32, rect: &mut [f32; 4]) -> bool {
-        let size = self.geometry[area as usize].size;
+        let size = self.view_of(area);
         let old = self.extra(area).map_or([0.; 2], |x| x.scroll);
         let by = [0, 1].map(|a| {
             let end = rect[a] + rect[a + 2] - size[a];
             // The start wins if the element is larger than the area.
-            old[a].max(end).min(rect[a]) - old[a]
+            f64::from(old[a].max(end).min(rect[a]) - old[a])
         });
         let moved = self.scroll_by(area, by);
         let now = self.extra(area).map_or([0.; 2], |x| x.scroll);
@@ -413,6 +422,12 @@ impl Window {
             self.focus_input(new.0, true);
             if by_key || self.tree.input(new.0).is_some() {
                 self.tree.set_flag(new, flag::FOCUS, true);
+            }
+        }
+        for &(e, birth) in old.first().into_iter().chain(new.first()) {
+            let has_choice = self.tree.area(e).is_some_and(|a| a.spec.selection.is_some());
+            if has_choice && self.tree.is_live(e, birth) {
+                self.show_choice_again(e);
             }
         }
         self.tell_difference(&old, &new, On::Focus);
@@ -512,8 +527,21 @@ impl Window {
     /// moved.
     pub(crate) fn run_reveals(&mut self) -> bool {
         let mut moved = false;
-        for ((e, birth), row) in std::mem::take(&mut self.reveals) {
-            moved |= self.tree.is_live(e, birth) && self.tree.reveal(e, row);
+        for (named, row) in std::mem::take(&mut self.reveals) {
+            let moves = self.tree.is_live(named.0, named.1) && self.tree.reveal(named.0, row);
+            moved |= moves;
+            // Heights that are measured on the way can move it out again.
+            let is_measured = |e| {
+                self.tree
+                    .each(e)
+                    .is_some_and(|each| each.rows.is_measured())
+            };
+            if moves
+                && (is_measured(named.0)
+                    || self.tree.path(named.0).iter().any(|p| is_measured(p.0)))
+            {
+                self.reveals.push((named, row));
+            }
         }
         moved
     }
@@ -559,11 +587,12 @@ impl Window {
     ///
     /// 1. `on_key_capture`, from the outermost element inwards.
     /// 2. `on_key` of the element with the focus.
-    /// 3. What the key means to a button or an input with the focus. If it means something, the
+    /// 3. What the key means to a button, an input or a list with a selection that has the focus. If it means something, the
     ///    key ends here.
     /// 4. `on_key` of the elements around it, from the inside outwards.
     /// 5. Copying selected text of labels, Up and Down in an input, Tab, Escape for popups and dialogs, Enter for the default
-    ///    button of a dialog, and the key for a context menu.
+    ///    button of a dialog, and the key for a context menu. Page Up, Page Down, Home, End and the
+    ///    arrow keys scroll the closest area around the focus that can move.
     ///
     /// `cx.prevent_default()` ends this after the current step.
     ///
@@ -603,7 +632,7 @@ impl Window {
         }
         let KeyEvent { key, modifiers, .. } = event;
         match key {
-            Key::Up | Key::Down => self.input_key(event, true),
+            Key::Up | Key::Down => self.input_key(event, true) || self.area_key(event),
             Key::Escape => self.close_popup(),
             Key::Tab if !modifiers.command() && !modifiers.alt => self.move_focus(modifiers.shift),
             Key::Enter if modifiers == Modifiers::default() => {
@@ -615,7 +644,7 @@ impl Window {
             Key::F(10) if modifiers == Key::F(10).with_shift().modifiers => {
                 self.open_context_menu(&path, None)
             }
-            _ => false,
+            _ => self.area_key(event),
         }
     }
     /// Whether Enter clicks a pressable element too. It does not change what a form contains, so
@@ -653,6 +682,7 @@ impl Window {
             }
             (Kind::Input, Key::Enter) if self.submits(e, event.modifiers) => On::Submit,
             (Kind::Input, _) => return self.input_key(event, false),
+            (Kind::List, _) => return self.choice_key(e, event),
             _ => return false,
         };
         // A held key must not accept what its first press opened.

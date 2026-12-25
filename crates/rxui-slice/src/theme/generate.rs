@@ -4,7 +4,7 @@
 //! one ramp serves every accent and neutral tint. All calculations are in linear light.
 use super::{self as theme};
 use super::{
-    ColorScheme, Linear, SCRIM_LINEAR, SHADOW_DARK, SHADOW_LIGHT, SUBTLE_DARK, SUBTLE_LIGHT, Theme,
+    ColorScheme, Linear, SCRIM_LINEAR, SCROLL_BAR_DARK, SCROLL_BAR_LIGHT, SHADOW_DARK, SHADOW_LIGHT, SUBTLE_DARK, SUBTLE_LIGHT, Theme,
     contrast, css_alpha, linear, luminance, over,
 };
 use crate::scene::Paint;
@@ -104,6 +104,7 @@ impl Theme {
         let accent_fill = accent.step(0.);
         let accent_subtle = subtle(accent_fill);
         let shadow = if dark { SHADOW_DARK } else { SHADOW_LIGHT };
+        let bar = if dark { SCROLL_BAR_DARK } else { SCROLL_BAR_LIGHT };
         Self::from_linear(&[
             (theme::BACKGROUND, background),
             (theme::SURFACE, surface),
@@ -154,6 +155,8 @@ impl Theme {
             (theme::DANGER_SUBTLE, danger_subtle),
             (theme::WARNING_SUBTLE, warning_subtle),
             (theme::SUCCESS_SUBTLE, success_subtle),
+            (theme::SCROLL_BAR, bar[0]),
+            (theme::SCROLL_BAR_HELD, bar[1]),
             (theme::POPOVER_SHADOW_COLOR, shadow[0]),
             (theme::MODAL_SHADOW_COLOR, shadow[1]),
         ])

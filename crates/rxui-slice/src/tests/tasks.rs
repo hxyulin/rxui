@@ -148,7 +148,8 @@ fn dropping_a_task_cancels_it() {
         };
         this.task = Some(cx.spawn_blocking(work, |_, _, _| unreachable!()));
     });
-    go.send(()).unwrap();
+    // Nobody listens if the work was cancelled before a thread took it.
+    let _ = go.send(());
     start.send(()).unwrap();
     wait_for(|| done.load(Ordering::SeqCst));
     t.view().update(|this, _| this.task = None);

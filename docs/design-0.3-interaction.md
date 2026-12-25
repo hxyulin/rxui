@@ -1,7 +1,6 @@
 # RXUI 0.3 interaction
 
-Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`. The section "Scrolling"
-is a proposal here, and has work of its own.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`.
 
 This page covers scrolling, tooltips, the cursor, selectable text, dragging, undo, larger text inputs,
 tasks, commands and animation. Each part has a sample, its cost, its limits and what is left out.
@@ -12,103 +11,125 @@ window that rests with an open tooltip, a selection or a finished animation asks
 
 ## Scrolling
 
+`examples/scroll_cost.rs` measures the costs in this section. All numbers are thousands of instructions for the
+event and its whole frame in the core, with 100,000 rows.
+
 ### The offset
 
 ```rust,ignore
 struct Page {
-    log: Scroll,
+    log: ScrollHandle,
 }
-ui.scroll().handle(&self.log).show(|ui| ...);
+ui.scroll().scroll_handle(&self.log).show(|ui| ...);
 ui.button("Newest")
     .bind_disabled(|this| this.log.is_at_end())
-    .on_click(|this, _| this.log.to_end());
+    .on_click(|this, _| this.log.scroll_to_end());
 ```
 
-`Scroll` is a handle like `Selection`. It names one scroll area or list.
+`ScrollHandle` is a handle like `Selection`. It names one scroll area or list.
 
 | Method | Meaning |
 | --- | --- |
-| `offset()`, `view()`, `content()` | Three sizes in logical pixels. A binding follows only the ones that it reads |
-| `set_offset(at)`, `to_end()` | Jumps. The next layout limits the offset to the content |
+| `offset()`, `content_size()` | In logical pixels, as `f64`. An `f32` cannot name each pixel of a million rows |
+| `area_size()` | The visible part, without the room of bars that are always visible |
 | `is_at_end()` | Whether the last pixel is visible |
+| `set_offset(at)`, `scroll_to_end()` | Jumps. The next layout limits the offset to the content |
 
-- An offset can be set before the area exists. So a page can restore the offset of a filter or a tab.
-- `cx.reveal` and `cx.reveal_row` stay for "make this visible". They need no `Scroll`.
-- A binding that follows the offset runs in the frame that scrolls. A header that follows a table is
-  `.bind_translate(|this| [-this.table.offset()[0], 0.])`. It lays out nothing.
-- One `Scroll` belongs to one area. A second area with the same handle keeps an offset of its own, and debug
+- A binding follows only the ones that it reads, and runs in the frame that scrolls. A header that follows a
+  table is `.bind_translate(|this| [-this.table.offset()[0] as f32, 0.])`. It lays out nothing.
+- An offset can be set before the area exists. It also stays while the area is not shown. So a page can
+  restore the offset of a filter or a tab.
+- `cx.reveal(&element)` and `cx.reveal_row(&list, id)` stay for "make this visible". They need no handle. A row
+  is named by its `RowId`, because an index is wrong after a sort.
+- One handle belongs to one area. A second area with the same handle keeps an offset of its own, and debug
   builds warn. A view that is shown twice takes its handle from `ui.keep`.
 
-**Cost.** The core has the offset and the content size of each area already. A handle adds three values
-of about 56 bytes.
-
-**The close alternative** is a plain `Value<[f32; 2]>` for the offset. It is one concept less, and two
-areas could share it to scroll together. But a scroll bar, a page key and "at the end" also need the
-sizes. An application could then not write its own scroll bar. So this page recommends `Scroll`.
+A plain `Value` for the offset would be one concept less. But a scroll bar, a page key and "at the end" also
+need the sizes, so an application could not write its own scroll bar.
 
 ### Both axes and scroll bars
 
 ```rust,ignore
-ui.scroll().axes(Axes::Both).bars(Bars::Always).show(|ui| ...);
+ui.scroll().axes(ScrollAxes::Both).bars(ScrollBars::Always).show(|ui| ...);
 ```
 
 - `axes` is `Vertical` by default. Along an axis that scrolls, children have no limit, so `fill_width`
-  means the larger of the view and the content.
-- `bars` is `Overlay` by default: thin bars above the content, which show while the area scrolls or has the
-  pointer. They need no room, so a layout never depends on them. `Always` reserves 12 pixels, and `None`
-  draws nothing.
-- The core draws the bars and moves them. They are two boxes in the scene and no elements, and exist only
-  while the content is larger than the view.
+  means the larger of the view and the content. A list scrolls only vertically.
+- `bars` is `Overlay` by default: thin bars above the content. They show below the pointer, during a drag, and
+  for one second after the area scrolled. A layout never depends on them. `Always` reserves 12 pixels, and
+  `None` draws nothing.
+- A bar can be dragged. A press beside the thumb moves by a page. A hidden bar takes no clicks.
+- The core draws the bars. They are boxes in the scene and no elements, and exist only while they show.
 - Shift and the wheel scroll sideways.
 
-0.2 reserves the room by default. This made layouts equal on all systems, and overlay bars do too.
+**Limits.** The colors are fixed until the style has names for them. Bars do not fade.
+
+### Keys
+
+Page Up, Page Down, Home, End and the arrow keys scroll the closest area around the focus that can move. This is
+the last step for a key, so an input, a control or a listener wins. Without a focus, these keys do nothing. An
+arrow key moves by one row of a list, or by 40 pixels. In a list with a
+[selection](design-0.3-controls.md#a-list-with-a-selection), the keys choose rows.
 
 ### Scrolling inside of scrolling
 
-The slice gives each step of the wheel to the closest area that can move. At its end, the rest of a
-gesture moves the page around it, which surprises people. The rule for 0.3:
-
-1. The first step of a gesture chooses the closest area that can move in its main direction.
+1. The first step of a gesture chooses the closest area that can move in its main direction. A `text_area`
+   counts too.
 2. All steps go to this area until the gesture ends. Without phases from the system, it ends after
-   150 ms without a step, or when the pointer moves.
+   150 ms without a step, or when the pointer moves by more than 4 pixels. A hand on a wheel moves the mouse
+   a little, so any movement would be too strict.
 3. At the end of the area, the gesture stops there. The next gesture can move the area around it.
 
-The window keeps the chosen area. `.on_wheel` with `cx.prevent_default()` still wins.
+`.on_wheel` with `cx.prevent_default()` still wins. A host that knows the phases of a touchpad calls
+`Window::wheel_held` and `Window::end_wheel`.
 
 ### Rows of different heights
 
 ```rust,ignore
-ui.list(&self.rows, 28., |ui| ...);                               // as today
-ui.list(&self.hits, RowHeight::by(|hit| hit.height()), |ui| ...); // known from the data
-ui.list(&self.messages, RowHeight::measured(40.), |ui| ...);      // 40 until a row was visible
+ui.list(&self.rows, 28., |ui| ...);                                     // one height
+ui.list(&self.hits, RowHeight::by(|hit: &Hit| hit.height()), |ui| ...); // known from the data
+ui.list(&self.messages, RowHeight::measured(40.), |ui| ...);            // 40 until a row was visible
 ```
 
-- The first visible row stays at its place on the screen when heights or rows above it change. This rule
-  of 0.2 stays, with its exception: at offset zero, new rows at the start are visible.
-- `measured` is for text that wraps. The scroll bar is an estimate until all rows were visible.
-- `by` runs for each row once, and again when the row changes.
+- The first visible row stays at its place on the screen when heights or rows above it change. There are three
+  exceptions: at offset zero, new rows at the start are visible; an area that stays at its end stays there; and
+  a jump in the same frame wins.
+- `measured` is for text that wraps. A label wraps only with a width or `fill_width`. The scroll bar is an
+  estimate until all rows were visible. A row that is empty counts as one pixel.
+- `by` runs for each row once, and again when the row changes. It does not follow values, and the height has to
+  be positive. Rust needs the type of the row in the closure.
+- A row that leaves the view loses its elements, unless something goes on in it: it has the focus, holds an open
+  popup or dialog, or the pointer pressed it. There is one rule for all lists.
 
-**Cost.** A list with one height stores nothing more. The others store 8 bytes for each row in a table of
-sums, so finding a row takes a few steps also in 100,000 rows. The table of 0.2 can move.
+| | One height | `by` | `measured` |
+| --- | ---: | ---: | ---: |
+| Bytes for each row | 0.5 | 4.8 | 8.8 |
+| Create | 400 to 1,500 | 9,300 | 6,400 |
+| Scroll by 3 pixels | 17 | 21 | 22 |
+| Scroll by a page | 154 | 116 | 171 |
+| To the end and back | 163 | 188 | 418 |
+| Insert at the start | 397 | 487 | 632 |
+| Another width | 30 | 99 | 225 |
+
+The first number for creating varies from run to run. The rows of `by` are higher on average, so a page has fewer
+of them. The heights are in blocks with sums.
 
 ### Staying at the end
 
 ```rust,ignore
-ui.list(&self.lines, 19., |ui| ...).handle(&self.log).stay_at_end(true);
+ui.list(&self.lines, 19., |ui| ...).scroll_handle(&self.log).stay_at_end(true);
 ```
 
 While the end is visible, new rows keep it visible. Scrolling up releases it, and scrolling to the end
-takes it again. If a log drops its oldest rows, the first rule of the last section keeps the text still
-while somebody reads.
+takes it again. If a log drops its oldest rows, the first visible row stays still while somebody reads.
 
-It is a flag of the area and works for `ui.scroll` too. A terminal with its own grid is a custom element.
-It uses the same `Scroll`.
+It works for `ui.scroll` too. An area that scrolls only sideways stays at its right end.
 
 ### Rows that are not in memory
 
 ```rust,ignore
 impl RowSource for LogFile {
-    type Row = Option<Line>;                        // None while it loads
+    type Item = Option<Line>;                       // None while it loads
     fn len(&self) -> usize { self.index.len() }
     fn key(&self, at: usize) -> u64 { self.index[at].offset }
     fn row(&self, at: usize) -> Option<Line> { self.cache.get(at) }
@@ -119,16 +140,25 @@ ui.list(&lines, 19., |ui| ...);
 ```
 
 - `row` runs only for rows near the view. It must not wait. It can ask a thread, whose message then calls
-  `update`.
+  `update`. After an update, only visible rows that differ run their bindings.
 - A row that loads is a variant: `ui.variant(|line| line.is_none(), ...)`. There is no second mechanism.
-- `RowHeight::measured` works. `RowHeight::by` would read each row, so it panics here.
-- A tree is a `RowSource` over its open nodes. `derive_list` does not accept a source, because it would
-  read all rows.
+- After an update, the list looks for its first visible row. `position(key, last)` does this, and by default it
+  looks outwards from the last place. If the row is gone, it reads all keys. A source with keys in order can
+  search faster.
+- `RowId::from_key` and `RowId::key` connect a selection with the keys.
+- `RowHeight::by` would read each row, so it panics here. `RowHeight::measured` works, but reads all *keys*
+  after each update. A `MultiSelection` does so too while something is selected.
+- A tree is a `RowSource` over its open nodes. `derive_list` and `ui.each` do not accept a source, because they
+  need all rows.
 
-**Cost.** Only the rows near the view, as for each list.
+**Cost.** With one height, a source costs as much as a list in memory, and creating it costs 280. With measured
+heights, an update of 100,000 rows costs 4,300 to 4,600.
+
+**Assistive technology** learns the number of all rows and the place of each visible one. It can scroll an area
+and a list by a step.
 
 **Left out of scrolling:** sticky headers, snapping, pulling to refresh, virtual columns, and rubber bands
-at the end. Smooth steps of the wheel come with animation.
+at the end. The wheel moves without smooth steps.
 
 ## Tooltips and hover cards
 
@@ -477,11 +507,11 @@ new places when the order changes.
 
 ## Decisions for the owner
 
-The first three belong to scrolling and are open. The others are built as recommended.
+All are built as recommended.
 
 | | Question | Recommended |
 | ---: | --- | --- |
-| 1 | A `Scroll` handle, or a plain value for the offset? | The handle, because own scroll bars need the sizes |
+| 1 | A `ScrollHandle`, or a plain value for the offset? | The handle, because own scroll bars need the sizes |
 | 2 | Overlay scroll bars on all systems by default? | Yes. 0.2 reserves room |
 | 3 | Does a wheel gesture stay in its area at the end? | Yes. 0.2 goes on to the area around it |
 | 4 | Selection across labels in 0.3.0, or only in one label? | Across labels, without rows that have no elements |

@@ -147,6 +147,7 @@ impl Window {
     /// The state of an element now, for tests. Nothing follows it.
     pub(crate) fn facts_now(&self, e: u32) -> Facts {
         let mut facts = self.asker(e).map_or_else(Facts::default, |a| a.ask());
+        self.add_choice(e, &mut facts);
         if facts.expanded.is_none() && (self.can_click(e) || self.tree.takes_focus(e)) {
             facts.expanded = self.has_open_popup(e);
         }
@@ -190,7 +191,8 @@ impl Window {
             })
     }
     pub(crate) fn can_click(&self, e: u32) -> bool {
-        self.hears_click(e) || self.tree.heads[e as usize].kind == Kind::Button
+        let is_row = || self.list_around(e).is_some() && self.choice_of(e).is_some();
+        self.hears_click(e) || self.tree.heads[e as usize].kind == Kind::Button || is_row()
     }
     /// Whether an element is more than decoration.
     pub(crate) fn is_shown(&self, e: u32) -> bool {
@@ -271,7 +273,8 @@ impl Window {
                 .into_iter()
                 .flatten()
                 .filter_map(|nodes| nodes.first());
-            rows.any(|row| row.access.as_ref().is_some_and(|a| a.is_selectable))
+            self.choice_of(list).is_some()
+                || rows.any(|row| row.access.as_ref().is_some_and(|a| a.is_selectable))
         };
         match self.tree.heads[e as usize].kind {
             _ if list.is_some_and(is_selectable) => Role::Option,

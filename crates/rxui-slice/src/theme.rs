@@ -107,6 +107,10 @@ colors! {
     WARNING_SUBTLE;
     /// A faint background for success.
     SUCCESS_SUBTLE;
+    /// The thumb of a scroll bar, above the content.
+    SCROLL_BAR;
+    /// The thumb that the pointer holds.
+    SCROLL_BAR_HELD;
     /// The color of [`POPOVER_SHADOW`].
     POPOVER_SHADOW_COLOR;
     /// The color of [`MODAL_SHADOW`].
@@ -245,6 +249,9 @@ const SCRIM_LINEAR: Linear = [0., 0., 0., 0.4];
 /// The colors of the shadows of popups and dialogs. Half transparent black is a weaker cover in
 /// linear light than in a browser, so the light theme has higher alphas than CSS would need.
 const SHADOW_DARK: [Linear; 2] = [[0., 0., 0., 0.5], [0., 0., 0., 0.6]];
+/// The thumb of a scroll bar, and while the pointer holds it. A little of the content shows below.
+const SCROLL_BAR_DARK: [Linear; 2] = [[0.25, 0.27, 0.31, 0.8], [0.46, 0.48, 0.53, 0.95]];
+const SCROLL_BAR_LIGHT: [Linear; 2] = [[0.18, 0.19, 0.22, 0.85], [0.08, 0.09, 0.11, 0.95]];
 const SHADOW_LIGHT: [Linear; 2] = [
     [0.0052, 0.0091, 0.0212, 0.34],
     [0.0052, 0.0091, 0.0212, 0.4],

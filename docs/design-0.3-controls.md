@@ -236,16 +236,20 @@ thousand instructions with an opacity, and 12.5 thousand with a color.
 
 ### In rows
 
-A template of a list cannot contain `ui.add`. A control in a row needs `ui.part`, which each row then has:
+In the template of a list, `ui.add` takes a function that makes the control for one row:
 
 ```rust,ignore
 ui.list(&self.rows, 20., |ui| {
     ui.row().show(|ui| {
-        ui.part(|_, item, ui| { ui.add(checkbox(&item.on, "on")); });
+        ui.add(|_, item| checkbox(&item.on, "on"));
         ui.text(|_, item, out| out.push(&item.name));
     });
 });
 ```
+
+This is a short form of `ui.part(|_, item, ui| { ui.add(..); })`. Each visible row has a control of its own, with
+its own `ui.keep`. This state ends when the row leaves the view, unless something goes on in it, such as an open
+popup. So what has to stay belongs to the item. For properties of the control, such as a width, write `ui.part`.
 
 10,000 rows in a window with 26 visible rows. The numbers are thousands of instructions:
 
@@ -258,21 +262,53 @@ ui.list(&self.rows, 20., |ui| {
 So a checkbox in each row of `ui.list` is fine today. With `ui.each`, all 10,000 rows exist. The checkbox then
 takes 3.0 KB per row, and its elements in the template take 0.4 KB.
 
-To add a control to a template, three things are missing:
+**Why the control is not in the template.** The template could contain the control once for all rows, with a
+`Binding` that reads the row. This was worked through on the code and is not built, for three reasons:
 
-1. A `Binding` that gets its value from the row, such as `checkbox(|item| &item.on, ..)`.
-2. `ui.control` for a row: one struct in the template for all rows, whose functions also get the row.
-3. A place for `ui.keep` in each row, and a rule for when it ends.
+1. **State.** A control runs once for the template. `ui.keep` then returns one handle, and all rows would share
+   it. A lit row in one select would be lit in all of them. Each control would need a second way to keep state.
+2. **Types.** A control knows the view but not the row. A `Binding` that reads the row would get it from the
+   side without its type. A control in the wrong list would compile and fail when it runs.
+3. **Content.** A template cannot contain parts, popups or inputs. So a checkbox would work there and a select
+   would not, and the compiler could not say so.
 
-The third is the hard one, because a template stores nothing for a row. Controls without `ui.keep`, such as a
-checkbox, could come first.
+Where the memory matters, as in `ui.each` with many rows, write the elements of the mark into the template.
+
+### A list with a selection
+
+```rust,ignore
+ui.list(&self.rows, 28., |ui| ...).selection(&self.chosen);
+```
+
+`Selection` holds one row, and `MultiSelection` holds several. Both have `select(&row)`, `set(ids)`, `clear()`,
+`get()` and `is_selected(&row)`. `MultiSelection` also has `toggle(&row)`, `active()` and `len()`.
+
+| | `Selection` | `MultiSelection` |
+| --- | --- | --- |
+| Click | Selects | Selects only this row |
+| Command or Control and click | Releases the selected row | Adds or releases the row |
+| Shift and click | As without Shift | Selects the range from the last selected row |
+| Shift and an arrow or another key | Not used | Selects the range to the next place |
+| Arrows, Page Up, Page Down, Home, End | Selects | Selects only this row |
+| Command or Control and these keys | Not used | Moves the active row and selects nothing |
+| Command or Control and Space | Not used | Adds or releases the active row |
+| Command or Control and A | Not used | Selects all |
+
+- A click that a control in the row used selects nothing. `cx.prevent_default()` in `on_click` prevents it too.
+- The list is one Tab stop. The row that a key selects scrolls into view.
+- If a selected row goes away, also because a filter hides it, the next one is selected, or the last one. With
+  several rows, this happens only when none is left.
+- A selected row has a fixed background, unless the template binds a background. The style will name the color.
+- Assistive technology learns of a list box with options, and can select a row.
+- Two lists that show different rows of one source need a selection each, because each takes out rows that it
+  does not have.
+- `cx.reveal_row` and a selection set by the application do not move the focus.
 
 ## What is still missing
 
 | Missing | Until then |
 | --- | --- |
 | Names for colors and sizes, and icons | Constants, "✓" and "▾". See the pages about style |
-| Controls in the template of a row | `ui.part`, see [above](#in-rows) |
 | A select that is as wide as its longest option | A fixed width |
 | Holding a button down repeats it | `cx.after` in the control |
 
@@ -335,8 +371,9 @@ ui.add(
 - `sort` is a `Value<Option<Sort>>`. A click on a header changes it, and the application sorts with
   `derive_list`. The table does not sort by itself.
 - `column_with(.., |ui| ...)` takes elements for a cell.
-- Headers follow the horizontal offset of the list with `Scroll`.
-- `Selection` holds one row today. It needs a form for many rows, with the rules of 0.2 for Shift and Command.
+- Headers follow the horizontal offset with a `ScrollHandle`. The list scrolls only vertically, so it is inside
+  of a scroll area for the other axis.
+- `selection` takes a `Selection` or a `MultiSelection`, see [above](#a-list-with-a-selection).
 
 The struct of a table has the type of the view, because its functions get the view. A small test compiled this.
 Rust finds the type for a function that ignores the view, as above. A function that uses it has to name it:
@@ -363,4 +400,4 @@ The first seven are built as recommended.
 | 5 | Is a copy the answer to "I need another look inside"? | Yes, no names for parts |
 | 6 | Does a click end at the control that used it, also for `ui.button`? | Yes. It changes a rule of 0.2 |
 | 7 | Is a button with content an element of its own? | No. `.pressable()` works on each container |
-| 8 | May the first release need `ui.part` for a control in a row? | Recommended: yes, with the numbers [above](#in-rows) |
+| 8 | May the first release need a part for a control in a row? | Recommended: yes, with `ui.add` as its short form, see [above](#in-rows) |

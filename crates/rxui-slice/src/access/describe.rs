@@ -210,6 +210,11 @@ impl Window {
                 Checked::Mixed => Toggled::Mixed,
             });
         }
+        if self.choice_of(e).is_some_and(|c| c.is_many())
+            && self.tree.heads[e as usize].kind == Kind::List
+        {
+            node.set_multiselectable();
+        }
         if let Some(selected) = facts.selected {
             node.set_selected(selected);
         }
@@ -278,12 +283,7 @@ impl Window {
         if !self.tree.heads[e as usize].kind.scrolls() {
             return;
         }
-        let Some(extra) = self.tree.extra(e) else {
-            return;
-        };
-        let size = self.tree.geometry[e as usize].size;
-        let range = [0, 1].map(|a| f64::from((extra.content_size[a] - size[a]).max(0.)));
-        let scroll = extra.scroll.map(f64::from);
+        let (range, scroll) = (self.tree.most_scroll(e), self.tree.offset(e));
         if range[0] > 0. {
             node.set_scroll_x(scroll[0]);
             node.set_scroll_x_min(0.);

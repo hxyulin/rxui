@@ -463,8 +463,14 @@ impl Window {
         all
     }
 
-    /// Runs what an application wrote for an element, and follows what it reads.
+    /// Runs what an application wrote for an element, and adds what its list knows.
     fn read_facts(&mut self, e: u32) -> Facts {
+        let mut facts = self.ask_facts(e);
+        self.add_choice(e, &mut facts);
+        facts
+    }
+    /// Runs what an application wrote for an element, and follows what it reads.
+    fn ask_facts(&mut self, e: u32) -> Facts {
         let Some(asker) = self.asker(e).filter(|a| a.has_functions()) else {
             return Facts::default();
         };
@@ -502,8 +508,8 @@ impl Window {
         {
             self.with_each(list, |_, each| {
                 let all = found.into_iter().map(|selection| {
-                    let selected = selection.now();
-                    (selection, selected)
+                    let seen = selection.seen();
+                    (selection, seen)
                 });
                 each.selections.extend(all);
             });

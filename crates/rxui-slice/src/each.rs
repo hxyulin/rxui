@@ -1,15 +1,18 @@
 //! Rows of a list, made from one template.
 use crate::{
     access::{Fact, RowFact},
+    choose::Chosen,
     entity::{Cx, Entity},
     follow::Follower,
+    heights::{Height, Heights},
     icon::Icon,
     input::EventState,
     key::KeyId,
-    list::{ListValue, Row, RowId, Step},
+    list::{Row, RowId, Step},
     record::{Fill, Node, Run, Setting, Site, Target},
+    rows::{Pull, Shown, outward},
     scene::Paint,
-    selection::Selection,
+    selection::{Choice, Seen},
     style::Size,
     view::Ui,
     words::{Out, Words},
@@ -36,8 +39,17 @@ pub(crate) trait RowSet {
     fn len(&self) -> usize;
     /// Returns what changed since the last call.
     fn pull(&self) -> Pulled;
+    /// The changes since the last call for a virtual list, or none if all rows can differ. Also
+    /// brings the heights up to date, which stay away if all rows have the same.
+    fn sync(&self, heights: &mut Option<Box<Heights>>) -> Option<Vec<Step>>;
+    /// Whether the content of a row decides its height.
+    fn is_measured(&self) -> bool;
+    /// An empty map from rows to records.
+    fn by_id(&self) -> ByRow;
     /// Returns some of the rows.
     fn pull_rows(&self, places: &[usize]) -> Vec<RowId>;
+    /// The IDs of the rows in a range, as far as they exist.
+    fn ids(&self, range: Range<usize>) -> Vec<RowId>;
     /// The place of a row, which is probably still `last`.
     fn position(&self, id: RowId, last: usize) -> Option<usize>;
     /// Runs a function for assistive technology.
@@ -110,7 +122,8 @@ pub(crate) struct TypedRows<V: 'static, T> {
     entity: Entity<V>,
     /// The place of the list, for controls in its rows.
     place: KeyId,
-    list: ListValue<T>,
+    list: Shown<T>,
+    height: Height<T>,
     fns: RowFns<V, T>,
     items: RefCell<Vec<Option<Row<T>>>>,
     pulled: RefCell<Vec<Option<Row<T>>>>,
@@ -118,11 +131,22 @@ pub(crate) struct TypedRows<V: 'static, T> {
     choices: RefCell<Vec<usize>>,
 }
 impl<V, T> TypedRows<V, T> {
-    pub fn new(entity: Entity<V>, place: KeyId, list: ListValue<T>, fns: RowFns<V, T>) -> Self {
+    pub fn new(
+        entity: Entity<V>,
+        place: KeyId,
+        list: Shown<T>,
+        height: Height<T>,
+        fns: RowFns<V, T>,
+    ) -> Self {
+        assert!(
+            !matches!((&list, &height), (Shown::Source(_), Height::By(_))),
+            "`RowHeight::by` would make all rows of a `RowSource`, so use `RowHeight::measured`"
+        );
         Self {
             entity,
             place,
             list,
+            height,
             fns,
             items: RefCell::default(),
             pulled: RefCell::default(),
@@ -151,20 +175,64 @@ impl<V: 'static, T: 'static> TypedRows<V, T> {
             .clone()
             .expect("the record is in use")
     }
+    /// The height of a new row, and its slot if the list has to find it again.
+    fn height_of(&self, row: &Row<T>) -> (f32, Option<u32>) {
+        match &self.height {
+            // The style of the list has it.
+            Height::One(height) => (height.0, None),
+            Height::By(f) => {
+                let height = f(row);
+                assert!(
+                    height > 0. && height.is_finite(),
+                    "the height of a row is positive, not {height}"
+                );
+                (height, None)
+            }
+            Height::Measured(guess) => (*guess, Some(Row::id(row).slot)),
+        }
+    }
+}
+impl<V: 'static, T: 'static> TypedRows<V, T> {
+    /// Brings the measured heights of a source up to date.
+    fn sync_source(&self, source: &dyn Pull<T>, heights: &mut Option<Box<Heights>>) {
+        let Height::Measured(guess) = self.height else {
+            return;
+        };
+        // Two rows can share one. Then one of them has a bad guess.
+        let slot = |at: usize| {
+            let RowId { slot, birth } = source.id(at);
+            slot ^ birth
+        };
+        let len = source.len();
+        let old = heights.as_deref_mut();
+        if old.is_some_and(|old| old.splice(len, slot, guess)) {
+            return;
+        }
+        let known = heights.take().map(|h| h.by_slot()).unwrap_or_default();
+        let height = |slot| known.get(&slot).copied().unwrap_or(guess);
+        let rows = (0..len).map(slot).map(|slot| (height(slot), Some(slot)));
+        *heights = Some(Box::new(Heights::new(rows)));
+    }
 }
 impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
     fn len(&self) -> usize {
-        self.list.len()
+        match &self.list {
+            Shown::List(list) => list.len(),
+            Shown::Source(source) => source.len(),
+        }
     }
     fn pull(&self) -> Pulled {
+        let Shown::List(list) = &self.list else {
+            unreachable!("only a virtual list takes a source");
+        };
         let seen = Cell::new(self.seen.take());
         let mut pulled = self.pulled.take();
         pulled.clear();
-        let result = if let Some(steps) = self.list.changes_since(&seen, &mut pulled) {
+        let result = if let Some(steps) = list.changes_since(&seen, &mut pulled) {
             Pulled::Steps(steps)
         } else {
             pulled.clear();
-            self.list.with(|rows| {
+            list.with(|rows| {
                 pulled.extend(rows.iter().cloned().map(Some));
                 Pulled::All(rows.iter().map(Row::id).collect())
             })
@@ -173,22 +241,95 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
         self.seen.set(seen.get());
         result
     }
+    fn is_measured(&self) -> bool {
+        matches!(self.height, Height::Measured(_))
+    }
+    fn by_id(&self) -> ByRow {
+        match self.list {
+            Shown::List(_) => ByRow::Slots(Vec::new()),
+            Shown::Source(_) => ByRow::Ids(FxHashMap::default()),
+        }
+    }
+    fn sync(&self, heights: &mut Option<Box<Heights>>) -> Option<Vec<Step>> {
+        let list = match &self.list {
+            Shown::List(list) => list,
+            Shown::Source(source) if source.is_current() => return Some(Vec::new()),
+            Shown::Source(source) => {
+                self.sync_source(&**source, heights);
+                source.note_seen();
+                return None;
+            }
+        };
+        let mut new = Vec::new();
+        // A panic in a function for the heights leaves none here, so the next call compares all rows.
+        let seen = Cell::new(self.seen.take());
+        let steps = list.changes_since(&seen, &mut new);
+        if matches!(self.height, Height::One(_)) {
+            *heights = None;
+            self.seen.set(seen.get());
+            return steps;
+        }
+        if let (Some(steps), Some(heights)) = (&steps, heights.as_deref_mut()) {
+            for (step, row) in steps.iter().zip(&new) {
+                let row = row.as_ref().map(|row| self.height_of(row));
+                match (*step, row) {
+                    (Step::Insert(at, _), Some((height, slot))) => heights.insert(at, height, slot),
+                    // What was measured stays until the row is laid out again.
+                    (Step::Set(at), Some((height, None))) => heights.set(at, height),
+                    (Step::Remove(at, _), _) => drop(heights.remove(at)),
+                    (Step::Move(from, to), _) => {
+                        let (height, slot) = heights.remove(from);
+                        heights.insert(to, height, slot);
+                    }
+                    (Step::Insert(..) | Step::Set(_), _) => {}
+                }
+            }
+            self.seen.set(seen.get());
+            return Some(steps.clone());
+        }
+        let known = heights.take().map(|h| h.by_slot()).unwrap_or_default();
+        *heights = Some(Box::new(list.with(|rows| {
+            Heights::new(rows.iter().map(|row| {
+                let (height, slot) = self.height_of(row);
+                let known = slot.and_then(|slot| known.get(&slot));
+                (known.copied().unwrap_or(height), slot)
+            }))
+        })));
+        self.seen.set(seen.get());
+        // Without heights before, this is a new list.
+        steps
+    }
     fn pull_rows(&self, places: &[usize]) -> Vec<RowId> {
+        let rows = match &self.list {
+            Shown::List(list) => {
+                list.with(|rows| places.iter().map(|at| rows[*at].clone()).collect())
+            }
+            Shown::Source(source) => source.pull(places),
+        };
+        let ids = rows.iter().map(Row::id).collect();
         let mut pulled = self.pulled.take();
         pulled.clear();
-        let ids = self.list.with(|rows| {
-            pulled.extend(places.iter().map(|at| Some(rows[*at].clone())));
-            places.iter().map(|at| Row::id(&rows[*at])).collect()
-        });
+        pulled.extend(rows.into_iter().map(Some));
         self.prepare(pulled);
         ids
     }
+    fn ids(&self, range: Range<usize>) -> Vec<RowId> {
+        let range = |len: usize| range.start.min(len)..range.end.min(len);
+        match &self.list {
+            Shown::List(list) => {
+                list.with(|rows| rows[range(rows.len())].iter().map(Row::id).collect())
+            }
+            Shown::Source(source) => range(source.len()).map(|at| source.id(at)).collect(),
+        }
+    }
     fn position(&self, id: RowId, last: usize) -> Option<usize> {
-        self.list.with(|rows| {
-            let is_same = rows.get(last).is_some_and(|row| Row::id(row) == id);
-            let find = || rows.iter().position(|row| Row::id(row) == id);
-            if is_same { Some(last) } else { find() }
-        })
+        match &self.list {
+            // Most rows move only a little.
+            Shown::List(list) => {
+                list.with(|rows| outward(last, rows.len()).find(|at| Row::id(&rows[*at]) == id))
+            }
+            Shown::Source(source) => source.position(id, last),
+        }
     }
     fn fact(&self, fact: u16, record: u32, out: &mut Out) -> Fact {
         let row = self.row(record);
@@ -293,6 +434,8 @@ pub(crate) struct Part {
     /// Number of the part in the [`RowSet`].
     pub content: Option<(u16, Site)>,
     pub needs_extra: bool,
+    /// For a scroll area.
+    pub area: Option<Box<crate::scroll::AreaSpec>>,
     pub motion: Option<std::rc::Rc<crate::animation::Motion>>,
 }
 /// A binding of a template: the offset of its element.
@@ -331,21 +474,25 @@ pub(crate) struct Each {
     pub records: Vec<Record>,
     /// Records in the order of the rows.
     pub order: Vec<u32>,
-    /// Record for each [`RowId::slot`].
-    pub by_slot: Vec<u32>,
+    /// Record for each row. The rows of a [`RowSource`](crate::RowSource) have any IDs.
+    pub by_id: ByRow,
     /// What each binding of each record read last, with [`Self::most_binds`] for each record.
     pub signatures: Vec<u32>,
     /// Birth numbers of bindings that read other values than in their first run, by record and
     /// number. The others have that of their row, so that rows without them need no memory.
     pub rebound: FxHashMap<(u32, u16), u32>,
-    /// The selections that rows read, each with the row that was selected last.
-    pub selections: Vec<(Selection, Option<RowId>)>,
+    /// The selections that rows read, each with what the rows have seen of it.
+    pub selections: Vec<(Choice, Seen)>,
+    /// The selection of a list in which the user chooses rows.
+    pub chosen: Option<Chosen>,
     /// Queued by the values that the list reads.
     pub me: Follower,
     /// The shown rows of a virtual list.
     pub range: Option<Range<usize>>,
     /// Rows outside of the range that exist too, with their places, in order.
     pub kept: Vec<(RowId, usize)>,
+    /// The heights of all rows of a virtual list, if they differ.
+    pub heights: Option<Box<Heights>>,
 }
 impl Each {
     /// The places in the list of the rows that a virtual list has, in order.
@@ -386,10 +533,38 @@ impl Each {
             && self.templates.len() == other.templates.len()
             && pairs.all(|(a, b)| a.has_structure_of(b))
     }
+    #[inline(always)]
     pub fn record_of(&self, id: RowId) -> Option<u32> {
-        let record = *self.by_slot.get(id.slot as usize)?;
-        let live = record != u32::MAX && self.records[record as usize].id == id;
-        live.then_some(record)
+        match &self.by_id {
+            ByRow::Slots(all) => {
+                let record = *all.get(id.slot as usize)?;
+                let live = record != u32::MAX && self.records[record as usize].id == id;
+                live.then_some(record)
+            }
+            ByRow::Ids(all) => all.get(&id).copied(),
+        }
+    }
+}
+/// The record of each row that exists.
+pub(crate) enum ByRow {
+    /// By [`RowId::slot`].
+    Slots(Vec<u32>),
+    Ids(FxHashMap<RowId, u32>),
+}
+impl ByRow {
+    #[inline(always)]
+    pub fn set(&mut self, id: RowId, record: Option<u32>) {
+        let slot = id.slot as usize;
+        match (self, record) {
+            (Self::Slots(all), record) => {
+                if all.len() <= slot {
+                    all.resize(slot + 1, u32::MAX);
+                }
+                all[slot] = record.unwrap_or(u32::MAX);
+            }
+            (Self::Ids(all), Some(record)) => drop(all.insert(id, record)),
+            (Self::Ids(all), None) => drop(all.remove(&id)),
+        }
     }
 }
 /// What the bindings of one element of a template set.

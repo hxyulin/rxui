@@ -6,6 +6,7 @@ use crate::{
     edit::{AreaSpec, InputSpec},
     entity::{Cx, Entity, Handler},
     focus::{KeyEvent, RawKeyEvent},
+    heights::RowHeight,
     icon::Icon,
     input::{Cursor, EventState, On, PointerEvent, WheelEvent},
     key::KeyId,
@@ -14,10 +15,11 @@ use crate::{
     native::{MotionEvent, WindowChange},
     record::{
         Background, Bound, Call, Content, Fill, Filled, Hook, InputText, IntoText, Listener, Node,
-        OfView, Prop, Property, Recorder, Run, Setting, Shows, Site, Slot, Target, TextSource,
-        report,
+        OfView, OwnSpec, Prop, Property, Recorder, Run, Setting, Shows, Site, Slot, Target,
+        TextSource, report,
     },
     refs::ElementRef,
+    rows::{ListRows, Shown},
     scene::{Paint, VideoSource},
     seal::{CORE, Core, Sealed},
     style::{Align, Gradient, Justify, LayoutStyle, Length, Look, Shadow, Size, TextRole, clean},
@@ -158,8 +160,10 @@ pub mod kinds {
         TextArea,
         /// A scroll area.
         Scroll,
-        /// An area whose size decides the content, or a list.
+        /// An area whose size decides the content.
         Area,
+        /// A list that scrolls.
+        List,
         /// A group without a place of its own.
         Group,
         /// Content next to an element, above everything else.
@@ -365,7 +369,7 @@ impl<'a, V: 'static> Ui<'a, V> {
     ) -> Element<'_, Self, kinds::Input> {
         let run = self.writes(f);
         add_text(self, Kind::Input, TextSource::Bound(run));
-        self.rec.last().input = Some(Box::default());
+        self.rec.last().own = Some(Box::new(OwnSpec::Input(InputSpec::default())));
         self.element()
     }
     #[track_caller]
@@ -399,7 +403,7 @@ impl<'a, V: 'static> Ui<'a, V> {
     pub fn text_input(&mut self, text: impl InputText) -> Element<'_, Self, kinds::Input> {
         let (text, spec) = text.source();
         add_text(self, Kind::Input, text);
-        self.rec.last().input = Some(Box::new(spec));
+        self.rec.last().own = Some(Box::new(OwnSpec::Input(spec)));
         self.element()
     }
     /// A text in several lines that can be edited, like [`Self::text_input`]. Long lines wrap.
@@ -415,7 +419,7 @@ impl<'a, V: 'static> Ui<'a, V> {
         });
         add_text(self, Kind::Input, text);
         let node = self.rec.last();
-        node.input = Some(Box::new(spec));
+        node.own = Some(Box::new(OwnSpec::Input(spec)));
         // One line is in the middle of the height. Several need room above and below.
         [node.style.layout.padding[1], node.style.layout.padding[3]] = [AREA_PADDING; 2];
         self.element()
@@ -456,7 +460,8 @@ impl<'a, V: 'static> Ui<'a, V> {
         list: impl ListSource<T>,
         f: impl FnOnce(&mut RowUi<'_, V, T>),
     ) -> Element<'_, Self, kinds::Group> {
-        let content = self.template(&list, f);
+        // These rows lay themselves out.
+        let content = self.template(Shown::List(list.list(CORE)), 0.1.into(), f);
         self.group(content)
     }
     /// Shows a vector as a list. `key` names each item, so that its row stays when others come or go.
@@ -470,32 +475,36 @@ impl<'a, V: 'static> Ui<'a, V> {
     ) -> Element<'_, Self, kinds::Group> {
         self.each(&derive_rows(source, key), f)
     }
-    /// Shows the rows of a list that are in or near the visible area. It scrolls, and all rows
-    /// have the same height.
+    /// Shows the rows of a list that are in or near the visible area. It scrolls. The list is a
+    /// [`ListValue`](crate::ListValue), a [`DerivedList`](crate::DerivedList), or [`Rows`](crate::Rows) that are not
+    /// in memory.
+    ///
+    /// `row_height` is a number if all rows have the same height. Otherwise see [`RowHeight`].
+    /// When rows before the visible ones come and go, those keep their place, unless the list is
+    /// at its start.
     ///
     /// # Panics
-    /// If the height is not a positive number.
+    /// If a height is not a positive number, or if [`Rows`](crate::Rows) have a
+    /// [`RowHeight::by`].
     #[track_caller]
     pub fn list<T: 'static>(
         &mut self,
-        list: impl ListSource<T>,
-        row_height: impl Into<Size>,
+        list: impl ListRows<T>,
+        row_height: impl Into<RowHeight<T>>,
         f: impl FnOnce(&mut RowUi<'_, V, T>),
-    ) -> Element<'_, Self, kinds::Area> {
+    ) -> Element<'_, Self, kinds::List> {
         let row_height = row_height.into();
-        assert!(
-            row_height.number().is_some() || row_height.0 > 0. && row_height.0.is_finite(),
-            "the height of a row is positive, not {row_height:?}"
-        );
-        let content = self.template(&list, f);
+        let guess = row_height.guess();
+        let content = self.template(list.shown(), row_height, f);
         let node = add(self.rec, Kind::List);
-        node.style.layout.row_height = row_height.0;
+        node.style.layout.row_height = guess.0;
         node.content = Some(content);
         self.element()
     }
     fn template<T: 'static>(
         &mut self,
-        list: &impl ListSource<T>,
+        list: Shown<T>,
+        height: RowHeight<T>,
         f: impl FnOnce(&mut RowUi<'_, V, T>),
     ) -> Content {
         let mut rec = self.rec.template();
@@ -507,7 +516,7 @@ impl<'a, V: 'static> Ui<'a, V> {
             variants: Some(&mut variants),
             of_control: self.is_control(),
         });
-        let rows = TypedRows::new(self.entity.clone(), self.place, list.list(CORE), fns);
+        let rows = TypedRows::new(self.entity.clone(), self.place, list, height.0, fns);
         variants.push(rec.nodes);
         Content::Each(Rc::new(variants), Rc::new(rows))
     }
@@ -743,6 +752,22 @@ impl<V: 'static, T: 'static> RowUi<'_, V, T> {
         self.group(RowPart {
             condition: None,
             fill: Box::new(f),
+        })
+    }
+    /// Shows a control in each row: `ui.add(|_, item| checkbox(&item.on, "Done"))`. `f` makes it for
+    /// one row, and runs again like [`Self::part`].
+    ///
+    /// Each row has a control of its own, with its own [`Ui::keep`]. That ends when the row leaves
+    /// the visible area of [`Ui::list`], unless something goes on in it, such as an open popup. So
+    /// what has to stay belongs to the item. For properties of the control, such as a width, write
+    /// [`Self::part`] with [`Ui::add`].
+    #[track_caller]
+    pub fn add<C: Control<V>>(
+        &mut self,
+        f: impl Fn(&V, &Row<T>) -> C + 'static,
+    ) -> Element<'_, Self, kinds::Group> {
+        self.part(move |view, row, ui| {
+            ui.add(f(view, row));
         })
     }
     /// Content for rows for which `condition` is true.
@@ -1182,8 +1207,10 @@ macro_rules! input_methods {
     ($($kind:ident)*) => {$(
 impl<V: 'static> Element<'_, Ui<'_, V>, kinds::$kind> {
     fn spec(&mut self) -> &mut InputSpec {
-        let spec = self.node().input.as_mut();
-        spec.expect("an input has its functions")
+        match self.node().own.as_deref_mut() {
+            Some(OwnSpec::Input(spec)) => spec,
+            _ => unreachable!("an input has its functions"),
+        }
     }
     /// Gets the text that the user wants, instead of the value. The application decides what becomes
     /// of it: directly afterwards, the input shows its value.

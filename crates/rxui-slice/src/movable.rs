@@ -221,6 +221,16 @@ impl Tree {
             _ => self.links[e as usize].parent,
         }
     }
+    /// The element directly in `list` that an element is in, also through popups.
+    pub fn row_around(&self, mut e: u32, list: u32) -> Option<u32> {
+        while e != NONE {
+            if self.links[e as usize].parent == list {
+                return Some(e);
+            }
+            e = self.around(e);
+        }
+        None
+    }
     /// Whether an element is in another one, or in a popup that was opened there.
     pub fn is_inside(&self, mut e: u32, root: u32) -> bool {
         while e != NONE && e != root {
@@ -328,12 +338,16 @@ impl Tree {
         if head.flags & flag::WRITTEN != 0 && self.rooms[i].capacity > 0 {
             left.rooms.push(self.rooms[i]);
         }
+        if head.flags & flag::WRITTEN != 0 {
+            left.rooms.extend(self.bars_in_scene(e));
+        }
         const SCENE: u16 = flag::WRITTEN | flag::PAINT | flag::MOVED;
         self.heads[i].flags &= !SCENE;
         self.heads[i].spaces = 0;
         if left.window != self.window {
             // The other window does not see it any more.
             self.heads[i].flags &= !(flag::HOVER | flag::PRESSED);
+            self.drop_bar(e);
         }
         if let Some(extra) = self.extra_mut(e) {
             for space in [&mut extra.group_space, &mut extra.content_space] {
@@ -472,6 +486,7 @@ impl Scene {
         self.table.forget(&is_here);
         self.blinking = self.blinking.filter(|e| is_here(*e));
         self.grown.retain(|e| is_here(*e));
+        self.bars.retain(|e| is_here(*e));
         self.forget_videos(is_here);
     }
 }
@@ -576,6 +591,9 @@ impl Window {
         let mut queue = std::mem::take(&mut self.tree.resized);
         queue.retain(|e| self.tree.is_here(*e));
         self.tree.resized = queue;
+        let mut lit = std::mem::take(&mut self.tree.lit);
+        lit.retain(|&(e, birth)| self.tree.is_live(e, birth) && self.tree.is_here(e));
+        self.tree.lit = lit;
         let mut scene = std::mem::take(&mut self.tree.scene);
         scene.forget(|e| self.tree.is_here(e));
         self.tree.scene = scene;

@@ -19,9 +19,24 @@ use std::{
 /// Names a row for its whole life. A new row never gets the ID of an old one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RowId {
-    /// Rows that exist at the same time in one list have different places.
+    /// Rows that exist at the same time in one [`ListValue`] have different places.
     pub(crate) slot: u32,
     pub(crate) birth: u32,
+}
+
+impl RowId {
+    /// The ID of the row of a [`RowSource`](crate::RowSource) that has this key.
+    pub fn from_key(key: u64) -> Self {
+        Self {
+            slot: key as u32,
+            birth: (key >> 32) as u32,
+        }
+    }
+    /// The key of a row of a [`RowSource`](crate::RowSource). Rows of other lists have none, and
+    /// give any number.
+    pub fn key(self) -> u64 {
+        u64::from(self.birth) << 32 | u64::from(self.slot)
+    }
 }
 
 /// A row of a list. A clone is another handle to the same data.
@@ -30,6 +45,10 @@ pub struct Row<T> {
     data: Rc<T>,
 }
 impl<T> Row<T> {
+    pub(crate) fn new(id: RowId, data: T) -> Self {
+        let data = Rc::new(data);
+        Self { id, data }
+    }
     /// The ID of the row.
     pub fn id(this: &Self) -> RowId {
         this.id
@@ -63,9 +82,25 @@ impl<T: fmt::Debug> fmt::Debug for Row<T> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Step {
     Insert(usize, RowId),
-    Remove(usize),
+    Remove(usize, RowId),
     Move(usize, usize),
     Set(usize),
+}
+impl Step {
+    /// The place of a row after the change, or none if it is gone.
+    pub fn moved(self, row: usize) -> Option<usize> {
+        match self {
+            Self::Insert(at, _) => Some(row + (at <= row) as usize),
+            Self::Remove(at, _) if at == row => None,
+            Self::Remove(at, _) => Some(row - (at < row) as usize),
+            Self::Move(from, to) if from == row => Some(to),
+            Self::Move(from, to) => {
+                let row = row - (from < row) as usize;
+                Some(row + (to <= row) as usize)
+            }
+            Self::Set(_) => Some(row),
+        }
+    }
 }
 /// The log must not keep the data of rows that are gone.
 struct WeakRow<T>(RowId, Weak<T>);
@@ -295,7 +330,7 @@ impl<T: 'static> ListValue<T> {
         self.change(|all| {
             let row = all.rows.remove(index);
             all.free.push(row.id.slot);
-            all.record(Step::Remove(index), None);
+            all.record(Step::Remove(index, row.id), None);
             row
         })
     }

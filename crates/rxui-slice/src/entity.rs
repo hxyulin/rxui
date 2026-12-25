@@ -5,6 +5,7 @@ use crate::{
     follow::{self, Follow, Followed, request_sweep},
     input::EventState,
     key::KeyId,
+    list::RowId,
     native::WindowHandle,
     react::{self, Reaction},
     refs::{ElementRef, Request, request, request_blur},
@@ -503,8 +504,9 @@ impl<V: 'static> Cx<'_, V> {
     pub fn reveal(&mut self, element: &ElementRef) {
         request(element, |e| Request::Reveal(e, None));
     }
-    /// Scrolls a [`crate::Ui::list`] until a row is visible.
-    pub fn reveal_row(&mut self, list: &ElementRef, row: usize) {
+    /// Scrolls a [`crate::Ui::list`] until a row is visible. Does nothing if the row is not in the
+    /// list. This looks at the rows between the visible ones and this one.
+    pub fn reveal_row(&mut self, list: &ElementRef, row: RowId) {
         request(list, move |e| Request::Reveal(e, Some(row)));
     }
     /// The window of the element of this listener, or the one where a view was mounted. None if no
