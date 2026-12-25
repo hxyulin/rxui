@@ -177,7 +177,8 @@ cx.set_menus(MenuBar::standard().menu(file));
   "Cut", "Paste", "Undo" and "Redo" belong to the text field.
 - `Cx::set_menus` replaces the menus. The menu with the name of the application stays, and
   `MenuBar::app_item` adds to it.
-- Only macOS shows this menu bar. A `Menu` can also be [in the window](design-0.3-controls.md#menus-and-toolbars). Their shortcuts work on all systems, after the listeners of elements.
+- Only macOS shows this menu bar. A `Menu` can also be [in the window](design-0.3-controls.md#menus-and-toolbars).
+  Shortcuts work on all systems, after the listeners of elements.
 - `TestUi::choose_menu` chooses an item by its title.
 - An item that is disabled does not take its key from the elements.
 

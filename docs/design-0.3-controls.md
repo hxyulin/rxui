@@ -384,7 +384,8 @@ Some calls differ from the first proposal:
 - **The selection of a tree is not in `TreeState`.** `.selection(..)` takes a `Selection` or a `MultiSelection`, as
   a table does.
 
-A hover card is `ui.hover_card` of the core. A badge, a key cap and a separator are a few lines of `Ui`, so they are no controls.
+A hover card is `ui.hover_card` of the core. A badge, a key cap and a separator are a few lines of
+`Ui`, so they are no controls.
 
 ### One Tab stop for several options
 
