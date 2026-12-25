@@ -975,3 +975,25 @@ fn a_video_moves_with_its_panel_to_another_window() {
         [(true, true), (false, false)]
     );
 }
+/// The layer of an element also has the very memory of the decoder.
+#[test]
+fn an_element_shows_the_memory_of_a_decoder() {
+    let view = Entity::new(Inside::new(VideoId(1)));
+    let create = Box::new(|_| panic!("a copy"));
+    let (stream, writer) = VideoStream::for_layers(VideoId(1), create, Importer::Layer, || ());
+    let stream = Rc::new(stream);
+    let mut cpu = Cpu::new(&view, None);
+    cpu.renderer.add_video(&stream);
+    let decoder = Decoder::new([64, 36], b"420v");
+    let returned = Arc::new(AtomicU32::new(0));
+    for index in 0..5 {
+        let pixels = decoder.buffer();
+        let buffer = writer.import(&pixels).unwrap();
+        writer.show(&buffer, Counted(returned.clone()));
+        assert_eq!(cpu.canvas.needs_content(&cpu.window), index == 0);
+        cpu.show();
+        assert_eq!(cpu.stage.video_frame().unwrap()[2], 171.);
+        // One is on the screen.
+        assert_eq!(returned.load(Ordering::Relaxed), index);
+    }
+}

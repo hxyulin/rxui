@@ -391,7 +391,7 @@ impl Follower {
     /// Tells where the hole is after a frame.
     pub fn place_at(&mut self, area: Option<Area>) {
         if let Spot::At(at) = &mut self.spot {
-            *at = area.unwrap_or(Area::default());
+            *at = area.unwrap_or_default();
         }
     }
     /// Whether the newest picture needs another hole.
