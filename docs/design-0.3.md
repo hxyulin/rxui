@@ -1,6 +1,7 @@
 # RXUI 0.3 design
 
-Status: agreed. The slice, the first step below, is in progress in `crates/rxui-slice`.
+Status: agreed. The slice, the first step below, is complete in `crates/rxui-slice`. The decision to
+replace the core is open.
 
 These parts have a page of their own. "Built" means that it works in the slice and has tests.
 
@@ -43,16 +44,19 @@ Metal alone needs about 0.27 for a frame.
 
 The targets for changes are for the whole frame.
 
-The first half of the slice measured these frames without a window, from the changed value to the
-end of the GPU's work, with the example `whole_frame`:
+The complete slice measured these frames without a window, from the changed value to the end of the
+work, with the example `whole_frame`:
 
-| Test | Target | Metal | wgpu |
-| --- | ---: | ---: | ---: |
-| One of 400 labels changes | 0.5 | 0.31 | 0.80 |
-| One of 25,600 labels changes | 0.6 | 0.31 | 0.79 |
-| All 400 labels change | 3 | 2.01 | 2.53 |
-| One of 400 labels changes its size | 0.6 | 0.37 | 0.86 |
-| A video frame below a HUD that did not change, without the upload | 0.6 | 0.31 | 0.49 |
+| Test | Target | CPU | Metal | wgpu |
+| --- | ---: | ---: | ---: | ---: |
+| One of 400 labels changes | 0.5 | 0.06 | 0.32 | 0.80 |
+| One of 25,600 labels changes | 0.6 | 0.47 | 0.32 | 0.80 |
+| All 400 labels change | 3 | 6.48 | 2.09 | 2.62 |
+| One of 400 labels changes its size | 0.6 | 0.23 | 0.37 | 0.86 |
+| A video frame below a HUD that did not change, without the upload | 0.6 | 0.03 | 0.32 | 0.49 |
+
+Metal meets all targets. The CPU does not when all labels change. wgpu itself needs more than the
+targets for one label on macOS.
 
 A row needs 454 bytes of heap with 25,600 rows, and 466 with 6,400. The process needs about
 150 MB less with Metal than with wgpu. One of 25,600 labels that changes its size costs 0.37.
