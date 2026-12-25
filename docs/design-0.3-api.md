@@ -590,7 +590,7 @@ To ask before a window closes or the application quits, a view adds
 | Entry | Meaning |
 | --- | --- |
 | `Command::new("Save").with_shortcut(Key::Char('s').with_command())` | An action with a name and a key |
-| `.on_command(&command, \|this, cx\| ..)` | An element does it. The one with the focus and those around it come first |
+| `.on_command(&command, \|this, cx\| ..)` | An element does it. The one with the focus and those around it come first. Without a focus, only the outermost element of a view gets commands |
 | `.on_command_when(&command, \|this\| bool, ..)` | The same while the condition is true. Else the command is disabled |
 | `ui.button("Save").command(&command)` | Runs it, and is disabled with it |
 | `command.hint()` | The key as a text, for a label |
@@ -651,6 +651,7 @@ screen readers need the role too: `t.click((Role::TextInput, "Search"))`, `t.cli
 | `cx.on_change` in `on_mount` | It runs once more for each time the view was shown. Warning in debug builds | `Entity::new_with` |
 | `border_color` without `border` | No border. Warning in debug builds | Set both |
 | An element between a popup and its button | The popup is at the wrong element | Write the popup right after its button |
+| `on_command`, `on_shortcut` or `on_key` on an element inside of the view | Nothing happens while nothing has the focus | Put it on the outermost element of the view |
 | `offset` outside a `stack` | Nothing. Warning in debug builds | `translate`, or a `stack` |
 | `focusable(true)` with `on_click` | Space and Enter do nothing. Warning in debug builds | `pressable()` |
 | `ui.row();` without `.show(..)` | Nothing. Warning in debug builds | `ui.row().show(\|ui\| ..)` |
@@ -705,6 +706,8 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | What | Calls |
 | --- | --- |
 | Layout | `ui.wrap()`, `ui.grid()`, `ui.divider()` |
+| Pictures from a file | No name yet. `ui.icon` shows an SVG, and `ui.canvas` shows what you draw |
+| Opening an address or a file with another program | No name yet |
 
 The macro `ui!` is a shorter form of the same calls and is not decided. See
 [Templates](design-0.3-templates.md#the-macro).
