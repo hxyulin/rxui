@@ -67,7 +67,7 @@ impl View for Panel {
                     .height(32.)
                     .background(surface)
                     .show(|ui| {
-                        ui.video(VideoId(1));
+                        ui.video(&VideoId(1));
                         ui.label("live").color(text);
                     });
                 ui.stack().show(|ui| {

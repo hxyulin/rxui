@@ -412,6 +412,12 @@ impl Window {
         self.show_caret(e, true);
         true
     }
+    /// Whether the input with the focus shows unfinished text.
+    #[cfg(feature = "window")]
+    pub(crate) fn is_composing(&self) -> bool {
+        let input = self.focused().and_then(|e| self.tree.input(e));
+        input.is_some_and(Input::is_composing)
+    }
     /// The input changed, so its caret starts to blink again.
     fn show_caret(&mut self, e: u32, is_stale: bool) {
         self.blink_from = self.time;
@@ -488,7 +494,7 @@ impl Window {
         };
         let spec = input.spec.clone();
         let change = TextChange { value };
-        in_window(self.id, || {
+        in_window(self.id, self.tree.queue_of(e), || {
             match (&spec.change, &spec.write) {
                 (Some(change_with), _) => change_with(change.clone()),
                 (None, Some(write)) => write(&change.value),

@@ -17,9 +17,22 @@ pub(super) struct Picture {
     chroma: Vec<u8>,
     /// Differs for each picture.
     pub version: u64,
+    /// The window system shows it below the content, which has a hole at its place.
+    pub is_below: bool,
 }
 impl Picture {
+    pub fn put_below(&mut self, size: [u32; 2]) {
+        if !self.is_below || self.size != size {
+            *self = Self {
+                size,
+                version: self.version + 1,
+                is_below: true,
+                ..Self::default()
+            };
+        }
+    }
     pub fn replace(&mut self, new: &Nv12<'_>) {
+        self.is_below = false;
         self.size = new.size;
         self.version += 1;
         for (plane, new) in [(&mut self.luma, new.luma), (&mut self.chroma, new.chroma)] {
@@ -53,16 +66,40 @@ impl VideoPlace {
         let size = picture.map(|v| v * fit);
         let low = place.at([x + (w - size[0]) * 0.5, y + (h - size[1]) * 0.5]);
         let size = size.map(|v| v * place.scale);
-        let first = |v: f32| (v - 0.5).ceil();
-        let (right, bottom) = (low[0] + size[0], low[1] + size[1]);
-        let area = Area::new([first(low[0]), first(low[1]), first(right), first(bottom)]);
         // Not a number is no size either.
-        (size[0] > 0. && size[1] > 0.).then_some(Self {
+        let mut new = (size[0] > 0. && size[1] > 0.).then_some(Self {
             low,
             size,
             opacity: place.opacity,
-            area: area.and(place.clip),
-        })
+            area: place.clip,
+        })?;
+        new.area = new.area.and(new.whole());
+        Some(new)
+    }
+    /// All pixels of the picture, also those that are clipped.
+    pub fn whole(&self) -> Area {
+        let first = |v: f32| (v - 0.5).ceil();
+        let [left, top] = self.low;
+        let [right, bottom] = [left + self.size[0], top + self.size[1]];
+        Area::new([left, top, right, bottom].map(first))
+    }
+    /// Makes a hole in the content, through which the picture shows.
+    pub fn punch(&self, light: &Light, area: Area, canvas: &mut Canvas<'_>) {
+        if area.is_empty() {
+            return;
+        }
+        let share = share(self.opacity);
+        let Area([left, top, right, bottom]) = area;
+        for y in top..bottom {
+            let row = canvas.row(y, left, right);
+            if share == super::light::ONE {
+                row.fill(0);
+                continue;
+            }
+            for pixel in row {
+                *pixel = light.less(*pixel, share);
+            }
+        }
     }
 }
 

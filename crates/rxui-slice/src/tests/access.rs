@@ -909,9 +909,9 @@ impl Pair {
             windows.open(&holder, [300., 200.], 1.)
         });
         let readers = ids.map(|id| {
-            let mut window = windows.get(id).unwrap();
+            let window = windows.get(id).unwrap();
             window.frame(&mut engine);
-            Reader::new(&mut window)
+            Reader::new(window)
         });
         let mut pair = Self {
             windows,
@@ -926,12 +926,12 @@ impl Pair {
     }
     fn draw(&mut self, order: &[usize]) {
         for &at in order {
-            let mut window = self.windows.get(self.ids[at]).unwrap();
+            let window = self.windows.get(self.ids[at]).unwrap();
             window.frame(&mut self.engine);
             self.readers[at].update(window.accessibility_update());
         }
         for (id, reader) in self.ids.iter().zip(&self.readers) {
-            reader.compare(&mut self.windows.get(*id).unwrap(), "a pair");
+            reader.compare(self.windows.get(*id).unwrap(), "a pair");
         }
     }
     fn has(&self, at: usize, name: &str) -> bool {
@@ -959,7 +959,7 @@ fn a_panel_leaves_one_tree_and_enters_the_other() {
             assert_eq!([0, 1].map(|at| t.has(at, "window")), [true, !asks]);
             // The element has the same ID in both, and only the new window does something.
             let show = |t: &mut Pair, at: usize| {
-                let mut window = t.windows.get(t.ids[at]).unwrap();
+                let window = t.windows.get(t.ids[at]).unwrap();
                 window.accessibility_action(&ActionRequest {
                     action: Action::ScrollIntoView,
                     target_tree: TreeId::ROOT,
@@ -984,7 +984,7 @@ fn a_request_between_two_frames_reaches_only_what_is_there() {
     t.shows[1].set(true);
     t.windows.get(t.ids[1]).unwrap().frame(&mut t.engine);
     // The old window has not made its update yet.
-    let mut old = t.windows.get(t.ids[0]).unwrap();
+    let old = t.windows.get(t.ids[0]).unwrap();
     assert!(!old.accessibility_action(&ActionRequest {
         action: Action::Click,
         target_tree: TreeId::ROOT,
@@ -1022,7 +1022,7 @@ fn only_the_window_with_assistive_technology_runs_functions() {
     t.shows[0].set(false);
     t.shows[1].set(true);
     for at in [0, 1] {
-        let mut window = t.windows.get(t.ids[at]).unwrap();
+        let window = t.windows.get(t.ids[at]).unwrap();
         window.frame(&mut t.engine);
         window.accessibility_update();
     }
@@ -1159,8 +1159,8 @@ fn a_test_finds_controls_by_role_name_and_state() {
 struct Pictures(Value<bool>, Value<f32>);
 impl View for Pictures {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.video(VideoId(1)).width(50.).height(50.);
-        ui.video(VideoId(2))
+        ui.video(&VideoId(1)).width(50.).height(50.);
+        ui.video(&VideoId(2))
             .width(50.)
             .height(50.)
             .accessibility_label("Front camera");

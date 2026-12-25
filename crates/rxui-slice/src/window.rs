@@ -9,7 +9,7 @@ use crate::{
     input::{Named, Pointer},
     list::{RowId, Step},
     movable::Store,
-    native::{self, Shared},
+    native::{self, Place, Shared},
     record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Site},
     refs::{has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
@@ -92,6 +92,7 @@ pub struct Window {
     pub(crate) raw_held: Vec<(KeyCode, Vec<Named>)>,
     /// Shared with the handles of the application.
     pub(crate) native: Rc<Shared>,
+    pub(crate) place: Rc<Place>,
     #[cfg(debug_assertions)]
     pub(crate) checks: crate::check::Checks,
 }
@@ -110,7 +111,8 @@ impl Drop for Window {
         }
         self.tree.queue_all_leaving();
         take_requests(self.id);
-        defer(std::mem::take(&mut self.tree.hooks));
+        let hooks = std::mem::take(&mut self.tree.hooks);
+        defer(hooks.into_iter().map(|h| h.1).collect());
     }
 }
 impl Window {
@@ -127,6 +129,7 @@ impl Window {
         store: &mut Store,
     ) -> Self {
         let id = follow::open_queue();
+        let (native, place) = native::enter(id);
         let mut tree = Tree::new(id, store);
         tree.scene.size = size;
         tree.scene.scale_factor = scale_factor;
@@ -161,7 +164,8 @@ impl Window {
             #[cfg(feature = "accessibility")]
             access: None,
             raw_held: Vec::new(),
-            native: native::enter(id),
+            native,
+            place,
             #[cfg(debug_assertions)]
             checks: Default::default(),
         };
@@ -431,7 +435,9 @@ impl Window {
                 return;
             }
             let hooks = std::mem::take(&mut self.tree.hooks);
-            in_window(self.id, || defer(hooks));
+            for (place, hook) in hooks {
+                in_window(self.id, place, || defer(vec![hook]));
+            }
             settle_values();
             self.flush();
         }
@@ -855,15 +861,17 @@ impl Window {
             // The old content leaves completely, also if the same view writes the new one.
             self.tree.remove_children(e);
             self.tree.mark_layout(e);
-            self.tree.queue_hooks(&old_hooks, &[], true);
+            self.tree.queue_hooks(self.home, &old_hooks, &[], true);
             Vec::new()
         } else {
             old_hooks
         };
         self.apply(e, rec.nodes);
         // What is inside appears first.
-        self.tree.queue_hooks(&old_hooks, &rec.hooks, true);
-        self.tree.queue_hooks(&rec.hooks, &old_hooks, false);
+        self.tree
+            .queue_hooks(self.home, &old_hooks, &rec.hooks, true);
+        self.tree
+            .queue_hooks(self.home, &rec.hooks, &old_hooks, false);
         rec.undo.forget();
         drop(old_states);
     }

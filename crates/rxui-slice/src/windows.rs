@@ -6,15 +6,11 @@ use crate::{
     view::{View, build},
     window::Window,
 };
-use std::{
-    fmt,
-    ops::{Deref, DerefMut},
-    rc::Rc,
-};
+use std::{fmt, rc::Rc};
 
 /// Names a window of a [`Windows`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct WindowId(u16);
+pub struct WindowId(pub(crate) u16);
 
 /// Windows that share their elements, so that a [`Movable`](crate::Movable) can go from one to
 /// another.
@@ -23,7 +19,11 @@ pub struct WindowId(u16);
 /// stays right. The order of the frames does not matter.
 #[derive(Default)]
 pub struct Windows {
+    /// Empty while a window has the elements.
     store: Store,
+    /// The place in `all` of the window that has the elements. It keeps them until another one
+    /// needs them, so a single window never gives them back.
+    lent: Option<usize>,
     all: Vec<Window>,
 }
 impl fmt::Debug for Windows {
@@ -45,10 +45,16 @@ impl Windows {
     ) -> WindowId {
         self.open_content(build(view), size, scale_factor)
     }
-    fn open_content(&mut self, content: Fill, size: [f32; 2], scale_factor: f32) -> WindowId {
-        let mut window = Window::with_store(content, size, scale_factor, &mut self.store);
-        window.tree.exchange(&mut self.store);
+    pub(crate) fn open_content(
+        &mut self,
+        content: Fill,
+        size: [f32; 2],
+        scale_factor: f32,
+    ) -> WindowId {
+        self.take_back();
+        let window = Window::with_store(content, size, scale_factor, &mut self.store);
         let id = WindowId(window.id);
+        self.lent = Some(self.all.len());
         self.all.push(window);
         id
     }
@@ -57,29 +63,42 @@ impl Windows {
         self.all.iter().map(|w| WindowId(w.id))
     }
     /// Gives access to a window, or nothing if it is closed.
-    pub fn get(&mut self, id: WindowId) -> Option<OpenWindow<'_>> {
-        let window = self.all.iter_mut().find(|w| w.id == id.0)?;
-        window.tree.exchange(&mut self.store);
-        let mut open = OpenWindow {
-            window,
-            store: &mut self.store,
-        };
-        open.come_back();
-        Some(open)
+    pub fn get(&mut self, id: WindowId) -> Option<&mut Window> {
+        let at = self.all.iter().position(|w| w.id == id.0)?;
+        if self.lent != Some(at) {
+            self.take_back();
+            self.all[at].tree.exchange(&mut self.store);
+            self.lent = Some(at);
+        }
+        let window = &mut self.all[at];
+        window.come_back();
+        Some(window)
+    }
+    /// The window from the last [`Self::get`] or [`Self::open`], if it is still open.
+    pub(crate) fn last(&self) -> Option<&Window> {
+        self.lent.map(|at| &self.all[at])
+    }
+    fn take_back(&mut self) {
+        if let Some(at) = self.lent.take() {
+            self.all[at].tree.exchange(&mut self.store);
+        }
     }
     /// Closes a window. Movables in it that have another handle stay, and can be shown in another
     /// window. Everything else ends, and `on_unmount` runs.
     pub fn close(&mut self, id: WindowId) {
-        let Some(open) = self.get(id) else {
+        let Some(window) = self.get(id) else {
             return;
         };
-        open.window.close();
-        drop(open);
-        self.all.retain(|w| w.id != id.0);
+        window.close();
+        self.take_back();
+        let at = self.all.iter().position(|w| w.id == id.0);
+        // `on_unmount` runs when this is dropped, and can use this thread's windows.
+        drop(at.map(|at| self.all.remove(at)));
     }
 }
 impl Drop for Windows {
     fn drop(&mut self) {
+        self.take_back();
         if self.all.is_empty() && self.store.has_movables() {
             // Only a window can end them.
             self.open_content(Rc::new(|_| ()), [0.; 2], 1.);
@@ -89,36 +108,9 @@ impl Drop for Windows {
             if at == ids.len() - 1
                 && let Some(last) = self.get(id)
             {
-                last.window.end_all_movables();
+                last.end_all_movables();
             }
             self.close(id);
         }
-    }
-}
-
-/// Access to one of several windows.
-pub struct OpenWindow<'a> {
-    window: &'a mut Window,
-    store: &'a mut Store,
-}
-impl fmt::Debug for OpenWindow<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.window.fmt(f)
-    }
-}
-impl Deref for OpenWindow<'_> {
-    type Target = Window;
-    fn deref(&self) -> &Window {
-        self.window
-    }
-}
-impl DerefMut for OpenWindow<'_> {
-    fn deref_mut(&mut self) -> &mut Window {
-        self.window
-    }
-}
-impl Drop for OpenWindow<'_> {
-    fn drop(&mut self) {
-        self.window.tree.exchange(self.store);
     }
 }

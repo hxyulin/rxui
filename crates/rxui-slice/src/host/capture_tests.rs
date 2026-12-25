@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
-    Entity, Key, KeyCode, PointerButton, Ui, Value, View,
-    host::{guarded, keyboard::Press},
+    Entity, Key, KeyCode, Movable, PointerButton, Ui, Value, View, Windows,
+    host::{
+        guarded,
+        keyboard::{Keyboard, Press},
+    },
     tests::FakeText,
     unlock_pointer,
 };
@@ -60,10 +63,10 @@ impl View for Game {
 /// The system, which writes what it does.
 struct Fake {
     log: Log,
-    lock: Result<PointerLock, String>,
+    lock: Result<Lock, String>,
 }
 impl Native for Fake {
-    fn lock(&mut self, _: bool) -> Result<PointerLock, String> {
+    fn lock(&mut self, _: bool) -> Result<Lock, String> {
         self.log.borrow_mut().push("[lock]".into());
         self.lock.clone()
     }
@@ -102,7 +105,7 @@ impl Bench {
             input: Input::new(true),
             system: Fake {
                 log: log.clone(),
-                lock: Ok(PointerLock::Locked),
+                lock: Ok(Lock::Locked),
             },
             view,
             log,
@@ -137,9 +140,14 @@ impl Bench {
     fn fulfill(&mut self) -> bool {
         (self.input).fulfill(&mut self.window, &mut self.system, self.now)
     }
-    fn wish(&mut self, wish: impl Fn(&crate::WindowHandle)) {
+    fn with_handle(&mut self, f: impl FnOnce(&crate::WindowHandle)) {
         let id = self.window.id;
-        crate::refs::in_window(id, || self.view.update(|_, cx| wish(&cx.window().unwrap())));
+        crate::refs::in_window(id, id, || {
+            self.view.update(|_, cx| f(&cx.window().unwrap()));
+        });
+    }
+    fn wish(&mut self, wish: impl FnOnce(&crate::WindowHandle)) {
+        self.with_handle(wish);
         self.fulfill();
     }
     fn motion(&mut self, x: f64) {
@@ -163,7 +171,7 @@ impl Bench {
         self.input.keyboard.down.is_empty()
             && self.input.buttons.is_empty()
             && self.input.capture.lock() == PointerLock::Off
-            && self.window.known_lock() == PointerLock::Off
+            && self.window.known().lock == PointerLock::Off
     }
 }
 const END: &str = "[unlock], [cursor true], Char('W') up, release, Lock(Off)";
@@ -226,11 +234,18 @@ fn a_lock_without_the_focus_is_refused() {
 #[test]
 fn motion_comes_only_while_the_pointer_is_locked() {
     let mut b = Bench::new();
-    b.system.lock = Ok(PointerLock::Waiting);
+    b.system.lock = Ok(Lock::Waiting);
     b.motion(1.);
     b.wish(|w| w.lock_pointer());
     b.motion(2.);
-    assert_eq!(b.take(), "[lock], Lock(Waiting)");
+    // A listener that ends a lock at each change would otherwise end its own request.
+    assert_eq!(b.take(), "[lock]");
+    let is_waiting = |b: &mut Bench| {
+        let mut waits = false;
+        b.with_handle(|w| waits = w.is_waiting_for_lock());
+        waits
+    };
+    assert!(is_waiting(&mut b));
     assert!(b.input.capture.wakes_at(b.now).is_some());
     b.input.lock_started(&mut b.window, &mut b.system);
     b.motion(3.);
@@ -244,11 +259,27 @@ fn motion_comes_only_while_the_pointer_is_locked() {
     // An answer that comes late.
     b.input.lock_started(&mut b.window, &mut b.system);
     assert_eq!(b.take(), "");
+    assert!(!is_waiting(&mut b));
+}
+#[test]
+fn each_request_for_the_pointer_gets_one_answer() {
+    let mut b = Bench::new();
+    b.system.lock = Ok(Lock::Waiting);
+    b.wish(|w| w.lock_pointer());
+    b.wish(|w| w.lock_pointer());
+    b.focus(false);
+    assert_eq!(b.take(), "[lock], [unlock], LockRefused, Focus(false)");
+    b.focus(true);
+    b.take();
+    b.wish(|w| w.lock_pointer());
+    b.wish(|w| w.unlock_pointer());
+    assert_eq!(b.take(), "[lock], [unlock], LockRefused");
+    assert!(b.is_free());
 }
 #[test]
 fn a_confined_pointer_does_not_move_for_the_elements() {
     let mut b = Bench::new();
-    b.system.lock = Ok(PointerLock::Confined);
+    b.system.lock = Ok(Lock::Confined);
     let moved = WindowEvent::CursorMoved {
         device_id: winit::event::DeviceId::dummy(),
         position: (50., 50.).into(),
@@ -410,4 +441,83 @@ fn an_input_method_composes_and_knows_the_caret() {
     ime(&mut b, Ime::Preedit("ご".into(), None));
     assert_eq!(ime(&mut b, Ime::Disabled), end);
     assert_eq!(b.view.read(|v| v.text.get()), "日本");
+}
+
+/// Shows a panel with an input, or only another input.
+struct Desk {
+    is_here: Value<bool>,
+    panel: Movable,
+    other: Value<String>,
+}
+impl View for Desk {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.when(
+            |this| this.is_here.get(),
+            |this, ui| {
+                ui.movable(&this.panel);
+            },
+        );
+        ui.text_input(&self.other).width(100.).height(20.);
+    }
+}
+struct Note(Value<String>);
+impl View for Note {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.text_input(&self.0).width(100.).height(20.);
+    }
+}
+#[test]
+fn an_input_method_stays_in_its_window() {
+    let note = Value::new(String::new());
+    let panel = Movable::new(&Entity::new(Note(note.clone())));
+    let here = [Value::new(true), Value::new(false)];
+    let others = [Value::<String>::default(), Value::default()];
+    let mut windows = Windows::new();
+    let ids = [0, 1].map(|i| {
+        let desk = Desk {
+            is_here: here[i].clone(),
+            panel: panel.clone(),
+            other: others[i].clone(),
+        };
+        windows.open(&Entity::new(desk), [200., 200.], 1.)
+    });
+    let mut keyboards = [Keyboard::default(), Keyboard::default()];
+    let frames = |windows: &mut Windows| {
+        for id in ids.into_iter().chain(ids) {
+            windows.get(id).unwrap().frame(&mut FakeText::default());
+        }
+    };
+    let preedit = |text: &str| Ime::Preedit(text.into(), None);
+    frames(&mut windows);
+    let first = windows.get(ids[0]).unwrap();
+    first.key_pressed(Key::Tab);
+    keyboards[0].input_method(first, &preedit("ni"));
+    assert!(first.is_composing() && !keyboards[0].check_composition(first));
+    // The panel goes to the other window, where the unfinished text ends.
+    here[0].set(false);
+    here[1].set(true);
+    frames(&mut windows);
+    let second = windows.get(ids[1]).unwrap();
+    assert!(second.focused_input().is_some() && second.is_composing());
+    assert!(!keyboards[1].check_composition(second) && !second.is_composing());
+    // Events that were already on their way reach nothing in the first window.
+    let first = windows.get(ids[0]).unwrap();
+    first.key_pressed(Key::Tab);
+    assert!(first.focused_input().is_some());
+    keyboards[0].input_method(first, &preedit("nih"));
+    keyboards[0].input_method(first, &Ime::Commit("你".into()));
+    assert!(!first.is_composing());
+    assert_eq!(others[0].get(), "");
+    // The input method starts again, now for the other input.
+    assert!(keyboards[0].check_composition(first));
+    keyboards[0].input_method(first, &preedit("ha"));
+    assert!(first.is_composing() && !keyboards[0].check_composition(first));
+    keyboards[0].input_method(first, &Ime::Commit("好".into()));
+    let second = windows.get(ids[1]).unwrap();
+    keyboards[1].input_method(second, &preedit("ma"));
+    keyboards[1].input_method(second, &Ime::Commit("吗".into()));
+    assert_eq!(
+        (others[0].get().as_str(), note.get().as_str()),
+        ("好", "吗")
+    );
 }

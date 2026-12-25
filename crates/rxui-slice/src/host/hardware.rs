@@ -80,7 +80,6 @@ pub(super) enum Image {
     Lent(Arc<Lent>),
 }
 impl Image {
-    #[cfg(target_os = "linux")]
     pub fn size(&self) -> [u32; 2] {
         match self {
             Self::Copy(surface) => surface.size(),

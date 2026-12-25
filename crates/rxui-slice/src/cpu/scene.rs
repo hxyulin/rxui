@@ -171,6 +171,14 @@ impl CpuScene {
             }
         }
     }
+    /// The pixels of a video in the last frame, if it had a picture. Some can be outside of the
+    /// frame, or in a part that an element clips.
+    pub fn video_area(&self, video: VideoId) -> Option<Area> {
+        self.items.iter().find_map(|item| match item {
+            Item::Video { id, place, .. } if *id == video => Some(place.whole()),
+            _ => None,
+        })
+    }
     fn new_items(&self, draws: &[Draw], videos: &FxHashMap<VideoId, Picture>) -> Vec<Item> {
         let item = |draw: &Draw| match draw {
             Draw::Instances(range) => (!range.is_empty()).then(|| Item::Instances(range.clone())),

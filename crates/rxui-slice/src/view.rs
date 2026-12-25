@@ -15,7 +15,7 @@ use crate::{
         Recorder, References, Run, Setting, Site, Slot, Target, TextSource, report,
     },
     refs::ElementRef,
-    scene::{Paint, VideoId},
+    scene::{Paint, VideoSource},
     source::hash,
     style::{Align, Justify, Length, Look},
     tree::Kind,
@@ -236,11 +236,18 @@ macro_rules! elements {
             add(self.rec, Kind::Fit).style.layout.canvas = canvas;
             self.element()
         }
-        /// The current picture of a stream, which the backend has. It takes the room that is
-        /// left, and the picture keeps its aspect in it. A new picture runs nothing here.
+        /// The current picture of a stream. It takes the room that is left, and the picture keeps
+        /// its aspect in it. A new picture runs nothing here.
+        ///
+        /// Keep the stream in the view, because a hidden element does not. Before the first
+        /// picture, and for a stream that is gone, this shows what is behind it. The log has an
+        /// error for a stream that is gone.
+        ///
+        /// With the CPU on macOS and Wayland, the window system shows the picture itself, and a
+        /// window shows one video. The log has an error for a further one, which is left out.
         #[track_caller]
-        pub fn video(&mut self, video: VideoId) -> Element<'_, Self, kinds::Block> {
-            add(self.rec, Kind::Video).style.look.video = video.0;
+        pub fn video(&mut self, video: &impl VideoSource) -> Element<'_, Self, kinds::Block> {
+            add(self.rec, Kind::Video).style.look.video = video.video_id().0;
             self.element()
         }
         /// The builder of the last element.

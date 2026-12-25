@@ -184,6 +184,12 @@ assert_eq!(t.read(|page| page.value.get()), "4.1");
 - `write` types like a keyboard, so key listeners see each letter.
 - Each action ends with the frames that follow from it.
 - Texts have a fixed width per letter. `TestUi::with_engine` takes another engine.
+- `open` and `close` add and remove windows, and `select` says which one the other calls mean. So a
+  test can move a panel between windows. Each action ends with the frames of all windows.
+- `wishes()` shows what the application asked the window system for, and `window_changed` answers. See
+  [host input](design-0.3-host-input.md#tests-of-an-application).
+- `warnings()` gives what the checks of debug builds found, with the place in the code. A test can end
+  with `assert_eq!(t.warnings(), [])`. In release builds, the list is empty.
 
 From 0.2 it keeps the finite number of frames until rest, the reading of the view, and finding by key.
 New are strict finding, texts and roles, because 0.2 took the first of several elements.

@@ -430,7 +430,7 @@ impl Window {
                 if let Call::View(f) = &listener.call {
                     of_control |= listener.of_control || is_pressable;
                     self.localize(e, event);
-                    self.listen(listener.site, || {
+                    self.listen(e, listener.site, || {
                         f(event);
                         run_deferred();
                     });
@@ -447,7 +447,7 @@ impl Window {
                 {
                     of_control |= listener.of_control || is_pressable;
                     self.localize(e, event);
-                    self.listen(listener.site, || {
+                    self.listen(e, listener.site, || {
                         each.rows.call(n, record, event);
                         run_deferred();
                     });
@@ -456,14 +456,15 @@ impl Window {
         }
         of_control
     }
-    /// Runs a listener.
-    fn listen(&self, site: Site, f: impl FnOnce()) {
+    /// Runs a listener of an element.
+    fn listen(&self, e: u32, site: Site, f: impl FnOnce()) {
+        let place = self.tree.queue_of(e);
         #[cfg(debug_assertions)]
-        self.checks.listen(site, || in_window(self.id, f));
+        self.checks.listen(site, || in_window(self.id, place, f));
         #[cfg(not(debug_assertions))]
         {
             let _ = site;
-            in_window(self.id, f);
+            in_window(self.id, place, f);
         }
     }
     /// Gives an event to a single element.

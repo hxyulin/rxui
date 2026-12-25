@@ -6,12 +6,14 @@ use super::{
     surface::{Surface, srgb},
 };
 use crate::{
-    Entity, FrameCounts, Ui, Value, View, Window,
+    Entity, FrameCounts, Movable, Ui, Value, View, Window,
     cpu::CpuError,
     engine::Engine,
     host::{
-        Canvas, Graphics, GraphicsError, Picture, Refusal, Renderer, VideoStream, VideoWriter,
-        surfaces::Surfaces, video::Follower,
+        Canvas, Contents, Graphics, GraphicsError, Picture, Refusal, Renderer, VideoStream,
+        VideoWriter,
+        surfaces::Surfaces,
+        video::{Follower, Spot},
     },
     metal::{Metal, OffscreenTexture},
     scene::{Paint, VideoId},
@@ -145,8 +147,8 @@ fn render(layer: &CALayer, size: [u32; 2]) -> Vec<[u8; 4]> {
     // The first row of the texture is the bottom of the layer.
     pixels.chunks(width).rev().flatten().copied().collect()
 }
-fn stage_of(size: [u32; 2], has_video: bool) -> Stage {
-    let stage = Stage::new(has_video);
+fn stage_of(size: [u32; 2]) -> Stage {
+    let stage = Stage::new();
     set_size(&stage, size);
     stage
 }
@@ -222,25 +224,19 @@ fn picture(size: [u32; 2]) -> Picture {
 /// One window on the CPU backend, as the host has it.
 struct Cpu {
     renderer: Renderer,
+    window: Window,
     canvas: Canvas,
     surfaces: Surfaces,
     stage: Stage,
-    follower: Option<Follower>,
 }
 impl Cpu {
-    fn new(view: &Entity<Hud>, stream: Option<VideoStream>) -> Self {
-        let window = window(view);
-        let mut canvas = match &stream {
-            Some(_) => Canvas::above(window),
-            None => Canvas::new(window, None),
-        };
-        canvas.window.set_colors([0.1, 0.2, 0.3, 1.], &[]);
+    fn new<V: View>(view: &Entity<V>, stream: Option<VideoStream>) -> Self {
         Self {
             renderer: Renderer::new(engine(), Graphics::Cpu).unwrap(),
-            canvas,
+            window: window(view),
+            canvas: Canvas::with_video(stream.map(Rc::new)),
             surfaces: Surfaces::default(),
-            stage: stage_of(SIZE, stream.is_some()),
-            follower: stream.map(|s| Follower::new(Rc::new(s))),
+            stage: stage_of(SIZE),
         }
     }
     /// Draws into a surface. Returns it if it has something new.
@@ -251,19 +247,25 @@ impl Cpu {
             .unwrap()
             .expect("one is free");
         let (renderer, canvas) = (&mut self.renderer, &mut self.canvas);
-        let drawn: Option<FrameCounts> =
-            (self.surfaces).draw(at, |target| renderer.draw(canvas, size, SCALE, target))?;
+        let window = &mut self.window;
+        let drawn: Option<FrameCounts> = (self.surfaces).draw(at, |target| {
+            renderer.draw(canvas, window, size, SCALE, target)
+        })?;
         Ok((drawn.is_some() && !self.canvas.damage().is_empty()).then(|| self.surfaces.share(at)))
     }
     fn show(&mut self) {
         let content = self.draw(SIZE).unwrap();
-        let video = self.follower.as_mut().and_then(Follower::take);
+        let follower = self.canvas.follower.as_mut();
+        let spot = follower.as_ref().map(|f| f.spot());
+        let video = follower.and_then(Follower::take);
         self.stage
-            .show(content, video.map(|(surface, _)| surface), SCALE);
+            .show(content, spot, video.map(|(surface, _)| surface), SCALE);
     }
 }
-fn window(view: &Entity<Hud>) -> Window {
-    Window::new(view, SIZE.map(|v| v as f32 / SCALE), SCALE)
+fn window<V: View>(view: &Entity<V>) -> Window {
+    let mut window = Window::new(view, SIZE.map(|v| v as f32 / SCALE), SCALE);
+    window.set_colors([0.1, 0.2, 0.3, 1.], &[]);
+    window
 }
 /// The same on the Metal backend, as blue, green, red and alpha.
 fn metal(view: &Entity<Hud>, video: Option<Picture>) -> Vec<[u8; 4]> {
@@ -271,11 +273,16 @@ fn metal(view: &Entity<Hud>, video: Option<Picture>) -> Vec<[u8; 4]> {
     let (stream, writer) = VideoStream::new(VideoId(1), || ());
     let has_video = video.is_some();
     video.map(|picture| writer.send(picture));
-    let mut canvas = Canvas::new(window(view), has_video.then(|| Rc::new(stream)));
-    canvas.window.set_colors([0.1, 0.2, 0.3, 1.], &[]);
+    let mut canvas = Canvas::new(has_video.then(|| Rc::new(stream)));
     let texture = OffscreenTexture::new(renderer.metal().unwrap(), SIZE).unwrap();
     renderer
-        .draw(&mut canvas, SIZE, SCALE, texture.target())
+        .draw(
+            &mut canvas,
+            &mut window(view),
+            SIZE,
+            SCALE,
+            texture.target(),
+        )
         .unwrap();
     let pixels = texture.read(renderer.metal().unwrap());
     let (pixels, _) = pixels.as_chunks::<4>();
@@ -371,8 +378,8 @@ fn a_picture_and_a_value_can_change_alone() {
         // Only a picture, as the host does it without a surface for the content.
         let luma = 90 + index * 30;
         writer.send(gray(luma));
-        let (surface, _) = cpu.follower.as_mut().unwrap().take().unwrap();
-        cpu.stage.show(None, Some(surface), SCALE);
+        let (surface, _) = cpu.canvas.follower.as_mut().unwrap().take().unwrap();
+        cpu.stage.show(None, Some(Spot::Fill), Some(surface), SCALE);
         compare(&cpu, luma);
         text.set(format!("HP {index}"));
         cpu.show();
@@ -422,7 +429,6 @@ fn each_surface_shows_the_newest_frame() {
             // Changes nothing that anyone sees.
             2 => width.set(width.get() + 0.0001),
             3 => cpu
-                .canvas
                 .window
                 .set_colors([0.1, 0.2, (index % 7) as f32 / 7., 1.], &[]),
             _ => {}
@@ -445,7 +451,7 @@ fn each_surface_shows_the_newest_frame() {
         };
         let mut other = Cpu::new(&view, None);
         let background = cpu.canvas.background();
-        other.canvas.window.set_colors(background, &[]);
+        other.window.set_colors(background, &[]);
         let right = other.draw(size).unwrap().unwrap();
         assert!(surface.pixels() == right.pixels(), "frame {index}");
         shown.insert(0, surface);
@@ -552,7 +558,7 @@ fn a_decoder_gets_its_buffers_back_and_nobody_copies() {
         || (),
     );
     let mut follower = Follower::new(Rc::new(stream));
-    let mut stage = stage_of(SIZE, true);
+    let mut stage = stage_of(SIZE);
     let decoder = Decoder::new([64, 32], b"420v");
     let returned = Arc::new(AtomicU32::new(0));
     let count = || returned.load(Ordering::Relaxed);
@@ -574,7 +580,7 @@ fn a_decoder_gets_its_buffers_back_and_nobody_copies() {
         // The layer has the very memory of the decoder.
         let wanted = CVPixelBufferGetIOSurface(Some(&pixels)).unwrap();
         assert!(std::ptr::eq(image.contents(), (*wanted).as_ref()));
-        stage.show(None, Some(image), SCALE);
+        stage.show(None, Some(Spot::Fill), Some(image), SCALE);
         // One is on the screen.
         assert_eq!(count(), 3 + index);
     }
@@ -653,8 +659,8 @@ fn metal_draws_the_memory_of_a_decoder() {
     let right = metal(&view, Some(shot.clone()));
     let mut renderer = Renderer::new(engine(), Graphics::Metal).unwrap();
     let (stream, writer) = VideoStream::for_content(VideoId(1), Importer::Metal, || ());
-    let mut canvas = Canvas::new(window(&view), Some(Rc::new(stream)));
-    canvas.window.set_colors([0.1, 0.2, 0.3, 1.], &[]);
+    let mut canvas = Canvas::new(Some(Rc::new(stream)));
+    let mut window = window(&view);
     let texture = OffscreenTexture::new(renderer.metal().unwrap(), SIZE).unwrap();
     let returned = Arc::new(AtomicU32::new(0));
     let count = || returned.load(Ordering::Relaxed);
@@ -662,7 +668,7 @@ fn metal_draws_the_memory_of_a_decoder() {
         let pixels = decoder.decode(&shot);
         writer.show(&writer.import(&pixels).unwrap(), Counted(returned.clone()));
         drop(pixels);
-        (renderer.draw(&mut canvas, SIZE, SCALE, texture.target())).unwrap();
+        (renderer.draw(&mut canvas, &mut window, SIZE, SCALE, texture.target())).unwrap();
         renderer.metal().unwrap().wait();
         renderer.free_finished();
         // Only the last one is still needed.
@@ -674,7 +680,7 @@ fn metal_draws_the_memory_of_a_decoder() {
     assert_eq!(most, 0);
     // A copy takes its place.
     writer.send(shot);
-    (renderer.draw(&mut canvas, SIZE, SCALE, texture.target())).unwrap();
+    (renderer.draw(&mut canvas, &mut window, SIZE, SCALE, texture.target())).unwrap();
     renderer.metal().unwrap().wait();
     assert_eq!(count(), 20);
 }
@@ -696,4 +702,298 @@ fn a_pool_waits_for_the_window_server() {
     surface.decrement_use_count();
     let next: Vec<_> = (0..5).map(|_| decoder.buffer()).collect();
     assert!(next.iter().any(|buffer| surface_id(buffer) == id));
+}
+
+/// A video between other elements.
+struct Inside {
+    video: VideoId,
+    /// A second one for the same window.
+    other: Option<VideoId>,
+    is_shown: Value<bool>,
+    /// Moves the video below the edge of its box.
+    top: Value<f32>,
+    opacity: Value<f32>,
+}
+impl Inside {
+    fn new(video: VideoId) -> Self {
+        Self {
+            video,
+            other: None,
+            is_shown: Value::new(true),
+            top: Value::new(0.),
+            opacity: Value::new(1.),
+        }
+    }
+}
+impl View for Inside {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let panel = Paint::rgba(40, 90, 70, 255);
+        ui.stack().padding(21.5).background(panel).show(|ui| {
+            ui.column().width(171.).height(113.).show(|ui| {
+                ui.scroll().height(100.).show(|ui| {
+                    ui.block().height(&self.top);
+                    ui.when(
+                        |this| this.is_shown.get(),
+                        |this, ui| {
+                            ui.stack().height(96.).opacity(&this.opacity).show(|ui| {
+                                ui.video(&this.video);
+                            });
+                        },
+                    );
+                });
+            });
+            if let Some(other) = &self.other {
+                ui.video(other).width(30.).height(20.);
+            }
+            // Over the video.
+            ui.label("REC 00:12").color(Paint::rgba(255, 255, 255, 255));
+        });
+    }
+}
+fn layered(id: u32) -> (Rc<VideoStream>, VideoWriter) {
+    let create = Box::new(Surface::nv12);
+    let (stream, writer) = VideoStream::for_layers(VideoId(id), create, Importer::Layer, || ());
+    (Rc::new(stream), writer)
+}
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_video_in_the_content_looks_as_with_metal() {
+    let view = Entity::new(Inside::new(VideoId(1)));
+    let (is_shown, top, opacity) =
+        view.read(|v| (v.is_shown.clone(), v.top.clone(), v.opacity.clone()));
+    let (stream, writer) = layered(1);
+    let mut cpu = Cpu::new(&view, None);
+    cpu.renderer.add_video(&stream);
+    let mut renderer = Renderer::new(engine(), Graphics::Metal).unwrap();
+    let (planes, planes_writer) = VideoStream::new(VideoId(1), || ());
+    let planes = Rc::new(planes);
+    renderer.add_video(&planes);
+    let (mut canvas, mut window) = (Canvas::new(None), window(&view));
+    let texture = OffscreenTexture::new(renderer.metal().unwrap(), SIZE).unwrap();
+    let mut compare = |cpu: &mut Cpu, what: &str, limits: (u8, f64, usize)| {
+        let (most_allowed, mean_allowed, far_allowed) = limits;
+        cpu.show();
+        assert!(!cpu.canvas.needs_frame(&cpu.window), "{what}");
+        let shown = render(&cpu.stage.root, SIZE);
+        (renderer.draw(&mut canvas, &mut window, SIZE, SCALE, texture.target())).unwrap();
+        let right = texture.read(renderer.metal().unwrap());
+        let right = right
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[r, g, b, a]| [b, g, r, a]);
+        // The system scales a picture in another way, which shows at its edges.
+        let pairs = shown.into_iter().zip(right);
+        let far = pairs
+            .clone()
+            .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > most_allowed));
+        let far = far.count();
+        let (most, mean) = difference(pairs);
+        println!("{what}: most {most}, mean {mean:.3}, {far} pixels");
+        assert!(
+            mean < mean_allowed && far <= far_allowed,
+            "{what}: {most} {mean} {far}"
+        );
+    };
+    compare(&mut cpu, "no picture", (2, 0.1, 0));
+    assert!(cpu.stage.video_frame().is_some());
+    for writer in [&writer, &planes_writer] {
+        writer.send(picture([320, 180]));
+    }
+    compare(&mut cpu, "a picture", (6, 0.2, 900));
+    for writer in [&writer, &planes_writer] {
+        writer.send(picture([200, 180]));
+    }
+    compare(&mut cpu, "another aspect", (6, 0.2, 900));
+    top.set(40.25);
+    compare(&mut cpu, "clipped", (6, 0.2, 0));
+    opacity.set(0.5);
+    // The window server mixes sRGB values, so this is only near.
+    compare(&mut cpu, "faded", (30, 2., 0));
+    opacity.set(1.);
+    is_shown.set(false);
+    compare(&mut cpu, "gone", (2, 0.1, 0));
+    assert!(cpu.stage.video_frame().is_none());
+    is_shown.set(true);
+    top.set(0.);
+    compare(&mut cpu, "back", (6, 0.2, 900));
+}
+#[test]
+fn a_new_picture_in_a_hole_draws_no_content() {
+    let view = Entity::new(Inside::new(VideoId(1)));
+    let (stream, writer) = layered(1);
+    let mut cpu = Cpu::new(&view, None);
+    cpu.renderer.add_video(&stream);
+    cpu.show();
+    writer.send(picture([320, 180]));
+    assert!(cpu.canvas.needs_content(&cpu.window));
+    cpu.show();
+    let place = cpu.stage.video_frame().unwrap();
+    // 171 points are less than 96 points high with this aspect.
+    assert_eq!(place[2], 171.);
+    let content = cpu.stage.content_pixels();
+    let at = |x: f64, y: f64| content[(y * 2.) as usize * SIZE[0] as usize + (x * 2.) as usize];
+    let middle = [place[0] + place[2] / 2., 60.];
+    assert_eq!(at(middle[0], middle[1]), [0; 4]);
+    assert_eq!(at(5., 5.)[3], 255);
+    for _ in 0..3 {
+        writer.send(picture([320, 180]));
+        assert!(!cpu.canvas.needs_content(&cpu.window));
+        assert!(cpu.canvas.needs_frame(&cpu.window));
+        let new = cpu.canvas.follower.as_mut().unwrap().take();
+        assert!(new.is_some() && !cpu.canvas.needs_frame(&cpu.window));
+    }
+    // A picture with another size waits until the content has another hole.
+    writer.send(picture([100, 180]));
+    assert!(cpu.canvas.follower.as_mut().unwrap().take().is_none());
+    assert!(cpu.canvas.needs_content(&cpu.window));
+    cpu.show();
+    assert!(cpu.stage.video_frame().unwrap()[2] < 60.);
+    assert!(!cpu.canvas.needs_frame(&cpu.window));
+}
+#[test]
+fn one_window_has_one_layer_and_no_black_area() {
+    let mut inside = Inside::new(VideoId(1));
+    inside.other = Some(VideoId(2));
+    let view = Entity::new(inside);
+    let (streams, writers): (Vec<_>, Vec<_>) = [layered(1), layered(2)].into_iter().unzip();
+    let mut cpu = Cpu::new(&view, None);
+    streams.iter().for_each(|s| cpu.renderer.add_video(s));
+    writers
+        .iter()
+        .for_each(|w| drop(w.send(picture([320, 180]))));
+    cpu.show();
+    let transparent = |cpu: &Cpu| {
+        let pixels = cpu.stage.content_pixels();
+        pixels.iter().filter(|p| p[3] == 0).count()
+    };
+    // The second one leaves no hole.
+    let area = cpu.canvas.scene_area(VideoId(1)).unwrap();
+    assert!(transparent(&cpu) <= area.pixels() && transparent(&cpu) > area.pixels() / 2);
+    assert!(cpu.canvas.scene_area(VideoId(2)).is_none());
+    // Nor does one that is gone.
+    let is_shown = view.read(|v| v.is_shown.clone());
+    drop(streams);
+    cpu.show();
+    assert!(
+        cpu.canvas.scene_area(VideoId(1)).is_some(),
+        "the window still shows it"
+    );
+    is_shown.set(false);
+    cpu.show();
+    is_shown.set(true);
+    cpu.show();
+    assert_eq!(transparent(&cpu), 0);
+    assert!(cpu.stage.video_frame().is_none());
+}
+
+/// Shows a movable panel in the window with a number.
+struct Desk {
+    number: usize,
+    place: Value<usize>,
+    panel: Movable,
+}
+impl View for Desk {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let number = self.number;
+        ui.when(
+            move |this| this.place.get() == number,
+            |this, ui| {
+                ui.movable(&this.panel);
+            },
+        );
+    }
+}
+#[test]
+fn a_video_moves_with_its_panel_to_another_window() {
+    let mut renderer = Renderer::new(engine(), Graphics::Cpu).unwrap();
+    let (stream, writer) = layered(1);
+    renderer.add_video(&stream);
+    let panel = Movable::new(&Entity::new(Inside::new(VideoId(1))));
+    let place = Value::new(0);
+    let mut contents = Contents::default();
+    let mut windows = [0, 1].map(|number| {
+        let desk = Entity::new(Desk {
+            number,
+            place: place.clone(),
+            panel: panel.clone(),
+        });
+        let id = contents
+            .0
+            .open(&desk, SIZE.map(|v| v as f32 / SCALE), SCALE);
+        (id, Canvas::new(None), Surfaces::default(), stage_of(SIZE))
+    });
+    // What the host does in one turn. Returns which windows had a frame.
+    let mut turn = |contents: &mut Contents, renderer: &mut Renderer| {
+        windows.each_mut().map(|(id, canvas, surfaces, stage)| {
+            let window = contents.get(*id);
+            if !canvas.needs_frame(window) {
+                return (false, stage.video_frame().is_some());
+            }
+            let at = surfaces.take(SIZE, Surface::bgra).unwrap().unwrap();
+            surfaces
+                .draw(at, |target| {
+                    renderer.draw(canvas, window, SIZE, SCALE, target)
+                })
+                .unwrap();
+            let content = (!canvas.damage().is_empty()).then(|| surfaces.share(at));
+            let follower = canvas.follower.as_mut();
+            let spot = follower.as_ref().map(|f| f.spot());
+            let picture = follower.and_then(Follower::take).map(|(image, _)| image);
+            stage.show(content, spot, picture, SCALE);
+            (true, stage.video_frame().is_some())
+        })
+    };
+    writer.send(picture([320, 180]));
+    assert_eq!(
+        turn(&mut contents, &mut renderer),
+        [(true, true), (true, false)]
+    );
+    assert_eq!(
+        turn(&mut contents, &mut renderer),
+        [(false, true), (false, false)]
+    );
+    // Both need a frame. The stream sends nothing new, and its last picture goes along.
+    place.set(1);
+    assert_eq!(
+        turn(&mut contents, &mut renderer),
+        [(true, false), (true, true)]
+    );
+    assert_eq!(
+        turn(&mut contents, &mut renderer),
+        [(false, false), (false, true)]
+    );
+    // Back to the window that comes first, so it takes the panel before the other one lost it.
+    place.set(0);
+    assert_eq!(
+        turn(&mut contents, &mut renderer),
+        [(true, true), (true, false)]
+    );
+    writer.send(picture([320, 180]));
+    assert_eq!(
+        turn(&mut contents, &mut renderer),
+        [(true, true), (false, false)]
+    );
+}
+/// The layer of an element also has the very memory of the decoder.
+#[test]
+fn an_element_shows_the_memory_of_a_decoder() {
+    let view = Entity::new(Inside::new(VideoId(1)));
+    let create = Box::new(|_| panic!("a copy"));
+    let (stream, writer) = VideoStream::for_layers(VideoId(1), create, Importer::Layer, || ());
+    let stream = Rc::new(stream);
+    let mut cpu = Cpu::new(&view, None);
+    cpu.renderer.add_video(&stream);
+    let decoder = Decoder::new([64, 36], b"420v");
+    let returned = Arc::new(AtomicU32::new(0));
+    for index in 0..5 {
+        let pixels = decoder.buffer();
+        let buffer = writer.import(&pixels).unwrap();
+        writer.show(&buffer, Counted(returned.clone()));
+        assert_eq!(cpu.canvas.needs_content(&cpu.window), index == 0);
+        cpu.show();
+        assert_eq!(cpu.stage.video_frame().unwrap()[2], 171.);
+        // One is on the screen.
+        assert_eq!(returned.load(Ordering::Relaxed), index);
+    }
 }

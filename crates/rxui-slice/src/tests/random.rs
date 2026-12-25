@@ -88,11 +88,11 @@ impl View for Everything {
             });
             ui.row().gap(3.).show(|ui| {
                 ui.text_input(&self.title).width(70.);
-                ui.video(VideoId(1)).width(&self.width).height(20.);
+                ui.video(&VideoId(1)).width(&self.width).height(20.);
                 ui.when(
                     |this| this.open.get(),
                     |_, ui| {
-                        ui.video(VideoId(2)).width(9.).height(9.);
+                        ui.video(&VideoId(2)).width(9.).height(9.);
                     },
                 );
                 let place = Place {
@@ -106,7 +106,7 @@ impl View for Everything {
                     });
                     ui.label(&this.width).background(Paint::theme(6));
                     ui.text_input(&this.title);
-                    ui.video(VideoId(3)).height(5.);
+                    ui.video(&VideoId(3)).height(5.);
                 });
             });
             ui.label("last");

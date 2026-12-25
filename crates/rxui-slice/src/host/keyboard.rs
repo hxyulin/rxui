@@ -39,6 +39,8 @@ pub(super) struct Keyboard {
     pub is_active: bool,
     /// Where the input method shows its list. None while no input has the focus.
     caret: Option<[f32; 4]>,
+    /// The input that has the unfinished text of the input method of this window.
+    composes: Option<(u32, u32)>,
 }
 impl Keyboard {
     /// The window got the keyboard, or lost it.
@@ -57,18 +59,47 @@ impl Keyboard {
                 is_synthetic: false,
                 ..
             } => self.key(window, Press::new(event)),
-            WindowEvent::Ime(Ime::Preedit(text, caret)) => {
+            WindowEvent::Ime(event) => self.input_method(window, event),
+            _ => {}
+        }
+    }
+    pub fn input_method(&mut self, window: &mut Window, event: &Ime) {
+        let input = window.focused_input();
+        // This is for the input that had the focus before, see `check_composition`.
+        if self.composes.is_some_and(|before| Some(before) != input) {
+            return;
+        }
+        match event {
+            Ime::Preedit(text, caret) => {
                 window.composition_changed(text, caret.map_or(text.len(), |(_, end)| end));
+                self.composes = input.filter(|_| !text.is_empty());
             }
-            WindowEvent::Ime(Ime::Commit(text)) => {
+            Ime::Commit(text) => {
+                self.composes = None;
                 window.text_committed(text);
             }
             // Its last text will not come.
-            WindowEvent::Ime(Ime::Disabled) => {
+            Ime::Disabled => {
+                self.composes = None;
                 window.composition_changed("", 0);
             }
-            _ => {}
+            Ime::Enabled => {}
         }
+    }
+    /// An input method belongs to one window of the system and to one input. If the input goes to
+    /// another window or loses the focus, its unfinished text ends. Returns whether the input
+    /// method of this window has to forget its text.
+    pub fn check_composition(&mut self, window: &mut Window) -> bool {
+        let input = window.focused_input();
+        if window.is_composing() && self.composes != input {
+            // It came from another window.
+            window.composition_changed("", 0);
+        }
+        let is_over = self.composes.is_some() && self.composes != input;
+        if is_over {
+            self.composes = None;
+        }
+        is_over
     }
     /// Gives a key to the window, first as a raw key. A key counts from its press in this window
     /// until its release, or until the host lets go of it. Everything else is left out.
@@ -115,11 +146,17 @@ impl Keyboard {
             window.text_committed(text);
         }
     }
-    /// Tells the input method where the caret is, after a frame.
-    pub fn follow_caret(&mut self, window: &Window, native: &winit::window::Window) {
+    /// Tells the input method where the caret is, after a frame. Returns whether it had
+    /// unfinished text that is over.
+    pub fn follow_caret(&mut self, window: &mut Window, native: &winit::window::Window) -> bool {
+        let is_over = self.check_composition(window);
+        if is_over && self.caret.take().is_some() {
+            // It starts again below.
+            native.set_ime_allowed(false);
+        }
         let caret = window.caret_rect();
         if caret == self.caret {
-            return;
+            return is_over;
         }
         if caret.is_some() != self.caret.is_some() {
             native.set_ime_allowed(caret.is_some());
@@ -128,6 +165,7 @@ impl Keyboard {
         if let Some([x, y, w, h]) = caret {
             native.set_ime_cursor_area(LogicalPosition::new(x, y), LogicalSize::new(w, h));
         }
+        is_over
     }
 }
 fn modifiers(state: ModifiersState) -> Modifiers {

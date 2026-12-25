@@ -5,11 +5,12 @@ use crate::{
     canvas::Canvas,
     each::Each,
     follow::{self, Follower, Track, touched},
-    record::{Bound, Content, NO_PARENT, Node, Setting, Site},
+    record::{Bound, Content, NO_PARENT, Node, Setting, Site, found_mistake},
     tree::{Condition, NONE, What},
     window::Window,
     words::Out,
 };
+use log::Level;
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
@@ -121,12 +122,12 @@ impl Window {
         let runs = self.checks.idle_runs.entry(site).or_default();
         *runs += 1;
         if *runs == IDLE_RUNS {
-            log::warn!(
-                "{site}: a part with {} elements ran {IDLE_RUNS} times and changed nothing. It \
-                 reads something that changes often. Read it in a binding, or derive what the part \
-                 needs",
+            let message = format!(
+                "a part with {} elements ran {IDLE_RUNS} times and changed nothing. It reads \
+                 something that changes often. Read it in a binding, or derive what the part needs",
                 nodes.len()
             );
+            found_mistake(site, Level::Warn, &message);
         }
     }
     pub(crate) fn check(&mut self) {
@@ -207,12 +208,13 @@ impl Window {
         self.home = self.id;
         for (site, message) in found {
             if self.checks.reported.insert(site) {
-                match listened {
+                let listener = match listened {
                     Listened::One(at) => {
-                        log::warn!("{site}: {message}. Only the listener at {at} ran before this");
+                        format!(". Only the listener at {at} ran before this")
                     }
-                    _ => log::warn!("{site}: {message}"),
-                }
+                    _ => String::new(),
+                };
+                found_mistake(site, Level::Warn, &format!("{message}{listener}"));
             }
         }
     }

@@ -103,6 +103,30 @@ its scene and its text for its own scale. A part that reads `window_size` runs a
 which both windows draw does not matter. When a window closes, its movables have no place. The
 application then shows them elsewhere, as `Dock::send_home` does.
 
+**Real windows.** The host keeps all its windows in one `Windows`, on macOS and Linux. So the same
+`ui.movable(&panel)` moves a panel from one window of the system to another. After an event, the host
+looks at all windows, so the one that lost the panel gets its frame too. A window that closes runs
+`on_unmount` while the others are still there, and the application gives its panels a new place then.
+In a browser, each canvas is a host of its own, so a panel stays in its canvas.
+
+What belongs to the window of the system follows the panel:
+
+| Part | After a move |
+| --- | --- |
+| Focus and text | The input keeps both. The keys still go to the window that has the focus of the system |
+| Input method | It belongs to one window. Its unfinished text ends, as when a window loses the focus |
+| Held keys and buttons | The elements that got the press also get the release |
+| Pointer lock | It ends if an element of the panel asked for it |
+| Hidden pointer | The new window hides it, and the old one shows it again |
+| Fullscreen | It stays with the window |
+| Video | The new window shows the last picture at once, and then the next ones |
+| Assistive technology | The panel leaves one tree and enters the other |
+
+**Handles.** `cx.window()` gives a `WindowHandle` that belongs to the place of the view, not to a
+window. In a panel, it means the window that shows the panel now, so it can be kept. After a move,
+`on_window` tells the panel what is different in the new window: the focus, the lock and fullscreen.
+A handle of a panel without a place does nothing, and says that nothing is on.
+
 **Dialogs and popups.** What is open in a panel moves with it. It is arranged as if it opened in
 the new place, in the same order as before:
 
@@ -173,8 +197,8 @@ ranges and movables.
 ## What the core has to know
 
 - **The storage of elements belongs to the engine and not to a window.** In the prototype,
-  `Windows::get` lends it to one window at a time. The real core should have it in one place from
-  the start.
+  `Windows::get` lends it to one window at a time. The window that had it last keeps it until another
+  one needs it. The real core should have it in one place from the start.
 - The roots of a window are `tree.root` and `tree.layer`. They are not the elements 0 and 1.
 - An element that is live can be in another window or in none. `is_here` asks for this window.
 - A follower names a queue and not a window. The queue belongs to a window or to a movable.
@@ -190,13 +214,10 @@ ranges and movables.
 
 ## Limits
 
-- The host for real windows does not use `Windows` yet.
-- An input method belongs to the native window. After a move, the host has to end the composition
-  or send its events to the new window.
+- A host opens its windows before it runs. Windows for a panel that is torn off have to be open then.
+- The input method starts anew after a move, so the user writes an unfinished word again.
 - A panel that is hidden while it has the focus hears `on_focus(false)` only when something else
   gets the focus.
-- A `WindowHandle` that a panel kept names the old window after a move. `cx.window()` in a listener
-  is right, but nothing tells the panel that its window changed.
 - Moving to a window of another `Windows` starts the content anew.
 - Hot reload skips hidden movables.
 - A handle that is kept inside of its own view keeps the content alive for ever.

@@ -11,6 +11,7 @@ use crate::{
     entity::Entity,
     follow,
     input::{Named, On},
+    native::{Place, new_place},
     paint::Scene,
     popup::{Blocked, Popup},
     record::Fill,
@@ -38,6 +39,10 @@ thread_local! {
 /// [`Ui::movable`](crate::Ui::movable) shows it. The focus, carets, undo steps, scroll offsets,
 /// [`Ui::keep`](crate::Ui::keep) and everything else of a place go with it. The view is built when
 /// it is shown for the first time.
+///
+/// A [`WindowHandle`](crate::WindowHandle) from inside of it always means the window that shows it.
+/// After a move, its listeners for [`Element::on_window`](crate::Element::on_window) hear what
+/// differs in the new window: the focus, the pointer lock and fullscreen.
 ///
 /// It is in one place at a time. While it is in no place, it stays as it is, and what it follows
 /// runs nothing until it is shown again. It ends with its last handle, and `on_unmount` runs then.
@@ -93,6 +98,8 @@ pub(crate) struct Home {
     /// The size of that window, for `ui.window_size`.
     pub size: Value<[f32; 2]>,
     movable: Weak<Inner>,
+    /// For the handles of the panel, see [`crate::WindowHandle`].
+    place: Rc<Place>,
 }
 /// All movables of a store by the number of their queue.
 pub(crate) struct Homes {
@@ -124,6 +131,11 @@ impl Homes {
     pub fn shown(&self, window: u16) -> impl Iterator<Item = u16> {
         let here = self.list.iter().filter(move |h| h.1.window == window);
         here.map(|h| *h.0)
+    }
+    /// The places of the movables that a window shows.
+    pub fn places(&self, window: u16) -> impl Iterator<Item = &Rc<Place>> {
+        let here = self.list.values().filter(move |h| h.window == window);
+        here.map(|h| &h.place)
     }
     fn of_root(&mut self, root: u32) -> Option<(u16, &mut Home)> {
         let mut all = self.list.iter_mut();
@@ -221,12 +233,12 @@ impl Tree {
         }
     }
     /// The number of the queue for what an element follows.
-    pub fn queue_of(&mut self, mut e: u32) -> u16 {
-        while e != NONE {
+    pub fn queue_of(&self, mut e: u32) -> u16 {
+        while e != NONE && !self.homes.list.is_empty() {
             if self.heads[e as usize].kind == Kind::Movable
-                && let Some((queue, _)) = self.homes.of_root(e)
+                && let Some((queue, _)) = self.homes.list.iter().find(|h| h.1.root == e)
             {
-                return queue;
+                return *queue;
             }
             e = self.around(e);
         }
@@ -263,6 +275,7 @@ impl Tree {
             return;
         };
         let from = std::mem::take(&mut home.window);
+        home.place.move_to(0);
         if from != 0 {
             let mut left = Left {
                 window: from,
@@ -329,6 +342,7 @@ impl Tree {
             && let Some((_, home)) = self.homes.of_root(e)
         {
             home.window = 0;
+            home.place.move_to(0);
         }
     }
     /// Uses the room of a movable that left this window for something else.
@@ -397,6 +411,7 @@ impl Tree {
                 let size = self.scene.size;
                 if let Some((queue, home)) = self.homes.of_root(e) {
                     home.window = window;
+                    home.place.move_to(window);
                     home.size.set(size);
                     self.arrived.push(queue);
                 }
@@ -489,6 +504,7 @@ impl Window {
             window: 0,
             size: Value::new(self.tree.scene.size),
             movable: Rc::downgrade(&movable.0),
+            place: new_place(queue),
         };
         self.tree.homes.list.insert(queue, home);
         let site = self.tree.extra(holder).and_then(|x| x.scope.as_ref());
@@ -571,6 +587,8 @@ impl Window {
         for (button, path) in lost {
             self.release(&path, button);
         }
+        self.unlock_for_others();
+        self.tell_newcomers();
     }
     fn settle_focus(&mut self) {
         let Some(&(e, birth)) = self.focus.first() else {

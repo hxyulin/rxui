@@ -138,6 +138,10 @@ impl Painter {
                 Hit::Video(id, place) => {
                     if let Some(picture) = stock.videos.get(id) {
                         let area = place.area.and(area);
+                        if picture.is_below {
+                            place.punch(light, area, canvas);
+                            continue;
+                        }
                         self.video
                             .paint(&picture.planes(), place, light, area, canvas);
                     }

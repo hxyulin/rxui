@@ -11,8 +11,8 @@ These parts have a page of their own. "Built" means that it works in the slice a
 | [Dialogs](design-0.3-dialogs.md) | Dialogs, order of keys, variants of rows, `TestUi` | Built |
 | [Canvas](design-0.3-canvas.md) | Own drawing and charts | Built |
 | [Video](design-0.3-video.md) | Pictures of hardware decoders without a copy | Built |
-| [Host input](design-0.3-host-input.md) | Pointer lock, raw keys, fullscreen | Built, macOS not tried in a window |
-| [Docking](design-0.3-docking.md) | Live panels that move between windows | Built, without real windows |
+| [Host input](design-0.3-host-input.md) | Pointer lock, raw keys, fullscreen | Built |
+| [Docking](design-0.3-docking.md) | Live panels that move between windows | Built, on macOS not tried in a visible window |
 | [Web](design-0.3-web.md) | Browsers | Built |
 | [Controls](design-0.3-controls.md) and [interaction](design-0.3-interaction.md) | Ready-made controls, focus, tasks | Three controls tried |
 | [Application](design-0.3-app.md) | Start, windows, menus, embedding | Designed |
@@ -429,10 +429,11 @@ one there.
 One kind of application shows live video on the whole screen, with a HUD above it, and reads the
 mouse and keyboard with little delay. It needs these things from the core:
 
-- **Video element.** `ui.video(&stream)` draws the brightness and color planes of a decoder
+- **Video element.** `let (stream, writer) = host.video()` makes a stream, and `ui.video(&stream)` draws the brightness and color planes of a decoder
   directly. Today such an application needs its own wgpu pipeline and an extra pass per frame.
   Another thread can give the next frame. It changes no element, layout or scene: RXUI uploads
-  the planes and draws the same list again.
+  the planes and draws the same list again. With the CPU on macOS and Wayland, the window system
+  shows the picture, and a window can show one video. The log says so for a second one.
 - **A layer of the system.** Without the GPU, the video is a surface of its own below the content, on
   macOS and on Wayland. See [Windows on Linux](#windows-on-linux).
 - **Frames without a copy.** `writer.import(...)` takes the memory of a hardware decoder, and
@@ -528,7 +529,9 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
   the button, and not the default button of the dialog.
 - The text editor, IME and undo stay. Their text layout moves to the trimmed copy.
 - `on_raw_key`, `on_motion` and `on_window` give keys by place, relative motion and changes of the
-  window to elements. `WindowHandle` locks the pointer, hides the cursor and sets fullscreen. They
+  window to elements. `WindowHandle` locks the pointer, hides the cursor and sets fullscreen. It
+  belongs to the place of its view, so it follows a panel to another window. Each request for the
+  pointer gets one answer, `Lock(..)` or `LockRefused`. They
   replace `Application::device_event`. See [host input](design-0.3-host-input.md).
 
 ### Overlays, docking and windows
@@ -547,7 +550,8 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
   inside, and `on_close_request` can refuse to close.
 - **All windows share one storage of elements,** which belongs to the engine and not to a window. A
   `Movable` is a part of it with a handle. `ui.movable(&editor)` shows it, in any window. Focus, caret,
-  scroll offsets and open dialogs move with it, and a hidden one runs nothing. Docking uses this.
+  scroll offsets and open dialogs move with it, and a hidden one runs nothing. Docking uses this. In
+  a browser, each canvas is an engine of its own.
 
 ### Custom elements
 
@@ -567,7 +571,8 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
 ### Tests
 
 - `TestUi` stays, with input, `settle` and rendering. It finds elements by text, role or key, and also
-  gives the counts of a frame.
+  gives the counts of a frame. It can open several windows, shows what the application asked the
+  system for, and returns the warnings of debug builds.
 
 ### Crates
 

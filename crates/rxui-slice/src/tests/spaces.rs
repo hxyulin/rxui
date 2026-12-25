@@ -155,7 +155,7 @@ impl View for Panel {
                             canvas.rect([1., 1., this.gap.get(), 9.], 0., Paint::theme(2));
                         });
                         ui.label(&this.text).opacity(&this.fade);
-                        ui.video(VideoId(1)).width(9.).height(9.);
+                        ui.video(&VideoId(1)).width(9.).height(9.);
                         this.show_inner(ui, 3);
                     });
                 ui.popup(&this.popup, Place::default(), |this, ui| {
@@ -219,12 +219,12 @@ fn a_changed_table_is_the_same_as_a_new_one() {
                 match r.below(10) {
                     0 => shown[r.below(2) as usize].1.set(r.below(3)),
                     1 | 2 => {
-                        let mut window = desk.on(id);
+                        let window = desk.on(id);
                         window.pointer_moved([r.below(200) as f32, r.below(300) as f32]);
                         window.wheel([0., r.below(300) as f32 - 130.]);
                     }
                     3 => {
-                        let mut window = desk.on(id);
+                        let window = desk.on(id);
                         window.key_pressed(Key::Tab);
                         window.text_committed("some text");
                     }

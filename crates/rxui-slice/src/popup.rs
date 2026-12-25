@@ -431,7 +431,7 @@ impl Window {
                 if let Some(spec) = self.tree.popup_spec(e).cloned()
                     && spec.is_open()
                 {
-                    self.ask_to_close(&spec, true);
+                    self.ask_to_close(e, &spec, true);
                 }
             }
             settle_values();
@@ -445,12 +445,12 @@ impl Window {
         }
     }
     /// Asks a popup to close. With `must_close`, the answer does not matter. Returns whether it can be closed from outside.
-    fn ask_to_close(&self, spec: &PopupSpec, must_close: bool) -> bool {
+    fn ask_to_close(&self, holder: u32, spec: &PopupSpec, must_close: bool) -> bool {
         if spec.request.is_none() && spec.open.close.is_none() {
             return false;
         }
         let event = EventState::new(Data::None);
-        in_window(self.id, || {
+        in_window(self.id, self.tree.queue_of(holder), || {
             if let Some(request) = &spec.request {
                 request(&event);
                 run_deferred();
@@ -469,11 +469,11 @@ impl Window {
         let popups = tree.popups.iter().rev();
         let open: Vec<_> = popups
             .filter(|p| tree.has_popup(p))
-            .map(|p| p.spec.clone())
-            .filter(|s| s.is_open())
+            .map(|p| (p.holder, p.spec.clone()))
+            .filter(|p| p.1.is_open())
             .collect();
-        for spec in open {
-            let asked = self.ask_to_close(&spec, false);
+        for (holder, spec) in open {
+            let asked = self.ask_to_close(holder, &spec, false);
             if asked || spec.is_dialog() {
                 self.run_requests();
                 return asked;
@@ -492,11 +492,11 @@ impl Window {
                 break;
             }
             if popup.spec.is_open() {
-                outside.push(popup.spec.clone());
+                outside.push((popup.holder, popup.spec.clone()));
             }
         }
-        for spec in &outside {
-            self.ask_to_close(spec, false);
+        for (holder, spec) in &outside {
+            self.ask_to_close(*holder, spec, false);
         }
         if !outside.is_empty() {
             self.run_requests();

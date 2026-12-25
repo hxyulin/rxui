@@ -45,12 +45,14 @@ impl Memory {
     fn draw(
         &mut self,
         renderer: &mut Renderer,
-        canvas: &mut Canvas,
+        (canvas, window): (&mut Canvas, &mut Window),
         size: [u32; 2],
     ) -> Result<Option<FrameCounts>, GraphicsError> {
         let pixels = match self {
             #[cfg(target_os = "macos")]
-            Self::Metal(texture) => return renderer.draw(canvas, size, 1., texture.target()),
+            Self::Metal(texture) => {
+                return renderer.draw(canvas, window, size, 1., texture.target());
+            }
             Self::Cpu(pixels) => pixels,
         };
         let target = CpuTarget {
@@ -61,12 +63,13 @@ impl Memory {
             newest: None,
             is_layer: false,
         };
-        renderer.draw(canvas, size, 1., target)
+        renderer.draw(canvas, window, size, 1., target)
     }
 }
 struct Test {
     renderer: Renderer,
     canvases: [Canvas; 2],
+    windows: [Window; 2],
     targets: [Memory; 2],
     text: Value<String>,
     video: VideoWriter,
@@ -81,28 +84,32 @@ impl Test {
         let view = Entity::new(Hud { text: text.clone() });
         let (stream, video) = VideoStream::new(VideoId(1), || ());
         let mut streams = [Some(Rc::new(stream)), None].into_iter();
-        let canvases = [(); 2].map(|()| {
-            let window = Window::new(&view, SIZE.map(|v| v as f32), 1.);
-            Canvas::new(window, streams.next().flatten())
-        });
+        let canvases = [(); 2].map(|()| Canvas::new(streams.next().flatten()));
+        let windows = [(); 2].map(|()| Window::new(&view, SIZE.map(|v| v as f32), 1.));
         let targets = [(); 2].map(|()| Memory::new(&mut renderer));
         Self {
             renderer,
             canvases,
+            windows,
             targets,
             text,
             video,
         }
     }
     fn draw(&mut self, at: usize) -> Result<Option<FrameCounts>, GraphicsError> {
-        self.targets[at].draw(&mut self.renderer, &mut self.canvases[at], SIZE)
+        let shown = (&mut self.canvases[at], &mut self.windows[at]);
+        self.targets[at].draw(&mut self.renderer, shown, SIZE)
+    }
+    fn needs_frame(&self, at: usize) -> bool {
+        self.canvases[at].needs_frame(&self.windows[at])
     }
     /// The size of the target is wrong, which the backend refuses.
     fn fail(&mut self, at: usize) -> GraphicsError {
         // The CPU can draw a frame that is smaller than its target.
         let size = SIZE.map(|v| v + 1);
+        let shown = (&mut self.canvases[at], &mut self.windows[at]);
         (self.targets[at])
-            .draw(&mut self.renderer, &mut self.canvases[at], size)
+            .draw(&mut self.renderer, shown, size)
             .unwrap_err()
     }
     fn pictures(&mut self) -> [Vec<u8>; 2] {
@@ -136,12 +143,12 @@ fn a_new_picture_runs_no_view_and_no_layout_with_the_cpu() {
 fn a_new_picture_runs_no_view_and_no_layout(graphics: Graphics) {
     let mut t = Test::new(graphics);
     assert!(t.draw(0).unwrap().is_some() && t.draw(1).unwrap().is_some());
-    assert!(!t.canvases[0].needs_frame());
+    assert!(!t.needs_frame(0));
     // Nothing changed, so nothing is drawn.
     assert_eq!(t.draw(0), Ok(None));
     let before = t.pictures();
     t.video.send(picture(200));
-    assert!(t.canvases[0].needs_frame() && !t.canvases[1].needs_frame());
+    assert!(t.needs_frame(0) && !t.needs_frame(1));
     let counts = t.draw(0).unwrap().unwrap();
     let expected = FrameCounts {
         draws: 1,
@@ -189,7 +196,7 @@ fn errors_restore_all_windows_and_end_when_they_go_on(graphics: Graphics) {
         assert_eq!(is_new, expected);
         t.targets = [(); 2].map(|()| Memory::new(&mut t.renderer));
         for at in [0, 1] {
-            assert!(t.canvases[at].needs_frame());
+            assert!(t.needs_frame(at));
             assert!(t.draw(at).unwrap().is_some());
         }
         assert!(t.pictures() == before, "new backend: {is_new}");
@@ -201,4 +208,86 @@ fn errors_restore_all_windows_and_end_when_they_go_on(graphics: Graphics) {
         assert!(tries < 10, "the renderer never gives up");
     }
     assert_eq!(tries, 3);
+}
+
+/// Two videos in one window, which a stream without layers permits.
+struct Screens {
+    streams: [Rc<VideoStream>; 2],
+    unknown: VideoId,
+}
+impl View for Screens {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().gap(10.).show(|ui| {
+            for stream in &self.streams {
+                ui.video(stream).width(40.).height(20.);
+            }
+            ui.video(&self.unknown).width(40.).height(20.);
+        });
+    }
+}
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn elements_show_streams_with_metal() {
+    elements_show_streams(Graphics::Metal);
+}
+#[test]
+fn elements_show_streams_with_the_cpu() {
+    elements_show_streams(Graphics::Cpu);
+}
+fn elements_show_streams(graphics: Graphics) {
+    let mut renderer = Renderer::new(Engine::new(), graphics).unwrap();
+    let [(first, one), (second, two)] = [1, 2]
+        .map(|id| VideoStream::new(VideoId(id), || ()))
+        .map(|(s, w)| (Rc::new(s), w));
+    renderer.add_video(&first);
+    renderer.add_video(&second);
+    let view = Entity::new(Screens {
+        streams: [first, second],
+        unknown: VideoId(3),
+    });
+    let (mut canvas, mut target) = (Canvas::new(None), Memory::new(&mut renderer));
+    let mut window = Window::new(&view, SIZE.map(|v| v as f32), 1.);
+    let mut look = |canvas: &mut Canvas, window: &mut Window, renderer: &mut Renderer| {
+        // One that `recover` replaced has no memory for the old target.
+        if canvas.size() == [0; 2] {
+            target = Memory::new(renderer);
+        }
+        let drawn = target.draw(renderer, (canvas, window), SIZE).unwrap();
+        let pixels = match &target {
+            #[cfg(target_os = "macos")]
+            Memory::Metal(texture) => texture.read(renderer.metal().unwrap()),
+            Memory::Cpu(pixels) => pixels.clone(),
+        };
+        let at = |y: usize| pixels[(y * SIZE[0] as usize + 20) * 4];
+        (drawn.is_some(), [10, 40, 70].map(at))
+    };
+    // Without a picture, the background shows.
+    assert_eq!(
+        look(&mut canvas, &mut window, &mut renderer),
+        (true, [0; 3])
+    );
+    assert!(!canvas.needs_frame(&window));
+    // This is white.
+    one.send(picture(235));
+    assert!(canvas.needs_frame(&window));
+    assert_eq!(
+        look(&mut canvas, &mut window, &mut renderer),
+        (true, [255, 0, 0])
+    );
+    two.send(picture(235));
+    one.send(picture(16));
+    assert_eq!(
+        look(&mut canvas, &mut window, &mut renderer),
+        (true, [0, 255, 0])
+    );
+    assert!(!canvas.needs_frame(&window) && canvas.arrival().is_some());
+    assert!(!look(&mut canvas, &mut window, &mut renderer).0);
+    // A new backend gets the last pictures again.
+    let error = GraphicsError::from(CpuError::InvalidTarget);
+    while !renderer.recover(error.clone(), [&mut canvas]).unwrap() {}
+    assert_eq!(
+        look(&mut canvas, &mut window, &mut renderer),
+        (true, [0, 255, 0])
+    );
 }

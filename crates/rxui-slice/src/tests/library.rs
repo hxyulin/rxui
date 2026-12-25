@@ -850,14 +850,14 @@ fn controls_move_between_windows() {
     let mut frames = |windows: &mut Windows| {
         for _ in 0..4 {
             for id in ids {
-                let mut window = windows.get(id).unwrap();
+                let window = windows.get(id).unwrap();
                 window.frame(&mut engine);
                 window.scene();
             }
         }
     };
     let click = |windows: &mut Windows, id, at: [f32; 2]| {
-        let mut window = windows.get(id).unwrap();
+        let window = windows.get(id).unwrap();
         window.pointer_moved(at);
         window.pointer_pressed(PointerButton::Primary);
         window.pointer_released(PointerButton::Primary);
@@ -906,12 +906,11 @@ fn controls_move_between_windows() {
         let SplitPosition::Pixels(now) = at.get() else {
             unreachable!()
         };
-        let mut window = windows.get(id).unwrap();
+        let window = windows.get(id).unwrap();
         window.pointer_moved([now + 4., 190.]);
         window.pointer_pressed(PointerButton::Primary);
         window.pointer_moved([now + 34., 190.]);
         window.pointer_released(PointerButton::Primary);
-        drop(window);
         frames(&mut windows);
         assert_eq!(at.get(), SplitPosition::Pixels(now + 30.));
         assert_eq!(log.take(), "");

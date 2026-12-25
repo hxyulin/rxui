@@ -186,13 +186,13 @@ fn offscreen(graphics: rxui_slice::host::Graphics) -> Result<(), Box<dyn std::er
         let hud = Hud::new();
         let health = hud.health.clone();
         let (stream, writer) = VideoStream::new(VideoId(1), || ());
-        let window = Window::new(&Entity::new(hud), [1280., 720.], 2.);
+        let mut window = Window::new(&Entity::new(hud), [1280., 720.], 2.);
         let (mut canvas, texture) = match renderer.metal() {
             Some(metal) => (
-                Canvas::new(window, Some(std::rc::Rc::new(stream))),
+                Canvas::new(Some(std::rc::Rc::new(stream))),
                 Some(OffscreenTexture::new(metal, [2560, 1440])?),
             ),
-            None => (Canvas::above(window), None),
+            None => (Canvas::above(), None),
         };
         // A window uses two surfaces in turn.
         let bytes = if texture.is_some() {
@@ -220,7 +220,9 @@ fn offscreen(graphics: rxui_slice::host::Graphics) -> Result<(), Box<dyn std::er
             std::thread::sleep(std::time::Duration::from_millis(12));
             let (before, start) = (thread_usage().0, now());
             let drawn = match &texture {
-                Some(texture) => renderer.draw(&mut canvas, [2560, 1440], 2., texture.target()),
+                Some(texture) => {
+                    renderer.draw(&mut canvas, &mut window, [2560, 1440], 2., texture.target())
+                }
                 None => {
                     let [pixels, newest] = &mut surfaces;
                     let target = CpuTarget {
@@ -231,7 +233,7 @@ fn offscreen(graphics: rxui_slice::host::Graphics) -> Result<(), Box<dyn std::er
                         newest: (index > 0).then_some(newest),
                         is_layer: true,
                     };
-                    renderer.draw(&mut canvas, [2560, 1440], 2., target)
+                    renderer.draw(&mut canvas, &mut window, [2560, 1440], 2., target)
                 }
             }?;
             surfaces.swap(0, 1);

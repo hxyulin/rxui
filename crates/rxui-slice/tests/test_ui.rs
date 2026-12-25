@@ -1,7 +1,8 @@
 //! `TestUi` as an application uses it.
 use rxui_slice::{
-    ElementRef, Find, Key, ListValue, Place, Role, TestUi, Ui, Value, View, engine::Engine,
-    scene::Paint,
+    Cursor, ElementRef, Entity, Find, Key, KeyCode, ListValue, Movable, Place, PointerLock,
+    RawKeyEvent, Role, TestUi, Ui, Value, View, WindowChange, WindowHandle, WindowId,
+    engine::Engine, scene::Paint, unlock_pointer,
 };
 use std::{panic::catch_unwind, time::Duration};
 
@@ -167,4 +168,247 @@ fn it_takes_another_text_engine() {
     let t = TestUi::with_engine(&view, [300., 200.], Engine::new());
     // Without fonts, text has no width.
     assert!(!t.has("quiet") && t.has("New name"));
+}
+
+/// A panel that can go to another window. It keeps its handle from the start.
+struct Panel {
+    text: Value<String>,
+    handle: Value<Option<WindowHandle>>,
+    is_asked: Value<bool>,
+    heard: Value<String>,
+}
+impl View for Panel {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.on_mount(|this, cx| this.handle.set(cx.window()));
+        ui.column()
+            .on_window(|this, change, _| {
+                this.heard.update(|heard| {
+                    if !heard.is_empty() {
+                        heard.push_str(", ");
+                    }
+                    *heard += &format!("{change:?}");
+                });
+            })
+            .on_raw_key(|this, e, _| {
+                let way = if e.pressed { "down" } else { "up" };
+                this.heard.update(|heard| *heard += way);
+            })
+            .show(|ui| {
+                ui.text_input(&self.text).placeholder("Note");
+                ui.button("Steer")
+                    .cursor(Cursor::Crosshair)
+                    .on_click(|this, _| this.handle.get().unwrap().lock_pointer());
+                ui.button("Ask").on_click(|this, _| this.is_asked.set(true));
+                ui.dialog(&self.is_asked.derive(|on| on.then_some(())), |_, _, ui| {
+                    ui.button("Agree")
+                        .on_click(|this, _| this.is_asked.set(false));
+                });
+            });
+    }
+}
+/// The windows show the panel in turn.
+struct Desk {
+    number: usize,
+    place: Value<Option<usize>>,
+    panel: Movable,
+    closed: Value<bool>,
+}
+impl View for Desk {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.on_unmount(|this, _| {
+            this.closed.set(true);
+            // Closing a window sends its panels home.
+            if this.place.get() == Some(this.number) {
+                this.place.set(Some(0));
+            }
+        });
+        let number = self.number;
+        ui.label(format!("window {number}"));
+        ui.when(
+            move |this| this.place.get() == Some(number),
+            |this, ui| {
+                ui.movable(&this.panel);
+            },
+        );
+    }
+}
+struct Moving {
+    t: TestUi<Desk>,
+    ids: [WindowId; 2],
+    place: Value<Option<usize>>,
+    panel: Entity<Panel>,
+    closed: Value<bool>,
+}
+impl Moving {
+    fn new() -> Self {
+        let panel = Entity::new(Panel {
+            text: Value::default(),
+            handle: Value::new(None),
+            is_asked: Value::new(false),
+            heard: Value::default(),
+        });
+        let movable = Movable::new(&panel);
+        let (place, closed) = (Value::new(Some(0)), Value::new(false));
+        let desk = |number| Desk {
+            number,
+            place: place.clone(),
+            panel: movable.clone(),
+            closed: closed.clone(),
+        };
+        let mut t = TestUi::new(desk(0), [400., 300.]);
+        let first = t.current();
+        let second = t.open(&Entity::new(desk(1)), [300., 200.]);
+        Self {
+            t,
+            ids: [first, second],
+            place,
+            panel,
+            closed,
+        }
+    }
+    fn move_to(&mut self, place: Option<usize>) {
+        self.place.set(place);
+        self.t.settle();
+    }
+    fn heard(&self) -> String {
+        self.panel.read(|p| p.heard.update(std::mem::take))
+    }
+    fn handle(&self) -> WindowHandle {
+        self.panel.read(|p| p.handle.get()).unwrap()
+    }
+}
+
+#[test]
+fn a_panel_moves_with_its_focus_text_and_dialog() {
+    let mut m = Moving::new();
+    let [first, second] = m.ids;
+    assert_eq!(m.t.windows(), m.ids);
+    m.t.click("Note");
+    m.t.write("ab");
+    m.panel.read(|p| p.is_asked.set(true));
+    m.t.settle();
+    assert!(m.t.has("Agree"));
+    m.move_to(Some(1));
+    assert_eq!(m.t.texts(), ["window 0"]);
+    m.t.select(second);
+    assert!(m.t.has("window 1") && m.t.has("Agree"));
+    m.t.click("Agree");
+    assert!(m.t.find("ab").has_focus);
+    m.t.write("c");
+    // The window closes, and the panel goes home.
+    m.t.close(second);
+    assert!(m.closed.get());
+    assert_eq!((m.t.current(), m.t.windows()), (first, vec![first]));
+    assert!(m.t.find("abc").has_focus);
+}
+#[test]
+fn a_kept_handle_means_the_window_that_shows_the_panel() {
+    let mut m = Moving::new();
+    let [first, second] = m.ids;
+    m.t.window_changed(WindowChange::Focus(true));
+    assert_eq!(m.heard(), "Focus(true)");
+    m.t.select(second);
+    m.t.window_changed(WindowChange::Fullscreen(true));
+    assert!(m.handle().has_focus() && !m.handle().is_fullscreen());
+    m.move_to(Some(1));
+    // It hears what differs, and no more.
+    assert_eq!(m.heard(), "Focus(false), Fullscreen(true)");
+    assert!(!m.handle().has_focus() && m.handle().is_fullscreen());
+    m.handle().set_cursor_hidden(true);
+    m.handle().set_fullscreen(false);
+    m.t.settle();
+    let wishes = m.t.wishes();
+    assert!(wishes.cursor_hidden && !wishes.fullscreen);
+    // Without a place, calls do nothing.
+    m.move_to(None);
+    assert!(!m.t.wishes().cursor_hidden);
+    m.handle().lock_pointer();
+    m.t.settle();
+    for id in m.ids {
+        m.t.select(id);
+        assert!(!m.t.wishes().pointer_lock);
+    }
+    assert!(!m.handle().is_fullscreen());
+    m.move_to(Some(0));
+    m.t.select(first);
+    assert!(m.t.wishes().cursor_hidden);
+    assert_eq!(m.heard(), "Focus(true), Fullscreen(false)");
+}
+#[test]
+fn a_lock_ends_when_its_panel_leaves() {
+    let mut m = Moving::new();
+    let [first, second] = m.ids;
+    m.t.click("Steer");
+    assert_eq!(m.t.wishes().cursor, Cursor::Crosshair);
+    assert!(m.t.wishes().pointer_lock && m.handle().is_waiting_for_lock());
+    assert_eq!(m.heard(), "");
+    m.t.window_changed(WindowChange::Lock(PointerLock::Locked));
+    assert!(!m.handle().is_waiting_for_lock());
+    assert_eq!(m.heard(), "Lock(Locked)");
+    m.t.window().raw_key(RawKeyEvent {
+        code: KeyCode::Char('W'),
+        pressed: true,
+        repeat: false,
+    });
+    m.move_to(Some(1));
+    // No key stays held.
+    let heard = m.heard();
+    assert!(
+        heard.contains("Lock(Off)") && heard.ends_with("up"),
+        "{heard}"
+    );
+    assert!(!m.t.wishes().pointer_lock);
+    // A lock of the window itself does not depend on the panel.
+    m.t.select(second);
+    m.t.click("Steer");
+    m.t.window_changed(WindowChange::LockRefused);
+    assert!(!m.t.wishes().pointer_lock);
+    m.t.select(first);
+    assert_eq!(m.t.warnings(), []);
+}
+#[test]
+fn unlocking_at_each_change_does_not_end_the_request() {
+    struct Hasty(Value<bool>);
+    impl View for Hasty {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column()
+                .on_window(|this, change, _| {
+                    if !matches!(change, WindowChange::Lock(PointerLock::Locked)) {
+                        unlock_pointer();
+                    }
+                    this.0.set(matches!(change, WindowChange::Lock(_)));
+                })
+                .show(|ui| {
+                    ui.button("Steer")
+                        .on_click(|_, cx| cx.window().unwrap().lock_pointer());
+                });
+        }
+    }
+    let mut t = TestUi::new(Hasty(Value::new(false)), [100., 100.]);
+    t.click("Steer");
+    assert!(t.wishes().pointer_lock);
+    t.window_changed(WindowChange::Lock(PointerLock::Locked));
+    assert!(t.wishes().pointer_lock && t.read(|h| h.0.get()));
+    t.window_changed(WindowChange::Focus(false));
+    assert!(!t.wishes().pointer_lock);
+}
+#[test]
+#[cfg(debug_assertions)]
+fn warnings_have_the_place_in_the_code() {
+    struct Plain(u32);
+    impl View for Plain {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.text(|this, out| out.push(if this.0 == 0 { "none" } else { "some" }));
+            ui.button("More").on_click(|this, _| this.0 += 1);
+        }
+    }
+    let mut t = TestUi::new(Plain(0), [100., 100.]);
+    t.click("More");
+    let [warning] = &t.warnings()[..] else {
+        panic!("{:?}", t.warnings());
+    };
+    assert!(warning.place.contains("tests/test_ui.rs:"), "{warning}");
+    assert!(warning.message.contains("a plain field"));
+    // Another test of the same thread starts without it.
+    assert_eq!(TestUi::new(Plain(0), [9., 9.]).warnings(), []);
 }

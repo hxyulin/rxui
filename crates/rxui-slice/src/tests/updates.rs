@@ -741,14 +741,16 @@ fn a_video_is_between_what_is_below_and_above() {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.fit([200., 100.]).height(200.).show(|ui| {
                 ui.label("below");
-                ui.video(VideoId(3)).margin(10.).background(Paint::theme(1));
+                ui.video(&VideoId(3))
+                    .margin(10.)
+                    .background(Paint::theme(1));
                 ui.label(&self.1).offset(self.0.derive(|x| [*x, 0.]));
             });
             ui.scroll().fill_width().height(100.).show(|ui| {
                 ui.when(
                     |this| this.2.get(),
                     |_, ui| {
-                        ui.video(VideoId(4)).height(80.);
+                        ui.video(&VideoId(4)).height(80.);
                     },
                 );
                 ui.block().height(200.);

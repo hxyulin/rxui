@@ -1,4 +1,4 @@
-//! Pictures from another thread. A small hook until the core has an element for video.
+//! Pictures from another thread.
 //!
 //! A picture goes into the content of a window, or into a layer of its own below the content. For
 //! a layer, the thread of the writer copies it into a surface, and the UI thread only shows that. A
@@ -9,7 +9,8 @@ use super::{
     system::{Importer, Source, Surface},
 };
 use crate::{
-    scene::{Nv12, VideoId},
+    cpu::Area,
+    scene::{Nv12, VideoId, VideoSource},
     valid::picture_is_valid,
 };
 use std::{
@@ -283,6 +284,18 @@ impl VideoStream {
         let queue = self.shared.queue.lock().expect("lock poisoned");
         queue.newest.is_some()
     }
+    /// The size of the picture that [`Self::take`] would give, or of the current one.
+    fn newest_size(&self) -> Option<[u32; 2]> {
+        let size = |content: &Content| match content {
+            Content::Planes(picture) => picture.size,
+            Content::Image(image) => image.size(),
+        };
+        let queue = self.shared.queue.lock().expect("lock poisoned");
+        match &queue.newest {
+            Some((content, _)) => Some(size(content)),
+            None => self.current.borrow().as_ref().map(size),
+        }
+    }
     /// Makes the newest picture the current one. Returns whether there was one.
     fn advance(&self) -> bool {
         let mut queue = self.shared.queue.lock().expect("lock poisoned");
@@ -320,16 +333,76 @@ impl VideoStream {
     }
 }
 
+impl VideoSource for VideoStream {
+    fn video_id(&self) -> VideoId {
+        self.id
+    }
+}
+
+/// Where a layer with a video is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Spot {
+    /// In the middle of the window, as large as its aspect permits.
+    Fill,
+    /// At these pixels of the window. A part of them can be outside.
+    At(Area),
+}
 /// A window that shows a stream in a layer.
+///
+/// An element of the window can show the stream too. The content then has a hole at its place.
 #[derive(Debug)]
 pub(super) struct Follower {
     stream: Rc<VideoStream>,
     /// The picture that the layer has.
     version: u64,
+    spot: Spot,
+    /// The size of the picture that the hole in the content is for.
+    hole: Option<[u32; 2]>,
 }
 impl Follower {
+    /// For a stream that fills the window.
     pub fn new(stream: Rc<VideoStream>) -> Self {
-        Self { stream, version: 0 }
+        Self {
+            stream,
+            version: 0,
+            spot: Spot::Fill,
+            hole: None,
+        }
+    }
+    /// For a stream that an element shows.
+    pub fn inside(stream: Rc<VideoStream>) -> Self {
+        Self {
+            spot: Spot::At(Area::default()),
+            ..Self::new(stream)
+        }
+    }
+    pub fn id(&self) -> VideoId {
+        self.stream.id()
+    }
+    pub fn shows(&self, stream: &Rc<VideoStream>) -> bool {
+        Rc::ptr_eq(&self.stream, stream)
+    }
+    pub fn fills(&self) -> bool {
+        self.spot == Spot::Fill
+    }
+    pub fn spot(&self) -> Spot {
+        self.spot
+    }
+    /// Tells where the hole is after a frame.
+    pub fn place_at(&mut self, area: Option<Area>) {
+        if let Spot::At(at) = &mut self.spot {
+            *at = area.unwrap_or_default();
+        }
+    }
+    /// Whether the newest picture needs another hole.
+    pub fn needs_hole(&self) -> bool {
+        !self.fills() && self.stream.newest_size() != self.hole
+    }
+    /// Makes the next frame have a hole for the newest picture. Returns its size, and whether
+    /// the hole is another one.
+    pub fn make_hole(&mut self) -> (Option<[u32; 2]>, bool) {
+        let size = self.stream.newest_size();
+        (size, std::mem::replace(&mut self.hole, size) != size)
     }
     /// Whether [`Self::take`] has a picture.
     pub fn is_behind(&self) -> bool {
@@ -337,12 +410,16 @@ impl Follower {
     }
     /// The newest picture, if the layer does not have it.
     pub fn take(&mut self) -> Option<(Image, Arrival)> {
-        self.stream.advance();
-        if std::mem::replace(&mut self.version, self.stream.version()) == self.version {
-            return None;
+        // One that arrived after the frame can need another hole. It waits for the next frame.
+        if !self.needs_hole() {
+            self.stream.advance();
         }
         match &*self.stream.current.borrow() {
-            Some(Content::Image(image)) => Some((image.clone(), self.stream.arrival())),
+            Some(Content::Image(image)) if self.fills() || Some(image.size()) == self.hole => {
+                let version = self.stream.version();
+                let is_new = std::mem::replace(&mut self.version, version) != version;
+                is_new.then(|| (image.clone(), self.stream.arrival()))
+            }
             _ => None,
         }
     }

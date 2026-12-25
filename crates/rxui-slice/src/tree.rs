@@ -304,7 +304,8 @@ pub(crate) struct Tree {
     pub inputs: Vec<u32>,
     pub scene: Scene,
     /// Functions to call because something appeared or left, in this order.
-    pub hooks: Vec<Rc<dyn Fn()>>,
+    /// With the queue of the window or the movable that they are in.
+    pub hooks: Vec<(u16, Rc<dyn Fn()>)>,
     /// From back to front.
     pub popups: Vec<Popup>,
     /// What holds a popup that is open but does not show, because it is disabled.
@@ -518,7 +519,7 @@ impl Tree {
                 reference.leave(self.window, (e, head.birth));
             }
             if let Some(scope) = &extra.scope {
-                self.queue_hooks(&scope.hooks, &[], true);
+                self.queue_hooks(self.window, &scope.hooks, &[], true);
                 match &scope.what {
                     What::Each(each) => self.drop_template(each),
                     What::Popup(_) => self.remove_popup(e),
@@ -527,18 +528,20 @@ impl Tree {
             }
         }
     }
-    /// Queues hooks of one kind whose owner is not in `others`.
-    pub fn queue_hooks(&mut self, hooks: &[Hook], others: &[Hook], leaves: bool) {
+    /// Queues hooks of one kind whose owner is not in `others`. `place` is the queue of the window or
+    /// the movable that they are in.
+    pub fn queue_hooks(&mut self, place: u16, hooks: &[Hook], others: &[Hook], leaves: bool) {
         let some = hooks
             .iter()
             .filter(|h| h.leaves == leaves && !others.iter().any(|other| other.owner == h.owner));
-        self.hooks.extend(some.map(|h| h.call.clone()));
+        self.hooks.extend(some.map(|h| (place, h.call.clone())));
     }
     /// Queues what has to run because the whole window goes.
     pub fn queue_all_leaving(&mut self) {
         let scopes = self.extras.iter().filter_map(|x| x.scope.as_ref());
         let hooks = scopes.flat_map(|s| &s.hooks).filter(|h| h.leaves);
-        self.hooks.extend(hooks.map(|h| h.call.clone()));
+        self.hooks
+            .extend(hooks.map(|h| (self.window, h.call.clone())));
         for reference in self.extras.iter().flat_map(Extra::references) {
             reference.leave_window(self.window);
         }

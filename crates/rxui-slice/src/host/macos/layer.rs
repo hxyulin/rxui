@@ -15,6 +15,7 @@ use crate::{
         GraphicsError, HostError, Refresh, Target,
         hardware::Image as Picture,
         surfaces::{NoSurface, Surfaces},
+        video::Spot,
     },
     metal::MetalTarget,
 };
@@ -307,9 +308,9 @@ impl Layer {
         Self::new(window, Content::Metal(MetalContent::new(device, wake)))
     }
     /// Layers for surfaces that the CPU fills. A video is below the content.
-    pub fn cpu(window: &Window, has_video: bool) -> Result<Self, HostError> {
+    pub fn cpu(window: &Window) -> Result<Self, HostError> {
         let content = Content::Cpu {
-            stage: Stage::new(has_video),
+            stage: Stage::new(),
             surfaces: Surfaces::default(),
         };
         Self::new(window, content)
@@ -357,6 +358,12 @@ impl Layer {
     }
     pub fn window(&self) -> &NSWindow {
         &self.native
+    }
+    /// Makes the input method forget its unfinished text.
+    pub fn discard_marked_text(&self) {
+        if let Some(context) = self.view.inputContext() {
+            context.discardMarkedText();
+        }
     }
     /// Whether a part of the window can be on the screen. For other windows, the system keeps
     /// the images that it gets, so a frame would never be shown.
@@ -440,15 +447,21 @@ impl Layer {
             (Image::Surface(_), Content::Metal(_)) => unreachable!("only the CPU has surfaces"),
         }
     }
-    /// Shows a surface that [`Self::draw`] has drawn, and a new picture of the video. Metal
-    /// shows its images itself.
-    pub fn show(&mut self, image: Option<&Image>, video: Option<Picture>, scale: f32) {
+    /// Shows a surface that [`Self::draw`] has drawn, and a new picture of the video. `spot` says
+    /// where the video is, if the window has one. Metal shows its images itself.
+    pub fn show(
+        &mut self,
+        image: Option<&Image>,
+        spot: Option<Spot>,
+        video: Option<Picture>,
+        scale: f32,
+    ) {
         if let Content::Cpu { stage, surfaces } = &mut self.content {
             let content = match image {
                 Some(Image::Surface(at)) => Some(surfaces.share(*at)),
                 _ => None,
             };
-            stage.show(content, video, scale);
+            stage.show(content, spot, video, scale);
         }
     }
     /// Gets an image for the next frame in advance.

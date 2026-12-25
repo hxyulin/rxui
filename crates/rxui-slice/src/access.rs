@@ -613,8 +613,8 @@ bindings! {
 }
 
 /// Calls a listener of an application for a window.
-pub(crate) fn call(window: u16, f: impl FnOnce()) {
-    in_window(window, || {
+pub(crate) fn call(window: u16, place: u16, f: impl FnOnce()) {
+    in_window(window, place, || {
         f();
         crate::entity::run_deferred();
     });
