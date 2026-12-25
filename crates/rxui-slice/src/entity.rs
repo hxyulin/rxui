@@ -28,6 +28,8 @@ struct Inner<V> {
     /// Where `ui.keep` and `ui.on_mount` find something again when a part runs again. It is the ID
     /// of a view. Each control has its own.
     place: u64,
+    /// The windows and movables that showed it, see [`follow::queue_bit`].
+    shown: Cell<u64>,
     value: RefCell<V>,
     attached: RefCell<Vec<Box<dyn Attached>>>,
 }
@@ -98,6 +100,7 @@ impl<V: 'static> Entity<V> {
             Inner {
                 place: follow.id.into(),
                 follow,
+                shown: Cell::new(0),
                 value: RefCell::new(value),
                 attached: RefCell::new(setup.attached),
             }
@@ -122,6 +125,7 @@ impl<V: 'static> Entity<V> {
         Self(Rc::new(Inner {
             follow,
             place,
+            shown: Cell::new(0),
             value: RefCell::new(value),
             attached: RefCell::default(),
         }))
@@ -140,6 +144,10 @@ impl<V: 'static> Entity<V> {
     /// If the entity is being read or updated.
     pub fn update<R>(&self, f: impl FnOnce(&mut V, &mut Cx<'_, V>) -> R) -> R {
         let result = self.update_for(None, f);
+        #[cfg(debug_assertions)]
+        if self.0.shown.get() != 0 {
+            follow::changed_loosely();
+        }
         run_deferred();
         result
     }
@@ -198,6 +206,11 @@ impl<V: 'static> Entity<V> {
     }
     pub(crate) fn id(&self) -> u32 {
         self.0.follow.id
+    }
+    /// Notes that something in this window or movable can read the state.
+    pub(crate) fn show_in(&self, queue: u16) {
+        let shown = &self.0.shown;
+        shown.set(shown.get() | follow::queue_bit(queue));
     }
 }
 /// A handle that does not keep its entity.
@@ -271,9 +284,18 @@ pub struct Cx<'a, V> {
     event: Option<&'a EventState>,
 }
 impl<V: 'static> Cx<'_, V> {
-    /// Tells that a plain field changed. All parts that read this view run in the next frame.
+    /// Tells that a plain field changed. In the next frame, everything runs again that gets this view
+    /// as `this`: bindings, parts, conditions and the functions of rows. Only what differs changes the
+    /// elements. Several calls before a frame count once.
+    ///
+    /// Two things stay as they are. [`View::build`](crate::View::build) does not run again, and a
+    /// function keeps what it captured. Debug builds warn about both.
+    ///
+    /// The frame looks at all elements of the windows that show the view. So for something that changes
+    /// in each frame, a [`Value`](crate::Value) is better.
     pub fn notify(&mut self) {
         self.entity.0.follow.changed();
+        follow::notify(self.entity.id(), self.entity.0.shown.get());
     }
     /// A handle to the view.
     pub fn entity(&self) -> &Entity<V> {

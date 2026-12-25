@@ -138,6 +138,34 @@ number from the start would add 4 bytes for each binding and row.
 - A panic in a function of a sender or of `on_change` goes on like one in a listener. The other messages
   are not lost.
 
+## Plain fields
+
+"Changed a plain field, call `cx.notify()`" is the whole rule. In the next frame, everything runs again that gets
+the view as `this`: bindings, parts, conditions of `when`, canvases, the functions of rows, and those for assistive
+technology. Only what differs changes the elements. Several calls before a frame count once. A hidden panel
+runs them when it is shown again.
+
+Two things stay old, and debug builds warn about both:
+
+- What `build` read directly, because `build` runs once.
+- What a function captured. In `let unit = self.unit;` before `ui.each(..)`, all rows keep the first unit.
+
+Nothing is noted in advance. Each function knows its entity, and an entity knows the windows and panels that showed
+it. The frame after a call looks at all elements there. So a program that never calls it pays nothing.
+
+| Thousands of instructions, call and frame | 400 elements | 10,000 elements |
+| --- | ---: | ---: |
+| Each label is a function of the view | 256 | 6,142 |
+| Each label follows its own value | 45 | 880 |
+| Rows with two functions each | 708 | 17,502 |
+| A view with one label, beside those labels | 47 | 891 |
+
+About 90 instructions go to each element, and about 600 to each function. For something that changes in each
+frame, a `Value` is better. `cargo run --release -p rxui-slice --example notify_cost` repeats this.
+
+Rejected: a follower for each binding. Each function would cost memory and time when it is created, also in
+views that never call `notify`.
+
 ## Warnings in debug builds
 
 - A part with 32 or more elements ran three times in a row after a change, and nothing differed. A
@@ -146,7 +174,9 @@ number from the start would add 4 bytes for each binding and row.
 - A derived value was read while an entity that it reads is updated. It keeps its last result and runs
   again after the update. Before, this was a panic. If the application is built with `panic = "abort"`,
   it still ends.
-- A condition of `when` depends on a plain field.
+- Something would show another result than it does, because `cx.notify()` is missing. This is also found after an
+  update outside of a listener.
+- `build` read something that changed, or a function of a row captured it.
 - Handlers of `on_change` run each other in a circle. The message has the places of all of them.
 
 If an entity changes a plain field without `cx.notify()` and then reads the derived value, nobody

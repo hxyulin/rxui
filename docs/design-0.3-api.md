@@ -22,7 +22,8 @@ It uses the names that 0.3.0 should have. Marks show how far the code is on 2026
 5. **Structure changes in few places:** `part`, `when`, `switch`, `each`, `list`, `popup` and `dialog`. Their
    functions run again when what they read changes.
 6. **Listeners change the state.** They get the view as `this` and a context as `cx`. A change of a `Value` needs
-   nothing more. After a change of a plain field, call `cx.notify()`.
+   nothing more. After a change of a plain field, call `cx.notify()`. All functions that get the view as `this` then
+   run again.
 7. **A control never owns the value.** It shows a value of the application and writes to it. If the application
    gives it a function instead, the control only proposes, and the application decides.
 8. **Handles are cheap to clone.** `Value`, `ListValue`, `Entity`, `ElementRef` and others name the same thing after
@@ -363,7 +364,7 @@ result in several places: `derive`.
 | `.read(\|state\| ..)`, `.update(\|state, cx\| ..)` | |
 | `.downgrade()`, `WeakEntity::upgrade()` | A handle that does not keep it alive |
 | `cx.entity()`, `ui.entity()` | The entity of this view |
-| `cx.notify()` | A plain field has changed |
+| `cx.notify()` | A plain field has changed. Bindings, parts, conditions and functions of rows run again, in all windows |
 
 ## Lists
 
@@ -617,7 +618,7 @@ An input is found by its name: `t.click((Role::TextInput, "Search"))`.
 | Mistake | What you see | Do this |
 | --- | --- | --- |
 | `ui.label(self.name.get())` | Never changes. Warning in debug builds | `ui.label(&self.name)` |
-| Reading a value in a template of rows | Never changes | Read it in a function with `\|this, row\|` |
+| Reading a value or a field in a template of rows | Never changes. Warning in debug builds | Read it in a function with `\|this, row\|` |
 | `on_propose` that does not set the value | The input does not accept text | Set the value, or use `cx.on_change` |
 | A plain field changes without `cx.notify()` | Old content. Warning in debug builds | A `Value`, or `cx.notify()` |
 | `cx.after(..);` without keeping the task | Nothing runs. The compiler warns | Store the `Task`, or `.detach()` |

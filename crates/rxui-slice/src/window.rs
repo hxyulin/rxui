@@ -10,7 +10,7 @@ use crate::{
     list::{RowId, Step},
     movable::Store,
     native::{self, Place, Shared},
-    record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Site},
+    record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Shows, Site},
     refs::{has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
     selection::take_found,
@@ -331,23 +331,27 @@ impl Window {
     }
 
     pub(crate) fn recorder(&self, states: Vec<crate::record::State>) -> Recorder {
-        Recorder::new(states, self.size_value())
+        Recorder::new(states, self.size_value(), self.home)
     }
 
     /// Runs parts and bindings whose values changed, each once.
     pub(crate) fn flush(&mut self) {
         let mut queue = std::mem::take(&mut self.queue);
         follow::take_queue(self.id, &mut queue);
+        self.find_notified(self.id, &mut queue);
         let mut more = Vec::new();
         self.tree.arrived.clear();
-        for home in self.tree.homes.shown(self.id) {
+        let homes: Vec<_> = self.tree.homes.shown(self.id).collect();
+        for home in homes {
             follow::take_queue(home, &mut more);
+            self.find_notified(home, &mut more);
             queue.append(&mut more);
         }
         self.run_queue(&mut queue);
         // A movable that came in has the changes since it was shown last.
         while let Some(home) = self.tree.arrived.pop() {
             follow::take_queue(home, &mut queue);
+            self.find_notified(home, &mut queue);
             self.run_queue(&mut queue);
         }
         self.queue = queue;
@@ -472,7 +476,7 @@ impl Window {
         let (run, known, site) = (bind.run.clone(), bind.signature, bind.site);
         let me = self.bind_follower(e, n, bind.birth);
         let result = self.run_bind(site, |out| {
-            let first = follow::run(me, Follower::NOBODY, Track::Signature, || run(out));
+            let first = follow::run(me, Follower::NOBODY, Track::Signature, || run.run(out));
             if first.1.signature == known {
                 return (first, me.birth);
             }
@@ -482,7 +486,7 @@ impl Window {
                 birth: new_birth(),
                 ..me
             };
-            let again = follow::run(me, Follower::NOBODY, Track::Fresh, || run(out));
+            let again = follow::run(me, Follower::NOBODY, Track::Fresh, || run.run(out));
             (again, me.birth)
         });
         if let Some(((setting, reads), birth)) = result {
@@ -603,7 +607,7 @@ impl Window {
             let birth = new_birth();
             let me = self.bind_follower(e, n as u16, birth);
             let result = self.run_bind(site, |out| {
-                follow::run(me, Follower::NOBODY, Track::Fresh, || run(out))
+                follow::run(me, Follower::NOBODY, Track::Fresh, || run.run(out))
             });
             let mut signature = 0;
             if let Some((setting, reads)) = result {
@@ -708,9 +712,10 @@ impl Window {
         let mut condition = None;
         let what = match content {
             Content::Build(fill) => What::Build(fill),
-            Content::When(run, fill) => {
+            Content::When(Shows { run, owner }, fill) => {
                 condition = Some(Box::new(Condition {
                     run,
+                    owner,
                     birth: 0,
                     signature: 0,
                     is_met: false,

@@ -331,7 +331,7 @@ fn text_fact(text: impl IntoText, fact: Fact) -> FactRun {
             fact
         }),
         TextSource::Bound(run) => Rc::new(move |out| {
-            let Setting::Text = run(out) else {
+            let Setting::Text = run.run(out) else {
                 unreachable!("a text gives a text")
             };
             fact

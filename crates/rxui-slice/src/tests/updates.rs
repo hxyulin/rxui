@@ -95,7 +95,8 @@ fn a_part_runs_after_notify_and_keeps_elements() {
         cx.notify();
     });
     let frame = t.frame();
-    assert_eq!((frame.parts, frame.bindings), (1, 0));
+    // The condition runs too, because it can read the field.
+    assert_eq!((frame.parts, frame.bindings), (1, 1));
     assert_eq!(t.screen.text(), "fixed 1 false more large plain 6");
     // The label is found by its kind although one is before it now. It keeps its place in
     // memory only if nothing of the same kind comes first, so a key is needed for state.
@@ -388,7 +389,7 @@ fn debug_builds_find_plain_fields() {
     t.view.update(|v, _| v.plain = 2);
     t.frame();
     let found = logged();
-    let expected = [("nothing follows", 2), ("cx.notify()", 1)];
+    let expected = [("nothing follows", 1), ("cx.notify()", 2)];
     for (message, count) in expected {
         let n = found.iter().filter(|l| l.contains(message)).count();
         assert_eq!(n, count, "{message}: {found:#?}");

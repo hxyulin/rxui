@@ -85,7 +85,7 @@ impl Asker {
 
 impl Window {
     /// What the application wrote for an element.
-    pub(super) fn access_of(&self, e: u32) -> Option<&Rc<Access>> {
+    pub(crate) fn access_of(&self, e: u32) -> Option<&Rc<Access>> {
         let place = match self.tree.heads[e as usize].kind {
             Kind::Popup | Kind::Dialog => {
                 let popup = self.tree.popups.iter().find(|p| p.element == e);

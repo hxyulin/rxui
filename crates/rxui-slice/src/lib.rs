@@ -39,6 +39,7 @@ mod list;
 pub mod metal;
 mod movable;
 mod native;
+mod notify;
 mod paint;
 mod popup;
 mod react;

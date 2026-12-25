@@ -162,7 +162,34 @@ impl Target {
     pub const WidthFraction: Self = Self::Width;
     pub const HeightFraction: Self = Self::Height;
 }
-pub type Run = Rc<dyn Fn(&mut Out) -> Setting>;
+/// Computes a property. A text goes into the buffer.
+pub trait Bind {
+    fn run(&self, out: &mut Out) -> Setting;
+    /// The ID of the entity whose plain fields it can read, or zero.
+    fn owner(&self) -> u32 {
+        0
+    }
+}
+impl<F: Fn(&mut Out) -> Setting> Bind for F {
+    fn run(&self, out: &mut Out) -> Setting {
+        self(out)
+    }
+}
+/// A binding that gets its view.
+pub(crate) struct OfView<V, F> {
+    pub entity: Entity<V>,
+    pub f: F,
+}
+impl<V: 'static, F: Fn(&V, &mut Out) -> Setting> Bind for OfView<V, F> {
+    #[inline]
+    fn run(&self, out: &mut Out) -> Setting {
+        self.entity.peek(|view| (self.f)(view, out))
+    }
+    fn owner(&self) -> u32 {
+        self.entity.id()
+    }
+}
+pub type Run = Rc<dyn Bind>;
 /// Writes the content of a part.
 pub(crate) type Fill = Rc<dyn Fn(&mut Recorder)>;
 /// The same for a content that depends on the size of its element.
@@ -189,13 +216,20 @@ pub(crate) struct Listener {
     pub call: Call,
     pub site: Site,
 }
+/// The condition of a part.
+#[derive(Clone)]
+pub(crate) struct Shows {
+    pub run: Rc<dyn Fn() -> bool>,
+    /// The ID of the entity whose plain fields it can read.
+    pub owner: u32,
+}
 #[derive(Clone)]
 pub(crate) enum Content {
     /// A view. It runs once, and what it reads does not matter.
     Build(Fill),
     Part(Fill),
     /// A part that shows only while the condition is true.
-    When(Rc<dyn Fn() -> bool>, Fill),
+    When(Shows, Fill),
     Sized(SizedFill),
     Canvas(crate::canvas::Draw),
     Popup(Rc<PopupSpec>),
@@ -315,13 +349,15 @@ pub struct Recorder {
     /// The element of the last control of `ui.add`, if only its order tells it apart from others.
     pub(crate) repeated: Option<u32>,
     pub(crate) window_size: Value<[f32; 2]>,
+    /// The queue of the window or the movable that gets the content.
+    pub(crate) home: u16,
     /// The content of a different variant shares no elements.
     pub(crate) variant: u64,
     /// The variant of the last run.
     pub(crate) last_variant: u64,
 }
 impl Recorder {
-    pub(crate) fn new(states: Vec<State>, window_size: Value<[f32; 2]>) -> Self {
+    pub(crate) fn new(states: Vec<State>, window_size: Value<[f32; 2]>, home: u16) -> Self {
         Self {
             nodes: Vec::new(),
             parent: NO_PARENT,
@@ -333,6 +369,7 @@ impl Recorder {
             undo: Undo::default(),
             repeated: None,
             window_size,
+            home,
             variant: 0,
             last_variant: 0,
         }
@@ -378,7 +415,7 @@ impl Recorder {
     }
     /// A recorder for the template of a list.
     pub(crate) fn template(&self) -> Self {
-        Self::new(Vec::new(), self.window_size.clone())
+        Self::new(Vec::new(), self.window_size.clone(), self.home)
     }
     /// The states of this run, for the next one.
     pub(crate) fn take_states(&mut self) -> Vec<State> {
@@ -598,13 +635,13 @@ fn show(value: &impl fmt::Display, out: &mut Out) -> Setting {
 impl<T: fmt::Display + 'static> IntoText for &Value<T> {
     fn text(self) -> TextSource {
         let value = self.clone();
-        TextSource::Bound(Rc::new(move |out| value.with(|v| show(v, out))))
+        TextSource::Bound(Rc::new(move |out: &mut Out| value.with(|v| show(v, out))))
     }
 }
 impl<T: fmt::Display + 'static> IntoText for &Derived<T> {
     fn text(self) -> TextSource {
         let value = self.clone();
-        TextSource::Bound(Rc::new(move |out| value.with(|v| show(v, out))))
+        TextSource::Bound(Rc::new(move |out: &mut Out| value.with(|v| show(v, out))))
     }
 }
 impl<T: fmt::Display + 'static> IntoText for Value<T> {

@@ -198,6 +198,8 @@ pub(crate) enum What {
 /// Decides whether the content of a part shows.
 pub(crate) struct Condition {
     pub run: Rc<dyn Fn() -> bool>,
+    /// The ID of the entity whose plain fields it can read.
+    pub owner: u32,
     pub birth: u32,
     pub signature: u32,
     pub is_met: bool,

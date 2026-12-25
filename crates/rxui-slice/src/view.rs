@@ -11,8 +11,9 @@ use crate::{
     movable::Movable,
     native::{MotionEvent, WindowChange},
     record::{
-        Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
-        Recorder, References, Run, Setting, Site, Slot, Target, TextSource, report,
+        Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, OfView, Prop,
+        Property, Recorder, References, Run, Setting, Shows, Site, Slot, Target, TextSource,
+        report,
     },
     refs::ElementRef,
     scene::{Paint, VideoSource},
@@ -28,8 +29,8 @@ use std::{fmt, hash::Hash, marker::PhantomData, rc::Rc};
 pub trait View: Sized + 'static {
     /// Creates the elements, once for each place where the view is shown.
     ///
-    /// A plain field that is read here does not update the screen. Use a [`Value`](crate::Value), or read it
-    /// in [`Ui::part`].
+    /// A plain field that is read here, outside of an inner function, does not update the screen. Use a
+    /// [`Value`](crate::Value), or read it in a function such as that of [`Ui::text`] or [`Ui::part`].
     fn build(&self, ui: &mut Ui<'_, Self>);
 }
 
@@ -264,27 +265,18 @@ macro_rules! elements {
 
 impl<'a, V: 'static> Ui<'a, V> {
     pub(crate) fn new(rec: &'a mut Recorder, entity: &'a Entity<V>) -> Self {
-        let place = entity.place();
-        Self { rec, entity, place }
+        Self::at(rec, entity, entity.place())
     }
     /// A function that fills a part of what is written here.
     pub(crate) fn fill(&self, f: impl Fn(&V, &mut Ui<'_, V>) + 'static) -> Fill {
         let (entity, place) = (self.entity.clone(), self.place);
         Rc::new(move |rec| {
-            entity.read(|view| {
-                f(
-                    view,
-                    &mut Ui {
-                        rec,
-                        entity: &entity,
-                        place,
-                    },
-                )
-            })
+            entity.read(|view| f(view, &mut Ui::at(rec, &entity, place)));
         })
     }
     /// Continues at a place that [`Self::place`] gave.
     pub(crate) fn at(rec: &'a mut Recorder, entity: &'a Entity<V>, place: u64) -> Self {
+        entity.show_in(rec.home);
         Self { rec, entity, place }
     }
     pub(crate) fn place(&self) -> u64 {
@@ -296,7 +288,8 @@ impl<'a, V: 'static> Ui<'a, V> {
     }
     elements!();
 
-    /// A text that `f` writes. It runs again when a value that it reads changes.
+    /// A text that `f` writes. It runs again when a value that it reads changes, or after
+    /// `cx.notify()`.
     #[track_caller]
     pub fn text(
         &mut self,
@@ -307,12 +300,12 @@ impl<'a, V: 'static> Ui<'a, V> {
         self.element()
     }
     fn writes(&self, f: impl Fn(&V, &mut Out) -> fmt::Result + 'static) -> Run {
-        let entity = self.entity.clone();
-        Rc::new(move |out| {
-            entity
-                .peek(|view| f(view, out))
-                .expect("formatting a text works");
-            Setting::Text
+        Rc::new(OfView {
+            entity: self.entity.clone(),
+            f: move |view: &V, out: &mut Out| {
+                f(view, out).expect("formatting a text works");
+                Setting::Text
+            },
         })
     }
     /// An input whose text `f` writes, like [`Self::text`]. Only [`Element::on_change`] can change
@@ -374,7 +367,8 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// Shows content while `condition` is true. The content runs again only if the result
     /// changes, or like a part for what it reads itself.
     ///
-    /// The condition follows the values that it reads. A plain field needs [`Self::part`].
+    /// The condition follows the values that it reads. After a change of a plain field, call
+    /// `cx.notify()`.
     #[track_caller]
     pub fn when(
         &mut self,
@@ -382,7 +376,10 @@ impl<'a, V: 'static> Ui<'a, V> {
         f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Group> {
         let view = self.entity.clone();
-        let condition = Rc::new(move || view.peek(&condition));
+        let condition = Shows {
+            owner: view.id(),
+            run: Rc::new(move || view.peek(&condition)),
+        };
         let fill = self.fill(f);
         self.group(Content::When(condition, fill))
     }
@@ -1181,14 +1178,16 @@ listeners! {
 macro_rules! bindings {
     ([$($k:ident)?] $kind:ty; $($(#[$doc:meta])+ $name:ident $t:ty, $row:ident $setting:ident $($mark:ident)?;)*) => {
         /// Properties that a function of the view computes. It runs again when a value that it
-        /// reads changes.
+        /// reads changes, or after `cx.notify()`.
         impl<V: 'static $(, $k)?> Element<'_, Ui<'_, V>, $kind> {
             $($(#[$doc])+
             #[track_caller]
             pub fn $name(self, f: impl Fn(&V) -> $t + 'static) -> Self {
                 $(self.ui.rec.nodes[self.at as usize].style.look.$mark = 1;)?
-                let entity = self.ui.entity.clone();
-                let run: Run = Rc::new(move |_| Setting::$setting(entity.peek(&f)));
+                let run: Run = Rc::new(OfView {
+                    entity: self.ui.entity.clone(),
+                    f: move |view: &V, _: &mut Out| Setting::$setting(f(view)),
+                });
                 self.ui.bind(self.at, run, SiteOf(Site::here()), Target::$setting);
                 self
             })*
