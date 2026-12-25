@@ -1,38 +1,68 @@
-//! Measures whole frames without a window, from a changed value to the end of the GPU, on macOS.
+//! Measures whole frames without a window, from a changed value to the end of the GPU.
 //!
 //! ```sh
 //! cargo run --release -p rxui-slice --example whole_frame
 //! ```
 //!
 //! Each line comes from a process of its own. All instructions of the process count, on every
-//! thread and in the kernel. As in the measurements of 0.2, each frame waits for the GPU before
-//! the next one starts. The targets are those of `docs/design-0.3.md`.
+//! thread, and on macOS also in the kernel. As in the measurements of 0.2, each frame waits for
+//! the GPU before the next one starts. The targets are those of `docs/design-0.3.md`, which are
+//! for macOS.
+//!
+//! `RXUI_SLICE_FRAMES` is the number of frames, for example to get a longer run for a profiler.
+//! `whole_frame start` measures the time until the first frame has ended. `shared/gpu.rs` and
+//! `shared/usage.rs` have variables that choose the GPU, the backends and the font.
 
-#[cfg(all(target_os = "macos", feature = "wgpu"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(feature = "hal", feature = "wgpu")
+))]
 #[path = "shared/controls.rs"]
 mod controls;
-#[cfg(all(target_os = "macos", feature = "wgpu"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(feature = "hal", feature = "wgpu")
+))]
 #[path = "shared/dashboard.rs"]
 mod dashboard;
-#[cfg(all(target_os = "macos", feature = "wgpu"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(feature = "hal", feature = "wgpu")
+))]
 #[path = "shared/gpu.rs"]
 mod gpu;
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(feature = "hal", feature = "wgpu")
+))]
+#[path = "shared/usage.rs"]
+mod usage;
 
-#[cfg(all(target_os = "macos", feature = "wgpu"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(feature = "hal", feature = "wgpu")
+))]
 fn main() {
     measure::main();
 }
-#[cfg(not(all(target_os = "macos", feature = "wgpu")))]
+#[cfg(not(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(feature = "hal", feature = "wgpu")
+)))]
 fn main() {
-    println!("this example needs macOS and the feature `wgpu`");
+    println!("this example needs macOS or Linux, and the feature `wgpu` or `hal`");
 }
 
-#[cfg(all(target_os = "macos", feature = "wgpu"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(feature = "hal", feature = "wgpu")
+))]
 mod measure {
     use super::{
         controls::{Filtered, combobox},
         dashboard::{Dashboard, wave},
-        gpu::{Gpu, usage},
+        gpu::Gpu,
+        usage::{self, COUNTED, cpu_time, engine, instructions},
     };
     use rxui_slice::{
         Entity, FrameCounts, Key, ListValue, Ui, Value, View, Window,
@@ -134,14 +164,6 @@ mod measure {
             });
     }
 
-    fn engine() -> Engine {
-        let mut engine = Engine::new();
-        let font = std::fs::read("/System/Library/Fonts/SFNS.ttf").unwrap();
-        engine.load_font(font).unwrap();
-        engine.set_family("System Font");
-        engine
-    }
-
     /// Medians of one kind of frame.
     #[derive(Default)]
     struct Result {
@@ -151,7 +173,10 @@ mod measure {
         whole: f64,
         /// Microseconds of the calling thread before it waits.
         time: f64,
-        memory: f64,
+        /// Microseconds of CPU time on all threads and in the kernel, for the whole frame.
+        cpu: f64,
+        /// Main memory, and memory of the GPU if it is apart.
+        memory: [f64; 2],
         counts: FrameCounts,
     }
     fn median(mut all: Vec<f64>) -> f64 {
@@ -173,18 +198,20 @@ mod measure {
         if let Some((picture, _)) = video {
             gpu.set_video(picture);
         }
-        let mut parts: [Vec<f64>; 5] = Default::default();
+        let frames = std::env::var("RXUI_SLICE_FRAMES").map_or(frames, |v| v.parse().unwrap());
+        let mut parts: [Vec<f64>; 6] = Default::default();
         let mut counts = FrameCounts::default();
         let mut draws = Vec::new();
         for index in 0..WARM + frames {
             // Making new texts is the work of the application.
             let change = change(index);
             let time = Instant::now();
-            let start = usage().0;
+            let cpu = cpu_time();
+            let start = instructions();
             if let Some((picture, true)) = video {
                 gpu.set_video(picture);
             }
-            let uploaded = usage().0;
+            let uploaded = instructions();
             change(window);
             counts = window.frame(engine);
             let frame = window.scene();
@@ -197,32 +224,35 @@ mod measure {
                 });
             }
             draws.extend_from_slice(frame.draws);
-            let core = usage().0;
+            let core = instructions();
             gpu.set_glyphs(engine);
             gpu.draw(&Frame {
                 draws: &draws,
                 ..frame
             });
-            let drawn = usage().0;
+            let drawn = instructions();
             let time = time.elapsed().as_secs_f64() * 1e6;
             gpu.wait();
-            let end = usage().0;
+            let end = instructions();
+            let cpu = cpu_time() - cpu;
             if index >= WARM {
                 let spent = [core - uploaded, drawn - core, end - drawn, end - start];
                 for (all, spent) in parts.iter_mut().zip(spent) {
                     all.push(spent as f64 / 1e6);
                 }
                 parts[4].push(time);
+                parts[5].push(cpu);
             }
         }
-        let [core, draw, wait, whole, time] = parts.map(median);
+        let [core, draw, wait, whole, time, cpu] = parts.map(median);
         Result {
             core,
             draw,
             wait,
             whole,
             time,
-            memory: usage().1 as f64 / 1e6,
+            cpu,
+            memory: usage::memory().map(|v| v as f64 / 1e6),
             counts,
         }
     }
@@ -391,20 +421,22 @@ mod measure {
     fn create(backend: &str) -> Result {
         let mut gpu = Gpu::new(backend, SCREEN.map(|v| v as u32));
         let mut engine = engine();
-        let mut all: [Vec<f64>; 5] = Default::default();
+        let mut all: [Vec<f64>; 6] = Default::default();
         let mut counts = FrameCounts::default();
         for index in 0..30 {
             let view = Entity::new(Dashboard::new(200));
             let time = Instant::now();
-            let start = usage().0;
+            let cpu = cpu_time();
+            let start = instructions();
             let mut window = Window::new(&view, SCREEN, 1.);
             counts = window.frame(&mut engine);
-            let core = usage().0;
+            let core = instructions();
             gpu.draw(&window.scene());
-            let drawn = usage().0;
+            let drawn = instructions();
             let time = time.elapsed().as_secs_f64() * 1e6;
             gpu.wait();
-            let end = usage().0;
+            let end = instructions();
+            let cpu = cpu_time() - cpu;
             let spent = [core - start, drawn - core, end - drawn, end - start];
             if index == 0 {
                 println!(
@@ -418,15 +450,17 @@ mod measure {
                 all.push(spent as f64 / 1e6);
             }
             all[4].push(time);
+            all[5].push(cpu);
         }
-        let [core, draw, wait, whole, time] = all.map(median);
+        let [core, draw, wait, whole, time, cpu] = all.map(median);
         Result {
             core,
             draw,
             wait,
             whole,
             time,
-            memory: usage().1 as f64 / 1e6,
+            cpu,
+            memory: usage::memory().map(|v| v as f64 / 1e6),
             counts,
         }
     }
@@ -478,8 +512,43 @@ mod measure {
         ("dashboard, creation", None, create),
     ];
 
+    fn run_child(case: &str, backend: &str) {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([case, backend])
+            .status()
+            .unwrap();
+        assert!(status.success(), "case {case} failed");
+    }
+    /// Milliseconds from the start of `main` to the end of the first frame of the dashboard.
+    fn first_frame(backend: &str, begin: Instant) {
+        let mut gpu = Gpu::new(backend, SCREEN.map(|v| v as u32));
+        let created = begin.elapsed();
+        let mut engine = engine();
+        let mut window = Window::new(&Entity::new(Dashboard::new(200)), SCREEN, 1.);
+        window.frame(&mut engine);
+        let core = begin.elapsed();
+        gpu.set_glyphs(&mut engine);
+        gpu.draw(&window.scene());
+        gpu.wait();
+        let [created, core, all] = [created, core, begin.elapsed()].map(|t| t.as_secs_f64() * 1e3);
+        println!(
+            "{backend:6} device and pipelines {created:6.1} ms, core {:5.1} ms, draw and wait \
+             {:5.1} ms, {:.0} million instructions",
+            core - created,
+            all - core,
+            instructions() as f64 / 1e6
+        );
+    }
+
     pub fn main() {
+        let begin = Instant::now();
+        usage::start();
         let args: Vec<String> = std::env::args().skip(1).collect();
+        if let [start, backend] = &*args
+            && start == "start"
+        {
+            return first_frame(backend, begin);
+        }
         if let [index, backend] = &*args {
             let index: usize = index.parse().unwrap();
             let r = CASES[index].2(backend);
@@ -489,23 +558,35 @@ mod measure {
                 None => "-".to_owned(),
             };
             println!(
-                "{:30} {backend:6} {:7.3} {:7.3} {:7.3} {:8.3} {ok:>8} {:6.0} {:7.0}   {:?}",
-                CASES[index].0, r.core, r.draw, r.wait, r.whole, r.time, r.memory, r.counts
+                "{:30} {backend:6} {:7.3} {:7.3} {:7.3} {:8.3} {ok:>8} {:6.0} {:6.0} {:6.0} {:6.0}   {:?}",
+                CASES[index].0,
+                r.core,
+                r.draw,
+                r.wait,
+                r.whole,
+                r.time,
+                r.cpu,
+                r.memory[0],
+                r.memory[1],
+                r.counts
             );
             return;
         }
+        if args == ["start"] {
+            for backend in Gpu::names() {
+                run_child("start", backend);
+            }
+            return;
+        }
         println!(
-            "medians per frame: millions of instructions, microseconds before waiting, MB\n\
-             {:30} {:6} {:>7} {:>7} {:>7} {:>8} {:>8} {:>6} {:>7}",
-            "", "", "core", "draw", "wait", "whole", "target", "time", "memory"
+            "medians per frame: millions of instructions ({COUNTED}), microseconds before \
+             waiting and of all CPU time, MB of the process and of the GPU\n\
+             {:30} {:6} {:>7} {:>7} {:>7} {:>8} {:>8} {:>6} {:>6} {:>6} {:>6}",
+            "", "", "core", "draw", "wait", "whole", "target", "time", "cpu", "memory", "gpu"
         );
-        for (index, (name, ..)) in CASES.iter().enumerate() {
-            for backend in ["Metal", "wgpu"] {
-                let status = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args([&*index.to_string(), backend])
-                    .status()
-                    .unwrap();
-                assert!(status.success(), "{name} failed");
+        for index in 0..CASES.len() {
+            for backend in Gpu::names() {
+                run_child(&index.to_string(), backend);
             }
         }
     }

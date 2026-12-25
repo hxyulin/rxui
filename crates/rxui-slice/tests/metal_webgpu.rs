@@ -1,4 +1,8 @@
-//! Draws the same frames with both backends and with RXUI 0.2, without a window.
+//! Draws the same frames with all backends and with RXUI 0.2, without a window.
+//!
+//! `RXUI_SLICE_GPU` is a part of the name of the GPU for the wgpu-hal backend. With
+//! `RXUI_SLICE_VALIDATE`, that backend uses the validation layers of Vulkan, and each error ends
+//! the tests.
 //!
 //! Set `RXUI_SLICE_IMAGES` to a directory to get the pictures of the comparisons with 0.2.
 #![cfg(feature = "wgpu")]
@@ -7,6 +11,8 @@ use rxui_draw::{
     BoxShadow, CornerRadii, FramebufferOptions, GraphicsContext, Painter, Rect, ShapeDraw, Stroke,
     TextBuffer, TextDraw, TextRasterOptions, TextSystem, Transform2D,
 };
+#[cfg(feature = "hal")]
+use rxui_slice::hal::{Hal, HalError, HalOptions, HalScene, HalTexture, Memory};
 #[cfg(target_os = "macos")]
 use rxui_slice::metal::{Metal, MetalError, MetalScene, OffscreenTexture};
 use rxui_slice::{
@@ -27,6 +33,10 @@ const ARABIC: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/NotoSansArabic
 const COLOR: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/TestColor.ttf");
 
 const FAMILY: &str = "Source Sans 3";
+
+/// GPUs may round colors differently. The limits of the tests are from an Apple GPU, and an Intel
+/// and an NVIDIA GPU are off by one more.
+const ROUNDING: u8 = if cfg!(target_os = "macos") { 0 } else { 1 };
 
 /// A backend with a picture to draw to.
 trait Screen {
@@ -71,6 +81,71 @@ impl Screen for MetalScreen {
     fn read(&mut self) -> Vec<u8> {
         self.texture.read(&mut self.metal)
     }
+}
+#[cfg(feature = "hal")]
+struct HalScreen {
+    hal: Hal,
+    scene: HalScene,
+    texture: HalTexture,
+}
+#[cfg(feature = "hal")]
+impl HalScreen {
+    fn new(size: [u32; 2], memory: Memory) -> Self {
+        let mut hal = hal(memory);
+        let texture = HalTexture::new(&mut hal, size).unwrap();
+        Self {
+            hal,
+            scene: HalScene::default(),
+            texture,
+        }
+    }
+    fn try_draw(&mut self, frame: &Frame<'_>) -> Result<Counts, HalError> {
+        let target = self.texture.target();
+        self.hal.draw(&mut self.scene, frame, target)
+    }
+}
+#[cfg(feature = "hal")]
+impl Screen for HalScreen {
+    fn draw(&mut self, frame: &Frame<'_>) -> Counts {
+        self.try_draw(frame).unwrap()
+    }
+    fn glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) {
+        self.hal.set_glyphs(size, glyphs).unwrap();
+    }
+    fn video(&mut self, video: VideoId, picture: &Nv12<'_>) {
+        self.hal.set_video(video, picture).unwrap();
+    }
+    fn read(&mut self) -> Vec<u8> {
+        self.texture.read(&mut self.hal).unwrap()
+    }
+}
+#[cfg(feature = "hal")]
+fn hal(memory: Memory) -> Hal {
+    struct Errors;
+    impl log::Log for Errors {
+        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+            metadata.level() <= log::Level::Warn
+        }
+        fn log(&self, record: &log::Record<'_>) {
+            if self.enabled(record.metadata()) {
+                eprintln!("{} {}: {}", record.level(), record.target(), record.args());
+                if record.level() == log::Level::Error {
+                    std::process::abort();
+                }
+            }
+        }
+        fn flush(&self) {}
+    }
+    let validate = std::env::var_os("RXUI_SLICE_VALIDATE").is_some();
+    if validate && log::set_logger(&Errors).is_ok() {
+        log::set_max_level(log::LevelFilter::Warn);
+    }
+    let options = HalOptions {
+        gpu: std::env::var("RXUI_SLICE_GPU").ok(),
+        memory,
+        validate,
+    };
+    Hal::new(&options).unwrap()
 }
 struct WgpuScreen {
     graphics: GraphicsContext,
@@ -153,12 +228,30 @@ impl Screen for WgpuScreen {
             .collect()
     }
 }
-fn screens(size: [u32; 2]) -> Vec<(&'static str, Box<dyn Screen>)> {
-    vec![
-        ("wgpu", Box::new(WgpuScreen::new(size))),
+const NAMES: &[&str] = &[
+    "wgpu",
+    #[cfg(target_os = "macos")]
+    "Metal",
+    #[cfg(feature = "hal")]
+    "wgpu-hal",
+    #[cfg(feature = "hal")]
+    "wgpu-hal with uploads",
+];
+fn new_screen(name: &str, size: [u32; 2]) -> Box<dyn Screen> {
+    match name {
         #[cfg(target_os = "macos")]
-        ("Metal", Box::new(MetalScreen::new(size))),
-    ]
+        "Metal" => Box::new(MetalScreen::new(size)),
+        #[cfg(feature = "hal")]
+        "wgpu-hal" => Box::new(HalScreen::new(size, Memory::Automatic)),
+        #[cfg(feature = "hal")]
+        "wgpu-hal with uploads" => Box::new(HalScreen::new(size, Memory::Upload)),
+        _ => Box::new(WgpuScreen::new(size)),
+    }
+}
+/// The first one is the reference.
+fn screens(size: [u32; 2]) -> Vec<(&'static str, Box<dyn Screen>)> {
+    let screen = |name: &&'static str| (*name, new_screen(name, size));
+    NAMES.iter().map(screen).collect()
 }
 
 /// A complete scene, of which frames can send all or a part.
@@ -370,15 +463,16 @@ fn engine() -> Engine {
 
 #[test]
 #[ignore = "requires a native GPU; run with -- --ignored"]
-fn both_backends_draw_the_same() {
+fn all_backends_draw_the_same() {
     for scale in [1., 1.25, 2.] {
         let scene = mixed(&mut engine(), scale);
         let pictures = scene.render();
         for (name, picture) in &pictures {
             save(&format!("mixed-{name}-{scale}"), picture, scene.size);
         }
-        if let [(_, a), (_, b)] = &*pictures {
-            println!("scale {scale}: largest and number {:?}", difference(a, b));
+        for (name, picture) in &pictures[1..] {
+            let found = difference(&pictures[0].1, picture);
+            println!("scale {scale}, {name}: largest and number {found:?}");
         }
         assert_eq!(pixel(&pictures[0].1, 400, [399, 299]), [26, 31, 38, 255]);
     }
@@ -434,7 +528,7 @@ fn partial_writes_give_the_same_picture_as_a_full_write_in_every_buffer() {
             });
             assert_eq!(counts.instances as usize, data.len());
             assert_eq!(counts.draws, 1);
-            let mut full = screens(size).remove(usize::from(name == "Metal")).1;
+            let mut full = new_screen(name, size);
             scene.draw(&mut *full);
             assert!(screen.read() == full.read(), "{name}, frame {frame}");
         }
@@ -481,7 +575,7 @@ fn a_growing_scene_keeps_its_instances() {
                 draws: &scene.draws(),
                 ..scene.unchanged()
             });
-            let mut full = screens(size).remove(usize::from(name == "Metal")).1;
+            let mut full = new_screen(name, size);
             scene.draw(&mut *full);
             assert!(screen.read() == full.read(), "{name}, {new} instances");
         }
@@ -517,10 +611,45 @@ fn a_scene_can_shrink_and_grow_again() {
                 draws: &scene.draws(),
                 ..scene.unchanged()
             });
-            let mut full = screens(size).remove(usize::from(name == "Metal")).1;
+            let mut full = new_screen(name, size);
             scene.draw(&mut *full);
             assert!(screen.read() == full.read(), "{name}, {count} instances");
         }
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_change_outside_of_a_smaller_scene_is_left_out() {
+    let size = [64, 64];
+    let at = |i: u32| {
+        let place = [(i % 8 * 8) as f32, (i % 64 / 8 * 8) as f32, 7., 7.];
+        boxed(place, 1., Paint::rgba(0, i as u8 | 1, 0, 255), 0)
+    };
+    for (name, mut screen) in screens(size) {
+        let mut scene = Scene::new(size, 1.);
+        scene.instances = vec![at(0), at(1)];
+        scene.draw(&mut *screen);
+        // Each buffer has room for few instances when the scene grows for one or two frames.
+        for count in [2, 2, 2, 60, 2, 2, 2, 200, 190, 2, 3, 2] {
+            let old = scene.instances.len() as u32;
+            let first = if count > old { old } else { count - 1 };
+            scene.instances.truncate(first as usize);
+            scene.instances.extend((first..count).map(at));
+            let writes = [Write {
+                at: first,
+                data: 0..count - first,
+            }];
+            screen.draw(&Frame {
+                writes: &writes,
+                data: &scene.instances[first as usize..],
+                draws: &scene.draws(),
+                ..scene.unchanged()
+            });
+        }
+        let mut full = new_screen(name, size);
+        scene.draw(&mut *full);
+        assert!(screen.read() == full.read(), "{name}");
     }
 }
 
@@ -562,26 +691,82 @@ fn glyphs_survive_a_larger_texture() {
         let grown = screen.read();
         engine.upload_again();
         scene.take_glyphs(&mut engine);
-        let mut full = screens(size).remove(usize::from(name == "Metal")).1;
+        let mut full = new_screen(name, size);
         scene.draw(&mut *full);
         assert!(grown == full.read(), "{name}");
         save(&format!("grown-{name}"), &grown, size);
         pictures.push(grown);
     }
-    for picture in &pictures[1..] {
-        assert_close("Metal", picture, "wgpu", &pictures[0], 1);
+    for (name, picture) in NAMES.iter().zip(&pictures) {
+        assert_close(name, picture, "wgpu", &pictures[0], 1);
     }
 }
 
-/// An engine that empties its textures puts other glyphs where running frames read theirs.
+/// A backend and its targets, for tests with several windows.
+trait Offscreen: Sized {
+    type Gpu: Backend;
+    fn gpu() -> Self::Gpu;
+    fn new(gpu: &mut Self::Gpu, size: [u32; 2]) -> Self;
+    fn draw(
+        &self,
+        gpu: &mut Self::Gpu,
+        scene: &mut <Self::Gpu as Backend>::Scene,
+        frame: &Frame<'_>,
+    ) -> Counts;
+    fn read(&self, gpu: &mut Self::Gpu) -> Vec<u8>;
+}
+#[cfg(target_os = "macos")]
+impl Offscreen for OffscreenTexture {
+    type Gpu = Metal;
+    fn gpu() -> Metal {
+        Metal::new().unwrap()
+    }
+    fn new(gpu: &mut Metal, size: [u32; 2]) -> Self {
+        OffscreenTexture::new(gpu, size).unwrap()
+    }
+    fn draw(&self, gpu: &mut Metal, scene: &mut MetalScene, frame: &Frame<'_>) -> Counts {
+        gpu.draw(scene, frame, self.target()).unwrap()
+    }
+    fn read(&self, gpu: &mut Metal) -> Vec<u8> {
+        self.read(gpu)
+    }
+}
+#[cfg(feature = "hal")]
+impl Offscreen for HalTexture {
+    type Gpu = Hal;
+    fn gpu() -> Hal {
+        hal(Memory::Automatic)
+    }
+    fn new(gpu: &mut Hal, size: [u32; 2]) -> Self {
+        HalTexture::new(gpu, size).unwrap()
+    }
+    fn draw(&self, gpu: &mut Hal, scene: &mut HalScene, frame: &Frame<'_>) -> Counts {
+        gpu.draw(scene, frame, self.target()).unwrap()
+    }
+    fn read(&self, gpu: &mut Hal) -> Vec<u8> {
+        self.read(gpu).unwrap()
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires a native GPU; run with -- --ignored"]
-fn a_replaced_glyph_does_not_change_running_frames() {
+fn a_replaced_glyph_does_not_change_running_frames_on_metal() {
+    a_replaced_glyph_does_not_change_running_frames::<OffscreenTexture>();
+}
+#[cfg(feature = "hal")]
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_replaced_glyph_does_not_change_running_frames_on_wgpu_hal() {
+    a_replaced_glyph_does_not_change_running_frames::<HalTexture>();
+}
+/// An engine that empties its textures puts other glyphs where running frames read theirs.
+#[cfg(any(target_os = "macos", feature = "hal"))]
+fn a_replaced_glyph_does_not_change_running_frames<T: Offscreen>() {
     let size = [1024, 1024];
-    let mut metal = Metal::new().unwrap();
-    let textures = [(); 3].map(|()| OffscreenTexture::new(&metal, size).unwrap());
-    let mut scenes = [(); 3].map(|()| MetalScene::default());
+    let mut gpu = T::gpu();
+    let textures = [(); 3].map(|()| T::new(&mut gpu, size));
+    let mut scenes = [(); 3].map(|()| <T::Gpu as Backend>::Scene::default());
     let mut scene = Scene::new(size, 1.);
     // Each layer adds a little light, and there are enough of them that a frame is still
     // running when the next one is written.
@@ -601,11 +786,11 @@ fn a_replaced_glyph_does_not_change_running_frames() {
             rect: [0, 0, 16, 16],
             pixels: vec![[1, 2, 3][step]; 256],
         }];
-        metal.set_glyphs(64, &glyphs).unwrap();
-        scene.with_frame(|frame| metal.draw(window, frame, texture.target()).unwrap());
+        gpu.set_glyphs(64, &glyphs).unwrap();
+        scene.with_frame(|frame| texture.draw(&mut gpu, window, frame));
     }
     let light = textures.map(|texture| {
-        let picture = texture.read(&mut metal);
+        let picture = texture.read(&mut gpu);
         assert!(
             picture.chunks(4).all(|p| p == &picture[..4]),
             "not one color"
@@ -643,7 +828,14 @@ fn spaces_move_scale_fade_and_clip() {
             (60, 79, gray),
             (60, 80, black),
         ] {
-            assert_eq!(pixel(&picture, 100, [x, y]), color, "{name} at {x}, {y}");
+            let found = pixel(&picture, 100, [x, y]);
+            assert_close(
+                "found",
+                &found,
+                &format!("{name} at {x}, {y}"),
+                &color,
+                ROUNDING,
+            );
         }
     }
     // One space changes and nothing else, in every buffer.
@@ -661,7 +853,14 @@ fn spaces_move_scale_fade_and_clip() {
             let picture = screen.read();
             let top = 40 + step * 2;
             assert_eq!(pixel(&picture, 100, [60, top - 1])[0], 0, "{name}");
-            assert_eq!(pixel(&picture, 100, [60, top])[0], 188, "{name}");
+            let light = pixel(&picture, 100, [60, top]);
+            assert_close(
+                name,
+                &light,
+                "half of the light",
+                &[188, 188, 188, 255],
+                ROUNDING,
+            );
         }
     }
     // An index outside of the table draws nothing.
@@ -822,8 +1021,8 @@ fn video_keeps_its_aspect_and_colors() {
         save(&format!("video-{name}"), &picture, size);
         pictures.push(picture);
     }
-    for picture in &pictures[1..] {
-        assert_close("Metal", picture, "wgpu", &pictures[0], 1);
+    for (name, picture) in NAMES.iter().zip(&pictures) {
+        assert_close(name, picture, "wgpu", &pictures[0], 1);
     }
 }
 
@@ -886,6 +1085,24 @@ fn a_frame_with_everything_restores_the_picture_after_an_error() {
         scene.draw(&mut screen);
         assert!(screen.read() == before);
     }
+    #[cfg(feature = "hal")]
+    for memory in [Memory::Automatic, Memory::Upload] {
+        let mut screen = HalScreen::new(scene.size, memory);
+        let first = screen.try_draw(&scene.unchanged());
+        assert_eq!(first, Err(HalError::IncompleteFrame));
+        scene.draw(&mut screen);
+        let before = screen.read();
+        let frame = Frame {
+            draws: &bad,
+            ..scene.unchanged()
+        };
+        let error = screen.try_draw(&frame);
+        assert_eq!(error, Err(HalError::InvalidFrame));
+        let partial = screen.try_draw(&scene.unchanged());
+        assert_eq!(partial, Err(HalError::IncompleteFrame));
+        scene.draw(&mut screen);
+        assert!(screen.read() == before);
+    }
 }
 
 #[test]
@@ -906,6 +1123,21 @@ fn ready_does_not_wait() {
         println!("Metal was busy {refused} times of 200");
         screen.metal.wait();
         assert!(screen.metal.ready(&mut screen.scene));
+    }
+    #[cfg(feature = "hal")]
+    {
+        let mut screen = HalScreen::new(scene.size, Memory::Automatic);
+        let mut refused = 0;
+        for _ in 0..200 {
+            if screen.hal.ready(&mut screen.scene) {
+                scene.draw(&mut screen);
+            } else {
+                refused += 1;
+            }
+        }
+        println!("wgpu-hal was busy {refused} times of 200");
+        screen.hal.wait().unwrap();
+        assert!(screen.hal.ready(&mut screen.scene));
     }
     let mut screen = WgpuScreen::new(scene.size);
     let mut refused = 0;
@@ -1055,7 +1287,7 @@ fn boxes_and_shadows_look_as_in_0_2() {
         for (name, picture) in scene.render() {
             save(&format!("boxes-{name}-{scale}"), &picture, scene.size);
             println!("{name} at {scale}: {:?}", difference(&picture, &expected));
-            assert_close(name, &picture, "0.2", &expected, 2);
+            assert_close(name, &picture, "0.2", &expected, 2 + ROUNDING);
         }
     }
 }
@@ -1139,7 +1371,7 @@ fn text_looks_as_in_0_2() {
         Line("a \u{1f600} b \u{1f601} c", 24., 400, false),
         Line("\u{1f600}\u{1f601}", 60., 400, false),
     ];
-    compare_text("color", &[SOURCE_SANS, COLOR], FAMILY, &lines, 2);
+    compare_text("color", &[SOURCE_SANS, COLOR], FAMILY, &lines, 2 + ROUNDING);
     let lines =
         [100, 300, 400, 600, 700, 900].map(|w| Line("مرحبا بالعالم ١٢٣ 123", 22., w, false));
     compare_text("weights", &[ARABIC], "Noto Sans Arabic", &lines, 0);

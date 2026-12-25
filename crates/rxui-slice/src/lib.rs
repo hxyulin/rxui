@@ -18,6 +18,8 @@ pub mod engine;
 mod entity;
 mod focus;
 mod follow;
+#[cfg(all(feature = "hal", any(target_os = "macos", target_os = "linux")))]
+pub mod hal;
 #[cfg(all(target_os = "macos", feature = "window"))]
 pub mod host;
 mod input;
@@ -40,6 +42,11 @@ mod value;
 mod view;
 #[cfg(feature = "wgpu")]
 pub mod webgpu;
+#[cfg(any(
+    feature = "wgpu",
+    all(feature = "hal", any(target_os = "macos", target_os = "linux"))
+))]
+mod webgpu_common;
 mod window;
 mod words;
 
