@@ -12,7 +12,27 @@ pub(crate) fn frame_is_valid(frame: &Frame<'_>) -> bool {
         Draw::Instances(range) => range.start <= range.end && range.end <= frame.instances,
         Draw::Video { .. } => true,
     });
-    writes && draws
+    writes && draws && spaces_are_valid(frame)
+}
+/// Whether the ranges of changed spaces are in order and inside of the table.
+pub(crate) fn spaces_are_valid(frame: &Frame<'_>) -> bool {
+    let mut end = 0;
+    let in_order = frame.changed_spaces.iter().all(|range| {
+        let is_next = end <= range.start && range.start <= range.end;
+        end = range.end;
+        is_next
+    });
+    in_order && end as usize <= frame.spaces.len()
+}
+/// Whether a frame has all spaces and colors, which the first one needs.
+pub(crate) fn tables_are_complete(frame: &Frame<'_>) -> bool {
+    let count = changed_spaces(frame);
+    count > 0 && count == frame.spaces.len() && frame.colors.is_some()
+}
+/// Number of the spaces that a frame sends.
+pub(crate) fn changed_spaces(frame: &Frame<'_>) -> usize {
+    let ranges = frame.changed_spaces.iter();
+    ranges.map(|r| (r.end - r.start) as usize).sum()
 }
 /// Whether all glyphs are inside of a texture, which is at most `limit` texels wide.
 pub(crate) fn glyphs_are_valid(size: u32, glyphs: &[GlyphUpload], limit: u32) -> bool {

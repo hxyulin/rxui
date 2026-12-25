@@ -156,6 +156,14 @@ fn template(ui: Row<'_, '_>) {
         ui.text(|_, item, out| out.push(&item.name));
     });
 }
+/// A mark with an opacity, and so with a space of its own.
+fn faded(ui: Row<'_, '_>) {
+    ui.row().height(20.).show(|ui| {
+        ui.label("✓")
+            .bind_opacity(|_, item| if item.on.get() { 1. } else { 0. });
+        ui.text(|_, item, out| out.push(&item.name));
+    });
+}
 fn rows(name: &str, count: usize, is_virtual: bool, fill: fn(Row<'_, '_>)) {
     let rows = ListValue::new((0..count).map(|i| Item {
         name: format!("row {i}"),
@@ -240,5 +248,6 @@ fn main() {
         rows("only a text", 10_000, is_virtual, only_text);
         rows("and a checkbox in a part", 10_000, is_virtual, control);
         rows("and its elements in the row", 10_000, is_virtual, template);
+        rows("and a mark with an opacity", 10_000, is_virtual, faded);
     }
 }

@@ -193,7 +193,10 @@ impl Tree {
                 // It can reach into the window now.
                 false => self.mark_moved(e),
             }
-            self.scene.spaces_changed = true;
+            self.scene.moved = true;
+            if self.may_have_spaces(e) && self.spaces_of(e)[1] != NONE {
+                self.queue_spaces(e);
+            }
         } else if self.has(e, flag::OVERFLOW)
             && flags & flag::OVERFLOW == 0
             && !self.has(e, flag::WRITTEN)
@@ -252,8 +255,7 @@ impl Tree {
         if *old != place {
             *old = place;
             self.note(e);
-            self.scene.spaces_changed = true;
-            self.mark_moved(e);
+            self.mark_placed(e);
         }
     }
     fn has_one_child(&self, e: u32) -> bool {
@@ -914,7 +916,7 @@ impl Tree {
         style: &LayoutStyle,
         limit: [f32; 2],
     ) -> [f32; 2] {
-        let [_, all] = self.extra(e).map_or([0; 2], |x| x.rows);
+        let all = self.extra(e).map_or(0, |x| x.rows);
         let places: Vec<_> = (self.each(e)).map_or_else(Vec::new, |each| each.places().collect());
         let height = all as f32 * style.row_height;
         let exact = Self::exact(style, limit);
@@ -957,7 +959,7 @@ impl Tree {
         let content = extra.content_size;
         let scroll = [0, 1].map(|a| extra.scroll[a].min(content[a] - size[a]).max(0.));
         if std::mem::replace(&mut extra.scroll, scroll) != scroll {
-            self.scene.spaces_changed = true;
+            self.queue_spaces(e);
             self.note(e);
         }
     }

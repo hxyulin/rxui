@@ -154,7 +154,8 @@ fn compare(seed: u32) {
                 instances: count,
                 writes: &writes,
                 data: &scene.instances,
-                spaces: spaces.then_some(&scene.spaces),
+                spaces: &scene.spaces,
+                changed_spaces: if spaces { &[0..4] } else { &[] },
                 colors: (step == 0).then_some(&[]),
                 draws: &scene.draws,
             };

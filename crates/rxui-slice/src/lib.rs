@@ -42,6 +42,7 @@ mod selection;
 mod send;
 mod series;
 mod source;
+mod spaces;
 mod style;
 mod test_ui;
 #[cfg(test)]

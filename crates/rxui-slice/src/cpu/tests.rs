@@ -135,7 +135,8 @@ impl Scene {
                 data: 0..self.instances.len() as u32,
             }],
             data: &self.instances,
-            spaces: Some(&self.spaces),
+            spaces: &self.spaces,
+            changed_spaces: &[0..4],
             colors: Some(&[]),
             draws: &self.draws,
         };
@@ -235,7 +236,8 @@ fn a_changed_scene_has_the_pixels_of_a_new_one() {
             instances: 200,
             writes: &writes,
             data: &data,
-            spaces: spaces.then_some(&scene.spaces),
+            spaces: &scene.spaces,
+            changed_spaces: if spaces { &[0..4] } else { &[] },
             colors: (step == 0).then_some(&[]),
             draws: &scene.draws,
         };
@@ -283,7 +285,8 @@ fn a_moved_box_draws_nothing_far_from_it() {
                 &[]
             },
             data: &data,
-            spaces: Some(&spaces),
+            spaces: &spaces,
+            changed_spaces: if step == 0 { &[0..2] } else { &[1..2] },
             colors: (step == 0).then_some(&[]),
             draws: &[Draw::Instances(0..3)],
         };
@@ -314,7 +317,8 @@ fn a_target_has_room_for_the_frame() {
         instances: 0,
         writes: &[],
         data: &[],
-        spaces: Some(&scene.spaces),
+        spaces: &scene.spaces,
+        changed_spaces: &[0..4],
         colors: Some(&[]),
         draws: &[],
     };

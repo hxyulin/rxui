@@ -7,7 +7,10 @@ use super::{
     stroke,
     video::{Picture, VideoPlace},
 };
-use crate::scene::{Draw, Frame, Instance, Kind, Space, VideoId};
+use crate::{
+    scene::{Draw, Frame, Instance, Kind, Space, VideoId},
+    valid::tables_are_complete,
+};
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 
@@ -17,12 +20,6 @@ const CHUNK: usize = 256;
 /// Frames whose damage is kept. A window has at most one image more.
 const HISTORY: usize = 3;
 
-/// The area of some neighbors in the buffer, and the spaces they are in.
-#[derive(Clone, Copy, Debug)]
-struct Chunk {
-    area: Area,
-    spaces: [u32; 2],
-}
 /// One entry of the draw list with all that decides how it looks.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Item {
@@ -39,18 +36,23 @@ pub(super) enum Item {
 pub(super) struct Shift {
     pub area: Area,
     pub by: [i32; 2],
-    /// Whether a space moves with it.
-    spaces: Vec<bool>,
 }
 impl Shift {
     /// Where moved pixels are.
     pub fn target(&self) -> Area {
         self.area.and(self.area.moved(self.by))
     }
-    fn has(&self, space: usize) -> bool {
-        self.spaces.get(space).is_some_and(|m| *m)
-    }
 }
+
+/// Bits of [`CpuScene::marks`].
+mod mark {
+    /// The space has another place.
+    pub const CHANGED: u8 = 1;
+    /// It moves with [`super::Shift`].
+    pub const MOVES: u8 = 1 << 1;
+}
+/// No chunk.
+const NOWHERE: [u32; 2] = [u32::MAX, 0];
 
 /// What the CPU backend keeps of one window.
 #[derive(Clone, Debug, Default)]
@@ -63,9 +65,15 @@ pub struct CpuScene {
     pub(super) instances: Vec<Instance>,
     /// The pixels that each instance can change.
     pub(super) areas: Vec<Area>,
-    chunks: Vec<Chunk>,
-    spaces: Vec<Space>,
+    /// The area of each [`CHUNK`] of instances.
+    chunks: Vec<Area>,
     pub(super) places: Vec<Place>,
+    /// For each space, the first and the last chunk that can have an instance in it.
+    homes: Vec<[u32; 2]>,
+    /// What this frame does to each space, see [`mark`].
+    marks: Vec<u8>,
+    /// The spaces that this frame changes, with their old places, in order.
+    old: Vec<(u32, Place)>,
     colors: Vec<[f32; 4]>,
     pub(super) inks: Vec<Ink>,
     pub(super) items: Vec<Item>,
@@ -93,7 +101,7 @@ impl CpuScene {
     ) -> Result<(), CpuError> {
         let is_first = !self.valid;
         if is_first {
-            if frame.spaces.is_none() || frame.colors.is_none() {
+            if !tables_are_complete(frame) {
                 return Err(CpuError::IncompleteFrame);
             }
             *self = Self::default();
@@ -103,7 +111,8 @@ impl CpuScene {
         let mut full = is_first
             || self.size != frame.size
             || self.factor != frame.scale_factor
-            || self.background != frame.background;
+            || self.background != frame.background
+            || self.places.len() > frame.spaces.len();
         (self.size, self.factor) = (frame.size, frame.scale_factor);
         self.background = frame.background;
         if let Some(colors) = frame.colors
@@ -113,19 +122,7 @@ impl CpuScene {
             self.colors = colors.to_vec();
             self.inks = colors.iter().map(|c| Light::of_theme(*c)).collect();
         }
-        let old = std::mem::take(&mut self.places);
-        self.places = match frame.spaces {
-            Some(spaces) => {
-                self.spaces = spaces.to_vec();
-                (spaces.iter())
-                    .map(|s| Place::new(s, frame.scale_factor, frame.size))
-                    .collect()
-            }
-            None if full => (self.spaces.iter())
-                .map(|s| Place::new(s, frame.scale_factor, frame.size))
-                .collect(),
-            None => old.clone(),
-        };
+        self.take_spaces(frame, full);
         let items = self.new_items(frame.draws, videos);
         let order = Order::new(&self.items, &items);
         self.items = items;
@@ -133,7 +130,7 @@ impl CpuScene {
             self.replace(frame);
             self.damage.add(Area::of_size(self.size));
         } else {
-            self.change(frame, &old, &order, self.glyphs != glyphs);
+            self.change(frame, &order, self.glyphs != glyphs);
         }
         self.glyphs = glyphs;
         let mut damage = self.damage.clone();
@@ -143,6 +140,34 @@ impl CpuScene {
         self.history.truncate(HISTORY - 1);
         self.history.insert(0, damage.areas);
         Ok(())
+    }
+    /// Computes the places of the changed spaces, or of all.
+    fn take_spaces(&mut self, frame: &Frame<'_>, all: bool) {
+        for (space, _) in self.old.drain(..) {
+            self.marks[space as usize] = 0;
+        }
+        let count = frame.spaces.len();
+        self.marks.resize(count, 0);
+        self.homes.resize(count, NOWHERE);
+        let place = |space: &Space| Place::new(space, frame.scale_factor, frame.size);
+        if all {
+            self.places.clear();
+            self.places.extend(frame.spaces.iter().map(place));
+            return;
+        }
+        // Nothing was in a space that is new, so any place is right as the old one.
+        let first_new = self.places.len();
+        self.places
+            .extend(frame.spaces.iter().skip(first_new).map(place));
+        self.places.truncate(count);
+        for space in frame.changed_spaces.iter().flat_map(Range::clone) {
+            let new = place(&frame.spaces[space as usize]);
+            let old = std::mem::replace(&mut self.places[space as usize], new);
+            if old != new {
+                self.old.push((space, old));
+                self.marks[space as usize] = mark::CHANGED;
+            }
+        }
     }
     fn new_items(&self, draws: &[Draw], videos: &FxHashMap<VideoId, Picture>) -> Vec<Item> {
         let item = |draw: &Draw| match draw {
@@ -200,39 +225,47 @@ impl CpuScene {
         self.areas = areas;
         self.chunks.clear();
         self.update_chunks(0..self.instances.len());
+        self.find_homes();
+    }
+    /// Finds the chunks of each space again, because they can have become too many.
+    fn find_homes(&mut self) {
+        self.homes.fill(NOWHERE);
+        for i in 0..self.instances.len() {
+            self.note_home(i);
+        }
+    }
+    #[inline]
+    fn note_home(&mut self, i: usize) {
+        let instance = &self.instances[i];
+        let chunk = (i / CHUNK) as u32;
+        // Numbers for a shape have no space.
+        if kind(instance) != Kind::Empty
+            && let Some([first, last]) = self.homes.get_mut(space(instance))
+        {
+            (*first, *last) = ((*first).min(chunk), (*last).max(chunk));
+        }
     }
     fn update_chunks(&mut self, instances: Range<usize>) {
         let count = self.instances.len().div_ceil(CHUNK);
-        let none = Chunk {
-            area: Area::NONE,
-            spaces: [0; 2],
-        };
-        self.chunks.resize(count, none);
+        self.chunks.resize(count, Area::NONE);
         if instances.is_empty() {
             return;
         }
         for at in instances.start / CHUNK..=(instances.end - 1) / CHUNK {
             let range = at * CHUNK..((at + 1) * CHUNK).min(self.instances.len());
-            let mut chunk = Chunk {
-                area: Area::NONE,
-                spaces: [u32::MAX, 0],
-            };
-            for (instance, area) in self.instances[range.clone()].iter().zip(&self.areas[range]) {
-                if kind(instance) != Kind::Empty {
-                    let space = space(instance) as u32;
-                    chunk.spaces = [chunk.spaces[0].min(space), chunk.spaces[1].max(space)];
-                    chunk.area = chunk.area.around(*area);
-                }
-            }
-            self.chunks[at] = chunk;
+            // What draws nothing has no area.
+            let areas = self.areas[range].iter();
+            self.chunks[at] = areas.fold(Area::NONE, |all, area| all.around(*area));
         }
     }
     /// Takes a frame, and collects where it differs from the last one.
-    fn change(&mut self, frame: &Frame<'_>, old: &[Place], order: &Order, new_glyphs: bool) {
-        if frame.spaces.is_some() {
-            self.shift = find_shift(old, &self.places).filter(|s| self.is_worth(s, old));
+    fn change(&mut self, frame: &Frame<'_>, order: &Order, new_glyphs: bool) {
+        let mut shift = self.find_shift().filter(|shift| self.is_worth(shift));
+        if shift.is_none() {
+            for (space, _) in &self.old {
+                self.marks[*space as usize] &= !mark::MOVES;
+            }
         }
-        let mut shift = self.shift.take();
         let mut damage = std::mem::take(&mut self.damage);
         // What looked different at a place. If it moved, its pixels are now at another one.
         let left = |damage: &mut Damage, area: Area, moves: bool| {
@@ -245,7 +278,8 @@ impl CpuScene {
             }
             damage.add(area);
         };
-        let moves = |instance: &Instance| shift.as_ref().is_some_and(|s| s.has(space(instance)));
+        // Only a shift gives a space this mark.
+        let moves = |scene: &Self, instance: &Instance| scene.moves(space(instance));
 
         for item in &order.removed {
             match item {
@@ -255,7 +289,7 @@ impl CpuScene {
                         self.areas[range.clone()].iter().zip(&self.instances[range])
                     {
                         if !area.is_empty() {
-                            left(&mut damage, *area, moves(instance));
+                            left(&mut damage, *area, moves(self, instance));
                         }
                     }
                 }
@@ -294,7 +328,8 @@ impl CpuScene {
                 let area = self.area_of(new);
                 let before = std::mem::replace(&mut self.areas[i], area);
                 self.instances[i] = *new;
-                let moves = moves(&old);
+                let moves = moves(self, &old);
+                self.note_home(i);
                 if moves != gone_moves || !is_near(gone, before) {
                     left(&mut damage, gone, gone_moves);
                     (gone, gone_moves) = (Area::NONE, moves);
@@ -312,11 +347,12 @@ impl CpuScene {
             }
             self.change_numbers(&numbers, &mut damage);
         }
-        if frame.spaces.is_some() {
-            let changed: Vec<bool> = (0..old.len().max(self.places.len()))
-                .map(|i| old.get(i) != self.places.get(i))
-                .collect();
-            self.change_spaces(&changed, &shift, &mut damage);
+        if frame.data.len() >= count {
+            // A full write puts most instances at another place.
+            self.find_homes();
+        }
+        if !self.old.is_empty() {
+            self.change_spaces(&shift, &mut damage);
         }
         for item in &order.added {
             match item {
@@ -381,18 +417,57 @@ impl CpuScene {
         }
         damage.add(changed);
     }
+    fn moves(&self, space: usize) -> bool {
+        self.marks.get(space).is_some_and(|m| m & mark::MOVES != 0)
+    }
+    /// The place of a space in the last frame.
+    fn old_place(&self, space: usize) -> &Place {
+        match self.marks[space] & mark::CHANGED {
+            0 => &self.places[space],
+            _ => {
+                let at = self.old.binary_search_by_key(&(space as u32), |o| o.0);
+                &self.old[at.expect("it has changed")].1
+            }
+        }
+    }
+    /// Finds the largest space that only moved by whole pixels, and marks all that move with it.
+    fn find_shift(&mut self) -> Option<Shift> {
+        let candidate = |(space, old): &(u32, Place)| {
+            let new = &self.places[*space as usize];
+            let by = moved_by(old, new)?;
+            (old.clip == new.clip && !new.clip.is_empty()).then_some((new.clip, by))
+        };
+        let candidates = self.old.iter().filter_map(candidate);
+        let (area, by) = candidates.max_by_key(|(area, _)| area.pixels())?;
+        let shift = Shift { area, by };
+        let target = shift.target();
+        if target.is_empty() {
+            return None;
+        }
+        for (space, old) in &self.old {
+            let new = &self.places[*space as usize];
+            let follows = moved_by(old, new) == Some(by)
+                && area.contains(new.clip)
+                && area.contains(old.clip)
+                && old.clip.moved(by).and(target) == new.clip.and(target);
+            if follows {
+                self.marks[*space as usize] |= mark::MOVES;
+            }
+        }
+        Some(shift)
+    }
     /// Whether moving pixels saves more than it costs. All that stays at its place in the area
     /// has to be drawn again, and the area of an element without a clip is the whole window.
-    fn is_worth(&self, shift: &Shift, old: &[Place]) -> bool {
+    fn is_worth(&self, shift: &Shift) -> bool {
         let mut moving = Area::NONE;
         let mut staying = Damage::default();
-        for chunk in (0..self.chunks.len()).filter(|&c| self.chunks[c].area.meets(shift.area)) {
+        for chunk in (0..self.chunks.len()).filter(|&c| self.chunks[c].meets(shift.area)) {
             for i in chunk * CHUNK..((chunk + 1) * CHUNK).min(self.instances.len()) {
                 let (area, space) = (self.areas[i].and(shift.area), space(&self.instances[i]));
                 if area.is_empty() {
-                } else if shift.has(space) {
+                } else if self.moves(space) {
                     moving = moving.around(area);
-                } else if !is_flat(&self.instances[i], &old[space], shift.area) {
+                } else if !is_flat(&self.instances[i], self.old_place(space), shift.area) {
                     staying.add(area);
                     staying.add(area.moved(shift.by).and(shift.area));
                 }
@@ -403,16 +478,41 @@ impl CpuScene {
         let cost = staying.areas.iter().map(|a| a.pixels()).sum::<usize>() + uncovered;
         cost < moving.pixels()
     }
+    /// The chunks that can have an instance in a changed space, as ranges in order.
+    fn changed_chunks(&self) -> Vec<[u32; 2]> {
+        let homes = self.old.iter().map(|(space, _)| self.homes[*space as usize]);
+        let mut all: Vec<_> = homes.filter(|home| *home != NOWHERE).collect();
+        all.sort_unstable();
+        all.dedup_by(|next, last| {
+            let joins = next[0] <= last[1] + 1;
+            if joins {
+                last[1] = last[1].max(next[1]);
+            }
+            joins
+        });
+        all
+    }
     /// Moves the areas of instances in changed spaces, and finds what does not move with them.
-    fn change_spaces(&mut self, changed: &[bool], shift: &Option<Shift>, damage: &mut Damage) {
-        for at in 0..self.chunks.len() {
-            let Chunk { area, spaces } = self.chunks[at];
-            let [first, last] = spaces.map(|s| s as usize);
-            let all = first..(last + 1).min(changed.len()).max(first);
-            let has_changed = changed.get(all).is_some_and(|c| c.contains(&true));
+    fn change_spaces(&mut self, shift: &Option<Shift>, damage: &mut Damage) {
+        let changed = self.changed_chunks();
+        let mut changed = changed.into_iter().peekable();
+        // Without a shift, nothing else matters. The buffer can have become shorter.
+        let mut at = 0;
+        while at < self.chunks.len() {
+            while changed.next_if(|c| (c[1] as usize) < at).is_some() {}
+            let next = changed.peek().map(|c| c[0] as usize);
+            if shift.is_none() {
+                let Some(next) = next else { break };
+                at = at.max(next);
+                if at >= self.chunks.len() {
+                    break;
+                }
+            }
+            let has_changed = next.is_some_and(|next| next <= at);
             // Something above or below what moves, which has to stay where it is.
-            let is_near = shift.as_ref().is_some_and(|s| s.area.meets(area));
+            let is_near = (shift.as_ref()).is_some_and(|s| s.area.meets(self.chunks[at]));
             if !has_changed && !is_near {
+                at += 1;
                 continue;
             }
             let range = at * CHUNK..((at + 1) * CHUNK).min(self.instances.len());
@@ -423,7 +523,7 @@ impl CpuScene {
                 }
                 let space = space(&instance);
                 let before = self.areas[i];
-                let is_changed = changed.get(space).is_some_and(|c| *c);
+                let is_changed = (self.marks.get(space)).is_some_and(|m| m & mark::CHANGED != 0);
                 let by = shift.as_ref().map_or([0; 2], |s| s.by);
                 let (after, is_exact) = match is_changed {
                     true => self.area_after(&instance, by),
@@ -437,7 +537,7 @@ impl CpuScene {
                     }
                     continue;
                 };
-                let moves = shift.has(space);
+                let moves = self.moves(space);
                 let stays_right = match moves {
                     true => is_exact,
                     false => {
@@ -457,6 +557,7 @@ impl CpuScene {
             if has_changed {
                 self.update_chunks(range);
             }
+            at += 1;
         }
     }
     /// Gives all entries of the draw list that touch an area, from back to front.
@@ -472,7 +573,7 @@ impl CpuScene {
                 }
             };
             for at in range.start / CHUNK..range.end.div_ceil(CHUNK) {
-                if !self.chunks[at].area.meets(area) {
+                if !self.chunks[at].meets(area) {
                     continue;
                 }
                 let start = range.start.max(at * CHUNK);
@@ -501,39 +602,13 @@ fn is_flat(instance: &Instance, place: &Place, area: Area) -> bool {
         && place.clip.contains(area)
         && Shape::new(instance, place).is_none_or(|shape| shape.is_flat_in(area))
 }
-/// Finds the largest space that only moved by whole pixels, and all that move with it.
-fn find_shift(old: &[Place], new: &[Place]) -> Option<Shift> {
-    let moved = |old: &Place, new: &Place| -> Option<[i32; 2]> {
-        let by = [0, 1].map(|i| new.offset[i] - old.offset[i]);
-        let whole = by.map(f32::round);
-        let is_whole = (0..2).all(|i| (by[i] - whole[i]).abs() < 1. / 16.);
-        let same = old.scale == new.scale && old.opacity == new.opacity;
-        (is_whole && same && whole != [0.; 2]).then_some(whole.map(|v| v as i32))
-    };
-    let candidate = |(old, new): (&Place, &Place)| {
-        let by = moved(old, new)?;
-        (old.clip == new.clip && !new.clip.is_empty()).then_some((new.clip, by))
-    };
-    let (area, by) = (old.iter().zip(new))
-        .filter_map(candidate)
-        .max_by_key(|(area, _)| area.pixels())?;
-    let mut shift = Shift {
-        area,
-        by,
-        spaces: Vec::new(),
-    };
-    let target = shift.target();
-    if target.is_empty() {
-        return None;
-    }
-    let follows = |(old, new): (&Place, &Place)| {
-        moved(old, new) == Some(by)
-            && area.contains(new.clip)
-            && area.contains(old.clip)
-            && old.clip.moved(by).and(target) == new.clip.and(target)
-    };
-    shift.spaces = old.iter().zip(new).map(follows).collect();
-    Some(shift)
+/// How far a space moved, if it only moved, by whole pixels.
+fn moved_by(old: &Place, new: &Place) -> Option<[i32; 2]> {
+    let by = [0, 1].map(|i| new.offset[i] - old.offset[i]);
+    let whole = by.map(f32::round);
+    let is_whole = (0..2).all(|i| (by[i] - whole[i]).abs() < 1. / 16.);
+    let same = old.scale == new.scale && old.opacity == new.opacity;
+    (is_whole && same && whole != [0.; 2]).then_some(whole.map(|v| v as i32))
 }
 
 /// The difference between two draw lists.
@@ -642,15 +717,16 @@ mod tests {
                 data: 0..count,
             }],
             data: &data,
-            spaces: Some(&spaces),
+            spaces: &spaces,
+            changed_spaces: &[0..2],
             colors: Some(&[]),
-            ..unchanged(&draws)
+            ..unchanged(&draws, &spaces)
         };
         scene.update(&frame, 0, &FxHashMap::default()).unwrap();
         scene.valid = true;
         (scene, spaces)
     }
-    fn unchanged(draws: &[Draw]) -> Frame<'_> {
+    fn unchanged<'a>(draws: &'a [Draw], spaces: &'a [Space]) -> Frame<'a> {
         Frame {
             size: SIZE,
             scale_factor: 1.,
@@ -658,7 +734,8 @@ mod tests {
             instances: 102,
             writes: &[],
             data: &[],
-            spaces: None,
+            spaces,
+            changed_spaces: &[],
             colors: None,
             draws,
         }
@@ -669,9 +746,9 @@ mod tests {
 
     #[test]
     fn a_change_damages_the_old_and_the_new_place() {
-        let (mut scene, _) = scene();
+        let (mut scene, spaces) = scene();
         let draws = [Draw::Instances(0..102)];
-        next(&mut scene, unchanged(&draws));
+        next(&mut scene, unchanged(&draws, &spaces));
         assert!(scene.damage().is_empty());
         let frame = Frame {
             writes: &[Write {
@@ -679,15 +756,15 @@ mod tests {
                 data: 0..1,
             }],
             data: &[boxed([30., 150., 20., 20.], 0)],
-            ..unchanged(&draws)
+            ..unchanged(&draws, &spaces)
         };
         next(&mut scene, frame);
         let around = |x, y| Area([x - 1, y - 1, x + 21, y + 21]);
         assert_eq!(scene.damage(), [around(150, 30), around(30, 150)]);
         // An instance can leave the draw list without a write.
-        next(&mut scene, unchanged(&[Draw::Instances(0..101)]));
+        next(&mut scene, unchanged(&[Draw::Instances(0..101)], &spaces));
         assert_eq!(scene.damage(), [around(30, 150)]);
-        next(&mut scene, unchanged(&draws));
+        next(&mut scene, unchanged(&draws, &spaces));
         assert_eq!(scene.damage(), [around(30, 150)]);
     }
     #[test]
@@ -696,8 +773,9 @@ mod tests {
         spaces[1] = space_at(-10.);
         let draws = [Draw::Instances(0..102)];
         let frame = Frame {
-            spaces: Some(&spaces),
-            ..unchanged(&draws)
+            spaces: &spaces,
+            changed_spaces: &[1..2],
+            ..unchanged(&draws, &spaces)
         };
         next(&mut scene, frame);
         let shift = scene.shift.as_ref().unwrap();
@@ -711,8 +789,9 @@ mod tests {
         // A part of a pixel does not move pixels.
         spaces[1] = space_at(-10.5);
         let frame = Frame {
-            spaces: Some(&spaces),
-            ..unchanged(&draws)
+            spaces: &spaces,
+            changed_spaces: &[1..2],
+            ..unchanged(&draws, &spaces)
         };
         next(&mut scene, frame);
         assert!(scene.shift.is_none());

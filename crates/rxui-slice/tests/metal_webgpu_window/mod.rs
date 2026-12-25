@@ -300,7 +300,7 @@ fn a_frame_of_the_cpu_draws_all_that_changed() {
             let again = Frame {
                 writes: &[],
                 data: &[],
-                spaces: None,
+                changed_spaces: &[],
                 colors: None,
                 ..frame
             };

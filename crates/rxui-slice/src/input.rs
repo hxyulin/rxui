@@ -387,7 +387,7 @@ impl Tree {
         if extra.scroll == old {
             return false;
         }
-        self.scene.spaces_changed = true;
+        self.queue_spaces(e);
         self.note(e);
         if is_list {
             self.resized.push(e);
