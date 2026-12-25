@@ -173,6 +173,8 @@ thread_local! {
     static REDUCED: Cell<bool> = const { Cell::new(false) };
     /// The values that move.
     static VALUES: RefCell<Vec<Rc<dyn Step>>> = const { RefCell::new(Vec::new()) };
+    /// Whether there are such values. Each frame asks, and this has no destructor to look after.
+    static ANY: Cell<bool> = const { Cell::new(false) };
     /// When they moved last.
     static STEPPED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
 }
@@ -237,7 +239,7 @@ impl<T: Animate> Value<T> {
         if known.is_some_and(|known| known.turn_to(target.parts(), spring)) {
             return;
         }
-        VALUES.with_borrow_mut(|all| all.retain(|m| !m.is_of(address)));
+        change_values(|all| all.retain(|m| !m.is_of(address)));
         if is_reduced() || now == target {
             return self.set(target);
         }
@@ -246,7 +248,7 @@ impl<T: Animate> Value<T> {
             movement: Cell::new(Movement::new(now.parts(), target.parts(), spring)),
             last: Cell::new(now),
         });
-        VALUES.with_borrow_mut(|all| {
+        change_values(|all| {
             if all.is_empty() {
                 STEPPED.set(timer::now());
             }
@@ -256,13 +258,20 @@ impl<T: Animate> Value<T> {
         crate::value::wake();
     }
 }
+fn change_values(change: impl FnOnce(&mut Vec<Rc<dyn Step>>)) {
+    VALUES.with_borrow_mut(|all| {
+        change(all);
+        ANY.set(!all.is_empty());
+    });
+}
 /// Whether time has passed for values that move.
+#[inline]
 pub(crate) fn is_due() -> bool {
-    VALUES.with_borrow(|all| !all.is_empty()) && timer::now() > STEPPED.get()
+    ANY.get() && timer::now() > STEPPED.get()
 }
 /// When the values have to move again. One that is due already waits for a frame.
 pub(crate) fn next() -> Option<Duration> {
-    let is_waiting = VALUES.with_borrow(|all| !all.is_empty()) && !is_due();
+    let is_waiting = ANY.get() && !is_due();
     is_waiting.then(|| STEPPED.get() + STEP)
 }
 /// Moves all values to where they are now.
@@ -280,7 +289,7 @@ fn move_values() {
     let all = VALUES.with_borrow(Vec::clone);
     let over: Vec<_> = all.iter().filter(|m| !m.step(now)).collect();
     if !over.is_empty() {
-        VALUES.with_borrow_mut(|all| all.retain(|m| !over.iter().any(|o| Rc::ptr_eq(o, m))));
+        change_values(|all| all.retain(|m| !over.iter().any(|o| Rc::ptr_eq(o, m))));
     }
 }
 

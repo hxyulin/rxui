@@ -297,11 +297,15 @@ impl Window {
         self.run_requests();
         self.check_focus();
         self.update_commands();
-        self.update_tooltip();
+        if self.tooltip.target.is_some() {
+            self.update_tooltip();
+        }
         if self.has_old_drag() {
             self.aim_again();
         }
-        self.run_edge_scroll();
+        if self.edge_scroll.is_some() {
+            self.run_edge_scroll();
+        }
         for round in 0.. {
             self.tree.run_layout(text);
             self.tree.place_popups(text);

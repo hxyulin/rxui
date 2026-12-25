@@ -32,7 +32,7 @@ const MAX_WIDTH: f32 = 320.;
 #[derive(Default)]
 pub(crate) struct Tooltip {
     /// It stays after a press closed the tooltip, so that only another visit opens it again.
-    target: Option<Named>,
+    pub target: Option<Named>,
     /// The focus chose the target, and not the pointer.
     by_key: bool,
     opens_at: Option<Duration>,

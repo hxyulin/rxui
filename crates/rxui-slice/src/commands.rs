@@ -75,6 +75,8 @@ thread_local! {
     static NEXT: Cell<u32> = const { Cell::new(1) };
     /// Commands whose [`Command::is_enabled`] something has read.
     static WATCHED: RefCell<Vec<Weak<Inner>>> = const { RefCell::new(Vec::new()) };
+    /// Whether there are such commands. Each frame asks, and this has no destructor to look after.
+    static ANY: Cell<bool> = const { Cell::new(false) };
     /// The window that got the last key or press, or zero. Its focus decides for the menu of the
     /// application.
     static ACTIVE: Cell<u16> = const { Cell::new(0) };
@@ -84,7 +86,7 @@ pub(crate) fn active_window() -> u16 {
     ACTIVE.get()
 }
 fn has_watched() -> bool {
-    WATCHED.with_borrow(|all| !all.is_empty())
+    ANY.get()
 }
 
 impl Command {
@@ -124,6 +126,7 @@ impl Command {
     pub fn is_enabled(&self) -> bool {
         if !self.0.is_watched.replace(true) {
             WATCHED.with_borrow_mut(|all| all.push(Rc::downgrade(&self.0)));
+            ANY.set(true);
         }
         self.0.is_enabled.get()
     }
@@ -333,6 +336,7 @@ impl Window {
         }
         let watched = WATCHED.with_borrow_mut(|all| {
             all.retain(|c| c.strong_count() > 0);
+            ANY.set(!all.is_empty());
             all.iter().filter_map(Weak::upgrade).collect::<Vec<_>>()
         });
         for command in watched {

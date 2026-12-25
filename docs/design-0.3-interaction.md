@@ -1,11 +1,14 @@
 # RXUI 0.3 interaction
 
-Part of the [0.3 design](design-0.3.md). Status: proposal. `cursor`, `pointer_events` and
-`cx.after` are built in `crates/rxui-slice`. Nothing else on this page is.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`. The section "Scrolling"
+is a proposal here, and has work of its own.
 
-This page covers scrolling, tooltips, the cursor, selectable text, dragging, undo, larger text inputs and
-tasks. Each part has a sample, its cost and what is left out. [Controls](design-0.3-controls.md) are on
-a page of their own.
+This page covers scrolling, tooltips, the cursor, selectable text, dragging, undo, larger text inputs,
+tasks, commands and animation. Each part has a sample, its cost, its limits and what is left out.
+[Controls](design-0.3-controls.md) are on a page of their own.
+
+Tests use each part in a dialog, in content that moves between windows, and below a disabled element. A
+window that rests with an open tooltip, a selection or a finished animation asks for no frames.
 
 ## Scrolling
 
@@ -132,20 +135,27 @@ at the end. Smooth steps of the wheel come with animation.
 ```rust,ignore
 ui.button("Save").tooltip("Save the file");
 ui.label(&self.name).tooltip(&self.path);
-ui.hover_card(Place::default(), |this, ui| ...);   // for the element before it
+ui.label(&self.user);
+ui.hover_card(|this, ui| ...).side(Side::Right).distance(9.);   // for the element before it
 ```
 
-A tooltip is a property with a text. The behavior of 0.2 stays: it opens after 600 ms, or when a key gives
-the focus to the element. A press, a key, Escape or scrolling closes it. It takes no pointer and no focus,
-and it is the description for assistive technology. One rule is new: after one tooltip closed, the next one
-within 300 ms opens at once, for toolbars.
+A tooltip is a property with a text.
 
-A hover card is content with elements. It stays while the pointer is in the card, or for 300 ms outside.
-It is a function of the library and not a part of the core. It uses a popup, `on_hover` and `cx.after`.
+- It opens after 600 ms, or 600 ms after a key gave the focus to the element. After one tooltip closed,
+  the next one within 300 ms opens at once, for toolbars.
+- A press, a key, Escape or scrolling closes it.
+- It takes no pointer and no focus. It is the description for assistive technology.
+- A disabled element shows its tooltip, because it can say why. An element in inert content does not.
+
+A hover card is content with elements. It stays while the pointer is in the card, and for 300 ms outside.
+It uses a popup, `on_hover` and `cx.after`, so the core has nothing for it.
 
 **Cost.** One timer and one popup for each window. An element needs 8 bytes for its rare properties, and
 only if it has listeners or bindings already or gets a tooltip. Rows share the text function in their
 template.
+
+**Limits.** The colors of a tooltip are fixed until themes have names for them. A hover card opens only
+by the pointer, so it must not hold something that a user of the keyboard cannot reach elsewhere.
 
 **Left out:** a delay for each element, and tooltips with styles. Use a hover card.
 
@@ -155,21 +165,29 @@ template.
 ui.block().cursor(Cursor::ColumnResize);
 ui.label("4.2 V").pointer_events(false);
 ui.column().inert(&self.is_lesson).show(|ui| ...);
+row.on_double_click(|this, cx| this.open(cx))
+    .on_context_menu(|this, at, cx| this.menu.set(Some(at.position)));
 ```
 
-`cursor` and `pointer_events` are built, and `inert` is not.
-
 - **Cursor.** The innermost element under the pointer that has one decides. While an element has captured
-  the pointer, it decides. Inputs have the text cursor. `Window::cursor()` gives the shape to a host and
-  to tests, and the hosts for macOS, Linux and browsers show it.
+  the pointer, it decides. Inputs and selectable text have the text cursor. `Window::cursor()` gives the
+  shape to a host and to tests, and the hosts for macOS, Linux and browsers show it.
 - **`pointer_events(false)`** lets the pointer through, for an element and all in it. Without it, a label
   above a button takes its click.
 - **`inert`** blocks input like `disabled`, but does not look paler and is not announced as disabled.
   An application uses it for content behind a lesson or an overlay.
+- **A capture** ends with the button that began it. Another button that goes up in the middle changes
+  nothing.
+- **A double click** comes after both clicks. It stops at a button, so two fast clicks on a button in a
+  row do not open the row.
+- **A context menu** goes to the closest element that listens, and to no other. It comes on the press of the
+  second button, on a click with Control on a Mac, on the menu key and on Shift with F10. By key, the place
+  is that of the focused element.
 
 **Cost.** Bits of a number that each style has already. Equal elements share a style.
 
-**Left out:** cursors from images. Pinch comes when an application needs it.
+**Left out:** cursors from images. Assistive technology cannot open a context menu yet. Pinch comes when an
+application needs it.
 
 ## Text that the user can select
 
@@ -182,24 +200,29 @@ ui.column().selectable().show(|ui| {
 ```
 
 On a label, the user can select in this label. On a container, one selection goes across all labels in
-it. This is feasible with little code, because the selection is only two ends: an element and a position in
-its text. The order of the tree says what is between.
+it. The selection is only two ends: an element and a position in its text. The order of the tree says what
+is between.
 
-- A window has one selection. A press elsewhere ends it.
+- A window has one selection. A press elsewhere ends it. A press with the second button keeps it, for a
+  menu with "Copy". `Window::selected_text` returns the text.
+- A second press selects a word, and a third one a paragraph. Shift with a press moves the end.
+- Command with C copies and Command with A selects all, or Control on other systems. A focused input gets
+  these keys first.
 - Copying takes the text and not the ellipsis. A line break goes between labels below each other, and a
   tab between labels side by side.
-- Buttons and inputs inside keep their own use of the pointer.
+- Buttons and inputs inside keep their own use of the pointer, and their text is not part of it. A drag that
+  selects does not click a row. An element that can be dragged with data starts its drag and no selection.
+- Near the edge of a scroll area, the selection scrolls it.
 - If a label with an end of the selection goes, or its text changes, the selection ends.
+- Text with letters in both directions shows one bar for each run, for selectable text and for inputs.
 
-**Cost.** Nothing for a label that nobody selects. The places of letters are computed after a press. The
-window keeps the two ends.
+**Cost.** Nothing for a label that nobody selects. The places of letters are computed in the frame after
+a press. The window keeps the two ends.
 
-**Limit.** In a list, only rows with elements can be part of the selection. A log should use a selection of
-whole rows and copy them from its data. Later, a list could run the text functions of rows without
-elements.
+**Limits.** In a list, only rows with elements can be part of the selection. A log should use a selection of
+whole rows and copy them from its data. Assistive technology does not learn of the selection.
 
-**Left out:** links and spans, which belong to the page about text, and the arrow keys. Copying and "select
-all" work with the keyboard.
+**Left out:** links and spans, which belong to the page about text, and the arrow keys.
 
 ## Dragging with data
 
@@ -219,20 +242,21 @@ folder
     .on_drop(|this, e: &DragEvent<FileId>, cx| this.move_file(&e.payload, e.modifiers.alt));
 ```
 
-The rules of 0.2 stay, because an application depends on them:
+- A drag starts after 6 pixels, and a shorter press clicks. The event of the start has the place of the
+  press. A listener that does not call `start_drag` leaves the press to the next element.
+- The innermost element that takes this type is the target, also if it refuses with `cx.prevent_default()`.
+  So the elements around it do not get the drag.
+- `on_drag_over` runs again when the pointer moves, and when a modifier key goes down or up.
+- `on_drag_leave` runs also before a drop, so it is the one place that ends a highlight.
+- Near an edge, a drag scrolls the area below it.
+- Escape cancels. The end is always reported, also if the source is gone. Rows of `each` and `list` use the
+  `on_drag_end` of their container.
+- The preview belongs to the drag. It runs like a part, so it can show a hint such as "Not here".
+- The payload can be any type. The event has it as `Rc<T>`, because several elements look at it.
 
-- a drag starts after 6 pixels, and a shorter press clicks;
-- the innermost element that takes this type is the target, also if it refuses;
-- a drag near an edge scrolls;
-- Escape cancels, and the end is always reported, also if the source is gone.
-
-Two things differ. The preview belongs to the drag, so no field and no element for it are needed. It runs
-like a part, so it can show a hint such as "Not here". And `cx.prevent_default()` refuses, as everywhere
-else.
-
-**Between windows.** The payload belongs to the application and not to a window, so any type works. Both
-macOS and Wayland send the pointer to the first window only. The native drag of docking already solves
-this, so a drag that leaves its window uses it.
+**Between windows.** The payload belongs to the application and not to a window. The system tells only the
+window with the press where the pointer is, so the host looks for the window below it and calls
+`Windows::move_drag`. The tabs of the example `dock` go to other places and to other windows this way.
 
 **Files from the system** are a payload too:
 
@@ -241,8 +265,18 @@ ui.column().on_drop(|this, e: &DragEvent<Files>, cx| this.open_all(&e.payload.pa
 ```
 
 So a file can go to one panel, and the highlight is the same as for other drags. winit 0.30 tells the
-path but no position. The host has to read the position itself. Until then, the drop goes to the last
-known place of the pointer, or else to the outermost target.
+path but no position, so the host asks the system for the pointer 30 times a second while files are above
+a window. If the place is not known, the drop goes to the outermost target.
+
+| | Between windows | Files |
+| --- | --- | --- |
+| macOS | Yes | Yes |
+| X11 | Yes | Yes |
+| Wayland | Yes, with the native drag of docking. Each window draws the preview only inside of itself | No, winit 0.30 has no such events there |
+| Browsers | One window only | Not built |
+
+The core and the dock are tested with several windows in `TestUi`. The part that asks the system compiles
+on macOS and Linux, and nobody has tried it with a real pointer.
 
 **Cost.** Listeners as for each event, and one drag for the application.
 
@@ -251,12 +285,15 @@ application offers the same change in a menu.
 
 ## Undo
 
-Inputs have their own undo, as in 0.2. The docking branch has a first version. Typed letters join to one
-step, and a step stores only what differs. The limits of 0.2 stay: 128 steps and 1 MiB for each input.
-An input without edits stores nothing.
+Inputs have their own undo. Typed letters join to one step, and a step stores only what differs. The limits
+are 128 steps and 1 MiB for each input. An input without edits stores nothing.
 
-The Undo command goes to the focused input first. If this input has nothing to undo, or no input has the
-focus, the command goes on to the application.
+- If the application sets another text, the steps end. An input that shows a value never writes an old step
+  over the work of another input with the same value.
+- The key goes to the focused input first. If it has nothing to undo, or no input has the focus, the key goes
+  on to the application. A `Command` with this key then gets it.
+- Cutting deletes only if the clipboard took the text. `Clipboard::write` returns this. On Wayland, the
+  library gives no answer, so it counts as taken.
 
 **Left out:** a history of documents. An application knows what one step is. Controls help with
 [`on_commit`](design-0.3-controls.md#binding), which runs once for a whole drag.
@@ -266,18 +303,29 @@ focus, the command goes on to the application.
 ```rust,ignore
 ui.text_area(&self.notes).min_lines(4).max_lines(12);
 ui.text_input(&self.password).password();
+ui.text_input(&self.port).on_propose(|this, text, _| {
+    if text.chars().all(|c| c.is_ascii_digit()) {
+        this.port.set(text);
+    }
+});
 ```
 
 - `text_area` is the same editor with lines. It grows with its text up to `max_lines` and then scrolls.
-  `on_change`, `on_submit` and `placeholder` are those of an input.
+- `on_propose` gets each edit before the value has it. If it does not set the value, the input stays as it
+  was. Debug builds warn about an input that never accepts an edit.
 - With `on_submit`, Command or Control with Enter submits. `.submit_with_enter()` changes this for a chat,
-  and Shift with Enter then makes a line break.
+  and Shift with Enter then makes a line break. Without `on_submit`, Enter always makes a line break.
+- Enter in a `text_input` runs its `on_submit`. In a dialog, Enter that nothing else uses presses the
+  button with `default_button()`.
+- Up in the first line goes to the start of the text, and Down in the last line to its end.
 - Tab moves the focus. An editor for code is a custom element, not a text area.
-- `password` keeps the behavior of 0.2: a dot for each letter, no copying or cutting, no input method, and
-  assistive technology gets only the dots.
+- `password` shows a dot for each letter. It allows no copying, cutting or input method. The keys for words
+  go to the ends, because they would tell where words are. Assistive technology gets only the dots.
 
-**Cost.** The editor stores places for the letters of visible paragraphs only. An edit shapes its paragraph
-again. The whole text is still one `String`, so each edit copies it. This suits notes up to about 1 MB.
+**Cost.** An edit shapes its paragraph again. The whole text is one `String`, so each edit copies it. This
+suits notes up to about 1 MB.
+
+**Limit.** An area without `max_lines` writes all its text into the scene. Give a long text a limit.
 
 **Left out:** styles inside of an input, a button that shows the password, and editors of an application that
 take an input method. The last one needs a page of its own, because editors for code will ask for it.
@@ -301,25 +349,135 @@ self.hide = Some(cx.after(Duration::from_secs(5), |this, _| this.note.set(None))
 | `cx.spawn(future, done)` | Asynchronous work on another thread |
 | `cx.spawn_blocking(work, done)` | Files, and long computations |
 | `cx.spawn_local(future, done)` | Futures that are not `Send`, for browsers |
-| `cx.after(time, f)` | One call later. Built |
-| `cx.sender(f)` | Many messages, from threads that live long. Built |
+| `cx.after(time, f)` | One call later |
+| `cx.sender(f)` | Many messages, from threads that live long |
 
 - All but the sender return a `Task`. Dropping it cancels: `done` does not run. A blocking job that runs
   already goes on, but its result is dropped. `task.detach()` keeps it until the entity ends.
-- A new task in the same field therefore replaces the old one. This behavior of 0.2 stays.
+- A new task in the same field therefore replaces the old one.
+- A `Task` is not `Send`, because dropping it on another thread could not stop a `done` that runs now.
 - `done` runs at the place of messages, before the bindings of a frame. It uses the queue and the limit of
   2 ms of [messages](design-0.3-reactions.md).
-- `cx.after` replaces deadlines in `view`. Tooltips, toasts, held buttons and search by typing need it. In
-  tests, `t.advance(time)` moves this clock and runs each timer at its own time.
+- Up to four threads run futures, and up to 64 run blocking jobs. They start with the first task. They have
+  no driver for sockets or timers, so a future of another runtime starts there:
+  `cx.spawn(runtime.spawn(future), ..)`.
+- In a browser, the thread of the page runs futures, and the page stands still during a blocking job.
+- In tests, `t.finish_tasks()` waits for all tasks, and `t.advance(time)` moves the clock of `cx.after` and
+  runs each timer at its own time.
 - A timer belongs to its entity. In a control, it gets the newest struct. It runs while the window is
   hidden too. A browser may delay it there.
-- An application can still bring its own executor.
 
-**Cost.** One entry for each running task. Threads start with the first task.
+**Cost.** One entry for each running task.
 
 **Left out:** progress of a task, which is a sender, and repeating timers. `f` can call `cx.after` again.
 
+## Commands and keys
+
+```rust,ignore
+struct Editor {
+    save: Command,          // Command::new("Save").with_shortcut(Key::Char('s').with_command())
+    is_changed: Value<bool>,
+}
+ui.column()
+    .on_command_when(&self.save, |this| this.is_changed.get(), |this, cx| this.write(cx))
+    .show(|ui| ...);
+ui.button("Save").command(&self.save).tooltip(self.save.hint());
+ui.column().on_shortcut(Key::F(5), |this, cx| this.reload(cx));
+```
+
+A `Command` is a handle that the application makes once. It has a name, a key and the state "enabled". Menus,
+buttons and keys only name it. Elements say what it does.
+
+- The closest element around the focus that handles the command gets it. Without a focus, it is the closest
+  one around the root.
+- An element whose condition is false keeps its place: the command is disabled, and no element around it gets
+  it. So "Save" in one editor never saves another one.
+- A button with `.command(&c)` runs it, is disabled with it, and does not take the focus on a press.
+- From a popup or a dialog, `cx.run_command` also looks at the element that had the focus before. So a menu
+  works for the editor behind it. Keys do not go behind a dialog.
+- `Command::is_enabled` follows the window that the user used last.
+- `on_shortcut` is for a key without a name and a button. It needs exactly these modifiers.
+- `cx.modifiers()` tells which keys are held, for example during a click.
+
+**Cost.** Nothing in a frame if nothing shows whether a command is enabled. Otherwise the window looks for the
+handler of each shown command when the focus or a condition changes.
+
+**Left out:** handlers for the whole application without a window, sequences of keys, and files with keymaps. An
+application can read such a file and call `Command::set_shortcut`. Rows have no `on_command`, so the container
+handles it with its selection.
+
+## Animation
+
+```rust,ignore
+this.width.animate_to(240., Spring::default());             // a value
+ui.row()
+    .transition(Spring::new(Duration::from_millis(200), 1.)) // an element
+    .bind_opacity(|this| if this.is_open.get() { 1. } else { 0.4 })
+    .show(|ui| ...);
+ui.when(|this| this.note.get().is_some(), |this, ui| {
+    ui.label(&this.text)
+        .transition(Spring::default())
+        .enter_from(Pose::FADED.and_moved([0., 8.]))
+        .exit_to(Pose::FADED);
+});
+```
+
+All movement is a spring with two numbers: about how long it takes, and how much it is damped. `1.` does not
+swing. A new target in the middle turns the movement and keeps its speed.
+
+| | For | What a frame does |
+| --- | --- | --- |
+| `value.animate_to(x, spring)` | Anything that follows a value, also sizes | Runs the bindings. A size lays out |
+| `.transition(spring)` | Opacity, translation, and the colors of background, border and text | Changes the picture, and runs no binding |
+| `.enter_from(pose)`, `.exit_to(pose)` | Elements of `when`, parts and `each` | The same |
+
+- With `animate_to`, `get()` returns where the value is now. `set` ends the movement.
+- With `transition`, the state of the element is at its target at once. Only the picture moves. Clicks go to
+  where the element will be.
+- An element that leaves is gone at once for clicks, tests and assistive technology. A copy of its picture
+  stays until the movement ends. If it comes back meanwhile, it is a new element and enters.
+- Only the outermost elements of `when`, a part or a row enter and leave, and only if what is around them
+  was there before. So a page that opens does not move all its parts.
+- `set_reduce_motion(true)` puts everything at its target at once. A host calls it for users who ask their
+  system for less motion.
+- `t.advance(time)` moves the clock in tests. The result does not depend on the number of frames.
+
+**Cost.** A frame while something moves, in thousands of CPU instructions, as medians. "Nothing" is a frame in
+which nothing changed. The example is `animation_cost`. The numbers of the backends do not contain the GPU.
+
+| | Elements around | Core | CPU backend | Metal | wgpu |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Nothing | 1 | 8.5 | 8.5 | 86.7 | 146.8 |
+| Nothing | 1,000 | 9.4 | 9.4 | 86.4 | 146.7 |
+| Transition of a place | 1 | 10.9 | 38.7 | 86.7 | 264.2 |
+| Transition of a place | 1,000 | 10.9 | 53.4 | 86.8 | 263.9 |
+| Transition of a color | 1 | 10.9 | 16.8 | 87.2 | 265.1 |
+| Transition of a color | 1,000 | 10.8 | 25.7 | 87.2 | 264.4 |
+| `animate_to`, an opacity | 1 | 12.2 | 31.7 | 86.8 | 261.9 |
+| `animate_to`, an opacity | 1,000 | 12.3 | 46.3 | 86.7 | 261.2 |
+| `animate_to`, a width | 1 | 14.9 | 15.8 | 87.0 | 261.5 |
+| `animate_to`, a width | 1,000 | 14.9 | 24.7 | 87.1 | 262.0 |
+
+Each number contains about 6.5 for the counter itself. The cost in the core does not depend on what is
+around. The CPU backend needs up to 15 more with 1,000 elements around. An application without transitions
+pays less than 0.1 in each frame for all parts of this page together.
+
+**Colors are not entries of a table.** The design wanted this. But the CPU backend draws the whole window again
+when an entry in the table of colors changes, so the element is written with its new color instead.
+
+**Limits.**
+
+- Rows of `ui.list`, popups and dialogs do not enter or leave with a movement.
+- The picture of an element that leaves is above the rest of the window, and below popups. It has no videos.
+  A new size of the window drops it.
+- Sizes move only with `animate_to`, and then each frame lays out.
+
+**Left out:** movements with a fixed curve, scale, which no element has as a property, and movements of rows to
+new places when the order changes.
+
 ## Decisions for the owner
+
+The first three belong to scrolling and are open. The others are built as recommended.
 
 | | Question | Recommended |
 | ---: | --- | --- |
@@ -328,9 +486,8 @@ self.hide = Some(cx.after(Duration::from_secs(5), |this, _| this.note.set(None))
 | 3 | Does a wheel gesture stay in its area at the end? | Yes. 0.2 goes on to the area around it |
 | 4 | Selection across labels in 0.3.0, or only in one label? | Across labels, without rows that have no elements |
 | 5 | Is `inert` worth a property next to `disabled`? | Yes, an application uses it in several places |
-| 6 | Do dropped files come as a drag, although the position needs code for each system? | Yes, first with the last known position |
-| 7 | Are drags between windows part of 0.3.0? | Together with docking, not before |
-| 8 | Does a task report a panic as `Err`, so that a file needs `Ok(Ok(..))`? | Yes, as in 0.2 |
-
-For the [order](design-0.3-migration.md#order): `tooltip` and `inert` should come next. The first controls
-need them.
+| 6 | Do dropped files come as a drag, although the position needs code for each system? | Yes. The host asks for the position |
+| 7 | Are drags between windows part of 0.3.0? | Yes, docking uses them |
+| 8 | Does a task report a panic as `Err`, so that a file needs `Ok(Ok(..))`? | Yes |
+| 9 | Only springs, or also curves with a fixed time? | Only springs |
+| 10 | Does a disabled handler of a command hide the ones around it? | Yes, else a key does something elsewhere |
