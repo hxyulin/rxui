@@ -315,11 +315,14 @@ impl Tree {
             child = self.links[child as usize].next;
         }
     }
+    /// Notes that an element with its content has no rooms any more.
     fn forget_written(&mut self, e: u32) {
         self.heads[e as usize].flags &= !flag::WRITTEN;
         let mut child = self.links[e as usize].first;
         while child != NONE {
-            self.forget_written(child);
+            if self.has(child, flag::WRITTEN) {
+                self.forget_written(child);
+            }
             child = self.links[child as usize].next;
         }
     }
@@ -606,9 +609,6 @@ impl Tree {
         self.scene.rewrite = false;
     }
     fn paint_everything(&mut self, text: &mut dyn TextEngine) {
-        for root in [self.root, self.layer] {
-            self.forget_written(root);
-        }
         self.update_spaces();
         self.scene.queue.clear();
         self.scene.writes.clear();
@@ -740,6 +740,10 @@ impl Tree {
         let flags = &mut self.heads[e as usize].flags;
         *flags &= !(flag::FRESH | flag::PAINT | flag::MOVED);
         if !near {
+            // In a full write, the last one can have written it.
+            if *flags & flag::WRITTEN != 0 {
+                self.forget_written(e);
+            }
             return;
         }
         *flags |= flag::WRITTEN;
@@ -1075,6 +1079,15 @@ impl Tree {
     }
 }
 
+#[cfg(test)]
+impl Scene {
+    pub fn spaces_in_use(&self) -> usize {
+        self.entries.len() - self.free.len()
+    }
+    pub fn videos_in_use(&self) -> usize {
+        self.videos.len()
+    }
+}
 #[cfg(test)]
 impl Tree {
     /// Checks that the draw list contains the rooms of all elements in the right order.

@@ -349,8 +349,9 @@ impl Window {
         self.home = self.id;
     }
     /// Puts a change back if its movable left the window.
+    #[inline]
     fn waits(&self, f: Follower) -> bool {
-        let waits = !self.tree.runs(f.window);
+        let waits = f.window != self.id && !self.tree.shows(f.window);
         if waits {
             follow::queue_again(f);
         }

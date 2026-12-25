@@ -292,12 +292,8 @@ impl Follow {
             let more = rest.iter().flat_map(|r| r.followers.iter().copied());
             for f in std::iter::once(self.first.get()).chain(more) {
                 if let Some(Some(queue)) = queues.get_mut(f.window as usize) {
-                    if queue.len() == queue.capacity() && queue.len() >= 64 {
-                        // Nobody takes the queue of something hidden, so it must not grow with
-                        // each change.
-                        queue.sort_unstable();
-                        queue.dedup();
-                        queue.reserve(queue.len());
+                    if queue.len() == queue.capacity() {
+                        make_room(queue);
                     }
                     queue.push(f);
                 }
@@ -330,6 +326,14 @@ impl Follow {
         self.rest.set(rest);
         n + (self.first.get() != Follower::NOBODY) as usize
     }
+}
+/// Nobody takes the queue of something hidden, so it must not grow with each change.
+#[cold]
+#[inline(never)]
+fn make_room(queue: &mut Vec<Follower>) {
+    queue.sort_unstable();
+    queue.dedup();
+    queue.reserve(queue.len().max(64));
 }
 /// Counts a value that was set, and reports one that a binding set.
 pub(crate) fn count_set() {

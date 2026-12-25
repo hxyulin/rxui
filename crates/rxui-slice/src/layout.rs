@@ -253,12 +253,9 @@ impl Tree {
     /// The axes in which a child takes the size of its parent, if the parent gives it in `axes`.
     fn stretches(&self, child: u32, axes: [bool; 2]) -> [bool; 2] {
         let may = match self.heads[child as usize].kind {
-            Kind::Row
-            | Kind::Column
-            | Kind::Stack
-            | Kind::Scroll
-            | Kind::List
-            | Kind::Movable => axes,
+            Kind::Row | Kind::Column | Kind::Stack | Kind::Scroll | Kind::List | Kind::Movable => {
+                axes
+            }
             // One line of text needs no more height.
             Kind::Input => [axes[0], false],
             _ => return [false; 2],

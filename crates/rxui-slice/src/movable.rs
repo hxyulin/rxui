@@ -216,10 +216,10 @@ impl Tree {
         }
         self.window
     }
-    /// Whether changes for a queue run in this window.
-    pub fn runs(&self, queue: u16) -> bool {
-        let shown = |home: &Home| home.window == self.window;
-        queue == self.window || self.homes.list.get(&queue).is_some_and(shown)
+    /// Whether the movable with this queue is in this window.
+    pub fn shows(&self, queue: u16) -> bool {
+        let home = self.homes.list.get(&queue);
+        home.is_some_and(|home| home.window == self.window)
     }
 
     /// A movable with the popups that are open in it.
