@@ -274,7 +274,7 @@ macro_rules! fixed {
         fn prop(self) -> Prop<$t> { Prop::Fixed(self) }
     })*};
 }
-fixed!(f32, [f32; 2], Paint);
+fixed!(f32, [f32; 2], Paint, bool);
 impl<T: Clone + 'static> Property<T> for &Value<T> {
     fn prop(self) -> Prop<T> {
         let value = self.clone();

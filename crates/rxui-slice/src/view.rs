@@ -15,7 +15,7 @@ use crate::{
     scene::{Paint, VideoId},
     style::{Align, Justify, Length},
     tree::Kind,
-    value::Value,
+    value::{Value, derive},
     words::{Out, Words},
 };
 use std::{any::TypeId, fmt, hash::Hash, marker::PhantomData, rc::Rc};
@@ -274,16 +274,24 @@ impl<'a, V: 'static> Ui<'a, V> {
             entity.read(|view| f(view, &mut Ui::new(rec, &entity)));
         })))
     }
-    /// Shows content while a value is true.
+    /// Shows content while a value is true. The content runs again only if this changes, or for
+    /// what it reads itself.
     #[track_caller]
     pub fn when(
         &mut self,
-        condition: &Value<bool>,
+        condition: impl Property<bool>,
         f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Group> {
-        let (entity, condition) = (self.entity.clone(), condition.clone());
+        let entity = self.entity.clone();
+        let condition: Rc<dyn Fn() -> bool> = match condition.prop() {
+            Prop::Fixed(on) => Rc::new(move || on),
+            Prop::Bound(f) => {
+                let condition = derive(move || f());
+                Rc::new(move || condition.get())
+            }
+        };
         self.group(Content::Part(Rc::new(move |rec| {
-            if condition.get() {
+            if condition() {
                 entity.peek(|view| f(view, &mut Ui::new(rec, &entity)));
             }
         })))

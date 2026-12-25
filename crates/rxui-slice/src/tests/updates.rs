@@ -729,3 +729,29 @@ fn a_lost_frame_can_be_written_again() {
     t.screen.draw(&frame);
     assert_eq!(t.screen.shown(), before);
 }
+#[test]
+fn a_condition_can_be_computed_and_runs_only_if_it_differs() {
+    struct Many(Value<u32>, Cell<u32>);
+    impl View for Many {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let n = self.0.clone();
+            ui.when(derive(move || n.get() > 5), |_, ui| {
+                ui.label("derived");
+            });
+            ui.when(self.0.map(|n| *n > 2), |this, ui| {
+                this.1.set(this.1.get() + 1);
+                ui.label("many");
+            });
+        }
+    }
+    let mut t = Test::new(Many(Value::new(0), Cell::new(0)));
+    t.window.set_checks(false);
+    assert_eq!(t.text(), "");
+    for n in 3..6 {
+        t.view.peek(|v| v.0.set(n));
+        assert_eq!(t.text(), "many");
+    }
+    assert_eq!(t.view.peek(|v| v.1.get()), 1);
+    t.view.peek(|v| v.0.set(6));
+    assert_eq!(t.text(), "derived many");
+}
