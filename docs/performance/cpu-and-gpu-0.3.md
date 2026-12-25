@@ -119,6 +119,25 @@ The Intel chip at 120 Hz. CPU time is in ms per second, so 1,000 is one core. It
 The desktop chip at 60 Hz reached 60 frames per second in all cases. At 1440x900 and scale 2 the thinned heavy screen
 took 784 + 92 ms per second for the app and the compositor with the CPU, and 60 + 19 with wgpu.
 
+## In a window on a laptop
+
+The same screens in a visible window on an M3 Pro, on battery, at 1440x900 and scale 2 with 120 Hz.
+Each ran once for 5 seconds. The first number is the CPU backend, and the second is Metal.
+
+| Screen | UI thread p50, ms | UI thread p99, ms | CPU time of the application, ms per s | Window server, ms per s | Frames per s | Memory, MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Usual | 4.4 / 0.2 | 8.4 / 0.5 | 1,388 / 162 | 463 / 441 | 119.5 / 119.5 | 93 / 211 |
+| Usual, charts jump | 1.5 / 0.2 | 6.5 / 0.5 | 303 / 171 | 471 / 439 | 115.4 / 119.6 | 93 / 206 |
+| Heavy, all samples | 6.3 / 0.4 | 7.5 / 1.0 | 1,838 / 148 | 460 / 453 | 119.9 / 119.4 | 110 / 219 |
+| Heavy, thinned | 4.8 / 0.4 | 6.3 / 1.7 | 1,376 / 196 | 453 / 445 | 120.0 / 119.8 | 100 / 208 |
+| Log scrolls | 4.6 / 0.4 | 7.6 / 2.4 | 968 / 213 | 467 / 437 | 119.7 / 119.9 | 96 / 206 |
+
+- Both keep about 120 frames per second. With the CPU, the UI thread is close to the limit of 8.33 ms.
+  The time between two frames was at times too long: 26 and 24 times in the first two screens,
+  against 3 and 2 with Metal.
+- The window server needs about the same time for both. So it does not pay for the pixels that the
+  CPU wrote.
+
 ## Memory
 
 Without a window, 1440x900 at scale 2 on the M5 Max takes 56 MB with the CPU and 240 MB with
@@ -126,16 +145,11 @@ Metal. 3840x2160 takes 81 and 257 MB. Most of the difference is memory of the Me
 
 ## What this leaves out
 
-- **The window server of macOS.** No window was open there. As an estimate, a separate program composed a surface that
-  the CPU can write and a texture of the GPU. Both took the same GPU time, 0.14 ms for
-  2880x1800 pixels and 0.21 ms for 3840x2160. Handing a surface to a layer took 0.02 ms of CPU time. So the
-  window server probably does not copy the pixels, unlike a compositor on Linux. This does not
-  include the window server's own process.
-- **Missed refreshes on a real screen.** The rates on Linux come from compositors without a screen.
+- **Missed refreshes on a real screen on Linux.** The rates there come from compositors without a screen.
 - **Energy.** The GPU draws for 2 to 5 ms per frame in the screens above, and its energy is not measured.
 - **Three drawables.** A window with Metal has up to three drawables, the test had one. That adds up
   to about 40 MB at 2880x1800 as an estimate.
-- **Other Macs.** Smaller chips are slower and have fewer cores. None was measured.
+- **Smaller Macs.** Chips below the M3 Pro are slower and have fewer cores. None was measured.
 - **Quiet conditions.** Other work ran on the M5 Max, which mostly raises the 99th percentile.
 
 ## Possible improvements
