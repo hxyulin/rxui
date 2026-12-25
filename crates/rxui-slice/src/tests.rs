@@ -22,6 +22,7 @@ mod disabled;
 #[path = "../examples/shared/dock.rs"]
 mod dock;
 mod docking;
+mod drag;
 mod edits;
 #[path = "../examples/shared/forms.rs"]
 mod forms;

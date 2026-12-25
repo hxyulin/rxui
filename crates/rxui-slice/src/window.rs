@@ -1,6 +1,7 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
     canvas::Canvas,
+    drag::{Above, EdgeScroll},
     each::{Each, Part, PartBind, Pulled, Record, Template},
     edit::{Clipboard, Input, InputSpec, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
@@ -92,6 +93,8 @@ pub struct Window {
     pub(crate) used_key: bool,
     pub(crate) tooltip: Tooltip,
     pub(crate) text_selection: Option<TextSelection>,
+    pub(crate) drag_above: Option<Above>,
+    pub(crate) edge_scroll: Option<EdgeScroll>,
     /// Another element can handle commands now, and something shows which are enabled.
     pub(crate) commands_differ: bool,
     /// The list and the row that assistive technology used last. The row stays.
@@ -116,6 +119,7 @@ impl fmt::Debug for Window {
 impl Drop for Window {
     fn drop(&mut self) {
         self.leave_commands();
+        self.drop_source();
         follow::close_queue(self.id);
         for queue in self.tree.homes.list.keys() {
             follow::close_queue(*queue);
@@ -175,6 +179,8 @@ impl Window {
             used_key: false,
             tooltip: Tooltip::default(),
             text_selection: None,
+            drag_above: None,
+            edge_scroll: None,
             commands_differ: false,
             kept_row: None,
             #[cfg(feature = "accessibility")]
@@ -256,6 +262,8 @@ impl Window {
             || self.tooltip.is_due(self.time)
             || self.commands_differ
             || self.has_new_selection()
+            || self.has_old_drag()
+            || self.needs_edge_scroll()
             || has_requests(self.id)
             || !scene.queue.is_empty()
             || scene.rewrite
@@ -282,6 +290,10 @@ impl Window {
         self.check_focus();
         self.update_commands();
         self.update_tooltip();
+        if self.has_old_drag() {
+            self.aim_again();
+        }
+        self.run_edge_scroll();
         for round in 0.. {
             self.tree.run_layout(text);
             self.tree.place_popups(text);

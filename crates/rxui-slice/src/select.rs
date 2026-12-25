@@ -5,7 +5,7 @@
 //! there needs the text engine, which the next frame has.
 use crate::{
     edit::{SELECTION, unit_around},
-    input::Named,
+    input::{Named, On},
     lines::bars_of_line,
     scene::{Instance, Kind as Shape},
     style::{Align, LayoutStyle, Length, Look},
@@ -53,7 +53,8 @@ impl Tree {
                 found = Some((e, birth));
             }
             // What is around a button cannot take its press.
-            let has_use = kind == Kind::Input || self.is_pressable(e);
+            let has_use =
+                kind == Kind::Input || self.is_pressable(e) || self.listens(e, On::DragStart);
             if has_use || matches!(kind, Kind::Popup | Kind::Dialog) {
                 break;
             }
@@ -260,6 +261,7 @@ impl Window {
             && selection.is_dragged
         {
             (selection.to, selection.is_new) = (Some(position), true);
+            self.scroll_near(Some(position));
         }
     }
     /// The button is up. Returns whether it selected something, so that this was no click.
@@ -267,8 +269,18 @@ impl Window {
         let Some(selection) = &mut self.text_selection else {
             return false;
         };
+        self.edge_scroll = None;
         std::mem::take(&mut selection.is_dragged) && !self.tree.selected.is_empty()
             || selection.to.is_some()
+    }
+    pub(crate) fn is_selecting_text(&self) -> bool {
+        self.text_selection.as_ref().is_some_and(|s| s.is_dragged)
+    }
+    /// The element where the drag that selects text began.
+    pub(crate) fn selected_label(&self) -> Option<u32> {
+        self.text_selection.as_ref().filter(|s| s.is_dragged)?;
+        let &(e, birth) = self.pointer.pressed.first()?;
+        self.tree.is_live(e, birth).then_some(e)
     }
     pub(crate) fn has_new_selection(&self) -> bool {
         (self.text_selection.as_ref()).is_some_and(|s| s.is_new)

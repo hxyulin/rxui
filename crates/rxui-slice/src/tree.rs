@@ -308,6 +308,8 @@ pub(crate) struct Tree {
     pub hooks: Vec<(u16, Rc<dyn Fn()>)>,
     /// From back to front.
     pub popups: Vec<Popup>,
+    /// The preview of a drag above this window, and the pointer.
+    pub preview: Option<(u32, [f32; 2])>,
     /// The labels with selected text.
     pub selected: rustc_hash::FxHashMap<u32, std::ops::Range<usize>>,
     /// What holds a popup that is open but does not show, because it is disabled.
@@ -356,6 +358,7 @@ impl Tree {
             scene: Scene::default(),
             hooks: Vec::new(),
             popups: Vec::new(),
+            preview: None,
             selected: Default::default(),
             blocked: Vec::new(),
             focus_back: None,

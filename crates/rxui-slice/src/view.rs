@@ -1225,6 +1225,15 @@ macro_rules! listeners {
                 self.ui.listen_row(self.at, on, capture, call);
                 self
             }
+            #[track_caller]
+            pub(crate) fn listen_row_event(
+                self,
+                on: On,
+                f: impl Fn(&mut V, &Row<T>, &EventState, &mut Cx<'_, V>) + 'static,
+            ) -> Self {
+                self.ui.listen_row(self.at, on, false, Box::new(f));
+                self
+            }
             /// The primary button was pressed and released on the element, or a key pressed it.
             ///
             /// A click ends at the control that used it: at a button, at an element with

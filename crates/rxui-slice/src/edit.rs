@@ -662,7 +662,10 @@ impl Window {
             self.blink_from + BLINK * steps as u32
         });
         let tooltip = self.tooltip.opens_at();
-        [caret, tooltip].into_iter().flatten().min()
+        [caret, tooltip, self.scrolls_at()]
+            .into_iter()
+            .flatten()
+            .min()
     }
     /// Replaces the clipboard, which is otherwise only for this window.
     pub fn set_clipboard(&mut self, clipboard: impl Clipboard + 'static) {

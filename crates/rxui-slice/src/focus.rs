@@ -529,6 +529,9 @@ impl Window {
         self.make_active();
         self.used_key = true;
         self.set_modifiers(event.modifiers);
+        if event.key == Key::Escape && self.cancel_drag() {
+            return true;
+        }
         let path = self.key_path();
         let state = EventState::new(Data::Key(event));
         let focused = self.focused().filter(|e| !self.tree.is_disabled(*e));
@@ -606,7 +609,10 @@ impl Window {
     /// Tells which keys are held, without a key event. A press with Shift then selects.
     pub fn set_modifiers(&mut self, modifiers: Modifiers) {
         self.modifiers = modifiers;
-        HELD.set(modifiers);
+        if HELD.replace(modifiers) != modifiers {
+            // A drop can mean something else now.
+            self.aim_again();
+        }
     }
     /// Whether Enter submits an input now.
     fn submits(&self, e: u32, held: Modifiers) -> bool {

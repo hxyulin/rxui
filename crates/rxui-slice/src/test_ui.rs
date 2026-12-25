@@ -840,6 +840,67 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.window().pointer_released(PointerButton::Primary);
         self.settle();
     }
+    /// Presses the primary button in the middle of an element and moves the pointer until a drag with
+    /// data begins, as with [`Element::on_drag_start`](crate::Element::on_drag_start).
+    ///
+    /// # Panics
+    /// As [`Self::click`], and if no drag begins.
+    #[track_caller]
+    pub fn grab(&mut self, what: impl Into<Find>) {
+        let what = what.into();
+        self.hover(what.clone());
+        let [x, y] = self.window().pointer.position().expect("it is there");
+        self.window().press = Press::default();
+        self.window().pointer_pressed(PointerButton::Primary);
+        self.settle();
+        self.window().pointer_moved([x + 5., y + 5.]);
+        self.settle();
+        assert!(self.window().is_drag_source(), "{what:?} starts no drag");
+    }
+    /// Moves what is dragged to the middle of an element of the current window, which can be another
+    /// one than at the start.
+    ///
+    /// # Panics
+    /// As [`Self::find`].
+    #[track_caller]
+    pub fn drag_over(&mut self, what: impl Into<Find>) {
+        let position = self.find(what).center();
+        self.windows.move_drag(Some((self.current, position)));
+        self.settle();
+    }
+    /// Moves what is dragged out of all windows.
+    pub fn drag_outside(&mut self) {
+        self.windows.move_drag(None);
+        self.settle();
+    }
+    /// Releases the button during a drag. Returns whether an element took what was dragged.
+    pub fn release(&mut self) -> bool {
+        let was_dropped = self.windows.drop_drag();
+        self.settle();
+        was_dropped
+    }
+    /// Drags an element onto another one in the same window. Returns whether that took it.
+    ///
+    /// # Panics
+    /// As [`Self::grab`] and [`Self::find`].
+    #[track_caller]
+    pub fn drag_onto(&mut self, what: impl Into<Find>, target: impl Into<Find>) -> bool {
+        self.grab(what);
+        self.drag_over(target);
+        self.release()
+    }
+    /// Drops files of the system onto an element. Returns whether something took them.
+    ///
+    /// # Panics
+    /// As [`Self::find`].
+    #[track_caller]
+    pub fn drop_files(&mut self, paths: &[&str], target: impl Into<Find>) -> bool {
+        let position = self.find(target).center();
+        let paths = paths.iter().map(Into::into).collect();
+        self.window().files_over(paths, Some(position));
+        self.settle();
+        self.release()
+    }
     /// Moves the wheel above an element, by logical pixels to the right and down. Returns whether
     /// something scrolled.
     ///

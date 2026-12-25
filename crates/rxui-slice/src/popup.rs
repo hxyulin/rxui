@@ -82,7 +82,7 @@ pub(crate) struct Blocked {
     pub was_asked: bool,
 }
 /// Distance to the edge of the window.
-const EDGE: f32 = 4.;
+pub(crate) const EDGE: f32 = 4.;
 
 impl Tree {
     /// Whether a popup is in this window.
@@ -248,6 +248,7 @@ impl Tree {
             let anchor = self.window_rect(target);
             self.place_beside(text, e, anchor, tooltip::PLACE);
         }
+        self.place_preview(text);
     }
     /// Lays out a popup and puts it next to a place in the window.
     pub(crate) fn place_beside(

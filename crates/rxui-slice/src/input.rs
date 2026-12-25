@@ -1,6 +1,7 @@
 //! Finds the element under the pointer and gives it events.
 use crate::{
     commands,
+    drag::{self, Dragged},
     entity::run_deferred,
     focus::{KeyEvent, Modifiers, RawKeyEvent, has_mac_keys},
     native::{MotionEvent, WindowChange},
@@ -42,7 +43,7 @@ pub struct PointerEvent {
     pub target: Option<u32>,
 }
 impl PointerEvent {
-    fn new(position: [f32; 2], button: Option<PointerButton>) -> Self {
+    pub(crate) fn new(position: [f32; 2], button: Option<PointerButton>) -> Self {
         Self {
             position,
             local: position,
@@ -122,6 +123,11 @@ pub(crate) enum On {
     Motion,
     Window,
     Command,
+    DragStart,
+    DragEnd,
+    DragOver,
+    DragLeave,
+    Drop,
 }
 impl On {
     /// What is disabled ends such an event, also for the elements around it.
@@ -130,7 +136,10 @@ impl On {
     }
     /// Such a listener does not make an element stop the pointer.
     fn ignores_pointer(self) -> bool {
-        matches!(self, Self::Motion | Self::Window | Self::Command)
+        matches!(
+            self,
+            Self::Motion | Self::Window | Self::Command | Self::DragEnd
+        )
     }
 }
 #[derive(Debug)]
@@ -145,6 +154,9 @@ pub(crate) enum Data {
     Motion(MotionEvent),
     Window(WindowChange),
     Command(commands::Call),
+    Dragged(Dragged),
+    /// Whether something took what was dragged.
+    Dropped(bool),
     /// The pointer or the focus came, or left.
     Inside(bool),
 }
@@ -226,6 +238,18 @@ impl EventState {
             ref other => unreachable!("a listener for the window got {other:?}"),
         }
     }
+    pub(crate) fn dragged(&self) -> &Dragged {
+        match &self.data {
+            Data::Dragged(drag) => drag,
+            other => unreachable!("a listener for a drag got {other:?}"),
+        }
+    }
+    pub(crate) fn was_dropped(&self) -> bool {
+        match self.data {
+            Data::Dropped(was_dropped) => was_dropped,
+            ref other => unreachable!("a listener for the end of a drag got {other:?}"),
+        }
+    }
     pub(crate) fn command(&self) -> &commands::Call {
         match &self.data {
             Data::Command(call) => call,
@@ -263,12 +287,19 @@ pub(crate) struct Pointer {
     pub captured: Option<Named>,
     /// The button whose release ends the capture. None if none was down, and then any does.
     captured_by: Option<PointerButton>,
+    /// Whether this press has asked its elements for a drag.
+    pub tried_drag: bool,
     /// Where the last button was pressed.
-    pressed_at: [f32; 2],
+    pub pressed_at: [f32; 2],
     /// The input whose text the pointer selects.
     pub selecting: Option<Named>,
 }
 
+impl Pointer {
+    pub fn position(&self) -> Option<[f32; 2]> {
+        self.position
+    }
+}
 impl Tree {
     /// The topmost element at a position in the window.
     pub(crate) fn hit(&self, position: [f32; 2]) -> Option<u32> {
@@ -345,24 +376,25 @@ impl Tree {
             })
             || self.has_tooltip(e)
     }
+    /// Whether an element has a listener for an event.
+    pub(crate) fn listens(&self, e: u32, on: On) -> bool {
+        let own = self
+            .extra(e)
+            .is_some_and(|x| x.listeners.iter().any(|l| l.on == on));
+        own || self.row_of(e).is_some_and(|(list, record, part)| {
+            self.each(list).is_some_and(|each| {
+                let listeners = &each.template_of(record).listeners;
+                listeners.iter().any(|l| l.0 == part && l.1.on == on)
+            })
+        })
+    }
     /// All elements with a listener for an event.
     pub(crate) fn listening(&self, on: On) -> Vec<Named> {
-        let listens = |e: u32| {
-            let own = self
-                .extra(e)
-                .is_some_and(|x| x.listeners.iter().any(|l| l.on == on));
-            own || self.row_of(e).is_some_and(|(list, record, part)| {
-                self.each(list).is_some_and(|each| {
-                    let listeners = &each.template_of(record).listeners;
-                    listeners.iter().any(|l| l.0 == part && l.1.on == on)
-                })
-            })
-        };
         let mut found = Vec::new();
         for root in [self.root, self.layer] {
             let mut e = root;
             loop {
-                if listens(e) {
+                if self.listens(e, on) {
                     found.push((e, self.heads[e as usize].birth));
                 }
                 e = self.after(e, root);
@@ -441,7 +473,12 @@ impl Tree {
 impl Window {
     /// Gives an event the position in one element.
     fn localize(&self, e: u32, event: &EventState) {
-        if let Data::Pointer(pointer) = &event.data {
+        let pointer = match &event.data {
+            Data::Pointer(pointer) => Some(pointer),
+            Data::Dragged(drag) => Some(&drag.pointer),
+            _ => None,
+        };
+        if let Some(pointer) = pointer {
             let mut new = pointer.get();
             let (at, scale) = self.tree.window_place(e);
             new.target = None;
@@ -459,7 +496,13 @@ impl Window {
     }
     /// Calls the listeners of an element. Returns whether one of a control ran, or one of an
     /// element that acts as a button.
-    fn call(&self, (e, birth): Named, on: On, capture: bool, event: &EventState) -> bool {
+    pub(crate) fn call(
+        &self,
+        (e, birth): Named,
+        on: On,
+        capture: bool,
+        event: &EventState,
+    ) -> bool {
         if !self.tree.is_live(e, birth) {
             return false;
         }
@@ -604,6 +647,9 @@ impl Window {
     }
     /// The shape of the pointer at its last position.
     pub fn cursor(&self) -> Cursor {
+        if let Some(cursor) = self.drag_cursor() {
+            return cursor;
+        }
         let path = self.target();
         let mut found = self.enabled(&path).iter().filter_map(|&(e, birth)| {
             if !self.tree.is_live(e, birth) {
@@ -624,7 +670,9 @@ impl Window {
     }
     /// Finds the hovered elements again, and tells them.
     pub(crate) fn update_hover(&mut self) {
-        let hit = self.pointer.position.and_then(|at| self.tree.hit(at));
+        // While something is dragged, nothing else is meant.
+        let position = self.pointer.position.filter(|_| !drag::is_active());
+        let hit = position.and_then(|at| self.tree.hit(at));
         let new = hit.map_or_else(Vec::new, |e| self.tree.path(e));
         if new == self.pointer.hovered {
             return;
@@ -647,6 +695,12 @@ impl Window {
     /// The pointer moved to a position in logical pixels.
     pub fn pointer_moved(&mut self, position: [f32; 2]) {
         self.pointer.position = Some(position);
+        if self.is_drag_source() {
+            return self.drag_to(Some(position));
+        }
+        if self.try_drag(position) {
+            return;
+        }
         self.update_hover();
         let event = PointerEvent::new(position, None);
         let path = self.target();
@@ -683,6 +737,7 @@ impl Window {
                 self.tree.set_flag(e, flag::PRESSED, true);
             }
             self.pointer.pressed.clone_from(&path);
+            self.pointer.tried_drag = false;
         }
         let enabled = self.enabled(&path).to_vec();
         self.pointer.held.push((button, enabled));
@@ -727,6 +782,10 @@ impl Window {
         let Some(position) = self.pointer.position else {
             return;
         };
+        if button == PointerButton::Primary && self.is_drag_source() {
+            self.drop_drag();
+            return;
+        }
         let path = self.target();
         let event = PointerEvent::new(position, Some(button));
         self.pointer.held.retain(|held| held.0 != button);
@@ -770,6 +829,17 @@ impl Window {
         self.pointer.captured_by = None;
         self.pointer.captured.take()
     }
+    /// After an area scrolled below the pointer, what it holds is somewhere else.
+    pub(crate) fn follow_scroll(&mut self) {
+        match self.has_drag_above() {
+            true => self.aim_again(),
+            false => {
+                if let Some(position) = self.pointer.position {
+                    self.drag_text(position);
+                }
+            }
+        }
+    }
     /// Whether an element captured the pointer. A finger then does not scroll.
     fn has_captured(&self) -> bool {
         self.pointer.captured.is_some()
@@ -790,6 +860,9 @@ impl Window {
         if button == PointerButton::Primary {
             self.pointer.selecting = None;
             self.drop_text();
+            if self.is_drag_source() {
+                self.cancel_drag();
+            }
         }
         let captured = self.release_capture(button);
         let held = &mut self.pointer.held;
