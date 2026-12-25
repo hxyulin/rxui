@@ -3,19 +3,15 @@
 //! The numbers are bytes of the heap and thousands of CPU instructions, without shaping of text, the
 //! backend and the GPU driver.
 #![allow(unsafe_code, reason = "counts the memory of this program")]
-#[path = "shared/forms.rs"]
-mod forms;
 #[path = "shared/usage.rs"]
 mod usage;
 
-use forms::{SplitPosition, checkbox, select, split_row};
 use rxui_slice::{
-    Align, Color, Entity, ListValue, PointerButton, RowUi, Ui, Value, View, embed::Window,
-    render::text::FixedText,
+    Align, Color, Entity, ListValue, PointerButton, RowUi, Ui, Value, View, controls::*,
+    embed::Window, render::text::FixedText,
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},
-    hint::black_box,
     sync::atomic::{AtomicIsize, Ordering::Relaxed},
 };
 use usage::instructions;
@@ -44,46 +40,70 @@ fn median(mut all: Vec<u64>) -> f64 {
     all[all.len() / 2] as f64 / 1e3
 }
 
-/// Many of the same.
-struct Many {
-    count: usize,
-    fill: fn(&mut Ui<'_, Self>, &Self),
+/// What one control changes.
+struct Values {
     on: Value<bool>,
     size: Value<u32>,
+    part: Value<f32>,
+    text: Value<String>,
     at: Value<SplitPosition>,
+}
+/// Changes the value of a control.
+type Change = fn(&Values, bool);
+/// Many of the same.
+struct Many {
+    all: Vec<Values>,
+    names: ListValue<String>,
+    fill: fn(&mut Ui<'_, Self>, &Self, &Values),
 }
 impl View for Many {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column().show(|ui| {
-            for _ in 0..self.count {
-                (self.fill)(ui, self);
+            for values in &self.all {
+                (self.fill)(ui, self, values);
             }
         });
     }
 }
-fn each(name: &str, fill: fn(&mut Ui<'_, Many>, &Many)) {
-    let make = |count| {
-        let view = Entity::new(Many {
-            count,
-            fill,
+/// Bytes, instructions to create one, and instructions of a frame after one change.
+fn each(name: &str, change: Option<Change>, fill: fn(&mut Ui<'_, Many>, &Many, &Values)) {
+    let engine = &mut FixedText::default();
+    let mut make = |count| {
+        let values = |_| Values {
             on: Value::new(false),
             size: Value::new(1),
+            part: Value::new(0.),
+            text: Value::new(String::new()),
             at: Value::new(SplitPosition::Pixels(60.)),
+        };
+        let view = Entity::new(Many {
+            all: (0..count).map(values).collect(),
+            names: ListValue::from(["one", "two", "three"].map(str::to_owned)),
+            fill,
         });
         let (live, before) = (LIVE.load(Relaxed), instructions());
         let mut window = Window::new(&view, SIZE, 1.);
-        window.frame(&mut FixedText::default());
+        window.frame(engine);
         let spent = instructions() - before;
-        let bytes = LIVE.load(Relaxed) - live;
-        black_box(&window);
-        (bytes, spent)
+        (LIVE.load(Relaxed) - live, spent, view, window)
     };
     const COUNT: usize = 2000;
-    let (empty, _) = make(0);
-    let runs: Vec<_> = (0..9).map(|_| make(COUNT)).collect();
-    let bytes = (runs[0].0 - empty) as usize / COUNT;
-    let create = median(runs.iter().map(|r| r.1).collect()) / COUNT as f64;
-    println!("{name:<32}{bytes:>8} bytes{create:>10.1} to create");
+    let empty = make(0).0;
+    let runs: Vec<_> = (0..9).map(|_| make(COUNT).1).collect();
+    let (bytes, _, view, mut window) = make(COUNT);
+    let bytes = (bytes - empty) as usize / COUNT;
+    let create = median(runs) / COUNT as f64;
+    print!("{name:<32}{bytes:>8} bytes{create:>10.1} to create");
+    if let Some(change) = change {
+        let spent = (0..101).map(|i| {
+            let before = instructions();
+            view.read(|view| change(&view.all[3], i % 2 == 0));
+            window.frame(engine);
+            instructions() - before
+        });
+        print!("{:>10.1} to change one", median(spent.collect()));
+    }
+    println!();
 }
 
 struct Item {
@@ -222,26 +242,74 @@ fn rows(name: &str, count: usize, is_virtual: bool, fill: fn(Row<'_, '_>)) {
 
 fn main() {
     println!("Each of 2,000, in thousands of instructions\n");
-    each("label", |ui, _| {
+    each("label", None, |ui, _, _| {
         ui.label("text");
     });
-    each("button with a listener", |ui, _| {
+    each("button with a listener", None, |ui, _, _| {
         ui.button("text").on_click(|_, _| ());
     });
-    each("checkbox", |ui, view| {
-        ui.add(checkbox(&view.on, "text"));
+    let on: Option<Change> = Some(|v, on| v.on.set(on));
+    each("checkbox", on, |ui, _, v| {
+        ui.add(checkbox(&v.on, "text"));
     });
-    each("select, closed, 3 options", |ui, view| {
-        let select = select(&view.size).option(1, "one").option(2, "two");
+    each("switch", on, |ui, _, v| {
+        ui.add(switch(&v.on, "text"));
+    });
+    each("disclosure", on, |ui, _, v| {
+        ui.add(disclosure(&v.on, "text"));
+    });
+    let size: Option<Change> = Some(|v, on| v.size.set(1 + u32::from(on)));
+    each("radio, 3 options", size, |ui, _, v| {
+        let radio = radio(&v.size).option(1, "one").option(2, "two");
+        ui.add(radio.option(3, "three"));
+    });
+    each("segmented, 3 options", size, |ui, _, v| {
+        let segmented = segmented(&v.size).option(1, "one").option(2, "two");
+        ui.add(segmented.option(3, "three"));
+    });
+    each("tabs, 3 pages", size, |ui, _, v| {
+        let strip = tabs(&v.size).tab(1, "one").tab(2, "two");
+        ui.add(strip.tab(3, "three"));
+    });
+    each("select, closed, 3 options", size, |ui, _, v| {
+        let select = select(&v.size).option(1, "one").option(2, "two");
         ui.add(select.option(3, "three"));
     });
-    each("split with two labels", |ui, view| {
+    let text: Option<Change> = Some(|v, on| v.text.set((if on { "a" } else { "b" }).into()));
+    each("combobox, closed", text, |ui, view, v| {
+        ui.add(combobox(&view.names, String::clone).value(&v.text));
+    });
+    let part: Option<Change> = Some(|v, on| v.part.set(if on { 0.5 } else { 0.25 }));
+    each("slider", part, |ui, _, v| {
+        ui.add(slider(&v.part));
+    });
+    each("progress", part, |ui, _, v| {
+        ui.add(progress(&v.part));
+    });
+    each("number field", size, |ui, _, v| {
+        ui.add(number_field(&v.size));
+    });
+    each("text input", text, |ui, _, v| {
+        ui.text_input(&v.text);
+    });
+    each("text input in a field", text, |ui, _, v| {
+        ui.add(field("label", |ui| {
+            ui.text_input(&v.text);
+        }));
+    });
+    each("callout", None, |ui, _, _| {
+        ui.add(callout(Tone::Accent, "text"));
+    });
+    let at: Option<Change> = Some(|v, on| {
+        v.at.set(SplitPosition::Pixels(if on { 80. } else { 60. }));
+    });
+    each("split with two labels", at, |ui, _, v| {
         let [first, second] = ["left", "right"].map(|text| {
             ui.content(move |_, ui| {
                 ui.label(text);
             })
         });
-        ui.add(split_row(&view.at, first, second)).height(20.);
+        ui.add(split_row(&v.at, first, second)).height(20.);
     });
     for (is_virtual, name) in [(true, "ui.list"), (false, "ui.each")] {
         println!("\n10,000 rows in {name}");
