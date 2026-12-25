@@ -27,13 +27,7 @@ thread_local! {
 impl KeyId {
     /// The hash of a key. Within one thread, it is always the same.
     pub fn of(key: impl Hash) -> Self {
-        let [a, b] = START.with(|start| {
-            start.states.each_ref().map(|start| {
-                let mut hasher = start.build_hasher();
-                key.hash(&mut hasher);
-                hasher.finish()
-            })
-        });
+        let [a, b] = START.with(|start| start.states.each_ref().map(|start| start.hash_one(&key)));
         // One number of 2^64 has to stand for another one.
         Self(NonZeroU64::new(a).unwrap_or(NonZeroU64::MIN), b)
     }

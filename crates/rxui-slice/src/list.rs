@@ -444,9 +444,9 @@ impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> Derive for ListNode<T, F> {
         }
     }
 }
-/// Makes a filtered, sorted or shortened list from a [`ListValue`] or another derived one. Its rows are rows of the source and keep their IDs,
-/// so a selection works for both. `f` changes the rows of the source, and runs again when the source or a value
-/// that it reads changes.
+/// Makes a filtered, sorted or shortened list from a [`ListValue`] or another derived one. Its rows
+/// are rows of the source and keep their IDs, so a selection works for both. `f` changes the rows of
+/// the source, and runs again when the source or a value that it reads changes.
 ///
 /// # Panics
 /// Showing the list panics if `f` repeats a row.

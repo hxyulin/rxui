@@ -302,11 +302,11 @@ impl Metal {
         self.videos.insert(video, Video::with(lent));
         Ok(())
     }
-    /// Lets go of everything that only ended frames read.
     #[cfg(all(test, feature = "window"))]
     pub(crate) fn video_count(&self) -> usize {
         self.videos.len()
     }
+    /// Lets go of everything that only ended frames read.
     #[cfg(feature = "window")]
     pub(crate) fn free_finished(&mut self) {
         self.collect();

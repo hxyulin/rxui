@@ -219,7 +219,7 @@ fn a_reaction_ends_with_its_task_and_otherwise_with_its_entity() {
         entity.read(|seen| *seen)
     };
     // Dropping the name changes nothing, and neither does a detached task.
-    drop(watch());
+    let _ = watch();
     assert_eq!(change(1), 1);
     let task = watch().into_task();
     assert_eq!(change(2), 3);
