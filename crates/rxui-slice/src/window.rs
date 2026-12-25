@@ -3,9 +3,11 @@ use crate::{
     each::{Each, Part, PartBind, Pulled, Record},
     edit::{Clipboard, Input, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
+    focus::KeyCode,
     follow::{self, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
     input::{Named, Pointer},
     list::{RowId, Step},
+    native::{self, Shared},
     record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, Setting, Site},
     refs::{ElementRef, has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
@@ -70,6 +72,10 @@ pub struct Window {
     /// When the caret started to blink.
     pub(crate) blink_from: Duration,
     pub(crate) press: Press,
+    /// Raw keys that are down, and the elements that got their press.
+    pub(crate) raw_held: Vec<(KeyCode, Vec<Named>)>,
+    /// Shared with the handles of the application.
+    pub(crate) native: Rc<Shared>,
     #[cfg(debug_assertions)]
     pub(crate) checks: crate::check::Checks,
 }
@@ -124,6 +130,8 @@ impl Window {
             time: Duration::ZERO,
             blink_from: Duration::ZERO,
             press: Press::default(),
+            raw_held: Vec::new(),
+            native: native::enter(id),
             #[cfg(debug_assertions)]
             checks: Default::default(),
         };

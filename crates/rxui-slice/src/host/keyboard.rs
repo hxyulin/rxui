@@ -1,53 +1,112 @@
 //! Keys and input methods.
-use crate::{Key, KeyEvent, Modifiers, Window};
+use crate::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent, Window};
 use winit::{
     dpi::{LogicalPosition, LogicalSize},
     event::{ElementState, Ime, KeyEvent as NativeKey, WindowEvent},
-    keyboard::{Key as LogicalKey, ModifiersState, NamedKey},
+    keyboard::{KeyCode as Place, Key as LogicalKey, ModifiersState, NamedKey, PhysicalKey},
     platform::modifier_supplement::KeyEventExtModifierSupplement,
 };
+
+/// A key of the system went down or up.
+#[derive(Clone, Debug)]
+pub(super) struct Press {
+    pub place: PhysicalKey,
+    pub key: Key,
+    pub is_down: bool,
+    pub repeat: bool,
+    /// What the key writes.
+    pub text: Option<String>,
+}
+impl Press {
+    fn new(event: &NativeKey) -> Self {
+        Self {
+            place: event.physical_key,
+            key: key(&event.key_without_modifiers()),
+            is_down: event.state == ElementState::Pressed,
+            repeat: event.repeat,
+            text: event.text_with_all_modifiers().map(str::to_owned),
+        }
+    }
+}
 
 /// The keyboard of one window.
 #[derive(Debug, Default)]
 pub(super) struct Keyboard {
     held: Modifiers,
+    /// Keys that were pressed in this window and not released yet.
+    pub down: Vec<(PhysicalKey, KeyCode)>,
     /// Whether the window gets the keys.
     pub is_active: bool,
     /// Where the input method shows its list. None while no input has the focus.
     caret: Option<[f32; 4]>,
 }
 impl Keyboard {
+    /// The window got the keyboard, or lost it.
+    pub fn set_active(&mut self, is_active: bool) {
+        self.is_active = is_active;
+        if !is_active {
+            self.held = Modifiers::default();
+        }
+    }
     pub fn event(&mut self, window: &mut Window, event: &WindowEvent) {
         match event {
-            WindowEvent::Focused(is_active) => {
-                self.is_active = *is_active;
-                if !is_active {
-                    self.held = Modifiers::default();
-                }
-            }
             WindowEvent::ModifiersChanged(new) => self.held = modifiers(new.state()),
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                self.key(window, event);
-            }
+            // X11 makes up events for keys that are down when the focus changes.
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => self.key(window, Press::new(event)),
             WindowEvent::Ime(Ime::Preedit(text, caret)) => {
                 window.composition_changed(text, caret.map_or(text.len(), |(_, end)| end));
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
                 window.text_committed(text);
             }
+            // Its last text will not come.
+            WindowEvent::Ime(Ime::Disabled) => {
+                window.composition_changed("", 0);
+            }
             _ => {}
         }
     }
-    fn key(&self, window: &mut Window, event: &NativeKey) {
+    /// Gives a key to the window, first as a raw key. A key counts from its press in this window
+    /// until its release, or until the host lets go of it. Everything else is left out.
+    pub fn key(&mut self, window: &mut Window, press: Press) {
+        let raw = RawKeyEvent {
+            code: code(press.place),
+            pressed: press.is_down,
+            repeat: press.repeat,
+        };
+        let known = self.down.iter().position(|(place, _)| *place == press.place);
+        match (press.is_down, known) {
+            (true, None) if press.repeat => return,
+            (true, None) => self.down.push((press.place, raw.code)),
+            // The system lost the release.
+            (true, Some(_)) if !press.repeat => {
+                window.raw_key(RawKeyEvent {
+                    pressed: false,
+                    ..raw
+                });
+            }
+            (true, Some(_)) => {}
+            (false, None) => return,
+            (false, Some(at)) => {
+                self.down.remove(at);
+            }
+        }
+        if window.raw_key(raw) || !press.is_down {
+            return;
+        }
         let used = window.key_pressed(KeyEvent {
-            key: key(&event.key_without_modifiers()),
+            key: press.key,
             modifiers: self.held,
-            repeat: event.repeat,
+            repeat: press.repeat,
         });
         if used || self.held.control || self.held.meta {
             return;
         }
-        if let Some(text) = event.text_with_all_modifiers()
+        if let Some(text) = &press.text
             && !text.contains(char::is_control)
         {
             window.text_committed(text);
@@ -74,6 +133,39 @@ fn modifiers(state: ModifiersState) -> Modifiers {
         control: state.control_key(),
         alt: state.alt_key(),
         meta: state.super_key(),
+    }
+}
+/// The place of a key, with its name on a US keyboard.
+fn code(place: PhysicalKey) -> KeyCode {
+    let PhysicalKey::Code(place) = place else {
+        return KeyCode::Other;
+    };
+    match place {
+        Place::Backquote => KeyCode::Backquote,
+        Place::Enter => KeyCode::Enter,
+        Place::Escape => KeyCode::Escape,
+        Place::Tab => KeyCode::Tab,
+        Place::Space => KeyCode::Space,
+        Place::ShiftLeft => KeyCode::ShiftLeft,
+        Place::ShiftRight => KeyCode::ShiftRight,
+        Place::ControlLeft => KeyCode::ControlLeft,
+        Place::ControlRight => KeyCode::ControlRight,
+        Place::AltLeft => KeyCode::AltLeft,
+        Place::AltRight => KeyCode::AltRight,
+        Place::ArrowLeft => KeyCode::Left,
+        Place::ArrowRight => KeyCode::Right,
+        Place::ArrowUp => KeyCode::Up,
+        Place::ArrowDown => KeyCode::Down,
+        // The names of the others are `KeyA`, `Digit1` and `F1`.
+        _ => {
+            let name = format!("{place:?}");
+            let last = |head: &str| name.strip_prefix(head)?.parse::<char>().ok();
+            if let Some(c) = last("Key").or_else(|| last("Digit")) {
+                return KeyCode::Char(c);
+            }
+            let number = name.strip_prefix('F').and_then(|n| n.parse().ok());
+            number.map_or(KeyCode::Other, KeyCode::Function)
+        }
     }
 }
 fn key(key: &LogicalKey) -> Key {
@@ -117,5 +209,15 @@ mod tests {
         assert_eq!(key(&LogicalKey::Named(NamedKey::Space)), Key::Char(' '));
         assert_eq!(key(&LogicalKey::Named(NamedKey::F5)), Key::Other);
         assert_eq!(key(&LogicalKey::Dead(None)), Key::Other);
+    }
+    #[test]
+    fn places_have_the_names_of_a_us_keyboard() {
+        let code = |place| code(PhysicalKey::Code(place));
+        assert_eq!(code(Place::KeyW), KeyCode::Char('W'));
+        assert_eq!(code(Place::Digit7), KeyCode::Char('7'));
+        assert_eq!(code(Place::F12), KeyCode::Function(12));
+        assert_eq!(code(Place::ArrowUp), KeyCode::Up);
+        assert_eq!(code(Place::Numpad7), KeyCode::Other);
+        assert_eq!(code(Place::Fn), KeyCode::Other);
     }
 }

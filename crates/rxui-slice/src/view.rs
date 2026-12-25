@@ -6,6 +6,7 @@ use crate::{
     focus::{KeyEvent, RawKeyEvent},
     input::{EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row},
+    native::{MotionEvent, WindowChange},
     popup::{Place, PopupSpec},
     record::{
         Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
@@ -847,7 +848,18 @@ listeners! {
     /// A key went down or up, at its place on the keyboard. This comes before [`Self::on_key`],
     /// for applications that read held keys, such as a game. `cx.prevent_default()` stops
     /// everything else that the key does: listeners, text, shortcuts and moving the focus.
+    ///
+    /// All events of a held key go to the elements that got its press. The release also comes when
+    /// the window loses the focus or the pointer lock ends, and also to an element that became
+    /// disabled. So no key stays held.
     on_raw_key RawKeyEvent, RawKey false raw_key;
+    /// The mouse moved while the pointer is locked, see [`crate::WindowHandle::lock_pointer`]. The
+    /// events go to the element with the focus and those around it, or to the outermost element.
+    /// Each movement comes alone, with its own time.
+    on_motion MotionEvent, Motion false motion;
+    /// The focus, the pointer lock or fullscreen of the window changed. Each element that listens
+    /// gets this, wherever the focus is.
+    on_window WindowChange, Window false window;
     /// The keyboard focus came to the element or into it, or left it.
     on_focus bool, Focus false inside;
 }
