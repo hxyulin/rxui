@@ -33,6 +33,7 @@ mod edits;
 mod hazards;
 mod heights;
 mod icons;
+mod idle;
 mod input;
 mod keys;
 mod layout;

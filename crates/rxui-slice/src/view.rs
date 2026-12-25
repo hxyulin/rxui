@@ -18,7 +18,7 @@ use crate::{
     record::{
         Background, Bound, Call, Content, Fill, Filled, Hook, Node, NodeContent, NodeListener,
         OfView, OwnSpec, Prop, PropOf, Recorder, Run, Setting, Shows, Site, Target, Text,
-        TextSource, report,
+        TextSource, push_few, report,
     },
     refs::ElementRef,
     rows::{AnyList, Shown},
@@ -1429,13 +1429,14 @@ macro_rules! listeners {
             #[track_caller]
             pub(crate) fn listen(mut self, on: On, capture: bool, call: Rc<dyn Fn(&EventState)>) -> Self {
                 let of_control = self.ui.is_control();
-                self.node().listeners.push(NodeListener {
+                let listener = NodeListener {
                     on,
                     capture,
                     of_control,
                     call: Call::View(call),
                     site: Site::here(),
-                });
+                };
+                push_few(&mut self.node().listeners, 1, listener);
                 self
             }
             #[track_caller]
