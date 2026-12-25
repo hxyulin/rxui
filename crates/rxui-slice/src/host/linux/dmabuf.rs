@@ -195,9 +195,9 @@ impl Buffer {
     }
     /// Waits until the decoder has finished, if nobody else does that. The decoder has to have
     /// started.
-    pub fn wait_until_written(&self) {
+    pub fn wait_until_written(&self) -> Result<(), Refusal> {
         match self {
-            Self::Wayland(_) => {}
+            Self::Wayland(_) => Ok(()),
             #[cfg(feature = "wgpu")]
             Self::Gpu(gpu) => gpu.wait_until_written(),
         }

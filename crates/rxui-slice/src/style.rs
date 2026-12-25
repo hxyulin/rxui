@@ -2,7 +2,7 @@
 use crate::{scene::Paint, text::TextStyle};
 use std::{
     collections::HashMap,
-    hash::{BuildHasherDefault, Hash, Hasher},
+    hash::{BuildHasherDefault, Hasher},
 };
 
 /// Where children are across the direction of a row or column, or one child in its place.
@@ -233,67 +233,88 @@ impl LayoutStyle {
     }
 }
 
-/// A style as a key. The bytes decide, so NaN is equal to itself.
-#[derive(Clone, Copy)]
-struct Key(Style);
-impl PartialEq for Key {
-    fn eq(&self, other: &Self) -> bool {
-        bytemuck::bytes_of(&self.0) == bytemuck::bytes_of(&other.0)
-    }
+/// The bytes decide, so NaN is equal to itself.
+fn is_same(a: &Style, b: &Style) -> bool {
+    bytemuck::bytes_of(a) == bytemuck::bytes_of(b)
 }
-impl Eq for Key {}
-impl Hash for Key {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write(bytemuck::bytes_of(&self.0));
-    }
+/// Fast and only for trusted styles.
+fn hash(style: &Style) -> u64 {
+    // Words of a fixed size are much faster than chunks whose last one can be shorter.
+    let (words, rest) = bytemuck::bytes_of(style).as_chunks::<8>();
+    let (rest, none) = rest.as_chunks::<4>();
+    debug_assert!(none.is_empty(), "a style has only fields of four bytes");
+    let rest = rest.iter().map(|w| u64::from(u32::from_le_bytes(*w)));
+    let words = words.iter().map(|w| u64::from_le_bytes(*w)).chain(rest);
+    let hash = words.fold(0u64, |hash, word| {
+        (hash.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95)
+    });
+    hash ^ hash >> 32
 }
-/// Fast and only for trusted keys.
+/// Takes a number that is a hash already.
 #[derive(Default)]
-struct WordHasher(u64);
-impl Hasher for WordHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        // Words of a fixed size are much faster than chunks whose last one can be shorter. A
-        // style has only fields of four bytes.
-        let (words, rest) = bytes.as_chunks::<4>();
-        debug_assert!(rest.is_empty());
-        for word in words {
-            self.0 = (self.0.rotate_left(5) ^ u64::from(u32::from_le_bytes(*word)))
-                .wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
+struct IsHash(u64);
+impl Hasher for IsHash {
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("the keys are `u64`");
+    }
+    fn write_u64(&mut self, hash: u64) {
+        self.0 = hash;
     }
     fn finish(&self) -> u64 {
-        self.0 ^ self.0 >> 32
+        self.0
     }
 }
 
-/// All styles in use, each once.
+/// All styles in use, each once. Two styles with the same hash are the exception: the second one
+/// is not in the index, so an equal one gets another place.
 #[derive(Default)]
 pub(crate) struct Styles {
     list: Vec<Style>,
     uses: Vec<u32>,
+    hashes: Vec<u64>,
     free: Vec<u32>,
-    index: HashMap<Key, u32, BuildHasherDefault<WordHasher>>,
+    /// What [`Self::add`] returned last.
+    last: u32,
+    /// The place for a hash.
+    index: HashMap<u64, u32, BuildHasherDefault<IsHash>>,
 }
 impl Styles {
     /// Returns the index of a style and counts one more use.
     pub fn add(&mut self, style: &Style) -> u32 {
-        if let Some(&at) = self.index.get(&Key(*style)) {
+        // Neighbours often look the same, and comparing is faster than hashing.
+        if self.uses.get(self.last as usize).is_some_and(|n| *n > 0)
+            && is_same(self.get(self.last), style)
+        {
+            self.uses[self.last as usize] += 1;
+            return self.last;
+        }
+        let hash = hash(style);
+        let known = self.index.get(&hash).copied();
+        if let Some(at) = known
+            && is_same(self.get(at), style)
+        {
             self.uses[at as usize] += 1;
+            self.last = at;
             return at;
         }
         let at = match self.free.pop() {
             Some(at) => {
                 self.list[at as usize] = *style;
                 self.uses[at as usize] = 1;
+                self.hashes[at as usize] = hash;
                 at
             }
             None => {
                 self.list.push(*style);
                 self.uses.push(1);
+                self.hashes.push(hash);
                 self.list.len() as u32 - 1
             }
         };
-        self.index.insert(Key(*style), at);
+        if known.is_none() {
+            self.index.insert(hash, at);
+        }
+        self.last = at;
         at
     }
     pub fn retain(&mut self, at: u32, uses: u32) {
@@ -303,12 +324,19 @@ impl Styles {
         let uses = &mut self.uses[at as usize];
         *uses -= 1;
         if *uses == 0 {
-            self.index.remove(&Key(self.list[at as usize]));
+            let hash = self.hashes[at as usize];
+            if self.index.get(&hash) == Some(&at) {
+                self.index.remove(&hash);
+            }
             self.free.push(at);
         }
     }
     pub fn get(&self, at: u32) -> &Style {
         &self.list[at as usize]
+    }
+    #[cfg(test)]
+    pub fn places(&self) -> usize {
+        self.list.len()
     }
     #[cfg(test)]
     pub fn len(&self) -> usize {

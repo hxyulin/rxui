@@ -101,6 +101,7 @@ pub(crate) struct TypedRows<V: 'static, T> {
     items: RefCell<Vec<Option<Row<T>>>>,
     pulled: RefCell<Vec<Option<Row<T>>>>,
     seen: Cell<Option<u64>>,
+    choices: RefCell<Vec<usize>>,
 }
 impl<V, T> TypedRows<V, T> {
     pub fn new(entity: Entity<V>, place: u64, list: ListValue<T>, fns: RowFns<V, T>) -> Self {
@@ -112,10 +113,25 @@ impl<V, T> TypedRows<V, T> {
             items: RefCell::default(),
             pulled: RefCell::default(),
             seen: Cell::new(None),
+            choices: RefCell::default(),
         }
     }
 }
 impl<V: 'static, T: 'static> TypedRows<V, T> {
+    // Decide all variants before the window changes the first record.
+    fn prepare(&self, pulled: Vec<Option<Row<T>>>) {
+        let variants = &self.fns.variants;
+        if !variants.is_empty() {
+            let mut choices = self.choices.borrow_mut();
+            choices.clear();
+            choices.extend(pulled.iter().map(|row| {
+                row.as_ref()
+                    .and_then(|row| variants.iter().position(|test| test(row)))
+                    .unwrap_or(variants.len())
+            }));
+        }
+        drop(self.pulled.replace(pulled));
+    }
     fn row(&self, record: u32) -> Row<T> {
         self.items.borrow()[record as usize]
             .clone()
@@ -127,24 +143,31 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
         self.list.len()
     }
     fn pull(&self) -> Pulled {
-        let mut pulled = self.pulled.borrow_mut();
+        let seen = Cell::new(self.seen.take());
+        let mut pulled = self.pulled.take();
         pulled.clear();
-        if let Some(steps) = self.list.changes_since(&self.seen, &mut pulled) {
-            return Pulled::Steps(steps);
-        }
-        pulled.clear();
-        self.list.with(|rows| {
-            pulled.extend(rows.iter().cloned().map(Some));
-            Pulled::All(rows.iter().map(Row::id).collect())
-        })
+        let result = if let Some(steps) = self.list.changes_since(&seen, &mut pulled) {
+            Pulled::Steps(steps)
+        } else {
+            pulled.clear();
+            self.list.with(|rows| {
+                pulled.extend(rows.iter().cloned().map(Some));
+                Pulled::All(rows.iter().map(Row::id).collect())
+            })
+        };
+        self.prepare(pulled);
+        self.seen.set(seen.get());
+        result
     }
     fn pull_rows(&self, places: &[usize]) -> Vec<RowId> {
-        self.list.with(|rows| {
-            let mut pulled = self.pulled.borrow_mut();
-            pulled.clear();
+        let mut pulled = self.pulled.take();
+        pulled.clear();
+        let ids = self.list.with(|rows| {
             pulled.extend(places.iter().map(|at| Some(rows[*at].clone())));
             places.iter().map(|at| Row::id(&rows[*at])).collect()
-        })
+        });
+        self.prepare(pulled);
+        ids
     }
     fn position(&self, id: RowId, last: usize) -> Option<usize> {
         self.list.with(|rows| {
@@ -159,11 +182,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             .peek(|view| self.fns.facts[fact as usize].run(view, &row, out))
     }
     fn template(&self, pulled: usize) -> usize {
-        let rows = self.pulled.borrow();
-        let row = rows[pulled].as_ref().expect("the row is not assigned yet");
-        let variants = &self.fns.variants;
-        let found = variants.iter().position(|is_variant| is_variant(row));
-        found.unwrap_or(variants.len())
+        self.choices.borrow()[pulled]
     }
     fn assign(&self, pulled: usize, record: u32) -> bool {
         let row = self.pulled.borrow_mut()[pulled]
@@ -174,6 +193,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             items.resize_with(record as usize + 1, || None);
         }
         let old = items[record as usize].replace(row.clone());
+        drop(items);
         !old.is_some_and(|old| std::ptr::eq(&*old, &*row))
     }
     fn release(&self, record: u32) {
@@ -296,10 +316,15 @@ pub(crate) struct Each {
 impl Each {
     /// The places in the list of the rows that a virtual list has, in order.
     pub fn places(&self) -> impl Iterator<Item = usize> + '_ {
-        let range = self.range.clone().unwrap_or_default();
+        Self::places_in(self.range.clone().unwrap_or_default(), &self.kept)
+    }
+    pub fn places_in(
+        range: Range<usize>,
+        retained: &[(RowId, usize)],
+    ) -> impl Iterator<Item = usize> + '_ {
         let kept = |is_before: bool| {
             let start = range.start;
-            let kept = self.kept.iter().map(|k| k.1);
+            let kept = retained.iter().map(|k| k.1);
             kept.filter(move |at| (*at < start) == is_before)
         };
         kept(true).chain(range.clone()).chain(kept(false))

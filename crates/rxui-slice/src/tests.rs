@@ -37,6 +37,7 @@ mod places;
 mod popups;
 mod random;
 mod reactions;
+mod reuse;
 mod select;
 mod setup;
 mod spaces;

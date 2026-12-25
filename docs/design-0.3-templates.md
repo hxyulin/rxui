@@ -133,3 +133,11 @@ Each element, text and binding gets an ID from its place in the source. A change
 matched by these IDs, so a new label before a button does not move the listener of the button.
 
 The functions stay complete, and nothing works only in the macro.
+
+### Recovery after a panic
+
+Replacement computes keys and matches rows before publishing a new list.
+A failed key or variant leaves the previous rows in place.
+After a failed variant the next change compares the whole list.
+An in-place value edit can leave changes behind when it panics.
+RXUI then notifies followers. Unrun handlers stay queued.

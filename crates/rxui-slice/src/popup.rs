@@ -403,7 +403,14 @@ impl Window {
     }
     /// Closes popups whose control is disabled now. The application is asked, but cannot refuse. If
     /// it follows something that nobody sets, the popup is hidden until the control is usable.
+    #[inline]
     pub(crate) fn close_disabled(&mut self) {
+        if !self.tree.popups.is_empty() || !self.tree.blocked.is_empty() {
+            self.close_disabled_now();
+        }
+    }
+    #[inline(never)]
+    fn close_disabled_now(&mut self) {
         for _ in 0..8 {
             if self.tree.popups.is_empty() && self.tree.blocked.is_empty() {
                 return;

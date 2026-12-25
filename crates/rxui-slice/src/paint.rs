@@ -260,6 +260,7 @@ impl Tree {
         }
     }
     /// Where a child is, if the content of its parent starts at `spot`.
+    #[inline]
     fn child_spot(&self, child: u32, spot: Spot) -> Spot {
         match self.spaces_of(child)[0] {
             NONE => {
@@ -275,16 +276,25 @@ impl Tree {
     /// Where the content of an element is. None if the element is not in the scene, or is
     /// written anyway.
     fn content_spot(&self, e: u32) -> Option<Spot> {
-        let mut parent = e;
+        // This is `content_of`, but every binding gets here, so one walk does both.
+        let (mut parent, mut space, mut at) = (e, NONE, [0.; 2]);
         while parent != NONE {
             let head = &self.heads[parent as usize];
             let shown = head.kind == Kind::Group || head.flags & flag::WRITTEN != 0;
             if !shown || head.flags & (flag::MOVED | flag::FRESH) != 0 {
                 return None;
             }
+            if space == NONE {
+                let [group, content] = self.spaces_of(parent);
+                space = if content != NONE { content } else { group };
+                if space == NONE {
+                    let place = self.geometry[parent as usize].place;
+                    at = [at[0] + place[0], at[1] + place[1]];
+                }
+            }
             parent = self.links[parent as usize].parent;
         }
-        let (space, at) = self.content_of(e);
+        let space = if space == NONE { 0 } else { space };
         Some(Spot {
             at,
             ..self.start_of(space)
@@ -383,7 +393,8 @@ impl Tree {
                 )
             });
         }
-        // Often many neighbours moved, and what is around them stays where it is.
+        // Often many neighbours moved, and what is around them stays where it is. Most of those in
+        // a long list are not in the window before and after.
         let mut last = (NONE, None);
         for &e in &queue {
             let flags = self.heads[e as usize].flags;
@@ -404,6 +415,10 @@ impl Tree {
             if flags & flag::FRESH != 0 {
                 self.insert_tree(text, e, spot);
             } else if flags & flag::MOVED != 0 {
+                if flags & flag::WRITTEN == 0 && !self.is_near(e, spot) {
+                    self.heads[e as usize].flags &= !(flag::PAINT | flag::MOVED);
+                    continue;
+                }
                 self.write_moved(text, e, spot);
             } else {
                 self.heads[e as usize].flags &= !flag::PAINT;
@@ -451,6 +466,7 @@ impl Tree {
         out.retain(|d| !matches!(d, Draw::Instances(range) if range.is_empty()));
     }
     /// Whether an element, or something inside it, can be in the window.
+    #[inline]
     fn is_near(&self, e: u32, spot: Spot) -> bool {
         if self.heads[e as usize].kind == Kind::Group || self.has(e, flag::OVERFLOW) {
             return true;

@@ -3,7 +3,7 @@
 //! While a binding runs, each value that it reads notes it as a [`Follower`]. A change of the
 //! value puts its followers into the queue of their window. A follower whose birth number does
 //! not match any more belongs to something that is gone, and is ignored.
-use crate::{entity::is_updating, react, record::Site};
+use crate::{entity::is_updating, react};
 use std::{
     any::Any,
     cell::{Cell, RefCell},
@@ -13,7 +13,7 @@ use std::{
 };
 
 /// Names a binding, a part or a derived value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Follower {
     /// Index of the element, or of the derived value.
     pub element: u32,
@@ -47,12 +47,22 @@ pub(crate) const REACTIONS: u16 = 1;
 /// Windows count from this number.
 const FIRST_WINDOW: usize = 2;
 
+// A low, nonzero signature is exactly one source ID. All other sequences and
+// high IDs use the tagged form and require a membership check on the next run.
+const MULTIPLE: u32 = 1 << 31;
+#[derive(Clone, Copy)]
+enum Mode {
+    Off,
+    Fresh,
+    Again,
+    Single,
+    Membership,
+    Missing,
+}
+
 /// What is running now, for reads of values.
 struct Current {
-    active: Cell<bool>,
-    register: Cell<bool>,
-    /// The binding has not registered anywhere yet, so a duplicate can only be the last one.
-    fresh: Cell<bool>,
+    mode: Cell<Mode>,
     me: Cell<Follower>,
     /// The list of the running row, or nobody.
     list: Cell<Follower>,
@@ -66,7 +76,7 @@ struct Current {
 
 thread_local! {
     static CURRENT: Current = const { Current {
-        active: Cell::new(false), register: Cell::new(false), fresh: Cell::new(false),
+        mode: Cell::new(Mode::Off),
         me: Cell::new(Follower::NOBODY), list: Cell::new(Follower::NOBODY),
         read_selection: Cell::new(false), signature: Cell::new(0), level: Cell::new(0),
         #[cfg(debug_assertions)]
@@ -79,6 +89,7 @@ thread_local! {
     static EPOCH: Cell<u32> = const { Cell::new(1) };
     static VALUES_SET: Cell<u32> = const { Cell::new(0) };
     /// Increases with each change of state, for the check in debug builds.
+    #[cfg(debug_assertions)]
     static TOUCHED: Cell<u32> = const { Cell::new(0) };
     /// Increases when something changes that was read, but not followed.
     #[cfg(debug_assertions)]
@@ -87,8 +98,8 @@ thread_local! {
     static DERIVES: RefCell<Vec<DeriveEntry>> = const { RefCell::new(Vec::new()) };
     static FREE_DERIVES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     static DERIVING: Cell<bool> = const { Cell::new(false) };
-    /// Derived values that need an entity which was being updated.
-    static LATER: RefCell<Vec<Follower>> = const { RefCell::new(Vec::new()) };
+    /// Derived values waiting for an entity update or an outer read to end.
+    static LATER: RefCell<Vec<Retry>> = const { RefCell::new(Vec::new()) };
 }
 
 #[inline]
@@ -105,7 +116,9 @@ pub(crate) fn new_birth() -> u32 {
 pub(crate) fn new_id() -> u32 {
     next(&NEXT_ID)
 }
+#[inline]
 pub(crate) fn touch() {
+    #[cfg(debug_assertions)]
     TOUCHED.set(TOUCHED.get().wrapping_add(1));
 }
 #[cfg(debug_assertions)]
@@ -124,7 +137,7 @@ pub(crate) fn take_values_set() -> u32 {
 /// What a run read.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Reads {
-    /// Changes if the run read other values, or in another order. Never zero.
+    /// Zero for a missing subscription. Otherwise a filter for retiring obsolete followers.
     pub signature: u32,
     pub selection: bool,
     level: u32,
@@ -136,8 +149,8 @@ pub(crate) enum Track {
     Off,
     /// The same for the build of a view. Debug builds look again after a change of what it read.
     Build,
-    /// Only the signature is computed.
-    Signature,
+    /// Check membership too. A matching hash alone cannot prove subscription.
+    Signature(u32),
     /// Registers a follower that has never been registered before.
     Fresh,
     /// Registers a follower that may be registered already.
@@ -162,49 +175,54 @@ pub(crate) fn run<R>(
     }
     #[cfg(debug_assertions)]
     let _builds = Builds(CURRENT.with(|c| c.builds.replace(matches!(track, Track::Build))));
-    struct Restore([bool; 4], Follower, Follower, u32, u32);
-    impl Drop for Restore {
+    struct Restore<'a>(&'a Current, Mode, bool, Follower, Follower, u32, u32);
+    impl Drop for Restore<'_> {
         fn drop(&mut self) {
-            CURRENT.with(|c| {
-                c.active.set(self.0[0]);
-                c.register.set(self.0[1]);
-                c.fresh.set(self.0[2]);
-                c.read_selection.set(self.0[3]);
-                c.me.set(self.1);
-                c.list.set(self.2);
-                c.signature.set(self.3);
-                c.level.set(self.4);
-            });
+            let c = self.0;
+            c.mode.set(self.1);
+            c.read_selection.set(self.2);
+            c.me.set(self.3);
+            c.list.set(self.4);
+            c.signature.set(self.5);
+            c.level.set(self.6);
         }
     }
-    let restore = CURRENT.with(|c| {
-        Restore(
-            [
-                c.active
-                    .replace(!matches!(track, Track::Off | Track::Build)),
-                c.register
-                    .replace(matches!(track, Track::Fresh | Track::Again)),
-                c.fresh.replace(matches!(track, Track::Fresh)),
-                c.read_selection.replace(false),
-            ],
+    let mode = match track {
+        Track::Off | Track::Build => Mode::Off,
+        Track::Fresh => Mode::Fresh,
+        Track::Again => Mode::Again,
+        Track::Signature(old) if old & MULTIPLE != 0 => Mode::Membership,
+        Track::Signature(_) => Mode::Single,
+    };
+    // Finding the state of the thread takes a call, so this does it once.
+    CURRENT.with(|c| {
+        let restore = Restore(
+            c,
+            c.mode.replace(mode),
+            c.read_selection.replace(false),
             c.me.replace(me),
             c.list.replace(list),
-            c.signature.replace(1),
+            c.signature.replace(0),
             c.level.replace(0),
-        )
-    });
-    let result = f();
-    let reads = CURRENT.with(|c| Reads {
-        signature: c.signature.get().max(1),
-        selection: c.read_selection.get(),
-        level: c.level.get(),
-    });
-    drop(restore);
-    (result, reads)
+        );
+        let result = f();
+        let is_missing = matches!(mode, Mode::Membership) && matches!(c.mode.get(), Mode::Missing);
+        let reads = Reads {
+            signature: match c.signature.get() {
+                _ if is_missing => 0,
+                0 => MULTIPLE,
+                id => id,
+            },
+            selection: c.read_selection.get(),
+            level: c.level.get(),
+        };
+        drop(restore);
+        (result, reads)
+    })
 }
 /// Whether a binding or a part runs now.
 pub(crate) fn is_running() -> bool {
-    CURRENT.with(|c| c.active.get())
+    CURRENT.with(|c| !matches!(c.mode.get(), Mode::Off))
 }
 
 /// Something with followers.
@@ -215,6 +233,8 @@ pub(crate) trait Followed {
 #[derive(Default)]
 struct Rest {
     followers: Vec<Follower>,
+    // Avoid scanning a shared source once for every binding that reads it.
+    index: Option<Box<rustc_hash::FxHashSet<Follower>>>,
     /// Followers that are gone are dropped when the list is this long.
     sweep_at: usize,
     /// Keeps the function of a derived value.
@@ -252,7 +272,7 @@ impl Follow {
     /// Notes a read by something that does not follow it, unless that is a listener.
     #[cfg(debug_assertions)]
     pub fn read_loosely(&self) {
-        if CURRENT.with(|c| c.active.get() || c.builds.get()) {
+        if CURRENT.with(|c| !matches!(c.mode.get(), Mode::Off) || c.builds.get()) {
             self.is_loose.set(true);
         }
     }
@@ -260,6 +280,15 @@ impl Follow {
         let mut rest = self.rest.take().unwrap_or_default();
         rest.owner = Some(owner);
         self.rest.set(Some(rest));
+    }
+    #[inline]
+    fn note(&self, c: &Current) {
+        let old = c.signature.get();
+        c.signature.set(if old == 0 {
+            self.id
+        } else {
+            MULTIPLE | (old.rotate_left(5) ^ self.id).wrapping_mul(0x9e37_79b1)
+        });
     }
     /// Notes the running binding. Returns true if the list should be swept.
     #[inline]
@@ -270,23 +299,34 @@ impl Follow {
             self.is_loose.set(true);
         }
         CURRENT.with(|c| {
-            c.active.get() && {
-                c.signature
-                    .set((c.signature.get().rotate_left(5) ^ self.id).wrapping_mul(0x9e37_79b1));
-                c.register.get() && self.add(c.me.get(), c.fresh.get())
+            !matches!(c.mode.get(), Mode::Off) && {
+                self.note(c);
+                if matches!(c.mode.get(), Mode::Fresh | Mode::Again) {
+                    self.add(c.me.get(), matches!(c.mode.get(), Mode::Fresh))
+                } else {
+                    if matches!(c.mode.get(), Mode::Membership) && !self.has(c.me.get()) {
+                        c.mode.set(Mode::Missing);
+                    }
+                    false
+                }
             }
         })
     }
     /// Notes that the running row reads a selection. Only its list follows then.
     pub fn read_selection(&self) -> SelectionRead {
         let list = CURRENT.with(|c| {
-            if !c.active.get() || c.list.get() == Follower::NOBODY {
+            if matches!(c.mode.get(), Mode::Off) || c.list.get() == Follower::NOBODY {
                 return None;
             }
             c.read_selection.set(true);
-            c.signature
-                .set((c.signature.get().rotate_left(5) ^ self.id).wrapping_mul(0x9e37_79b1));
-            Some((c.list.get(), c.register.get()))
+            self.note(c);
+            if matches!(c.mode.get(), Mode::Membership) && !self.has(c.list.get()) {
+                c.mode.set(Mode::Missing);
+            }
+            Some((
+                c.list.get(),
+                matches!(c.mode.get(), Mode::Fresh | Mode::Again),
+            ))
         });
         match list {
             Some((list, true)) => {
@@ -305,8 +345,16 @@ impl Follow {
     }
     fn has(&self, me: Follower) -> bool {
         self.first.get() == me || {
-            let rest = self.rest.take();
-            let known = rest.as_ref().is_some_and(|r| r.followers.contains(&me));
+            let mut rest = self.rest.take();
+            let known = rest.as_mut().is_some_and(|r| {
+                if r.followers.len() < 64 {
+                    return r.followers.contains(&me);
+                }
+                let index = r
+                    .index
+                    .get_or_insert_with(|| Box::new(r.followers.iter().copied().collect()));
+                index.contains(&me)
+            });
             self.rest.set(rest);
             known
         }
@@ -329,6 +377,9 @@ impl Follow {
         };
         if !known {
             rest.followers.push(me);
+            if let Some(index) = &mut rest.index {
+                index.insert(me);
+            }
         }
         let sweep = rest.followers.len() >= rest.sweep_at.max(8);
         if sweep {
@@ -369,6 +420,7 @@ impl Follow {
             self.first.set(Follower::NOBODY);
         }
         if let Some(mut rest) = self.rest.take() {
+            rest.index = None;
             rest.followers.retain(|f| live(*f));
             if self.first.get() == Follower::NOBODY
                 && let Some(f) = rest.followers.pop()
@@ -412,6 +464,9 @@ pub(crate) fn request_sweep(value: Rc<dyn Followed>) {
 }
 /// Drops followers that are gone, where a value asked for it.
 pub(crate) fn sweep(is_mine: impl Fn(u16) -> bool, live: impl Fn(Follower) -> bool) {
+    if SWEEPS.with_borrow(Vec::is_empty) {
+        return;
+    }
     let sweeps = SWEEPS.take();
     for value in &sweeps {
         value.follow().retain(|f| {
@@ -480,8 +535,47 @@ pub(crate) fn is_queued(window: u16) -> bool {
 pub(crate) fn has_reactions() -> bool {
     has_changes(REACTIONS)
 }
+/// Whether derived values or handlers have to run.
+pub(crate) fn has_values_to_settle() -> bool {
+    let is_waiting = |queue: &Option<Vec<Follower>>| queue.as_ref().is_some_and(|q| !q.is_empty());
+    QUEUES.with_borrow(|q| q.iter().take(FIRST_WINDOW).any(is_waiting)) || has_later()
+}
+struct Retry {
+    follower: Follower,
+    // Ask for one frame immediately. After a blocked attempt, wait for the borrow to end.
+    tried: bool,
+}
+impl Retry {
+    fn ready(&self) -> bool {
+        DERIVES.with_borrow(|d| {
+            let entry = &d[self.follower.element as usize];
+            entry.birth != self.follower.birth
+                || !entry
+                    .node
+                    .as_ref()
+                    .and_then(Weak::upgrade)
+                    .is_some_and(|node| node.busy())
+        })
+    }
+}
+fn defer(element: u32, birth: u32) {
+    LATER.with_borrow_mut(|later| {
+        let follower = Follower {
+            element,
+            birth,
+            binding: 0,
+            window: DERIVED,
+        };
+        if !later.iter().any(|r| r.follower == follower) {
+            later.push(Retry {
+                follower,
+                tried: false,
+            });
+        }
+    });
+}
 fn has_later() -> bool {
-    LATER.with_borrow(|l| !l.is_empty())
+    LATER.with_borrow(|l| l.iter().any(|retry| !retry.tried || retry.ready()))
 }
 /// Moves the queue of a window into `out`, sorted and without duplicates.
 pub(crate) fn take_queue(window: u16, out: &mut Vec<Follower>) {
@@ -492,12 +586,16 @@ pub(crate) fn take_queue(window: u16, out: &mut Vec<Follower>) {
         }
     });
     EPOCH.set(EPOCH.get().wrapping_add(1).max(1));
-    out.sort_unstable();
-    out.dedup();
+    if out.len() > 1 {
+        out.sort_unstable();
+        out.dedup();
+    }
 }
 
 /// The function of a derived value.
 pub(crate) trait Derive {
+    /// An outer read still holds the published result.
+    fn busy(&self) -> bool;
     fn run(&self);
 }
 /// Lets the table find a function, which lives as long as `follow`.
@@ -511,7 +609,7 @@ struct DeriveEntry {
     signature: u32,
     /// Its sources changed, but it could not run yet.
     is_late: bool,
-    site: Site,
+    site: &'static std::panic::Location<'static>,
     node: Option<Weak<dyn Derive>>,
 }
 /// The place of a derived value in the table. Dropping it frees the place.
@@ -530,7 +628,7 @@ impl Drop for DeriveSlot {
 impl DeriveSlot {
     #[track_caller]
     pub fn new() -> Self {
-        let site = Site::here();
+        let site = std::panic::Location::caller();
         DERIVES.with_borrow_mut(|d| {
             let entry = DeriveEntry {
                 birth: new_birth(),
@@ -582,14 +680,14 @@ impl DeriveSlot {
         };
         let first = match known {
             0 => Track::Fresh,
-            _ => Track::Signature,
+            _ => Track::Signature(known),
         };
         let (mut result, mut reads) = run(me(birth), Follower::NOBODY, first, &mut f);
         if known != 0 && reads.signature != known {
             // The old followers die with the old birth number.
             let birth = new_birth();
-            DERIVES.with_borrow_mut(|d| d[at].birth = birth);
             (result, reads) = run(me(birth), Follower::NOBODY, Track::Fresh, &mut f);
+            DERIVES.with_borrow_mut(|d| d[at].birth = birth);
         }
         DERIVES.with_borrow_mut(|d| {
             d[at].signature = reads.signature;
@@ -623,8 +721,17 @@ pub(crate) fn run_derives() {
         return;
     }
     if later {
-        let later = LATER.take();
-        QUEUES.with_borrow_mut(|q| q[DERIVED as usize].get_or_insert_default().extend(later));
+        LATER.with_borrow_mut(|later| {
+            later.retain_mut(|retry| {
+                retry.tried = true;
+                if retry.ready() {
+                    queue_again(retry.follower);
+                    false
+                } else {
+                    true
+                }
+            });
+        });
     }
     struct Done;
     impl Drop for Done {
@@ -635,6 +742,7 @@ pub(crate) fn run_derives() {
     let _done = Done;
     let mut queue = Vec::new();
     let mut order = BTreeSet::new();
+    let mut runs = rustc_hash::FxHashMap::<u32, u32>::default();
     loop {
         take_queue(DERIVED, &mut queue);
         DERIVES.with_borrow(|d| {
@@ -654,9 +762,20 @@ pub(crate) fn run_derives() {
             live.then(|| entry.node.as_ref().and_then(Weak::upgrade))
                 .flatten()
         });
-        if let Some(node) = node
-            && let Err(panic) = catch_unwind(AssertUnwindSafe(|| node.run()))
-        {
+        let Some(node) = node else { continue };
+        if node.busy() {
+            // Only the next settlement can retry. The current one may be inside with().
+            defer(at, birth);
+            continue;
+        }
+        let count = runs.entry(at).or_default();
+        if *count == react::MOST_RUNS {
+            let site = DERIVES.with_borrow(|d| d[at as usize].site);
+            log::error!("{site}: stopped derived feedback after {count} runs in one settlement");
+            continue;
+        }
+        *count += 1;
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| node.run())) {
             if !panic.is::<Late>() {
                 // The next change of a source runs it again.
                 let site = DERIVES.with_borrow(|d| d[at as usize].site);
@@ -664,13 +783,7 @@ pub(crate) fn run_derives() {
                 continue;
             }
             DERIVES.with_borrow_mut(|d| d[at as usize].is_late = true);
-            let me = Follower {
-                element: at,
-                binding: 0,
-                window: DERIVED,
-                birth,
-            };
-            LATER.with_borrow_mut(|l| l.push(me));
+            defer(at, birth);
         }
     }
 }

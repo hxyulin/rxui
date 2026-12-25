@@ -645,6 +645,9 @@ impl Tree {
 
 #[cfg(test)]
 impl Table {
+    pub fn places(&self) -> usize {
+        self.entries.len()
+    }
     pub fn in_use(&self) -> usize {
         self.entries.len() - self.free.len()
     }

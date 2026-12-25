@@ -163,7 +163,7 @@ fn wgpu_draws_the_memory_of_a_card() {
         assert_eq!(refused.unwrap_err(), Refusal::Colors);
         let before = count();
         for index in 0..5 {
-            writer.show(&buffer, Counted(returned.clone()));
+            writer.show(&buffer, Counted(returned.clone())).unwrap();
             let pixels = draw(&mut renderer, &mut shown).unwrap();
             assert!(pixels == right, "{} shows something else", path.display());
             renderer.free_finished();

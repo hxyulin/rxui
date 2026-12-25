@@ -347,7 +347,15 @@ impl Tree {
     fn hit_children(&self, e: u32, at: [f32; 2]) -> Option<u32> {
         let mut child = self.links[e as usize].last;
         while child != NONE {
-            if let Some(hit) = self.hit_in(child, at) {
+            // Most of many siblings are somewhere else. One with a space can have moved.
+            let (head, g) = (&self.heads[child as usize], &self.geometry[child as usize]);
+            let is_inside = (0..2).all(|a| at[a] >= g.place[a] && at[a] - g.place[a] < g.size[a]);
+            let is_plain = head.flags & flag::OVERFLOW == 0
+                && head.kind != Kind::Group
+                && self.extra(child).is_none();
+            if (is_inside || !is_plain)
+                && let Some(hit) = self.hit_in(child, at)
+            {
                 return Some(hit);
             }
             child = self.links[child as usize].previous;
@@ -669,7 +677,14 @@ impl Window {
             && self.tree.selectable_around(path).is_some()
     }
     /// Finds the hovered elements again, and tells them.
+    #[inline]
     pub(crate) fn update_hover(&mut self) {
+        if self.pointer.position.is_some() || !self.pointer.hovered.is_empty() {
+            self.update_hover_now();
+        }
+    }
+    #[inline(never)]
+    fn update_hover_now(&mut self) {
         // While something is dragged, nothing else is meant.
         let position = self.pointer.position.filter(|_| !drag::is_active());
         let hit = position.and_then(|at| self.tree.hit(at));

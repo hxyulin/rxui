@@ -198,7 +198,9 @@ pub enum GlyphTexture {
     /// Four bytes of premultiplied sRGB per texel.
     Color,
 }
-/// A glyph image that is new in a glyph texture.
+/// A rectangular update to a glyph texture. It can overwrite earlier texels, including
+/// transparent ones. Uploads take effect in order for subsequent draws. Backends must
+/// preserve the pixels visible to submissions that are still reading the texture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GlyphUpload {
     /// The texture.
