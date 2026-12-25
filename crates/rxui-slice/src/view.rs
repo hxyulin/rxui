@@ -2,12 +2,14 @@
 use crate::{
     each::{RowBind, RowClick, RowFns, RowPart, TextFn, TypedRows},
     entity::{Cx, Entity, Handler},
+    focus::KeyEvent,
     input::{EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row},
     record::{
         Bound, Call, Content, Fill, Hook, IntoText, Listener, Node, Prop, Property, Recorder, Run,
         Setting, Site, Slot, TextSource,
     },
+    refs::ElementRef,
     scene::Paint,
     style::{Align, Justify, Length},
     tree::Kind,
@@ -502,6 +504,16 @@ impl<U: Surface, K> Element<'_, U, K> {
         set(self.ui, value.prop(), Setting::Translate);
         self
     }
+    /// Lets `reference` name this element.
+    pub fn reference(mut self, reference: &ElementRef) -> Self {
+        self.node().reference = Some(reference.clone());
+        self
+    }
+    /// Whether the element can have the keyboard focus. Buttons and inputs can by themselves.
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.node().style.look.focusable = if focusable { 1 } else { 2 };
+        self
+    }
     /// Finds this element again when a part or a view runs again, even if its place differs.
     pub fn key(mut self, key: impl Hash) -> Self {
         self.node().key = Some(hash(key));
@@ -566,6 +578,8 @@ impl<U: Surface, K> Element<'_, U, K> {
         hover_background(color: Paint) node { node.style.look.hover_background = color; }
         /// Fill color while pressed.
         pressed_background(color: Paint) node { node.style.look.pressed_background = color; }
+        /// Color of the border when a key gave the focus to the element.
+        focus_border(color: Paint) node { node.style.look.focus_border = color; }
         /// Cuts content outside of the element.
         clip() node { node.style.look.clip = 1; }
     }
@@ -676,7 +690,14 @@ listeners! {
     /// Like [`Self::on_wheel`], before the elements inside get the event.
     on_wheel_capture WheelEvent, Wheel true wheel;
     /// The pointer came onto the element, or left it.
-    on_hover bool, Hover false hovered;
+    on_hover bool, Hover false inside;
+    /// A key was pressed while the element, or one inside it, has the focus.
+    /// `cx.prevent_default()` stops what the key usually does.
+    on_key KeyEvent, Key false key;
+    /// Like [`Self::on_key`], before the elements inside get the event.
+    on_key_capture KeyEvent, Key true key;
+    /// The keyboard focus came to the element or into it, or left it.
+    on_focus bool, Focus false inside;
 }
 /// Listeners and bindings of a row.
 impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {

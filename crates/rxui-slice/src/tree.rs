@@ -4,6 +4,7 @@ use crate::{
     follow::{Follower, new_birth},
     paint::Scene,
     record::{Hook, Listener, Run, Site, State},
+    refs::ElementRef,
     scene::Paint,
     style::{Length, Style, Styles},
     words::Words,
@@ -77,6 +78,8 @@ pub(crate) mod flag {
     pub const WRITTEN: u16 = 1 << 7;
     pub const HOVER: u16 = 1 << 8;
     pub const PRESSED: u16 = 1 << 9;
+    /// It got the keyboard focus from a key.
+    pub const FOCUS: u16 = 1 << 10;
 }
 
 #[derive(Clone, Copy)]
@@ -153,6 +156,7 @@ pub(crate) struct Extra {
     pub binds: Vec<ViewBind>,
     pub listeners: Vec<Listener>,
     pub scope: Option<Box<Scope>>,
+    pub reference: Option<ElementRef>,
     /// The record, for the first level of elements of a row.
     pub record: u32,
     /// Space of the element and its content, or [`NONE`].
@@ -170,6 +174,7 @@ impl Extra {
         binds: Vec::new(),
         listeners: Vec::new(),
         scope: None,
+        reference: None,
         record: NONE,
         group_space: NONE,
         content_space: NONE,
@@ -180,6 +185,8 @@ impl Extra {
 }
 
 pub(crate) struct Tree {
+    /// Number of the window.
+    pub window: u16,
     pub links: Vec<Link>,
     pub heads: Vec<Head>,
     pub geometry: Vec<Geometry>,
@@ -203,8 +210,9 @@ pub(crate) struct Tree {
 /// The element that contains everything.
 pub(crate) const ROOT: u32 = 0;
 impl Tree {
-    pub fn new() -> Self {
+    pub fn new(window: u16) -> Self {
         let mut tree = Self {
+            window,
             links: Vec::new(),
             heads: Vec::new(),
             geometry: Vec::new(),
@@ -356,6 +364,9 @@ impl Tree {
             self.free_extras.push(head.extra);
             self.scene.free_space(extra.group_space);
             self.scene.free_space(extra.content_space);
+            if let Some(reference) = &extra.reference {
+                reference.leave(self.window, (e, head.birth));
+            }
             if let Some(scope) = &extra.scope {
                 self.queue_hooks(&scope.hooks, &[], true);
                 if let What::Each(each) = &scope.what {
@@ -376,6 +387,9 @@ impl Tree {
         let scopes = self.extras.iter().filter_map(|x| x.scope.as_ref());
         let hooks = scopes.flat_map(|s| &s.hooks).filter(|h| h.leaves);
         self.hooks.extend(hooks.map(|h| h.call.clone()));
+        for reference in self.extras.iter().filter_map(|x| x.reference.as_ref()) {
+            reference.leave_window(self.window);
+        }
     }
     /// Gives back what a list holds beside its rows.
     pub fn drop_template(&mut self, each: &Each) {

@@ -109,6 +109,8 @@ pub(crate) struct Look {
     pub hover_background: Paint,
     pub pressed_background: Paint,
     pub shadow_color: Paint,
+    /// Color of the border with the keyboard focus.
+    pub focus_border: Paint,
     pub border: f32,
     pub radius: f32,
     /// Standard deviation of the shadow.
@@ -119,6 +121,8 @@ pub(crate) struct Look {
     pub grouped: u32,
     /// Content outside of the element is cut.
     pub clip: u32,
+    /// Whether it can have the keyboard focus: 0 if its kind can, 1 for yes and 2 for no.
+    pub focusable: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -154,6 +158,7 @@ impl Style {
             hover_background: Paint::NONE,
             pressed_background: Paint::NONE,
             shadow_color: Paint::NONE,
+            focus_border: Paint::rgba(90, 150, 255, 255),
             border: 0.,
             radius: 0.,
             shadow: 0.,
@@ -161,6 +166,7 @@ impl Style {
             translate: [0.; 2],
             grouped: 0,
             clip: 0,
+            focusable: 0,
         },
     };
 }

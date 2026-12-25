@@ -6,6 +6,7 @@ use crate::{
     each::RowSet,
     entity::Entity,
     input::{EventState, On},
+    refs::ElementRef,
     scene::Paint,
     style::Style,
     tree::Kind,
@@ -117,6 +118,7 @@ pub(crate) struct Node {
     pub binds: Vec<(Bound, Site)>,
     pub listeners: Vec<Listener>,
     pub content: Option<Content>,
+    pub reference: Option<ElementRef>,
     pub site: Site,
 }
 
@@ -168,6 +170,7 @@ impl Recorder {
             binds: Vec::new(),
             listeners: Vec::new(),
             content: None,
+            reference: None,
             site: Site::here(),
         });
         self.last()

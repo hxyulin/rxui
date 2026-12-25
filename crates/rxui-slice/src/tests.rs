@@ -8,6 +8,7 @@ use crate::{
 use std::cell::RefCell;
 
 mod input;
+mod keys;
 mod layout;
 mod lists;
 mod random;

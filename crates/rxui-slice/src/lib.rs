@@ -11,6 +11,7 @@ mod check;
 mod each;
 pub mod engine;
 mod entity;
+mod focus;
 mod follow;
 mod input;
 mod layout;
@@ -19,6 +20,7 @@ mod list;
 pub mod metal;
 mod paint;
 mod record;
+mod refs;
 pub mod scene;
 mod style;
 #[cfg(test)]
@@ -33,9 +35,11 @@ mod window;
 mod words;
 
 pub use entity::{Cx, Entity, Handler, WeakEntity};
+pub use focus::{Key, KeyEvent, Modifiers};
 pub use input::{PointerButton, PointerEvent, WheelEvent};
 pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list};
 pub use record::{IntoText, Prop, Property, Slot};
+pub use refs::ElementRef;
 pub use style::{Align, Justify};
 pub use value::{Derived, Map, Value, Values, Writer, derive, set_waker};
 pub use view::{Element, RowUi, Surface, Ui, View, kinds};

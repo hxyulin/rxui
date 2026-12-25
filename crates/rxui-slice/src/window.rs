@@ -3,9 +3,10 @@ use crate::{
     each::{Each, Part, PartBind, Pulled, Record},
     entity::{Entity, defer, run_deferred},
     follow::{self, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
-    input::Pointer,
+    input::{Named, Pointer},
     list::{RowId, Step},
     record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, Setting, Site},
+    refs::{ElementRef, has_requests, in_window, take_requests},
     scene::{Draw, Frame, GlyphUpload},
     text::TextEngine,
     tree::{Kind, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower},
@@ -60,6 +61,10 @@ pub struct Window {
     /// `build` of all views runs again.
     rebuilding: bool,
     pub(crate) pointer: Pointer,
+    /// From the element with the keyboard focus to the root.
+    pub(crate) focus: Vec<Named>,
+    /// Elements, or rows of them, that should be visible after the next layout.
+    pub(crate) reveals: Vec<(Named, Option<usize>)>,
     #[cfg(debug_assertions)]
     pub(crate) checks: crate::check::Checks,
 }
@@ -74,6 +79,7 @@ impl Drop for Window {
     fn drop(&mut self) {
         follow::close_queue(self.id);
         self.tree.queue_all_leaving();
+        take_requests(self.id);
         defer(std::mem::take(&mut self.tree.hooks));
     }
 }
@@ -85,7 +91,8 @@ impl Window {
     }
     /// The part of `new` that does not depend on the type of the view.
     fn with_content(content: Fill, size: [f32; 2], scale_factor: f32) -> Self {
-        let mut tree = Tree::new();
+        let id = follow::open_queue();
+        let mut tree = Tree::new(id);
         tree.scene.size = size;
         tree.scene.scale_factor = scale_factor;
         tree.scene.rewrite = true;
@@ -93,7 +100,7 @@ impl Window {
         tree.mark_layout(ROOT);
         let mut window = Self {
             tree,
-            id: follow::open_queue(),
+            id,
             size: Value::new(size),
             background: [0., 0., 0., 1.],
             colors: Vec::new(),
@@ -108,6 +115,8 @@ impl Window {
             queue: Vec::new(),
             rebuilding: false,
             pointer: Pointer::default(),
+            focus: Vec::new(),
+            reveals: Vec::new(),
             #[cfg(debug_assertions)]
             checks: Default::default(),
         };
@@ -160,6 +169,8 @@ impl Window {
         follow::is_queued(self.id)
             || is_written()
             || !self.tree.hooks.is_empty()
+            || !self.reveals.is_empty()
+            || has_requests(self.id)
             || !scene.queue.is_empty()
             || scene.rewrite
             || scene.spaces_changed
@@ -175,10 +186,13 @@ impl Window {
         self.counts.values = follow::take_values_set();
         self.flush();
         self.run_hooks();
+        self.run_requests();
+        self.check_focus();
         for round in 0.. {
             self.tree.run_layout(text);
             let resized = std::mem::take(&mut self.tree.resized);
-            if resized.is_empty() {
+            let moved = resized.is_empty() && self.run_reveals();
+            if resized.is_empty() && !moved {
                 break;
             }
             if round == MOST_ROUNDS {
@@ -189,6 +203,8 @@ impl Window {
                 self.run_sized(e);
             }
             self.run_hooks();
+            self.run_requests();
+            self.check_focus();
         }
         let moved = self.tree.scene.spaces_changed || !self.tree.scene.queue.is_empty();
         if moved {
@@ -287,7 +303,8 @@ impl Window {
             if self.tree.hooks.is_empty() {
                 return;
             }
-            defer(std::mem::take(&mut self.tree.hooks));
+            let hooks = std::mem::take(&mut self.tree.hooks);
+            in_window(self.id, || defer(hooks));
             settle_values();
             self.flush();
         }
@@ -470,26 +487,47 @@ impl Window {
         };
         let style = self.tree.styles.add(&node.style);
         self.tree.fill(e, node.kind, style, node.text);
-        let needs_extra =
-            has_content || node.key.is_some() || !binds.is_empty() || !node.listeners.is_empty();
+        let needs_extra = has_content
+            || node.key.is_some()
+            || !binds.is_empty()
+            || !node.listeners.is_empty()
+            || node.reference.is_some();
         if needs_extra {
             let extra = self.tree.need_extra(e);
             extra.key = node.key;
             extra.binds = binds;
             extra.listeners = node.listeners;
         }
+        self.set_reference(e, node.reference);
         e
+    }
+    fn set_reference(&mut self, e: u32, new: Option<ElementRef>) {
+        let Some(extra) = self.tree.extra_mut(e) else {
+            return;
+        };
+        let old = std::mem::replace(&mut extra.reference, new.clone());
+        let named = (e, self.tree.heads[e as usize].birth);
+        if let Some(old) = old {
+            old.leave(self.id, named);
+        }
+        if let Some(new) = new {
+            new.enter(self.id, named);
+        }
     }
     fn update(&mut self, e: u32, mut node: Node, has_content: bool) {
         let binds = self.first_binds(e, &mut node);
         self.tree.set_text(e, node.text.as_str());
         self.tree.set_style(e, &node.style);
-        let needs_extra = has_content || !binds.is_empty() || !node.listeners.is_empty();
+        let needs_extra = has_content
+            || !binds.is_empty()
+            || !node.listeners.is_empty()
+            || node.reference.is_some();
         if needs_extra || self.tree.extra(e).is_some() {
             let extra = self.tree.need_extra(e);
             extra.binds = binds;
             extra.listeners = node.listeners;
         }
+        self.set_reference(e, node.reference);
     }
 
     /// Gives an element its content, or replaces the functions of the content that it has.

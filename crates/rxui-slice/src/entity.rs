@@ -2,6 +2,7 @@
 use crate::{
     follow::{self, Follow, Followed, request_sweep},
     input::EventState,
+    refs::{ElementRef, Request, request, request_blur},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -141,13 +142,30 @@ impl<V: 'static> Cx<'_, V> {
     pub fn new_entity<T: 'static>(&mut self, value: T) -> Entity<T> {
         Entity::new(value)
     }
+    /// Gives the keyboard focus to an element, and scrolls to it.
+    pub fn focus(&mut self, element: &ElementRef) {
+        request(element, Request::Focus);
+    }
+    /// Takes the keyboard focus from the element that has it.
+    pub fn blur(&mut self) {
+        request_blur();
+    }
+    /// Scrolls until an element is visible.
+    pub fn reveal(&mut self, element: &ElementRef) {
+        request(element, |e| Request::Reveal(e, None));
+    }
+    /// Scrolls a [`crate::Ui::list`] until a row is visible.
+    pub fn reveal_row(&mut self, list: &ElementRef, row: usize) {
+        request(list, |e| Request::Reveal(e, Some(row)));
+    }
     /// No further element gets this event.
     pub fn stop_propagation(&mut self) {
         if let Some(event) = self.event {
             event.stopped.set(true);
         }
     }
-    /// RXUI does not do what it usually does for this event, such as scrolling.
+    /// RXUI does not do what it usually does for this event, such as scrolling, moving the focus
+    /// or writing into an input.
     pub fn prevent_default(&mut self) {
         if let Some(event) = self.event {
             event.prevented.set(true);

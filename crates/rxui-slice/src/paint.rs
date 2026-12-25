@@ -843,7 +843,11 @@ impl Tree {
             }
             () => look.background,
         };
-        let has_border = look.border > 0. && look.border_color != Paint::NONE;
+        let (border, border_color) = match head.flags & flag::FOCUS != 0 {
+            true => (look.border.max(2.), look.focus_border),
+            false => (look.border, look.border_color),
+        };
+        let has_border = border > 0. && border_color != Paint::NONE;
         let has_shadow = look.shadow_color != Paint::NONE;
         if has_shadow || has_border || background != Paint::NONE {
             let [x, y] = spot.at.map(snap);
@@ -870,8 +874,8 @@ impl Tree {
             if has_border || background != Paint::NONE {
                 self.scene.data.push(Instance {
                     color: background,
-                    border_color: look.border_color,
-                    border: if has_border { look.border } else { 0. },
+                    border_color,
+                    border: if has_border { border } else { 0. },
                     space_kind: Instance::pack(spot.space, Shape::Box),
                     ..shape
                 });
