@@ -192,22 +192,25 @@ struct Panel {
 }
 impl View for Panel {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.when(|this| this.show.get(), |this, ui| {
-            ui.scroll().fill_width().fill_height().show(|ui| {
-                ui.each(&this.signals, |ui| {
-                    ui.row().gap(8.).show(|ui| {
-                        ui.text(|_, signal, out| out.push(&signal.name)).width(120.);
-                        ui.text(|_, signal, out| {
-                            out.number(signal.voltage.get(), 1)?;
-                            out.push(" V")
-                        })
-                        .width(80.);
-                        ui.button("Select")
-                            .on_click(|this, _, _| this.show.set(false));
+        ui.when(
+            |this| this.show.get(),
+            |this, ui| {
+                ui.scroll().fill_width().fill_height().show(|ui| {
+                    ui.each(&this.signals, |ui| {
+                        ui.row().gap(8.).show(|ui| {
+                            ui.text(|_, signal, out| out.push(&signal.name)).width(120.);
+                            ui.text(|_, signal, out| {
+                                out.number(signal.voltage.get(), 1)?;
+                                out.push(" V")
+                            })
+                            .width(80.);
+                            ui.button("Select")
+                                .on_click(|this, _, _| this.show.set(false));
+                        });
                     });
                 });
-            });
-        });
+            },
+        );
     }
 }
 fn rows(count: usize) {

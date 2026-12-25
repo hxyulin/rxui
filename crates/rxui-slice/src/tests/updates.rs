@@ -30,10 +30,13 @@ impl View for Counter {
         ui.label(self.count.derive(|c| c % 2 == 0));
         ui.button("more")
             .on_click(|this, _| this.count.update(|c| *c += 1));
-        ui.when(|this| this.open.get(), |this, ui| {
-            ui.label("open");
-            ui.label(&this.count);
-        });
+        ui.when(
+            |this| this.open.get(),
+            |this, ui| {
+                ui.label("open");
+                ui.label(&this.count);
+            },
+        );
         ui.part(|this, ui| {
             if this.plain > 5 {
                 ui.label("large");
@@ -353,9 +356,12 @@ fn debug_builds_find_plain_fields() {
             ui.part(|this, ui| {
                 ui.label(format!("part {}", this.plain));
             });
-            ui.when(|this| this.shown.get(), |_, ui| {
-                ui.label("right");
-            });
+            ui.when(
+                |this| this.shown.get(),
+                |_, ui| {
+                    ui.label("right");
+                },
+            );
         }
     }
     let shown = Value::new(false);
@@ -405,15 +411,19 @@ fn a_control_calls_the_application() {
         ui.control(combo, |ui| {
             ui.button("choose")
                 .on_click(|this, _| this.open.update(|o| *o = !*o));
-            ui.when(move |_| open.get(), move |_, ui| {
-                for (i, item) in items.iter().enumerate() {
-                    ui.button(*item)
-                        .on_click(move |this: &mut Combo, _: &mut Cx<'_, Combo>| {
-                            this.open.set(false);
-                            this.choose.call(i);
-                        });
-                }
-            });
+            ui.when(
+                move |_| open.get(),
+                move |_, ui| {
+                    for (i, item) in items.iter().enumerate() {
+                        ui.button(*item).on_click(
+                            move |this: &mut Combo, _: &mut Cx<'_, Combo>| {
+                                this.open.set(false);
+                                this.choose.call(i);
+                            },
+                        );
+                    }
+                },
+            );
         });
     }
     struct Form(Value<usize>);
@@ -435,14 +445,17 @@ fn state_ends_with_its_part() {
     struct Guarded(Value<bool>, Rc<()>);
     impl View for Guarded {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.when(|this| this.0.get(), |this, ui| {
-                let guard = this.1.clone();
-                ui.keep("guard", || guard);
-                let content = ui.content(|_, ui| {
-                    ui.label("content");
-                });
-                ui.control((), |ui| ui.insert(&content));
-            });
+            ui.when(
+                |this| this.0.get(),
+                |this, ui| {
+                    let guard = this.1.clone();
+                    ui.keep("guard", || guard);
+                    let content = ui.content(|_, ui| {
+                        ui.label("content");
+                    });
+                    ui.control((), |ui| ui.insert(&content));
+                },
+            );
         }
     }
     let (on, guard) = (Value::new(true), Rc::new(()));
@@ -467,9 +480,12 @@ fn views_and_controls_know_when_they_appear_and_leave() {
                 this.2.set(true);
             });
             ui.on_unmount(|this, _| this.0.borrow_mut().push(format!("-{}", this.1)));
-            ui.when(|this| this.2.get(), |_, ui| {
-                ui.label("mounted");
-            });
+            ui.when(
+                |this| this.2.get(),
+                |_, ui| {
+                    ui.label("mounted");
+                },
+            );
         }
     }
     struct Outer {
@@ -660,9 +676,12 @@ fn a_video_is_between_what_is_below_and_above() {
                 ui.label(&self.1).offset(self.0.derive(|x| [*x, 0.]));
             });
             ui.scroll().fill_width().height(100.).show(|ui| {
-                ui.when(|this| this.2.get(), |_, ui| {
-                    ui.video(VideoId(4)).height(80.);
-                });
+                ui.when(
+                    |this| this.2.get(),
+                    |_, ui| {
+                        ui.video(VideoId(4)).height(80.);
+                    },
+                );
                 ui.block().height(200.);
                 ui.label("end");
             });
@@ -737,13 +756,19 @@ fn a_condition_can_be_computed_and_runs_only_if_it_differs() {
     impl View for Many {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             let n = self.0.clone();
-            ui.when(move |_| n.get() > 5, |_, ui| {
-                ui.label("derived");
-            });
-            ui.when(|this| this.0.get() > 2, |this, ui| {
-                this.1.set(this.1.get() + 1);
-                ui.label("many");
-            });
+            ui.when(
+                move |_| n.get() > 5,
+                |_, ui| {
+                    ui.label("derived");
+                },
+            );
+            ui.when(
+                |this| this.0.get() > 2,
+                |this, ui| {
+                    this.1.set(this.1.get() + 1);
+                    ui.label("many");
+                },
+            );
         }
     }
     let mut t = Test::new(Many(Value::new(0), Cell::new(0)));
@@ -762,9 +787,12 @@ fn conditional_content_follows_notify() {
     struct Plain(Value<Option<bool>>, u32, ListValue<u32>);
     impl View for Plain {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.when(|this| this.0.with(Option::is_some), |this, ui| {
-                ui.label(format!("when{}", this.1));
-            });
+            ui.when(
+                |this| this.0.with(Option::is_some),
+                |this, ui| {
+                    ui.label(format!("when{}", this.1));
+                },
+            );
             ui.switch(&self.0, |this, _, ui| {
                 ui.label(format!("switch{}", this.1));
             });

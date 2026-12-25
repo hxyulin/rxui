@@ -144,17 +144,21 @@ fn a_flood_does_not_delay_another_sender() {
     let (samples, link) = (make(&t, 0), make(&t, 1));
     (0..5000).for_each(|n| samples.send(n).unwrap());
     link.send(0).unwrap();
-    t.window.frame(&mut t.engine);
-    let at = t.view.peek(|v| v.seen.iter().position(|m| m.0 == 1));
+    let mut at = None;
+    // On a busy computer, the time of a frame can be over early.
+    for _ in 0..5 {
+        t.window.frame(&mut t.engine);
+        at = at.or(t.view.peek(|v| v.seen.iter().position(|m| m.0 == 1)));
+    }
     assert!(at.is_some_and(|at| at <= 64), "{at:?}");
 }
 #[test]
 fn a_full_sender_gives_the_message_back() {
     logged();
     let mut t = Test::new(Burst::default());
-    let sender = t.view.update(|_, cx| {
-        cx.sender_with_limit(3, |this, n, _| this.seen.push((0, n)))
-    });
+    let sender = t
+        .view
+        .update(|_, cx| cx.sender_with_limit(3, |this, n, _| this.seen.push((0, n))));
     (0..3).for_each(|n| sender.send(n).unwrap());
     assert_eq!(sender.send(3), Err(SendError::Full(3)));
     assert_eq!(sender.send(4), Err(SendError::Full(4)));
@@ -438,6 +442,33 @@ fn a_condition_follows_what_it_read_last() {
 }
 
 #[test]
+fn a_condition_with_a_plain_field_is_reported() {
+    struct Plain(bool);
+    impl View for Plain {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.when(
+                |this| this.0,
+                |_, ui| {
+                    ui.label("yes");
+                },
+            );
+        }
+    }
+    logged();
+    let mut t = Test::new(Plain(false));
+    t.view.update(|this, cx| {
+        this.0 = true;
+        cx.notify();
+    });
+    t.frame();
+    let log = logged();
+    assert!(
+        log.len() == 1 && log[0].contains("Make it a `Value`"),
+        "{log:?}"
+    );
+}
+
+#[test]
 fn a_row_stops_following_a_value_that_it_does_not_read_any_more() {
     type Sample = (Value<bool>, Value<u32>);
     struct Samples(ListValue<Sample>);
@@ -480,7 +511,10 @@ fn a_row_stops_following_a_value_that_it_does_not_read_any_more() {
     list.push((known.clone(), live.clone()));
     t.frame();
     live.set(50);
-    assert_eq!((t.frame().bindings, t.screen.text().as_str()), (2, "live50 x"));
+    assert_eq!(
+        (t.frame().bindings, t.screen.text().as_str()),
+        (2, "live50 x")
+    );
 }
 
 #[test]
@@ -510,7 +544,10 @@ fn a_large_part_that_changes_nothing_is_reported() {
         }
         let log = logged();
         assert_eq!(log.len(), warnings, "{log:?}");
-        assert!(log.iter().all(|l| l.contains("40 elements") && l.contains("reactions.rs")));
+        assert!(
+            log.iter()
+                .all(|l| l.contains("40 elements") && l.contains("reactions.rs"))
+        );
     }
 }
 #[test]

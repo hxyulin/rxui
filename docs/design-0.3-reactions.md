@@ -1,6 +1,6 @@
 # RXUI 0.3 reactions
 
-Part of the [0.3 design](design-0.3.md). Status: proposed, built in `crates/rxui-slice`.
+Part of the [0.3 design](design-0.3.md). Status: built and tested in `crates/rxui-slice`.
 
 An application gets data from other threads and has to act on it. It also shows properties that
 depend on several values. This page describes both.
@@ -80,18 +80,75 @@ There are three ways, each for one purpose:
 | `.bind_width(\|this\| ...)` | It is computed from whatever the view has, for this element |
 | `value.derive(f)`, `(&a, &b).derive(f)`, `derive(f)` | A computed value that has a name, is shared, or runs its followers only if it differs |
 
-- Every property that can follow a value has a `bind_` method. In a row it gets the row too.
-- `ui.when(|this| ..., |this, ui| ...)` takes a function like in rows, and no longer a value.
+- Every property that can follow a value has a `bind_` method. In a row it gets the row too. The text
+  of a button has `bind_text`, a label is `ui.text(f)`, and an input is `ui.text_input_with(f)`.
+- `ui.when(|this| ..., |this, ui| ...)` takes a function like in rows, and no longer a value. The
+  content runs again only if the result differs. The condition runs before the content, so content for
+  a value that is gone does not run.
 - `value.map(f)` and the type `Map` go away. A `Map` was a closure for one element, which `bind_`
   does without a clone.
+- The sources of `(&a, &b).derive(f)` can also be lists, derived values and selections, up to four.
 - `derive(f)` stays for sources that are not a fixed number, such as all rows of a list.
 - `value.modify(f)` changes a value in place and compares it with a copy of the old one. `update` always
   counts as a change and needs no copy.
 
 Rejected: one method that takes a value or a closure. Rust then cannot infer the type of `this`.
 
+## Followers of a row
+
+A binding of a row went on to follow values that it no longer read. All bindings of a row shared one
+birth number, so none could drop its old followers alone.
+
+Now a binding gets a number of its own when it reads other values than before. The list keeps these
+numbers in a map. Most bindings never need one, so a row still takes 454 bytes. Giving each binding a
+number from the start would add 4 bytes for each binding and row.
+
+## Panics
+
+- A derived value that panics keeps its last result, and an error is logged. This has to be so because
+  `map` is gone: a panic in it only affected one binding.
+- A panic in a function of a sender or of `on_change` goes on like one in a listener. The other messages
+  are not lost.
+
 ## Warnings in debug builds
 
-- A part with 32 or more elements ran three times in a row, and nothing differed.
-- A derived value reads an entity while this entity is updated. It keeps its last result and runs again
-  later.
+- A part with 32 or more elements ran three times in a row after a change, and nothing differed. A
+  changed listener is not visible to this check, so a part that only changes listeners can be reported
+  too.
+- A derived value was read while an entity that it reads is updated. It keeps its last result and runs
+  again after the update. Before, this was a panic. If the application is built with `panic = "abort"`,
+  it still ends.
+- A condition of `when` depends on a plain field.
+- Handlers of `on_change` run each other in a circle. The message has the places of all of them.
+
+If an entity changes a plain field without `cx.notify()` and then reads the derived value, nobody
+notices the old result.
+
+## Measurements
+
+Instructions on an M5 Max. Sending a message costs about 160, and handling one that sets a value about
+490. 10,000 small messages fit into one frame.
+
+A page of a dashboard was ported. It had 45 calls of `clone()` for its functions and data, and has 9
+now. Five of them copy data. Its tests pass without a change.
+
+| Millions of instructions, whole frame | Before | After |
+| --- | ---: | ---: |
+| 29 live values change | 0.45 to 0.46 | 0.45 to 0.46 |
+| 400 values change, no row reads them any more | 0.40 | 0.35 |
+| Another row opens its editor | 0.61 | 0.56 |
+| Chart with four lines, all boxes change | 6.19 | 4.66 |
+| Open the page | 2.8 | 3.1 |
+
+The chart is cheaper because the boxes of a line are now bindings of a row and need no derived values.
+Opening costs more because the row with its 160 boxes is recorded before there is a line.
+
+## Limits
+
+- `Instant` measures the time for messages. It does not exist on `wasm32-unknown-unknown`, so the web
+  host needs another clock before it uses senders.
+- There is no way to end a handler before its entity.
+- A handler of a control made with `ui.control` ends when the part around the control runs again.
+- `ui.control` does not give its value to its closure. To read it there without a clone, the content has
+  to be in a `ui.part`. `ui.control(value, |this, ui| ...)` would be better.
+- A hidden window handles messages after 50 ms. This was tested without real windows.

@@ -335,9 +335,12 @@ fn random_edits_agree_with_a_simple_model() {
     struct Screens(Value<String>, Value<f32>, Value<bool>);
     impl View for Screens {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.when(|this| this.2.get(), |_, ui| {
-                ui.block().height(10.).background(Paint::theme(1));
-            });
+            ui.when(
+                |this| this.2.get(),
+                |_, ui| {
+                    ui.block().height(10.).background(Paint::theme(1));
+                },
+            );
             ui.scroll().height(100.).show(|ui| {
                 ui.text_input(&self.0).width(&self.1);
                 ui.block().height(200.);

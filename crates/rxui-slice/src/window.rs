@@ -12,9 +12,7 @@ use crate::{
     selection::take_found,
     send::FRAME_BUDGET,
     text::TextEngine,
-    tree::{
-        Condition, Kind, LAYER, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower,
-    },
+    tree::{Condition, Kind, LAYER, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, receive, settle_values},
     view::{View, build},
     words::{Out, Words},
@@ -452,7 +450,10 @@ impl Window {
                 (scope.map(|s| &s.what), content),
                 (None, None)
                     | (Some(What::Build(_)), Some(Content::Build(_)))
-                    | (Some(What::Part(_)), Some(Content::Part(_) | Content::When(..)))
+                    | (
+                        Some(What::Part(_)),
+                        Some(Content::Part(_) | Content::When(..))
+                    )
                     | (Some(What::Sized(_)), Some(Content::Sized(_)))
                     | (Some(What::Popup(_)), Some(Content::Popup(_)))
                     | (Some(What::Each(_)), Some(Content::Each(..)))

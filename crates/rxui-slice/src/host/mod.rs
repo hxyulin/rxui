@@ -15,13 +15,13 @@ mod input;
 mod keyboard;
 mod renderer;
 mod surfaces;
-mod unseen;
 #[cfg(target_os = "linux")]
 #[path = "linux/mod.rs"]
 mod system;
 #[cfg(target_os = "macos")]
 #[path = "macos/mod.rs"]
 mod system;
+mod unseen;
 mod video;
 
 use crate::{Entity, FrameCounts, View, Window, scene::VideoId, set_waker};
@@ -31,8 +31,8 @@ pub use input::TestInput;
 pub use renderer::{Canvas, Renderer};
 use std::{fmt, rc::Rc, time::Duration};
 use system::State;
-use unseen::Unseen;
 pub use system::now;
+use unseen::Unseen;
 pub use video::{Arrival, Picture, VideoStream, VideoWriter};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 

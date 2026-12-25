@@ -5,7 +5,7 @@ use crate::{
     each::Each,
     follow::{self, Follower, Track, touched},
     record::{Bound, Content, NO_PARENT, Node, Setting, Site},
-    tree::{NONE, What},
+    tree::{Condition, NONE, What},
     window::Window,
     words::Out,
 };
@@ -116,8 +116,11 @@ impl Window {
                 continue;
             }
             let mut rec = self.recorder(scope.states.clone());
+            // `cx.notify()` runs the content of a part again, but not its condition.
+            let differs = |c: &Condition| quietly(|| (c.run)()).is_some_and(|new| new != c.is_met);
             let message = match &scope.what {
                 What::Build(_) => PLAIN,
+                _ if scope.condition.as_deref().is_some_and(differs) => PLAIN,
                 _ => FORGOTTEN,
             };
             let size = self.tree.geometry[e as usize].size;
