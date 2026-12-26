@@ -86,6 +86,30 @@ more by it.
 - The places of closed rows are used again. The arrays do not shrink: about 96 bytes per element stay for
   what opens next.
 
+## Dear changes of an application
+
+These are the changes of whole applications that cost the most, before and after a round of work on
+2026-12-26. The numbers are millions of instructions of all threads with the CPU backend, at scale 2.
+
+| | Apple silicon, before | After | x86-64, before | After |
+| --- | ---: | ---: | ---: | ---: |
+| A readout with a shadow follows the pointer above a page of text | 12.8 | 5.7 | 18.0 | 6.8 |
+| A timeline of bars gets new events | 57 | 48 | | |
+| A timeline of bars scrolls by 3 pixels | 32 | 20 | | |
+| Four charts move, each with several lines | 46 | 45 | 65 | 59 |
+| A key in a text area with 10,000 characters, core | 4.3 | 1.4 | | |
+| The first frame of a dashboard | 82 | 73 | | |
+
+- A shadow keeps its blurred corners as a table, also if its box is shorter than the blur.
+- The backend moves pixels only if this saves work. It stops the search for that once the page below costs
+  more than it saves.
+- A box without radii and a border, such as a bar, has its own short way.
+- An edit in a text of several paragraphs keeps the places of the others.
+- The outline of a glyph is scaled and hinted once per frame, for all of its up to 16 images.
+
+A text that is one very long line is laid out as a whole for each key: about 800 instructions per
+character.
+
 ## A window that nobody uses
 
 It draws no frame, has no timer and wakes no thread. Tests check this for each ready-made control, at
