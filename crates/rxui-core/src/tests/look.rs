@@ -500,6 +500,20 @@ fn a_window_follows_the_system_until_the_application_chooses() {
     assert_eq!(background(&mut t), of(Theme::light()));
     t.set_system(state(ColorScheme::Light, true));
     assert_eq!(background(&mut t), of(Theme::high_contrast()));
+    // The accent of the system reaches a window that is open.
+    let teal = Color::hex(0x10a37f);
+    t.update(|_, cx| cx.set_themes(Themes::default().with_system_accent()));
+    let accented = SystemState {
+        accent_color: Some(teal),
+        ..state(ColorScheme::Light, false)
+    };
+    t.set_system(accented);
+    t.settle();
+    let accent = theme::ACCENT.theme_index().unwrap() as usize;
+    let shown = t.window().tree.theme.color(theme::ACCENT);
+    assert_eq!(shown, Theme::light().with_accent(teal).color(theme::ACCENT));
+    assert_eq!(t.window().colors[accent], shown);
+    t.set_system(state(ColorScheme::Light, true));
     // The title bar follows the system by itself.
     assert_eq!(t.wishes().color_scheme, None);
     t.update(|_, cx| cx.set_theme_mode(ThemeMode::Dark));

@@ -194,8 +194,13 @@ dark theme. On Linux, the first window waits for the answer for 100 ms at most. 
 RXUI does not ask.
 
 `Themes::default()` has the three presets of 0.2, and `Themes::new(light, dark)` keeps the one with high contrast. `Theme::generate(seed)` makes a theme from an accent
-color, as in 0.2. `with_color`, `with_size` and `with_shadow` replace single values. RXUI does not follow the accent
-color of the system.
+color, as in 0.2. `with_color`, `with_size` and `with_shadow` replace single values.
+
+`with_accent(color)` replaces the accent and all that comes from it: its states and its text, the focus, selected text
+and selected rows. `Themes::with_system_accent()` does this with the color that the user chose in the system, and
+follows its changes, also with `ThemeMode::Dark`. The theme with high contrast keeps its accent. A system that tells
+no color, such as a browser, leaves the accent of the theme. The color gets as dark or as light as needed for text on it,
+so it can differ a little from the one of the system.
 
 **The title bar** is light or dark as the theme of its window. In the mode `System` on macOS, it follows the
 system. On Wayland, a desktop that draws title bars itself, such as KDE, chooses their colors.

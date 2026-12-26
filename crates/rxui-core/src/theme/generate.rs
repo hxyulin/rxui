@@ -69,26 +69,18 @@ impl Theme {
         let t = |l: f32| from_oklch(l, chroma * 0.5, hue);
         let pick = |dark_l: f32, light_l: f32| if dark { dark_l } else { light_l };
 
-        let [al, ac, ah] = oklch(linear(seed.accent));
-        let accent = AccentFill::new([al, ac, ah], WHITE);
-
         let background = n(pick(0.18, 0.975));
         let surface = n(pick(0.205, 1.));
         let control = n(pick(0.255, 1.));
         let input = n(pick(0.155, 1.));
         let raised = n(pick(0.235, 1.));
         let text = t(pick(0.93, 0.22));
-        // Tints and row hover are CSS alphas over the surface, stored as the
-        // linear alphas that look the same.
-        let subtle = |c: Linear| css_alpha(c, surface, pick(SUBTLE_DARK, SUBTLE_LIGHT));
-        // Text in a tone's color reads at 4.5:1 on the window surfaces and on its
-        // tint over them: from the tint's lightness it moves away from the
-        // surfaces (lighter when dark) until it gets there.
-        let away = if dark { 0.01 } else { -0.01 };
-        let readable = |[l, c, h]: [f32; 3], tint: Linear| {
-            let mut against = vec![background, surface, raised, control, input];
-            against.extend([background, surface, raised].map(|under| over(tint, under)));
-            from_oklch(reach(l, c, h, away, &against, 4.5), c, h)
+        let on = Surfaces {
+            dark,
+            background,
+            surface,
+            raised,
+            others: [control, input],
         };
         // Status tints at fixed OKLCH lightness, chroma and hue per scheme.
         let status = |dark: [f32; 3], light: [f32; 3]| {
@@ -97,21 +89,19 @@ impl Theme {
             } else {
                 light
             };
-            let tint = subtle(from_oklch(lch[0], lch[1], lch[2]));
-            (readable(lch, tint), tint)
+            let tint = on.subtle(from_oklch(lch[0], lch[1], lch[2]));
+            (on.readable(lch, tint), tint)
         };
         let (danger, danger_subtle) = status([0.64, 0.2, 23.], [0.58, 0.2, 25.]);
         let (warning, warning_subtle) = status([0.79, 0.16, 72.], [0.64, 0.14, 70.]);
         let (success, success_subtle) = status([0.65, 0.14, 157.], [0.54, 0.12, 160.]);
-        let accent_fill = accent.step(0.);
-        let accent_subtle = subtle(accent_fill);
         let shadow = if dark { SHADOW_DARK } else { SHADOW_LIGHT };
         let bar = if dark {
             SCROLL_BAR_DARK
         } else {
             SCROLL_BAR_LIGHT
         };
-        Self::from_linear(&[
+        let mut colors = vec![
             (theme::BACKGROUND, background),
             (theme::SURFACE, surface),
             (theme::RAISED, raised),
@@ -129,15 +119,6 @@ impl Theme {
             (theme::DIVIDER, n(pick(0.27, 0.925))),
             (theme::RAISED_BORDER, n(pick(0.27, 0.925))),
             (theme::SCRIM, SCRIM_LINEAR),
-            (theme::ACCENT, accent_fill),
-            (theme::ACCENT_HOVER, accent.step(HOVER_STEP)),
-            (theme::ACCENT_PRESSED, accent.step(PRESSED_STEP)),
-            (theme::ACCENT_TEXT, accent.text),
-            (theme::FOCUS, readable([al, ac, ah], accent_subtle)),
-            (
-                theme::SELECTION,
-                from_oklch(pick(0.42, 0.88), ac.min(pick(0.12, 0.07)), ah),
-            ),
             (theme::SELECTION_TEXT, text),
             (theme::CARET, text),
             (theme::PREEDIT, text),
@@ -149,15 +130,10 @@ impl Theme {
                     pick(12., 10.) / 255.,
                 ),
             ),
-            (
-                theme::ROW_SELECTED,
-                from_oklch(pick(0.32, 0.94), ac.min(pick(0.07, 0.04)), ah),
-            ),
             (theme::ROW_SELECTED_INACTIVE, n(pick(0.27, 0.945))),
             (theme::DANGER, danger),
             (theme::WARNING, warning),
             (theme::SUCCESS, success),
-            (theme::ACCENT_SUBTLE, accent_subtle),
             (theme::DANGER_SUBTLE, danger_subtle),
             (theme::WARNING_SUBTLE, warning_subtle),
             (theme::SUCCESS_SUBTLE, success_subtle),
@@ -165,7 +141,77 @@ impl Theme {
             (theme::SCROLL_BAR_HELD, bar[1]),
             (theme::POPOVER_SHADOW_COLOR, shadow[0]),
             (theme::MODAL_SHADOW_COLOR, shadow[1]),
-        ])
+        ];
+        colors.extend(on.accents(linear(seed.accent)));
+        Self::from_linear(&colors)
+    }
+    /// The same theme with another accent: the fill of primary buttons and of what is on, their text,
+    /// the focus, selected text and selected rows. All else stays.
+    ///
+    /// As with [`Self::generate`], the accent gets as dark or as light as needed for the text on
+    /// it. [`Themes::with_system_accent`](crate::Themes::with_system_accent) does this with the
+    /// color of the system.
+    #[must_use]
+    pub fn with_accent(self, accent: Color) -> Self {
+        let of = |name| self.linear(name);
+        let on = Surfaces {
+            dark: self.is_dark(),
+            background: of(theme::BACKGROUND),
+            surface: of(theme::SURFACE),
+            raised: of(theme::RAISED),
+            others: [of(theme::CONTROL), of(theme::INPUT)],
+        };
+        let accents = on.accents(self.linear(accent));
+        self.with_linear(&accents)
+    }
+}
+
+/// What the colors of text and tints have to fit to.
+struct Surfaces {
+    dark: bool,
+    background: Linear,
+    surface: Linear,
+    raised: Linear,
+    others: [Linear; 2],
+}
+impl Surfaces {
+    /// Tints and row hover are CSS alphas over the surface, stored as the linear alphas that look the
+    /// same.
+    fn subtle(&self, c: Linear) -> Linear {
+        let alpha = if self.dark { SUBTLE_DARK } else { SUBTLE_LIGHT };
+        css_alpha(c, self.surface, alpha)
+    }
+    /// Text in a tone's color reads at 4.5:1 on the window surfaces and on its tint over them: from
+    /// the tint's lightness it moves away from the surfaces (lighter when dark) until it gets there.
+    fn readable(&self, [l, c, h]: [f32; 3], tint: Linear) -> Linear {
+        let away = if self.dark { 0.01 } else { -0.01 };
+        let own = [self.background, self.surface, self.raised];
+        let tinted = own.map(|under| over(tint, under));
+        let against = [&own[..], &self.others, &tinted].concat();
+        from_oklch(reach(l, c, h, away, &against, 4.5), c, h)
+    }
+    /// All colors that come from the accent.
+    fn accents(&self, accent: Linear) -> [(Color, Linear); 8] {
+        let pick = |dark: f32, light: f32| if self.dark { dark } else { light };
+        let [l, c, h] = oklch(accent);
+        let fill = AccentFill::new([l, c, h], WHITE);
+        let subtle = self.subtle(fill.step(0.));
+        [
+            (theme::ACCENT, fill.step(0.)),
+            (theme::ACCENT_HOVER, fill.step(HOVER_STEP)),
+            (theme::ACCENT_PRESSED, fill.step(PRESSED_STEP)),
+            (theme::ACCENT_TEXT, fill.text),
+            (theme::ACCENT_SUBTLE, subtle),
+            (theme::FOCUS, self.readable([l, c, h], subtle)),
+            (
+                theme::SELECTION,
+                from_oklch(pick(0.42, 0.88), c.min(pick(0.12, 0.07)), h),
+            ),
+            (
+                theme::ROW_SELECTED,
+                from_oklch(pick(0.32, 0.94), c.min(pick(0.07, 0.04)), h),
+            ),
+        ]
     }
 }
 

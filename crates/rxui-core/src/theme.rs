@@ -344,10 +344,6 @@ impl Theme {
     }
     fn from_linear(colors: &[(Color, Linear)]) -> Self {
         let mut all = vec![MAGENTA; RESERVED as usize];
-        for (name, [r, g, b, a]) in colors {
-            let at = name.theme_index().expect("the name of a color");
-            all[at as usize] = [encode(*r), encode(*g), encode(*b), *a];
-        }
         let black = Numbers::TEXT_SHADOW_COLOR as usize;
         all[black] = [0., 0., 0., 1.];
         Self(Arc::new(Data {
@@ -355,16 +351,25 @@ impl Theme {
             sizes: BALANCED,
             own_sizes: Vec::new(),
         }))
-        .with_disabled_accent()
+        .with_linear(colors)
+    }
+    fn with_linear(mut self, new: &[(Color, Linear)]) -> Self {
+        let colors = &mut Arc::make_mut(&mut self.0).colors;
+        for (name, [r, g, b, a]) in new {
+            let at = name.theme_index().expect("the name of a color");
+            colors[at as usize] = [encode(*r), encode(*g), encode(*b), *a];
+        }
+        self.with_disabled_accent()
+    }
+    fn linear(&self, color: Color) -> Linear {
+        let [r, g, b, a] = self.color(color);
+        [decode(r), decode(g), decode(b), a]
     }
     /// Sets the two colors that [`ACCENT`] and [`ACCENT_TEXT`] have in what is disabled. Dark text on
     /// an accent that fades to a dark background nearly disappears, so a faint accent with bright
     /// text replaces both there.
     fn with_disabled_accent(mut self) -> Self {
-        let light = |name| {
-            let [r, g, b, a] = self.color(name);
-            luminance([decode(r), decode(g), decode(b), a])
-        };
+        let light = |name| luminance(self.linear(name));
         let new = match self.is_dark() && light(ACCENT_TEXT) < light(ACCENT) {
             true => [ACCENT_SUBTLE, FOCUS],
             false => [ACCENT, ACCENT_TEXT],
@@ -377,7 +382,7 @@ impl Theme {
         self
     }
     /// Replaces a color, for example `theme::ACCENT`. The colors for hover and pressed do not
-    /// follow by themselves, but [`Self::generate`] calculates them.
+    /// follow by themselves, but [`Self::with_accent`] calculates them.
     ///
     /// # Panics
     /// If `name` is not a color of [`theme`](self).
@@ -451,8 +456,7 @@ impl Theme {
     }
     /// Whether the background is dark.
     pub fn is_dark(&self) -> bool {
-        let [r, g, b, a] = self.color(BACKGROUND);
-        luminance([decode(r), decode(g), decode(b), a]) < 0.18
+        luminance(self.linear(BACKGROUND)) < 0.18
     }
     /// The table for a backend.
     pub(crate) fn table(&self) -> &[[f32; 4]] {
