@@ -49,7 +49,7 @@ mod typed;
 pub use callout::{Callout, Tone, callout};
 pub use checkbox::{Checkbox, checkbox};
 pub use combobox::{Combobox, ComboboxItems, combobox};
-pub use dialog_buttons::{DialogButtonOrder, DialogButtonRole, DialogButtons, dialog_buttons};
+pub use dialog_buttons::{DialogButtonOrder, DialogButtons, dialog_buttons};
 pub use disclosure::{Disclosure, disclosure};
 pub use dock::{
     Dock, DockLayout, DockLayoutError, DockNode, DockPanel, DockState, DockTarget, DockWindow, dock,

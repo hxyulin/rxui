@@ -217,7 +217,7 @@ impl View for Files {
 }
 ```
 
-- `controls::dialog_buttons()` puts "Save" and "Cancel" in the order of the system.
+- `controls::dialog_buttons(ui)` puts "Save" and "Cancel" in the order of the system.
 - The window behind a dialog gets no input. `backdrop` covers it with a color.
 - The first input gets the focus, Tab stays inside, and Enter presses the `default_button()`. After closing, the
   focus returns to where it was.

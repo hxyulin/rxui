@@ -728,7 +728,7 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | Toasts | `toasts(&list)` with `Toast::new("Saved").tone(..).action("Undo", listener).timeout(..)` |
 | Field, callout | `field("Name").error(&mistake).show(ui, \|ui\| ..)`, `callout(Tone::Danger, "..")` |
 | Progress, spinner | `progress(&part)`, `indeterminate_progress()`, `spinner()` |
-| Buttons of a dialog | `dialog_buttons().show(ui, \|ui, role\| match role { DialogButtonRole::Affirmative => .., Alternative => .., Cancel => .. })` |
+| Buttons of a dialog | `ui.add(dialog_buttons(ui).affirmative(\|ui\| ..).alternative(\|ui\| ..).cancel(\|ui\| ..))` |
 
 ## Not built yet
 

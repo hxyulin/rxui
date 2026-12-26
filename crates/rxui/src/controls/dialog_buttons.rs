@@ -1,16 +1,7 @@
 //! The buttons at the end of a dialog, in the order of the system.
-use crate::{Control, Element, Justify, Ui, kinds};
+use crate::{Control, Justify, Ui};
+use std::fmt;
 
-/// What a button does to its dialog. See [`dialog_buttons`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DialogButtonRole {
-    /// Does what the dialog is for, such as "Save".
-    Affirmative,
-    /// Goes on in another way, such as "Don't save".
-    Alternative,
-    /// Closes the dialog and does nothing.
-    Cancel,
-}
 /// The order of the buttons of a dialog, from the left. See [`dialog_buttons`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DialogButtonOrder {
@@ -38,74 +29,93 @@ impl DialogButtonOrder {
             false => Self::AffirmativeLast,
         }
     }
-    /// The roles from the left.
-    pub const fn roles(self) -> [DialogButtonRole; 3] {
-        use DialogButtonRole::{Affirmative, Alternative, Cancel};
-        match self {
-            Self::AffirmativeLast => [Alternative, Cancel, Affirmative],
-            Self::AffirmativeFirst => [Affirmative, Alternative, Cancel],
-        }
-    }
 }
 
+type Buttons<'f, V> = Option<Box<dyn FnOnce(&mut Ui<'_, V>) + 'f>>;
 /// The buttons of a dialog, from [`dialog_buttons`].
-#[derive(Clone, Copy, Debug)]
-#[must_use = "`show` gives it its buttons"]
-pub struct DialogButtons(DialogButtonOrder);
+#[must_use = "`ui.add` shows it"]
+pub struct DialogButtons<'f, V: 'static> {
+    order: DialogButtonOrder,
+    affirmative: Buttons<'f, V>,
+    alternative: Buttons<'f, V>,
+    cancel: Buttons<'f, V>,
+}
+impl<V> fmt::Debug for DialogButtons<'_, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DialogButtons")
+            .field("order", &self.order)
+            .finish_non_exhaustive()
+    }
+}
 /// Shows the buttons of a dialog at the right, in the order of the system.
 ///
 /// ```
 /// # use rxui::{Ui, Value, View};
-/// use rxui::controls::{DialogButtonRole, dialog_buttons};
+/// use rxui::controls::dialog_buttons;
 /// # struct Page { draft: Value<Option<String>> }
 /// # impl Page { fn save(&self) {} }
 /// # impl View for Page {
 /// #     fn build(&self, ui: &mut Ui<'_, Self>) {
-/// dialog_buttons().show(ui, |ui, role| match role {
-///     DialogButtonRole::Affirmative => {
-///         ui.button("Save").primary().default_button().on_click(|this, _| this.save());
-///     }
-///     DialogButtonRole::Alternative => {}
-///     DialogButtonRole::Cancel => {
-///         ui.button("Cancel").on_click(|this, _| this.draft.set(None));
-///     }
-/// });
+/// ui.add(
+///     dialog_buttons(ui)
+///         .affirmative(|ui| {
+///             ui.button("Save").primary().default_button().on_click(|this, _| this.save());
+///         })
+///         .cancel(|ui| {
+///             ui.button("Cancel").on_click(|this, _| this.draft.set(None));
+///         }),
+/// );
 /// #     }
 /// # }
 /// ```
 ///
-/// Tab goes through them in the order that is shown. Escape closes a dialog also without a button.
-pub fn dialog_buttons() -> DialogButtons {
-    DialogButtons(DialogButtonOrder::of_system())
+/// Each function runs once and can write several buttons. `ui` only tells which view the listeners
+/// get. Tab goes through the buttons in the order that is shown. Escape closes a dialog also without
+/// a button.
+pub fn dialog_buttons<'f, V: 'static>(_: &Ui<'_, V>) -> DialogButtons<'f, V> {
+    DialogButtons {
+        order: DialogButtonOrder::of_system(),
+        affirmative: None,
+        alternative: None,
+        cancel: None,
+    }
 }
-impl DialogButtons {
+impl<'f, V: 'static> DialogButtons<'f, V> {
     /// Another order than the one of the system, for example for a picture or a test.
     pub fn order(mut self, order: DialogButtonOrder) -> Self {
-        self.0 = order;
+        self.order = order;
         self
     }
-    /// Shows them. `buttons` runs once for each role and writes the buttons that have it, which can
-    /// be none or several. As [`Ui::add`], this gives the builder of the whole.
-    #[track_caller]
-    pub fn show<'u, 'a, V: 'static>(
-        self,
-        ui: &'u mut Ui<'a, V>,
-        buttons: impl FnMut(&mut Ui<'_, V>, DialogButtonRole),
-    ) -> Element<'u, Ui<'a, V>, kinds::Control> {
-        ui.add(Filled(self.0, buttons))
+    /// The button that does what the dialog is for, such as "Save".
+    pub fn affirmative(mut self, f: impl FnOnce(&mut Ui<'_, V>) + 'f) -> Self {
+        self.affirmative = Some(Box::new(f));
+        self
+    }
+    /// The button that goes on in another way, such as "Don't save".
+    pub fn alternative(mut self, f: impl FnOnce(&mut Ui<'_, V>) + 'f) -> Self {
+        self.alternative = Some(Box::new(f));
+        self
+    }
+    /// The button that closes the dialog and does nothing.
+    pub fn cancel(mut self, f: impl FnOnce(&mut Ui<'_, V>) + 'f) -> Self {
+        self.cancel = Some(Box::new(f));
+        self
     }
 }
-struct Filled<F>(DialogButtonOrder, F);
-impl<V: 'static, F: FnMut(&mut Ui<'_, V>, DialogButtonRole)> Control<V> for Filled<F> {
+impl<V: 'static> Control<V> for DialogButtons<'_, V> {
     fn show(self, ui: &mut Ui<'_, V>) {
-        let Self(order, mut buttons) = self;
+        let (yes, other, no) = (self.affirmative, self.alternative, self.cancel);
+        let from_left = match self.order {
+            DialogButtonOrder::AffirmativeLast => [other, no, yes],
+            DialogButtonOrder::AffirmativeFirst => [yes, other, no],
+        };
         ui.row()
             .fill_width()
             .gap(8.)
             .justify(Justify::End)
             .show(|ui| {
-                for role in order.roles() {
-                    buttons(ui, role);
+                for buttons in from_left.into_iter().flatten() {
+                    buttons(ui);
                 }
             });
     }

@@ -99,16 +99,17 @@ inside it goes too.
 ### Buttons in the order of the system
 
 ```rust,ignore
-dialog_buttons().show(ui, |ui, role| match role {
-    DialogButtonRole::Affirmative => { ui.button("Save").primary().default_button().on_click(..); }
-    DialogButtonRole::Alternative => { ui.button("Don't save").on_click(..); }
-    DialogButtonRole::Cancel => { ui.button("Cancel").on_click(..); }
-});
+ui.add(
+    dialog_buttons(ui)
+        .affirmative(|ui| { ui.button("Save").primary().default_button().on_click(..); })
+        .alternative(|ui| { ui.button("Don't save").on_click(..); })
+        .cancel(|ui| { ui.button("Cancel").on_click(..); }),
+);
 ```
 
 macOS and GNOME have "Don't save", "Cancel", "Save" from the left. Windows and KDE have "Save", "Don't save", "Cancel".
-The function writes the buttons of each role, and the control calls it in the order of the system. A role can have no
-button or several ones. On Linux, `XDG_CURRENT_DESKTOP` tells KDE. A browser does not tell the system, so it has the
+The control calls the functions in the order of the system. Each can be missing, or write several buttons. `ui` in
+`dialog_buttons(ui)` tells the compiler which view the listeners get. On Linux, `XDG_CURRENT_DESKTOP` tells KDE. A browser does not tell the system, so it has the
 order of macOS. `.order(..)` chooses one.
 
 It is a function and not a list of texts. So a button has all that `ui.button` has, such as `danger()` or

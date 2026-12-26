@@ -200,7 +200,7 @@ impl View for Items {
 The compiler does not find these. Compare pictures of both versions, from `TestUi::render` and `TestUi::picture`.
 
 Popups and dialogs have no background any more. Call `raised()` on their outermost element, and
-`backdrop(theme::SCRIM)` on a dialog. `controls::dialog_buttons()` puts its buttons in the order of the system.
+`backdrop(theme::SCRIM)` on a dialog. `controls::dialog_buttons(ui)` puts its buttons in the order of the system.
 
 The theme of one window, `WindowOptions::theme(..)`, changes only its colors. `cx.set_themes(..)` changes the sizes
 too, for all windows.

@@ -1,6 +1,6 @@
 use super::testing::{Log, page};
 use crate::Key;
-use crate::controls::{DialogButtonOrder, DialogButtonRole, dialog_buttons};
+use crate::controls::{DialogButtonOrder, dialog_buttons};
 
 #[test]
 fn buttons_of_a_dialog_have_the_order_of_the_system() {
@@ -8,23 +8,19 @@ fn buttons_of_a_dialog_have_the_order_of_the_system() {
         let log = Log::default();
         let clicked = log.clone();
         let mut t = page(move |ui| {
-            let buttons = match order {
-                Some(order) => dialog_buttons().order(order),
-                None => dialog_buttons(),
-            };
             let clicked = clicked.clone();
-            buttons.show(ui, |ui, role| match role {
-                DialogButtonRole::Affirmative => {
-                    let clicked = clicked.clone();
+            let buttons = dialog_buttons(ui)
+                .cancel(|ui| _ = ui.button("Cancel"))
+                .affirmative(|ui| {
                     ui.button("Save").on_click(move |_, _| clicked.add("save"));
-                }
-                DialogButtonRole::Alternative => {
+                })
+                .alternative(|ui| {
                     ui.button("Don't save");
                     ui.button("Compare");
-                }
-                DialogButtonRole::Cancel => {
-                    ui.button("Cancel");
-                }
+                });
+            ui.add(match order {
+                Some(order) => buttons.order(order),
+                None => buttons,
             });
         });
         t.click("Save");
