@@ -4,6 +4,7 @@ use crate::{Align, Color, Control, Icon, Listener, Role, StandardText, Text, Ui,
 /// What a message is about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[allow(missing_docs, reason = "the names say it")]
+#[non_exhaustive]
 pub enum Tone {
     #[default]
     Neutral,

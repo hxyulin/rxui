@@ -40,6 +40,7 @@ impl Align {
 /// How a row or column uses room that its children leave.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
+#[non_exhaustive]
 pub enum Justify {
     /// After the last child.
     #[default]
@@ -206,6 +207,7 @@ pub enum Ellipsis {
 /// What a text is, which sets its size and weight. See
 /// [`text_role`](crate::Element::text_role).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TextRole {
     /// Small text beside something.
     Caption,

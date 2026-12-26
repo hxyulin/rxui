@@ -220,6 +220,7 @@ impl fmt::Debug for Image {
 
 /// How an image fits into an element with another shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImageFit {
     /// All of the image, as large as it can be. The rest of the element stays free.
     #[default]

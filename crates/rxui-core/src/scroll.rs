@@ -35,6 +35,7 @@ impl ScrollAxes {
 ///
 /// A bar exists only while the content is larger than the view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ScrollBars {
     /// Above the content, while the area scrolls or the pointer is in it.
     #[default]

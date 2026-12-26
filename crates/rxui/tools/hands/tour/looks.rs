@@ -16,6 +16,7 @@ fn name(mode: ThemeMode) -> &'static str {
         ThemeMode::Light => "Light",
         ThemeMode::Dark => "Dark",
         ThemeMode::HighContrast => "High contrast",
+        _ => "Other",
     }
 }
 pub struct Looks {
