@@ -101,8 +101,6 @@ pub enum Setting {
     Nothing,
     /// The text is in the buffer.
     Text,
-    /// The image is in the buffer.
-    Image,
     Width(Size),
     Height(Size),
     WidthFraction(f32),
@@ -122,6 +120,8 @@ pub enum Setting {
     LeadingIcon(Option<Icon>),
     TrailingIcon(Option<Icon>),
     IconSize(Size),
+    /// The image is in the buffer.
+    Image,
 }
 impl Setting {
     /// Writes everything but a text and an image.

@@ -10,14 +10,15 @@ pub enum Words {
     Inline(u8, [u8; INLINE]),
     Heap(Box<str>),
     Rich(Box<Rich>),
-    /// What an element of the kind `Image` shows instead of a text.
-    Image(Image),
 }
 /// A text with several styles. What is after the last span has the style of the element.
 #[derive(Clone, Debug)]
 pub struct Rich {
     text: Box<str>,
     spans: Box<[Span]>,
+    /// What an element of the kind `Image` shows instead of a text. A variant of [`Words`] would make
+    /// each text slower.
+    image: Option<Image>,
 }
 impl Clone for Words {
     // Lists copy short texts often, so that is inlined.
@@ -26,7 +27,7 @@ impl Clone for Words {
         #[cold]
         fn from_heap(words: &Words) -> Words {
             match words {
-                Words::Image(image) => Words::Image(image.clone()),
+                Words::Rich(rich) => Words::Rich(rich.clone()),
                 _ => Words::with_spans(words.as_str(), words.spans()),
             }
         }
@@ -38,6 +39,20 @@ impl Clone for Words {
 }
 impl Words {
     pub const EMPTY: Self = Self::Inline(0, [0; INLINE]);
+    /// Replaces the text of a place. Most places hold a short one, which has nothing to free, so
+    /// only the others pay for a call.
+    #[inline(always)]
+    pub fn put(place: &mut Self, words: Self) {
+        #[cold]
+        #[inline(never)]
+        fn free(old: Words) {
+            drop(old);
+        }
+        match std::mem::replace(place, words) {
+            old @ Self::Inline(..) => std::mem::forget(old),
+            old => free(old),
+        }
+    }
     pub fn new(text: &str) -> Self {
         if text.len() > INLINE {
             return Self::Heap(text.into());
@@ -52,7 +67,11 @@ impl Words {
         #[cold]
         fn rich(text: &str, spans: &[Span]) -> Words {
             let (text, spans) = (text.into(), spans.into());
-            Words::Rich(Box::new(Rich { text, spans }))
+            Words::Rich(Box::new(Rich {
+                text,
+                spans,
+                image: None,
+            }))
         }
         if spans.is_empty() {
             Self::new(text)
@@ -76,7 +95,6 @@ impl Words {
             Self::Inline(len, bytes) => &bytes[..*len as usize],
             Self::Heap(text) => text.as_bytes(),
             Self::Rich(rich) => rich.text.as_bytes(),
-            Self::Image(_) => &[],
         }
     }
     pub fn as_str(&self) -> &str {
@@ -86,7 +104,6 @@ impl Words {
             }
             Self::Heap(text) => text,
             Self::Rich(rich) => &rich.text,
-            Self::Image(_) => "",
         }
     }
     pub fn is_same(&self, other: &Self) -> bool {
@@ -95,11 +112,16 @@ impl Words {
             && self.image() == other.image()
     }
     pub fn of_image(image: Option<Image>) -> Self {
-        image.map_or(Self::EMPTY, Self::Image)
+        let rich = |image| Rich {
+            text: "".into(),
+            spans: [].into(),
+            image: Some(image),
+        };
+        image.map_or(Self::EMPTY, |image| Self::Rich(Box::new(rich(image))))
     }
     pub fn image(&self) -> Option<&Image> {
         match self {
-            Self::Image(image) => Some(image),
+            Self::Rich(rich) => rich.image.as_ref(),
             _ => None,
         }
     }

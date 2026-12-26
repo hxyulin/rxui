@@ -40,8 +40,6 @@ pub(crate) enum Kind {
     Spacer,
     /// The current picture of a stream.
     Video,
-    /// Pixels in full color.
-    Image,
     Scroll,
     /// A canvas that is scaled.
     Fit,
@@ -61,6 +59,8 @@ pub(crate) enum Kind {
     Group,
     /// Content that can move to another place or window, with its children above each other.
     Movable,
+    /// Pixels in full color.
+    Image,
 }
 impl Kind {
     pub fn style(self) -> Style {
@@ -529,7 +529,7 @@ impl Tree {
             spaces: 0,
         };
         self.geometry[i] = NO_GEOMETRY;
-        self.texts[i] = text;
+        Words::put(&mut self.texts[i], text);
         let look = &self.styles.get(style).look;
         if kind.has_space() || look.grouped != 0 || look.clip != 0 {
             self.update_spaces_of(e);
@@ -654,7 +654,7 @@ impl Tree {
         self.leave_room(e);
         let head = std::mem::replace(&mut self.heads[i], UNUSED);
         self.styles.release(head.style);
-        self.texts[i] = Words::EMPTY;
+        Words::put(&mut self.texts[i], Words::EMPTY);
         if head.flags & (flag::NATURAL[0] | flag::NATURAL[1]) != 0 {
             self.fitted.remove(&e);
         }
@@ -994,7 +994,7 @@ impl Tree {
         if self.heads[e as usize].kind == Kind::Input {
             self.move_carets(e, text);
         }
-        self.texts[e as usize] = words;
+        Words::put(&mut self.texts[e as usize], words);
         self.note(e);
         self.mark_paint(e);
         self.content_changed(e);
