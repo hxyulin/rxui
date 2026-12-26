@@ -6,6 +6,14 @@
 //!
 //! This is for the tools of RXUI and not for applications, so it can change with each version.
 #![allow(missing_docs, reason = "only the tools of RXUI use it")]
+#![cfg_attr(
+    not(all(any(target_os = "macos", target_os = "linux"), feature = "native")),
+    allow(
+        dead_code,
+        unused_imports,
+        reason = "only windows of the system connect"
+    )
+)]
 mod actions;
 mod desk;
 mod geometry;
@@ -14,6 +22,7 @@ mod keys;
 mod names;
 mod protocol;
 mod select;
+#[cfg_attr(not(unix), path = "no_server.rs")]
 mod server;
 mod session;
 
@@ -94,5 +103,5 @@ impl Devtools {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

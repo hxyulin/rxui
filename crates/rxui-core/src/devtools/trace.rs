@@ -2,6 +2,10 @@
 //!
 //! This runs in the middle of frames, so it only copies numbers and places in the code. Names are
 //! looked up when somebody asks. Nothing is recorded unless something wants to know, see [`is_on`].
+#![cfg_attr(
+    not(all(any(target_os = "macos", target_os = "linux"), feature = "native")),
+    allow(dead_code, reason = "only windows of the system tell when they drew")
+)]
 use crate::{
     follow::{Followed, Follower},
     key::KeyId,

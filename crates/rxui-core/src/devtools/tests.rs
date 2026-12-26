@@ -491,7 +491,7 @@ impl View for Meter {
             .key("reading");
         ui.label("High")
             .key("warning")
-            .opacity(&crate::derive(move || if is_high.get() { 1. } else { 0.2 }));
+            .opacity(crate::derive(move || if is_high.get() { 1. } else { 0.2 }));
     }
 }
 #[test]

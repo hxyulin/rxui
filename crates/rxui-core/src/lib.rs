@@ -30,8 +30,6 @@ mod clipboard;
 mod close;
 mod commands;
 mod cpu;
-#[cfg(all(feature = "devtools", not(unix)))]
-compile_error!("the feature `devtools` works only on macOS and Linux");
 #[cfg(feature = "devtools")]
 #[doc(hidden)]
 pub mod devtools;

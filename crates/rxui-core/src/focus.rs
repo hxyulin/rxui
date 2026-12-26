@@ -384,7 +384,8 @@ impl Window {
     /// The input that gets text. It is another one after the input was replaced.
     #[cfg(any(
         all(any(target_os = "macos", target_os = "linux"), feature = "native"),
-        all(target_arch = "wasm32", feature = "web")
+        all(target_arch = "wasm32", feature = "web"),
+        feature = "devtools"
     ))]
     pub(crate) fn focused_input(&self) -> Option<Named> {
         let e = self.focused()?;
