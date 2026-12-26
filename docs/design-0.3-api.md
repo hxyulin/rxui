@@ -201,6 +201,7 @@ complete.
 | --- | --- |
 | `ui.part(\|this, ui\| ..)` | What the function creates. All of it runs again when something that it read changes |
 | `ui.when(\|this\| bool, \|this, ui\| ..)` | The content while the condition is true |
+| `ui.when_some(&value, \|this, item, ui\| ..)` | The content while an `Option` has an item. The elements stay for the next item, and are new after `None` |
 | `ui.switch(&value, \|this, item, ui\| ..)` | Content for the current item. New content if the item changes. The item needs `Clone + PartialEq` |
 | `ui.switch_by(&value, \|item\| key, \|this, item, ui\| ..)` | The same, but new content only if the key changes |
 | `ui.sized(\|this, size, ui\| ..)` | Content that depends on the space it has. Many levels inside of each other can take more than one frame. If the content changes this space again and again, RXUI logs it and stops |
@@ -715,9 +716,9 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | What | Calls |
 | --- | --- |
 | Checkbox, switch | `checkbox(&on, "Wrap")`, `switch(&on, "Wi-Fi")` |
-| Radio, segmented | `radio(&unit).option(Unit::Deg, "Degrees")`, `segmented(..)` |
+| Radio, segmented | `radio(&unit).option(Unit::Deg, "Degrees")`, `segmented(..)`. `.options(all)` takes them from data |
 | Slider, number field | `slider(&gain).range(0., 1.).step(0.1)`, `number_field(&size).range(6., 72.)` |
-| Select, combobox | `select(&size).option(..)`, `combobox(&items, \|item\| item.name.clone())` |
+| Select, combobox | `select(&size).option(..)`, `.options(all)`, `combobox(&items, \|item\| item.name.clone())` |
 | Tabs, disclosure | `tabs(&page).tab(Page::Log, "Log")`, `disclosure(&open, "Advanced")` |
 | Split | `split_row(&position, first, second)`, `split_column(..)` |
 | Table | `table(&rows, 22.).column(key, "Name", Width::fill(80.), \|_, row, out\| ..).sort(&sort).selection(&selection)` |

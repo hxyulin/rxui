@@ -184,12 +184,10 @@ impl View for Document {
                         ui.add(menu(&self.has_menu, &self.commands.menu()));
                     });
                 }
-                ui.part(|this, ui| {
-                    if let Some(mistake) = this.mistake.get() {
-                        let close = ui.listener(|this, (), _| this.mistake.set(None));
-                        ui.add(callout(Tone::Danger, mistake).on_dismiss(close))
-                            .margin(8.);
-                    }
+                ui.when_some(&self.mistake, |_, mistake, ui| {
+                    let close = ui.listener(|this, (), _| this.mistake.set(None));
+                    ui.add(callout(Tone::Danger, mistake).on_dismiss(close))
+                        .margin(8.);
                 });
                 ui.text_area(&self.text)
                     .monospace()

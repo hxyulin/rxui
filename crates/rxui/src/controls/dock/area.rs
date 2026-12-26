@@ -177,12 +177,10 @@ impl AreaView {
                 }
             });
         });
-        ui.part(|this, ui| {
-            if let Some(name) = this.parts.menu_for.get() {
-                let menu = this.tab_menu(&name, ui);
-                if !menu.entries().is_empty() {
-                    ui.add_keyed(&name, context_menu(&this.parts.menu_at, &menu));
-                }
+        ui.when_some(&self.parts.menu_for, |this, name, ui| {
+            let menu = this.tab_menu(name, ui);
+            if !menu.entries().is_empty() {
+                ui.add_keyed(name, context_menu(&this.parts.menu_at, &menu));
             }
         });
     }
