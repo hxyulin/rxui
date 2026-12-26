@@ -35,6 +35,61 @@ impl Code {
     }
 }
 
+/// The numbers of the closures in each function, by readable name. Code names a closure by its
+/// number, which changes when another one comes before it.
+#[derive(Debug, Default)]
+pub(super) struct Closures(HashMap<String, HashSet<String>>);
+impl Closures {
+    pub(super) fn read(contents: &Contents<'_>) -> Self {
+        let mut closures = Self::default();
+        for symbol in &contents.symbols {
+            // `NC` stands for a closure in a name.
+            if symbol.place == Place::Code
+                && symbol.name.contains("NC")
+                && let Some((function, number)) = readable(symbol.name).rsplit_once(CLOSURE)
+                && number.find('}') == Some(number.len() - 1)
+            {
+                let numbers = closures.0.entry(function.to_owned()).or_default();
+                numbers.insert(number.to_owned());
+            }
+        }
+        closures
+    }
+    pub(super) fn merge(&mut self, other: Self) {
+        for (function, numbers) in other.0 {
+            self.0.entry(function).or_default().extend(numbers);
+        }
+    }
+    /// Goes on with the functions of a patch.
+    pub(super) fn merge_patch(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
+    /// Functions of `self` that have more or fewer closures in `new`.
+    pub(super) fn changed(&self, new: &Self) -> Vec<&str> {
+        let old = self.0.iter();
+        old.filter(|(function, old)| new.0.get(*function).is_some_and(|new| new != *old))
+            .map(|(function, _)| &**function)
+            .collect()
+    }
+    /// The function of the application whose closure is in this name of an entry.
+    pub(super) fn around(&self, entry: &str) -> Option<&str> {
+        let is_own = |function: &str| {
+            let start = function.trim_start_matches('<');
+            !start.starts_with("rxui") && !start.starts_with("subsecond")
+        };
+        let functions = self.0.keys().map(|function| &**function);
+        functions
+            .filter(|function| is_own(function) && has_closure_of(entry, function))
+            .min_by_key(|function| (function.len(), *function))
+    }
+}
+const CLOSURE: &str = "::{closure#";
+/// Whether a name contains a closure of this function.
+pub(super) fn has_closure_of(name: &str, function: &str) -> bool {
+    let mut found = name.match_indices(function);
+    found.any(|(at, _)| name[at + function.len()..].starts_with(CLOSURE))
+}
+
 /// Offset, kind, symbol, and what is added to its address.
 type Link = (u64, u8, usize, i64);
 /// What each symbol refers to, by section and address.
@@ -99,10 +154,11 @@ impl Links {
 }
 
 /// Which of the `changed` functions only run while the application starts: `main` leads
-/// to them, and nothing does that `subsecond` replaces.
+/// to them, and nothing does that `subsecond` replaces. It does not replace the `stale` ones.
 pub(super) fn only_at_start(
     objects: &[Object],
     running: &Running,
+    stale: &HashSet<String>,
     changed: &HashSet<&str>,
 ) -> Result<Vec<String>, Failure> {
     let parsed = objects.iter().map(|object| Contents::parse(&object.bytes));
@@ -145,7 +201,7 @@ pub(super) fn only_at_start(
             .map(|symbol| readable(symbol.name))
             .collect::<HashSet<_>>()
     };
-    let again = reach(&|name| is_entry(name) && running.has(name));
+    let again = reach(&|name| is_entry(name) && running.has(name) && !stale.contains(name));
     let mut once: Vec<_> = reach(&|name| name == format::MAIN)
         .into_iter()
         .filter(|name| changed.contains(&**name) && !again.contains(name))
@@ -183,7 +239,7 @@ mod tests {
         let (before, after) = (code(old), code(&new));
         let changed = before.changed(&after);
         let running = Running::read(&old.bytes).unwrap();
-        only_at_start(&[new], &running, &changed).unwrap()
+        only_at_start(&[new], &running, &HashSet::new(), &changed).unwrap()
     }
     #[test]
     fn code_that_only_runs_at_the_start_is_found() {
@@ -192,6 +248,26 @@ mod tests {
         assert_eq!(once(&old, app(1, 1, 1)), none);
         assert_eq!(once(&old, app(1, 2, 2)), none);
         assert_eq!(once(&old, app(2, 2, 1)), ["app::new"]);
+    }
+    #[test]
+    fn a_function_with_another_closure_is_found() {
+        let read = |names: &[&str]| {
+            let functions: Vec<_> = names.iter().map(|name| (*name, 1, &[][..])).collect();
+            Closures::read(&Contents::parse(&make(&functions, None).bytes).unwrap())
+        };
+        // Two closures of `app::new`, and one of `app::draw`.
+        let [first, second, other] = [
+            "_RNCNvC3app3new0",
+            "_RNCNvC3app3news_0",
+            "_RNCNvC3app4draw0",
+        ];
+        let old = read(&[first, other, NEW]);
+        assert!(old.changed(&read(&[first])).is_empty());
+        assert_eq!(old.changed(&read(&[first, second, other])), ["app::new"]);
+        let entry = "<rxui_core::hot::call<app::new::{closure#0}> as subsecond::Hot>::call_it";
+        assert_eq!(old.around(entry), Some("app::new"));
+        assert!(has_closure_of(entry, "app::new") && !has_closure_of(entry, "app::draw"));
+        assert!(!has_closure_of(entry, "app::ne"));
     }
     #[test]
     fn copies_of_a_function_in_two_crates_count_as_one() {

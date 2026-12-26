@@ -1231,6 +1231,8 @@ impl Window {
             if let Some(condition) = &mut scope.condition {
                 condition.is_met = false;
             }
+            #[cfg(feature = "hot-reload")]
+            crate::hot::note_panic();
             log::error!("a view or a part panicked, so its old elements stay");
             self.tree.need_extra(e).scope = Some(scope);
             return;
@@ -1293,6 +1295,8 @@ impl Window {
             if scope.birth == 0 {
                 scope.birth = birth;
             }
+            #[cfg(feature = "hot-reload")]
+            crate::hot::note_panic();
             log::error!("a canvas panicked, so its old shapes stay");
             return;
         }
@@ -1391,6 +1395,8 @@ impl Window {
             kept: Vec::new(),
             heights: None,
             has_old_sizes: false,
+            #[cfg(feature = "hot-reload")]
+            carried: Default::default(),
         });
 
         let old = self.tree.need_extra(e).scope.take().map(|s| *s);
@@ -1410,6 +1416,10 @@ impl Window {
                 // Without records, this gives back only the templates.
                 self.tree.free_rows(&old);
             } else {
+                #[cfg(feature = "hot-reload")]
+                if self.rebuilding {
+                    self.carry_rows(e, &mut old, &mut each);
+                }
                 self.tree.remove_rows(e, &old);
             }
         }
@@ -1421,6 +1431,10 @@ impl Window {
             ..Scope::new(What::Each(each), Site::here())
         }));
         self.sync_list(e, false);
+        #[cfg(feature = "hot-reload")]
+        if self.rebuilding {
+            self.end_carried(e);
+        }
     }
     /// With `is_chosen`, the rows get another background when the user chooses them.
     fn template(&mut self, nodes: &[Node], first_bind: u16, is_chosen: bool) -> Template {
@@ -1853,6 +1867,8 @@ impl Window {
             }
         }
         self.tree.mark_layout(e);
+        #[cfg(feature = "hot-reload")]
+        self.return_content(each, record);
         self.set_row_parts(each, record);
         if each.chosen.is_some() {
             self.show_choice(each, record);

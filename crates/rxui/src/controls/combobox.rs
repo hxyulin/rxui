@@ -270,11 +270,7 @@ impl<V: 'static, I: ComboboxItems<T>, T: 'static> Control<V> for Combobox<I, T> 
                 let empty = empty.clone();
                 ui.column()
                     .padding(4.)
-                    .background(theme::RAISED)
-                    .border(1.)
-                    .border_color(theme::RAISED_BORDER)
-                    .shadow(theme::POPOVER_SHADOW)
-                    .radius(theme::RADIUS_LARGE)
+                    .raised()
                     // The focus stays in the input.
                     .on_pointer_down(|_, _, cx| cx.prevent_default())
                     .show(|ui| {

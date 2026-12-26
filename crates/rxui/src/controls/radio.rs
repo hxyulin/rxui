@@ -12,6 +12,30 @@ pub struct Radio<T: 'static> {
 ///
 /// The group is one Tab stop, and the arrow keys choose. Assistive technology needs a name for it:
 /// `ui.add(radio(..)).accessibility_label("Unit")`.
+///
+/// ```
+/// use rxui::{controls::*, *};
+///
+/// #[derive(Clone, Copy, PartialEq)]
+/// enum Unit {
+///     Degrees,
+///     Radians,
+/// }
+///
+/// struct Page {
+///     unit: Value<Unit>,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.add(
+///             radio(&self.unit)
+///                 .option(Unit::Degrees, "Degrees")
+///                 .option(Unit::Radians, "Radians"),
+///         );
+///     }
+/// }
+/// ```
 pub fn radio<T: Clone + PartialEq + 'static>(chosen: impl Into<Binding<T>>) -> Radio<T> {
     let keys = Keys {
         up_and_down: true,

@@ -231,26 +231,29 @@ impl Running {
         self.main
     }
     /// Adds the statics that only a loaded patch has, and those that it has `restarted`, so
-    /// that the next patch uses them. `first` is where the first entry is, as an address
-    /// in the file of the executable.
-    pub(super) fn add_statics(
+    /// that the next patch uses them. Also adds the functions that only the patch has and that
+    /// `subsecond` can replace, such as those of a new view, and the new functions with the names
+    /// of `stale` ones, which nothing replaces any more. `distance` leads from addresses in
+    /// the file of the patch to those in the file of the executable.
+    pub(super) fn add_patch(
         &mut self,
         patch: &[u8],
         restarted: &[String],
-        first: u64,
+        stale: &HashSet<String>,
+        distance: u64,
     ) -> Result<(), Failure> {
         let symbols = format::linked(patch)?;
-        let known: HashSet<_> = self.entries.iter().map(|(name, _)| &**name).collect();
-        let entries = symbols.iter().filter(|(name, _)| known.contains(name));
-        let Some(start) = entries.map(|(_, target)| target.address).min() else {
-            return Ok(());
-        };
+        self.entries.retain(|(name, _)| !stale.contains(name));
+        let known: HashSet<_> = self.entries.iter().map(|(name, _)| name.clone()).collect();
         for (name, target) in symbols {
-            if is_from_rust(name)
+            let target = target.moved(distance);
+            if is_entry(name) && !known.contains(name) {
+                self.entries.push((name.to_owned(), target.address));
+                self.symbols.insert(name.to_owned(), target);
+            } else if is_from_rust(name)
                 && matches!(target.place, Place::Static | Place::Thread)
                 && (!self.symbols.contains_key(name) || restarted.iter().any(|new| new == name))
             {
-                let target = target.moved(first.wrapping_sub(start));
                 self.symbols.insert(name.to_owned(), target);
             }
         }
@@ -259,12 +262,18 @@ impl Running {
     pub(super) fn has(&self, symbol: &str) -> bool {
         self.symbols.contains_key(symbol)
     }
-    /// The table that `subsecond` needs to load a patch.
+    /// The functions that `subsecond` can replace.
+    pub(super) fn entries(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|(name, _)| &**name)
+    }
+    /// The table that `subsecond` needs to load a patch. It always has `main`, which nothing calls
+    /// again, so that the application knows where the patch is. The `stale` functions keep their code.
     pub(super) fn jump_table(
         &self,
         path: &str,
         patch: &[u8],
-    ) -> Result<serde_json::Value, Failure> {
+        stale: &HashSet<String>,
+    ) -> Result<Table, Failure> {
         let mut new = HashMap::new();
         for (name, target) in format::linked(patch)? {
             if is_entry(name) || name == format::MAIN {
@@ -272,15 +281,42 @@ impl Running {
             }
         }
         let old = self.entries.iter();
-        let map =
-            old.filter_map(|(name, old)| Some((old.to_string(), (*new.get(&**name)?).into())));
-        Ok(serde_json::json!({
-            "lib": path,
-            "map": map.collect::<serde_json::Map<_, _>>(),
-            "aslr_reference": self.main,
-            "new_base_address": new.get(format::MAIN).ok_or("the patch has no `main`")?,
-            "ifunc_count": 0,
-        }))
+        let old = old.filter(|(name, _)| !stale.contains(name));
+        let functions = old.filter_map(|(name, old)| Some((*old, *new.get(&**name)?)));
+        let main = (
+            self.main,
+            *new.get(format::MAIN).ok_or("the patch has no `main`")?,
+        );
+        Ok(Table {
+            library: path.to_owned(),
+            functions: std::iter::once(main).chain(functions).collect(),
+            main,
+        })
+    }
+}
+/// Leads from old functions to those of a patch, by their addresses in the two files.
+#[derive(Debug, PartialEq)]
+pub(super) struct Table {
+    library: String,
+    functions: Vec<(u64, u64)>,
+    main: (u64, u64),
+}
+impl Table {
+    /// The new function that comes first.
+    pub(super) fn first(&self) -> u64 {
+        let new = self.functions.iter().map(|(_, new)| *new);
+        new.min().unwrap_or(self.main.1)
+    }
+}
+/// The line for the application, which `host/hot_reload.rs` of RXUI reads.
+impl std::fmt::Display for Table {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {} ", self.main.0, self.main.1)?;
+        for (at, (old, new)) in self.functions.iter().enumerate() {
+            let comma = if at == 0 { "" } else { "," };
+            write!(f, "{comma}{old}:{new}")?;
+        }
+        write!(f, " {}", self.library)
     }
 }
 /// `subsecond::call` looks up only these: `<F as HotFunction<_, _>>::call_it`.
@@ -437,15 +473,20 @@ pub(super) mod tests {
             None,
         );
         let running = Running::read(&old.bytes).unwrap();
-        let table = running.jump_table("/patch", &new.bytes).unwrap();
-        assert_eq!(table["map"], serde_json::json!({"4": 12}));
+        let none = HashSet::new();
+        let table = running.jump_table("/patch", &new.bytes, &none).unwrap();
         assert_eq!(
-            (&table["aslr_reference"], &table["new_base_address"]),
-            (&0.into(), &8.into())
+            (table.to_string().as_str(), table.first()),
+            ("0 8 0:8,4:12 /patch", 8)
         );
-        assert_eq!(table["lib"], "/patch");
+        let stale = HashSet::from([symbol_of(CALL)]);
+        let table = running.jump_table("/patch", &new.bytes, &stale).unwrap();
+        assert_eq!(
+            (table.to_string().as_str(), table.first()),
+            ("0 8 0:8 /patch", 8)
+        );
         let empty = make(&[("x", 1, &[])], None);
-        assert!(running.jump_table("/patch", &empty.bytes).is_err());
+        assert!(running.jump_table("/patch", &empty.bytes, &none).is_err());
     }
     #[test]
     fn a_patch_uses_functions_and_statics_of_the_running_process() {
@@ -477,23 +518,31 @@ pub(super) mod tests {
         );
     }
     #[test]
-    fn statics_of_a_patch_are_used_by_the_next_one() {
+    fn statics_and_functions_of_a_patch_are_used_by_the_next_one() {
         let old = make(&[("main", 1, &[]), (CALL, 1, &[])], None);
-        let patch = make(&[("main", 1, &[]), (CALL, 2, &[])], Some(5));
+        let more = "_RNvYNCNvC3app4more0C9subsecond7call_it";
+        let patch = make(&[("main", 1, &[]), (CALL, 2, &[]), (more, 1, &[])], Some(5));
         let mut running = Running::read(&old.bytes).unwrap();
-        let name = symbol_of(COUNT);
+        let (name, none) = (symbol_of(COUNT), HashSet::new());
         assert!(!running.has(&name));
-        // The entry is at 4 in the patch.
         let linked = format::linked(&patch.bytes).unwrap();
         let (_, count) = linked.iter().find(|(symbol, _)| *symbol == name).unwrap();
         let first = count.address + 1000;
-        running.add_statics(&patch.bytes, &[], 1004).unwrap();
+        running.add_patch(&patch.bytes, &[], &none, 1000).unwrap();
+        let mut entries = [(symbol_of(CALL), 4), (symbol_of(more), 1008)];
+        assert_eq!(running.entries, entries);
         assert_eq!(running.symbols[&name], Target::new(Place::Static, first));
-        running.add_statics(&patch.bytes, &[], 2004).unwrap();
+        running.add_patch(&patch.bytes, &[], &none, 2000).unwrap();
+        assert_eq!(running.entries, entries);
         assert_eq!(running.symbols[&name].address, first);
         running
-            .add_statics(&patch.bytes, std::slice::from_ref(&name), 2004)
+            .add_patch(&patch.bytes, std::slice::from_ref(&name), &none, 2000)
             .unwrap();
         assert_eq!(running.symbols[&name].address, first + 1000);
+        // Nothing replaces the old function any more, but the new one with its name.
+        let stale = HashSet::from([symbol_of(more)]);
+        running.add_patch(&patch.bytes, &[], &stale, 3000).unwrap();
+        entries[1].1 = 3008;
+        assert_eq!(running.entries, entries);
     }
 }

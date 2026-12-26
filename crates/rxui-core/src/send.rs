@@ -5,6 +5,7 @@
 use crate::{
     entity::{Attached, Cx, WeakEntity},
     follow::new_key,
+    hot,
     value::{INBOX, Inbox},
 };
 use rustc_hash::FxHashMap;
@@ -68,6 +69,20 @@ impl<M> Queue<M> {
 /// Sends messages to an entity from any thread. See [`Cx::sender`].
 ///
 /// The function of the entity ends with the last clone, after it got all messages.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// struct Meter {
+///     volts: Value<f32>,
+/// }
+///
+/// let meter = Entity::new_with(|cx| {
+///     let sender = cx.sender(|this: &mut Meter, volts: f32, _cx| this.volts.set(volts));
+///     std::thread::spawn(move || sender.send(4.2));
+///     Meter { volts: Value::new(0.) }
+/// });
+/// ```
 pub struct Sender<M>(Arc<Side<M>>);
 /// What all clones of a sender share.
 struct Side<M> {
@@ -233,7 +248,7 @@ impl<V: 'static, M, F: Fn(&mut V, M, &mut Cx<'_, V>)> Deliver for End<V, M, F> {
             let Some((message, more)) = self.queue.pop() else {
                 return false;
             };
-            entity.update(|view, cx| (self.f)(view, message, cx));
+            entity.update(|view, cx| hot::call(|| (self.f)(view, message, cx)));
             if !more {
                 return false;
             }

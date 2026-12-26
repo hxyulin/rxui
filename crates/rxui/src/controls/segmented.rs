@@ -9,6 +9,30 @@ pub struct Segmented<T: 'static>(Options<T>);
 /// With a width, all options are equally wide. The bar is one Tab stop, and the arrow keys choose.
 /// At the ends, they go on to what is around, such as a toolbar. Assistive technology needs a name:
 /// `ui.add(segmented(..)).accessibility_label("View")`.
+///
+/// ```
+/// use rxui::{controls::*, *};
+///
+/// #[derive(Clone, Copy, PartialEq)]
+/// enum Unit {
+///     Degrees,
+///     Radians,
+/// }
+///
+/// struct Page {
+///     unit: Value<Unit>,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.add(
+///             segmented(&self.unit)
+///                 .option(Unit::Degrees, "Degrees")
+///                 .option(Unit::Radians, "Radians"),
+///         );
+///     }
+/// }
+/// ```
 pub fn segmented<T: Clone + PartialEq + 'static>(chosen: impl Into<Binding<T>>) -> Segmented<T> {
     let keys = Keys {
         up_and_down: false,

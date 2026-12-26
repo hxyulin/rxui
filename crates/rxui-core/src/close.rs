@@ -5,6 +5,7 @@
 use crate::{
     app::{self, Request},
     entity::{Attached, Cx, Setup, WeakEntity, run_deferred},
+    hot,
     input::{Data, EventState},
     native::WindowHandle,
 };
@@ -131,7 +132,7 @@ fn listen<V: 'static>(
 ) -> Option<Ends> {
     let ask: Rc<Ask> = Rc::new(Box::new(move |request, event| {
         if let Some(entity) = entity.upgrade() {
-            entity.update_for(Some(event), |view, cx| f(view, request, cx));
+            entity.update_for(Some(event), |view, cx| hot::call(|| f(view, request, cx)));
         }
     }));
     if let Some(asked) = find(id) {

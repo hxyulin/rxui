@@ -7,6 +7,19 @@ use crate::{
 use std::{cell::RefCell, fmt, path::PathBuf, rc::Weak};
 
 /// What a dialog for files shows. See [`Cx::pick_file`].
+///
+/// ```
+/// use rxui_core::*;
+///
+/// struct Page;
+///
+/// impl Page {
+///     fn open(&mut self, cx: &mut Cx<'_, Self>) {
+///         let dialog = FileDialog::new().title("Open a picture").filter("Pictures", ["png", "jpg"]);
+///         cx.pick_file(dialog, |_, path, _| println!("{path:?}"));
+///     }
+/// }
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileDialog {
     pub(crate) title: Option<String>,

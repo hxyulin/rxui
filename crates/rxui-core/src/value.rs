@@ -5,6 +5,7 @@ use crate::{
         self, Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
         request_sweep,
     },
+    hot,
     list::{DerivedList, ListValue, Row, RowId, derive_rows},
     react,
     record::Site,
@@ -327,7 +328,7 @@ impl<T: PartialEq + 'static, F: Fn() -> T> Derive for DeriveNode<T, F> {
     }
     fn run(&self) {
         if let Some(value) = self.value.upgrade() {
-            let new = self.slot.track(&self.f);
+            let new = self.slot.track(|| hot::call(&self.f));
             let mut old = value.value.borrow_mut();
             if *old != new {
                 let retired = std::mem::replace(&mut *old, new);
@@ -478,6 +479,14 @@ thread_local! {
 }
 
 /// Sets a [`Value`] from any thread. Only the newest value counts.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// let level = Value::new(0.);
+/// let writer = level.writer();
+/// std::thread::spawn(move || writer.set(0.5));
+/// ```
 pub struct Writer<T> {
     slot: Arc<Slot<T>>,
     id: u64,
@@ -541,8 +550,8 @@ pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
 pub(crate) fn wake() {
     INBOX.with(|inbox| inbox.wake());
 }
-/// Runs `f`, whose changes need no frame.
-#[cfg(target_arch = "wasm32")]
+/// Runs `f`, whose changes need no frame. Only checks of debug builds need it.
+#[cfg(all(target_arch = "wasm32", debug_assertions))]
 pub(crate) fn without_wake<R>(f: impl FnOnce() -> R) -> R {
     let was_woken = INBOX.with(|inbox| inbox.woken.swap(true, Ordering::SeqCst));
     let result = f();

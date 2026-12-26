@@ -2,7 +2,7 @@
 #[cfg(debug_assertions)]
 use crate::record::WARNINGS;
 use crate::{
-    Checked, ColorScheme, Cursor, Cx, ElementRef, Entity, FrameCounts, Icon, KeyEvent,
+    Checked, ColorScheme, Cursor, Cx, ElementRef, Entity, FrameCounts, Icon, KeyEvent, MotionEvent,
     PointerButton, PointerLock, RawKeyEvent, Role, View, Warning, WheelPhase, Window, WindowEvent,
     WindowId, Windows,
     app::{self, Life, Opening, Stage},
@@ -930,6 +930,11 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.settle();
         result
     }
+    /// Does what happens after new code was loaded.
+    #[cfg(all(test, feature = "hot-reload"))]
+    pub(crate) fn reload(&mut self) -> u32 {
+        crate::hot::reload(&mut self.windows)
+    }
     /// The window, for what this type does not have. [`Self::settle`] shows the result.
     pub fn window(&mut self) -> &mut Window {
         self.on(self.current)
@@ -1241,6 +1246,19 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let used = self.window().key_pressed(key);
         self.settle();
         used
+    }
+    /// A key went down or up, for [`Element::on_raw_key`](crate::Element::on_raw_key). Returns
+    /// whether a listener used it. [`Self::key`] and [`Self::write`] do not send raw keys.
+    pub fn raw_key(&mut self, event: RawKeyEvent) -> bool {
+        let used = self.window().raw_key(event);
+        self.settle();
+        used
+    }
+    /// The mouse moved, for [`Element::on_raw_motion`](crate::Element::on_raw_motion). It needs a
+    /// pointer lock, see [`Self::window_event`].
+    pub fn raw_motion(&mut self, event: MotionEvent) {
+        self.window().motion(event);
+        self.settle();
     }
     /// Types a text into the input with the focus, one key after the other. Listeners get the
     /// keys first, as from a keyboard.

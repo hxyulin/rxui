@@ -533,6 +533,9 @@ pub(crate) struct Each {
     pub heights: Option<Box<Heights>>,
     /// The heights belong to other sizes of the theme.
     pub has_old_sizes: bool,
+    /// What the rows had before an edit gave them other elements.
+    #[cfg(feature = "hot-reload")]
+    pub carried: crate::hot::Carried,
 }
 impl Each {
     /// The places in the list of the rows that a virtual list has, in order.

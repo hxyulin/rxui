@@ -2,6 +2,7 @@
 use crate::{
     entity::{Attached, Cx, WeakEntity},
     follow::{self, Follower, REACTIONS, Track, new_key, run_derives, take_queue},
+    hot,
     record::Site,
     timer::Task,
     trace,
@@ -40,7 +41,7 @@ where
         if let Some(entity) = self.entity.upgrade() {
             // A copy, so that the function can set the same value.
             let new = self.source.read(ToOwned::to_owned);
-            entity.update(|view, cx| (self.f)(view, new, cx));
+            entity.update(|view, cx| hot::call(|| (self.f)(view, new, cx)));
         }
     }
     fn report(&self) -> Option<Site> {

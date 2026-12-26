@@ -1,0 +1,124 @@
+# Drawing
+
+`ui.canvas` draws shapes with a function. The function runs again when something that it read changes.
+
+```rust
+use rxui::*;
+
+struct Gauge {
+    level: Value<f32>,
+}
+
+impl View for Gauge {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas(|this, c| {
+            let [width, height] = c.size();
+            let middle = [width / 2., height / 2.];
+            let radius = width.min(height) / 2. - 8.;
+            let level = this.level.get();
+            let end = level * std::f32::consts::TAU;
+            c.circle(middle, radius, Stroke::new(8., theme::CONTROL));
+            c.arc(middle, radius, 0. ..end, Stroke::new(8., theme::ACCENT));
+            let style = TextStyle::new(24., theme::TEXT).align(Align::Center, Align::Center);
+            c.text(middle, format_args!("{:.0} %", level * 100.), style);
+        })
+        .width(120.)
+        .height(120.)
+        .accessibility_role(Role::Image)
+        .accessibility_label("Level");
+    }
+}
+```
+
+The origin is the top left corner of the element. Angles are in radians.
+
+| Entry | Draws |
+| --- | --- |
+| `line`, `polyline`, `arc` | Lines. `Stroke::new(width, color)` has round ends, and `.flat()` flat ones |
+| `rect`, `circle`, `polygon` | Outlines |
+| `fill_rect`, `fill_circle`, `fill_polygon` | Surfaces |
+| `text(at, text, style)` | A short text |
+| `image(&image, rect, radius)` | An [image](images.md) |
+| `series(&series, &plot, stroke)` | A curve with many samples |
+| `transformed(transform, \|c\| ..)` | Its content, moved, turned or scaled. `a * b` joins two transforms |
+
+A line or a polygon has at most `Canvas::MAX_POINTS` points, which is 256. A canvas draws no icons.
+
+## Charts
+
+A `Series` holds the newest samples, up to its capacity. A `Plot` says where they are. A new sample does not run the
+function again.
+
+```rust
+use rxui::*;
+
+struct Load {
+    load: Series,
+}
+
+impl View for Load {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas(|this, c| {
+            let [width, height] = c.size();
+            for part in 1..4 {
+                let y = height * part as f32 / 4.;
+                c.line([0., y], [width, y], Stroke::new(1., theme::BORDER).flat());
+            }
+            let plot = Plot::new([0., 0., width, height], 0. ..100.).from_right();
+            c.series(&this.load, &plot, Stroke::new(2., theme::ACCENT));
+        })
+        .fill_width()
+        .height(160.);
+    }
+}
+
+let load = Series::new(600);
+load.extend([20., 35., 30.]);
+let view = Entity::new(Load { load: load.clone() });
+load.push(42.);
+```
+
+- `from_right()` shows the newest sample at the right, also while the series is not full.
+- A number that is not finite is a gap.
+- With the CPU, a chart that scrolls draws all its lines again. `plot.scroll_step(100)` lets it jump by 100
+  samples, which is much cheaper.
+- `plot.sample_at(&series, x)` finds the sample at a place, for a mark at the pointer.
+
+## Clicks
+
+`c.target(id, |c| ..)` marks shapes that the pointer can find. The listeners get the ID as `e.target`:
+
+```rust
+use rxui::*;
+
+struct Map {
+    chosen: Value<Option<u32>>,
+}
+
+const PLACES: [[f32; 2]; 3] = [[20., 30.], [80., 60.], [140., 20.]];
+
+impl View for Map {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas(|this, c| {
+            for (id, place) in (0..).zip(PLACES) {
+                let color = match this.chosen.get() == Some(id) {
+                    true => theme::ACCENT,
+                    false => theme::TEXT_MUTED,
+                };
+                c.target(id, |c| c.fill_circle(place, 6., color));
+            }
+        })
+        .width(160.)
+        .height(80.)
+        .on_pointer_down(|this, e, _| this.chosen.set(e.target))
+        .accessibility_items(|_, items| {
+            for (id, [x, y]) in (0..).zip(PLACES) {
+                items.add(id, Role::Button, [x - 6., y - 6., 12., 12.]).label("Place");
+            }
+        })
+        .on_accessibility_press(|this, id, _| this.chosen.set(Some(id)));
+    }
+}
+```
+
+A screen reader cannot see a drawing. `accessibility_items` describes its parts.

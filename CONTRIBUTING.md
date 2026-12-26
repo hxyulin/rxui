@@ -1,7 +1,7 @@
 # Contributing to RXUI
 
-Read the [API](docs/design-0.3-api.md) and the [design](docs/design-0.3.md) of RXUI 0.3 first, then
-the page of the area you are changing. Small fixes, new examples and clear
+Read the [guide](docs/guide.md) and the [design](docs/design-0.3.md) first, then
+the design page of the area you are changing. Small fixes, new examples and clear
 bug reports are all useful contributions.
 
 ## Set up
@@ -41,11 +41,13 @@ windows and its own version. It does not depend on RXUI. `crates/rxui-cli` still
 | `crates/rxui-core/src/` | State, elements, layout, text and drawing, with most of the tests in `src/tests/` |
 | `crates/rxui-core/src/host/` | Windows of macOS and Linux, and the canvas of browsers |
 | `crates/rxui/src/controls/` | The ready-made controls, which use only the public API. Their tests are in `src/tests/` |
-| `crates/rxui/examples/` | Programs for users, programs that measure (`*_cost`), and programs that make pictures |
+| `crates/rxui/examples/` | Programs for users. Each has a test |
+| `crates/rxui/tools/` | Programs that measure (`*_cost`), make pictures or check windows by hand. Cargo runs them as examples too |
 | `crates/rxui/tests/` | Tests that use the crate from outside, also those that compare the backends |
 | `crates/rxui/tests/fonts/` | The licensed test fonts |
-| `docs/design-0.3*.md` | The design of 0.3 and a page for each part. The other pages describe 0.2 |
-| `docs/performance/` | Benchmark reports and the raw runs behind them |
+| `docs/` | The guide and a page for each topic, for users. Their code runs as doc tests of `rxui` |
+| `docs/design-0.3*.md` | The design, for people who work on RXUI: reasons, costs and what was not chosen |
+| `docs/performance/` | Reports of measurements |
 | `docs/images/` | Screenshots that the documentation references |
 
 ## Validate a change
@@ -65,7 +67,8 @@ If you change the browser host, also run its browser check with
 
 Public items need documentation (`missing_docs` is on). The
 workspace denies unsafe code with these exceptions: the Metal backend, some loops of the CPU backend, and the
-layers, surfaces, notices, menus and quitting of windows in `rxui`, and the AppKit, Win32 and Wayland modules of draglet.
+layers, surfaces, notices, menus and quitting of windows in `rxui`, the loading of code for hot reload, and the AppKit,
+Win32 and Wayland modules of draglet.
 RXUI is unstable, so prefer a breaking release over forcing fallback arms on
 applications. Use `#[non_exhaustive]` only on enums that grow regularly: error enums
 and open vocabularies such as semantic roles, element types, keys, cursors and theme
@@ -96,7 +99,7 @@ request.
 
 ## Performance changes
 
-The examples whose names end with `_cost` count instructions, for example:
+The tools whose names end with `_cost` count instructions, for example:
 
 ```sh
 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo run --release -p rxui --example core_cost
@@ -105,20 +108,23 @@ CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo run --release -p rxui --example core
 One codegen unit is important, because otherwise any change moves the numbers by 2 to 5%.
 
 When a change touches a measured path, rerun its benchmark and update the
-matching report under `docs/performance/`. Commit the raw CSV files with the
-reproduction notes, as the existing reports do. Name the machine, compare against
+matching report under `docs/performance/`. Say how to repeat it. Name the machine, compare against
 the previous result, and keep the measurement boundaries unchanged unless the
 change is about the measurement itself.
 
 ## Examples and documentation
 
-The programs for users are one file each, which someone can copy into their own project. Declare the
+The programs for users use only the public API, and someone can copy them into their own project. Declare the
 `required-features` in `crates/rxui/Cargo.toml`. Draglet demos share a small software-rendering helper
 in their own crate.
 
 Update the page in `docs/` when the behavior it describes changes.
-When a screenshot in `docs/images/` no longer matches,
-replace it.
+`crates/rxui/src/documents.rs` lists the pages whose code runs as doc tests. When a picture in `docs/images/` no
+longer matches, make it again. This writes the pictures of the examples into a folder, without a window:
+
+```sh
+cargo run -p rxui --example example_pictures -- target/pictures
+```
 
 ## Issues and pull requests
 

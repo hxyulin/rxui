@@ -572,6 +572,10 @@ impl Window {
         if !self.focus.is_empty() {
             return self.focus.clone();
         }
+        self.outermost_path()
+    }
+    /// The outermost element of the view, and the root.
+    pub(crate) fn outermost_path(&self) -> Vec<Named> {
         let first = self.tree.first_child(self.tree.root);
         if first == NONE {
             return Vec::new();

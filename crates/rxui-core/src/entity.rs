@@ -4,6 +4,7 @@ use crate::{
     engine::{self, InvalidFontError},
     focus::{Modifiers, held_modifiers},
     follow::{self, Follow, Followed, request_sweep},
+    hot,
     input::EventState,
     key::KeyId,
     list::RowId,
@@ -48,6 +49,18 @@ impl<V> Followed for Inner<V> {
 }
 
 /// Shared state, usually a view. It ends with its last handle, and `Drop` cleans up.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// struct Counter {
+///     count: Value<i32>,
+/// }
+///
+/// let counter = Entity::new(Counter { count: Value::new(1) });
+/// counter.update(|counter, _cx| counter.count.set(2));
+/// assert_eq!(counter.read(|counter| counter.count.get()), 2);
+/// ```
 pub struct Entity<V>(Rc<Inner<V>>);
 impl<V> Clone for Entity<V> {
     fn clone(&self) -> Self {
@@ -441,7 +454,7 @@ impl<V: 'static> Cx<'_, V> {
         let entity = self.entity.downgrade();
         let call = move || {
             if let Some(entity) = entity.upgrade() {
-                entity.update(&f);
+                entity.update(|view, cx| hot::call(|| f(view, cx)));
             }
         };
         let (task, end) = timer::after(time, Rc::new(call));
@@ -622,7 +635,7 @@ impl<E: 'static> Listener<E> {
     ) -> Self {
         Self(Rc::new(move |event| {
             if let Some(entity) = entity.upgrade() {
-                entity.update_for(None, |view, cx| f(view, event, cx));
+                entity.update_for(None, |view, cx| hot::call(|| f(view, event, cx)));
             }
         }))
     }

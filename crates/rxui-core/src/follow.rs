@@ -639,6 +639,21 @@ pub(crate) fn queue_again(f: Follower) {
         }
     });
 }
+/// Lets all derived values run again, because their functions can be others.
+#[cfg(all(feature = "hot-reload", any(unix, test)))]
+pub(crate) fn queue_all_derives() {
+    let live = DERIVES.with_borrow(|derives| {
+        let live = (0..).zip(derives).filter(|(_, d)| d.node.is_some());
+        let live = live.map(|(element, d)| Follower {
+            element,
+            binding: 0,
+            window: DERIVED,
+            birth: d.birth,
+        });
+        live.collect::<Vec<_>>()
+    });
+    live.into_iter().for_each(queue_again);
+}
 /// The length of a queue.
 #[cfg(test)]
 pub(crate) fn queue_len(queue: u16) -> usize {

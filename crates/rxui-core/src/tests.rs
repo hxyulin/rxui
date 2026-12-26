@@ -18,9 +18,9 @@ mod canvas;
 mod cases;
 mod choosing;
 mod commands;
-#[path = "../../rxui/examples/shared/controls.rs"]
+#[path = "../../rxui/tools/shared/controls.rs"]
 mod controls;
-#[path = "../../rxui/examples/shared/dashboard.rs"]
+#[path = "../../rxui/tools/shared/dashboard.rs"]
 mod dashboard;
 mod depth;
 mod dialogs;
@@ -48,6 +48,8 @@ mod popups;
 mod random;
 mod ranges;
 mod reactions;
+#[cfg(feature = "hot-reload")]
+mod reload;
 mod reuse;
 mod scrolling;
 mod select;

@@ -24,6 +24,8 @@ wgpu = ["rxui-core/wgpu"]
 accessibility = ["rxui-core/accessibility"]
 # The inspector, and the connection for the `rxui` command. Only for development.
 devtools = ["rxui-core/devtools"]
+# Loads changed code while an application runs. `rxui dev` turns it on.
+hot-reload = ["native", "rxui-core/hot-reload"]
 # Reads images from files in the formats PNG and JPEG.
 image-decoding = ["rxui-core/image-decoding"]
 # A canvas of a page, drawn with the CPU. It exists only on wasm32. Add `wgpu` for WebGPU.
@@ -49,6 +51,10 @@ wasm-bindgen = "0.2.129"
 wasm-bindgen-futures = "0.4.79"
 web-sys = { version = "0.3.106", features = ["Location"] }
 
+# The window of the example `embed`, which is a program of its own.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
+winit.workspace = true
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2 = "0.6.5"
 # Makes events of keys.
@@ -70,42 +76,19 @@ unsafe_op_in_unsafe_fn = "deny"
 all = "warn"
 undocumented_unsafe_blocks = "warn"
 
+# Programs for users. Their tests run with those of the crate.
 [[example]]
-name = "app_window"
-required-features = ["native"]
-
-[[example]]
-name = "hud_window"
-required-features = ["native"]
-
-[[example]]
-name = "two_windows"
-required-features = ["native"]
-
-[[example]]
-name = "capture_window"
-required-features = ["native"]
-
-[[example]]
-name = "controls_window"
-required-features = ["native"]
-
-[[example]]
-name = "first_window"
-required-features = ["native"]
-
-# These programs have tests, which run with those of the crate.
-[[example]]
-name = "hands"
-test = true
-
-[[example]]
-name = "tasks"
+name = "animation"
 required-features = ["native"]
 test = true
 
 [[example]]
-name = "sign_up"
+name = "chat"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "command_palette"
 required-features = ["native"]
 test = true
 
@@ -115,7 +98,42 @@ required-features = ["native"]
 test = true
 
 [[example]]
-name = "settings"
+name = "counter"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "dashboard"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "editor"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "embed"
+required-features = ["native", "wgpu"]
+test = true
+
+[[example]]
+name = "gallery"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "hud"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "images"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "lists"
 required-features = ["native"]
 test = true
 
@@ -125,8 +143,24 @@ required-features = ["native"]
 test = true
 
 [[example]]
-name = "inspector_pictures"
-required-features = ["devtools"]
+name = "notes"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "settings"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "sign_up"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "tasks"
+required-features = ["native"]
+test = true
 
 [[example]]
 name = "web_dashboard"
@@ -136,8 +170,113 @@ required-features = ["web"]
 name = "web_hud"
 required-features = ["web"]
 
-# The page of the browser check. It is an example, because Cargo builds those for wasm32 without
-# running them.
+# Programs that measure and check RXUI itself. They are examples, because Cargo has nothing else for them.
+[[example]]
+name = "animation_cost"
+path = "tools/animation_cost.rs"
+
+[[example]]
+name = "app_window"
+path = "tools/app_window.rs"
+required-features = ["native"]
+
+[[example]]
+name = "canvas_cost"
+path = "tools/canvas_cost.rs"
+
+[[example]]
+name = "capture_window"
+path = "tools/capture_window.rs"
+required-features = ["native"]
+
+[[example]]
+name = "control_cost"
+path = "tools/control_cost.rs"
+
+[[example]]
+name = "control_pictures"
+path = "tools/control_pictures.rs"
+
+[[example]]
+name = "controls_window"
+path = "tools/controls_window.rs"
+required-features = ["native"]
+
+[[example]]
+name = "core_cost"
+path = "tools/core_cost.rs"
+
+[[example]]
+name = "data_pictures"
+path = "tools/data_pictures.rs"
+
+[[example]]
+name = "dock_pictures"
+path = "tools/dock_pictures.rs"
+
+[[example]]
+name = "docking_cost"
+path = "tools/docking_cost.rs"
+
+[[example]]
+name = "example_pictures"
+path = "tools/example_pictures.rs"
+required-features = ["native"]
+
+[[example]]
+name = "first_window"
+path = "tools/first_window.rs"
+required-features = ["native"]
+
+[[example]]
+name = "hands"
+path = "tools/hands/main.rs"
+test = true
+
+[[example]]
+name = "hud_window"
+path = "tools/hud_window.rs"
+required-features = ["native"]
+
+[[example]]
+name = "inspector_pictures"
+path = "tools/inspector_pictures.rs"
+required-features = ["devtools"]
+
+[[example]]
+name = "metal_webgpu"
+path = "tools/metal_webgpu.rs"
+
+[[example]]
+name = "notify_cost"
+path = "tools/notify_cost.rs"
+
+[[example]]
+name = "scroll_cost"
+path = "tools/scroll_cost.rs"
+
+[[example]]
+name = "space_cost"
+path = "tools/space_cost.rs"
+
+[[example]]
+name = "style_pictures"
+path = "tools/style_pictures.rs"
+
+[[example]]
+name = "text_cost"
+path = "tools/text_cost.rs"
+
+[[example]]
+name = "two_windows"
+path = "tools/two_windows.rs"
+required-features = ["native"]
+
+[[example]]
+name = "whole_frame"
+path = "tools/whole_frame.rs"
+
+# The page of the browser check. Cargo builds it for wasm32 without running it.
 [[example]]
 name = "web_check"
 path = "tests/browser/page.rs"

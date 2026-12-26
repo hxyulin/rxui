@@ -31,14 +31,14 @@ const OPEN_DEPTH: usize = 4;
 /// close it. These keys then do not reach the application.
 ///
 /// ```no_run
-/// # use rxui::{App, Ui, View, WindowOptions};
+/// # use rxui::{App, Entity, Ui, View, WindowOptions};
 /// # struct Counter;
 /// # impl View for Counter { fn build(&self, _: &mut Ui<'_, Self>) {} }
 /// fn main() -> Result<(), rxui::AppError> {
 ///     #[cfg(feature = "devtools")]
 ///     rxui::inspector::install();
-///     App::new().run(|cx| {
-///         cx.open_window(WindowOptions::new("Counter"), |_| Counter);
+///     App::new("org.example.counter").run(|cx| {
+///         cx.open_window(WindowOptions::new("Counter"), &Entity::new(Counter));
 ///     })
 /// }
 /// ```

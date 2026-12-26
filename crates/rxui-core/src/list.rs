@@ -4,6 +4,7 @@ use crate::{
         Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
         request_sweep, run_derives,
     },
+    hot,
     seal::{Core, Sealed, identity},
     trace,
     value::{Derived, Source, derive},
@@ -689,7 +690,7 @@ impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> ListNode<T, F> {
     fn rows(&self) -> Vec<Row<T>> {
         self.slot.track(|| {
             let mut rows = self.source.with(<[Row<T>]>::to_vec);
-            (self.f)(&mut rows);
+            hot::call(|| (self.f)(&mut rows));
             rows
         })
     }
@@ -759,7 +760,7 @@ where
                     }
                     current.snapshot()
                 };
-                next.replace(new.iter().cloned(), &self.key);
+                hot::call(|| next.replace(new.iter().cloned(), &self.key));
                 Some(next)
             })
         });

@@ -335,6 +335,16 @@ pub(crate) fn take_found() -> Vec<Choice> {
 ///
 /// A clone is another handle to the same selection. Two views of one list can each have their own.
 /// It also works for lists that are made from others, because those have the same rows.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// let names = ListValue::from(vec!["Ada", "Grace"]);
+/// let chosen = Selection::new();
+/// chosen.select(&names.get(1).unwrap());
+/// let row = chosen.get().and_then(|id| names.find(id));
+/// assert_eq!(row.map(|name| *name), Some("Grace"));
+/// ```
 #[derive(Clone)]
 pub struct Selection(Choice);
 identity! {

@@ -71,6 +71,26 @@ impl Followed for Inner {
 ///
 /// A handle belongs to one area. A second one that is shown at the same time keeps an offset of its
 /// own, and debug builds warn. A view that is shown twice takes its handle from [`Ui::keep`].
+///
+/// ```
+/// use rxui_core::*;
+///
+/// struct Page {
+///     log: Value<String>,
+///     place: ScrollHandle,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.scroll().scroll_handle(&self.place).height(200.).show(|ui| {
+///             ui.label(&self.log).wrap();
+///         });
+///         ui.button("Newest")
+///             .bind_disabled(|this| this.place.is_at_end())
+///             .on_click(|this, _| this.place.scroll_to_end());
+///     }
+/// }
+/// ```
 #[derive(Clone)]
 pub struct ScrollHandle(Rc<Inner>);
 identity! {
