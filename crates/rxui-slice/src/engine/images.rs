@@ -36,7 +36,7 @@ impl Pen<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Face {
     pub font: rxui_text::fontdb::ID,
-    pub weight: u16,
+    pub instance: rxui_text::Instance,
     pub italic: bool,
     /// Bits of the font size in physical pixels.
     pub size: u32,
@@ -45,7 +45,7 @@ impl Face {
     pub fn of(glyph: &rxui_text::LayoutGlyph, scale: f32) -> Self {
         Self {
             font: glyph.font_id,
-            weight: glyph.font_weight.0,
+            instance: glyph.instance,
             italic: glyph.fake_italic,
             size: (glyph.font_size * scale).to_bits(),
         }
@@ -249,7 +249,7 @@ impl Images {
     ) -> Option<Image> {
         let size = f32::from_bits(face.size);
         let phase = (size <= MAX_RASTER).then_some([px, py]);
-        let font = fonts.font(face.font, face.weight);
+        let font = fonts.font(face.font, face.instance);
         let drawn = font.and_then(|font| {
             let aligned = phase.map(|phase| self.raster.draw(&font, face, size, phase, glyph));
             match aligned {
@@ -486,10 +486,11 @@ fn scaler<'a>(
 ) -> swash::scale::Scaler<'a> {
     let mut font = font.as_swash();
     font.key = *keys.entry(face.font).or_default();
-    let weight = swash::Tag::from_be_bytes(*b"wght");
-    let coords = font
-        .variations()
-        .normalized_coords([(weight, f32::from(face.weight))]);
+    let coords = font.variations().normalized_coords(
+        face.instance
+            .axes()
+            .map(|(tag, value)| (swash::Tag::from_be_bytes(tag), value)),
+    );
     context
         .builder(font)
         .size(size)

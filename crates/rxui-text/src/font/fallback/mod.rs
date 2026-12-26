@@ -97,7 +97,7 @@ pub(crate) struct FontFallbackIter<'a> {
     common_i: usize,
     other_i: usize,
     end: bool,
-    ideal_weight: fontdb::Weight,
+    instance: crate::Instance,
 }
 
 impl<'a> FontFallbackIter<'a> {
@@ -106,7 +106,7 @@ impl<'a> FontFallbackIter<'a> {
         font_match_keys: &'a [FontMatchKey],
         default_family: &'a Family<'a>,
         scripts: &'a [Script],
-        ideal_weight: fontdb::Weight,
+        instance: crate::Instance,
     ) -> Self {
         font_system.fallbacks.extend(scripts);
         Self {
@@ -118,7 +118,7 @@ impl<'a> FontFallbackIter<'a> {
             common_i: 0,
             other_i: 0,
             end: false,
-            ideal_weight,
+            instance,
         }
     }
 
@@ -195,14 +195,14 @@ impl<'a> FontFallbackIter<'a> {
                 .default_font_match_key(default_family)
                 .map(|key| key.id)
             {
-                if let Some(font) = self.font_system.get_font(id, self.ideal_weight) {
+                if let Some(font) = self.font_system.get_font(id, self.instance) {
                     return Some(font);
                 }
             } else {
                 log::debug!(
                     "No default font match for {:?} at weight {}",
                     default_family,
-                    self.ideal_weight.0,
+                    self.instance.weight.0,
                 );
             }
         }
@@ -217,7 +217,7 @@ impl<'a> FontFallbackIter<'a> {
                 self.script_i.1 += 1;
                 for m_key in font_match_keys_iter() {
                     if self.face_contains_family(m_key.id, script_family)
-                        && let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight)
+                        && let Some(font) = self.font_system.get_font(m_key.id, self.instance)
                     {
                         return Some(font);
                     }
@@ -240,7 +240,7 @@ impl<'a> FontFallbackIter<'a> {
             self.common_i += 1;
             for m_key in font_match_keys_iter() {
                 if self.face_contains_family(m_key.id, common_family)
-                    && let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight)
+                    && let Some(font) = self.font_system.get_font(m_key.id, self.instance)
                 {
                     return Some(font);
                 }
@@ -257,7 +257,7 @@ impl<'a> FontFallbackIter<'a> {
             if forbidden_families
                 .iter()
                 .all(|family_name| !self.face_contains_family(id, family_name))
-                && let Some(font) = self.font_system.get_font(id, self.ideal_weight)
+                && let Some(font) = self.font_system.get_font(id, self.instance)
             {
                 return Some(font);
             }

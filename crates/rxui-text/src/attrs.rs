@@ -2,6 +2,7 @@
 // From cosmic-text 0.19.0, src/attrs.rs. Copyright (c) 2022 System76. Changed; see CHANGES.md.
 
 //! What decides the font of a text, for all of it and for parts.
+use crate::Instance;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -99,6 +100,7 @@ pub struct Attrs<'a> {
     pub stretch: Stretch,
     pub style: Style,
     pub weight: Weight,
+    pub optical_size: u16,
     pub metadata: usize,
     pub font_features: FontFeatures,
 }
@@ -119,6 +121,7 @@ impl<'a> Attrs<'a> {
             stretch: Stretch::Normal,
             style: Style::Normal,
             weight: Weight::NORMAL,
+            optical_size: 0,
             metadata: 0,
             font_features: FontFeatures::new(),
         }
@@ -142,6 +145,12 @@ impl<'a> Attrs<'a> {
         self
     }
 
+    /// Set the size in quarters of a point, for fonts that look different in each size
+    pub const fn optical_size(mut self, size: u16) -> Self {
+        self.optical_size = size;
+        self
+    }
+
     /// Set metadata, a number that the glyphs get
     pub const fn metadata(mut self, metadata: usize) -> Self {
         self.metadata = metadata;
@@ -162,6 +171,7 @@ pub(crate) struct AttrsOwned {
     pub stretch: Stretch,
     pub style: Style,
     pub weight: Weight,
+    pub optical_size: u16,
     pub metadata: usize,
     pub font_features: FontFeatures,
 }
@@ -173,6 +183,7 @@ impl AttrsOwned {
             stretch: attrs.stretch,
             style: attrs.style,
             weight: attrs.weight,
+            optical_size: attrs.optical_size,
             metadata: attrs.metadata,
             font_features: attrs.font_features.clone(),
         }
@@ -184,6 +195,7 @@ impl AttrsOwned {
             stretch: self.stretch,
             style: self.style,
             weight: self.weight,
+            optical_size: self.optical_size,
             metadata: self.metadata,
             font_features: self.font_features.clone(),
         }
@@ -195,6 +207,19 @@ impl AttrsOwned {
 
     /// Check if this set of attributes can be shaped with another
     pub fn compatible(&self, other: &Self) -> bool {
+        self.same_font(other) && self.optical_size == other.optical_size
+    }
+
+    /// The look of a variable font.
+    pub fn instance(&self) -> Instance {
+        Instance {
+            weight: self.weight,
+            optical_size: self.optical_size,
+        }
+    }
+
+    /// Whether both get the same fonts.
+    pub fn same_font(&self, other: &Self) -> bool {
         self.family_owned == other.family_owned
             && self.stretch == other.stretch
             && self.style == other.style

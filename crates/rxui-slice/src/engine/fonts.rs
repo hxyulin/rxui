@@ -104,12 +104,16 @@ impl Fonts {
         }
     }
     /// The font of a face from either set.
-    pub fn font(&mut self, id: ID, weight: u16) -> Option<std::sync::Arc<rxui_text::Font>> {
+    pub fn font(
+        &mut self,
+        id: ID,
+        instance: rxui_text::Instance,
+    ) -> Option<std::sync::Arc<rxui_text::Font>> {
         let fonts = match &mut self.all {
             Some(all) if self.few.db().face(id).is_none() => all,
             _ => &mut self.few,
         };
-        fonts.get_font(id, rxui_text::Weight(weight))
+        fonts.get_font(id, instance)
     }
     /// All fonts. This reads the installed ones the first time.
     fn all(&mut self) -> &mut rxui_text::FontSystem {
@@ -197,6 +201,16 @@ impl Fonts {
         false
     }
 
+    /// What decides the glyphs of a text, with its size if the font looks different in each.
+    pub fn request(&mut self, style: &FontStyle) -> Request {
+        let mut request = request(style);
+        if let (Set::Few, Some(face)) = self.face(style)
+            && self.few.is_optical(face)
+        {
+            request.4 = (style.size * 4.).round().max(1.) as u16;
+        }
+        request
+    }
     /// Which fonts shape text of a style, if they have its characters, and the face that they use.
     pub fn face(&mut self, style: &FontStyle) -> (Set, Option<ID>) {
         let request = request(style);
@@ -242,8 +256,8 @@ impl Fonts {
     }
     /// How `rxui-text` finds the font of a style.
     pub fn attrs(&mut self, style: &FontStyle) -> rxui_text::Attrs<'_> {
-        self.face(style);
-        attrs(self.families.of(style.family), style)
+        let size = self.request(style).4;
+        attrs(self.families.of(style.family), style).optical_size(size)
     }
     /// Shapes a paragraph. `faces` has the results of [`Self::face`] for the numbers in the
     /// metadata of `attrs`.

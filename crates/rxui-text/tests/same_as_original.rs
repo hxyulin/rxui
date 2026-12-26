@@ -122,7 +122,7 @@ fn compare(db: Database, family: &str, texts: &[&str]) {
                                 let is_fake =
                                     b.cache_key_flags == original::CacheKeyFlags::FAKE_ITALIC;
                                 assert_eq!(
-                                    (a.start, a.end, a.font_id, a.glyph_id, a.font_weight),
+                                    (a.start, a.end, a.font_id, a.glyph_id, a.instance.weight),
                                     (b.start, b.end, b.font_id, b.glyph_id, b.font_weight),
                                     "{what}"
                                 );

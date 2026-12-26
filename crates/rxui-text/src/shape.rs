@@ -6,7 +6,9 @@
 
 use crate::fallback::FontFallbackIter;
 use crate::table::{breaks_at_spaces, is_simple, is_visible_ascii, split_at_spaces};
-use crate::{AttrsList, AttrsOwned, Ellipsize, Font, FontSystem, LayoutGlyph, LayoutLine};
+use crate::{
+    AttrsList, AttrsOwned, Ellipsize, Font, FontSystem, Instance, LayoutGlyph, LayoutLine,
+};
 use fontdb::Style;
 use std::cmp::{max, min};
 use std::collections::VecDeque;
@@ -159,7 +161,10 @@ fn shape_fallback(
 
         let face = ShapeFace {
             font_id: font.id(),
-            font_weight: attrs.weight,
+            instance: Instance {
+                weight: attrs.weight,
+                ..font.instance
+            },
             metadata: attrs.metadata,
             fake_italic: is_fake_italic(font, attrs),
             ascent,
@@ -252,7 +257,8 @@ fn shape_run(
     let fonts = font_system.get_font_matches(attrs);
 
     let family = attrs.family();
-    let mut font_iter = FontFallbackIter::new(font_system, &fonts, &family, &scripts, attrs.weight);
+    let mut font_iter =
+        FontFallbackIter::new(font_system, &fonts, &family, &scripts, attrs.instance());
 
     let font = font_iter.next().expect("no default font found");
 
@@ -384,8 +390,8 @@ impl ShapeGlyph {
 pub struct ShapeFace {
     /// The font.
     pub font_id: fontdb::ID,
-    /// The weight, which sets the axis of a variable font.
-    pub font_weight: fontdb::Weight,
+    /// The look of a variable font.
+    pub instance: Instance,
     /// The number of the span; see [`Attrs::metadata`](crate::Attrs::metadata).
     pub metadata: usize,
     /// Whether the glyphs have to be slanted, because the font has no italic face.
@@ -608,7 +614,7 @@ impl Builder<'_> {
         let family = attrs.family();
 
         let mut font_iter =
-            FontFallbackIter::new(self.font_system, &fonts, &family, &[], attrs.weight);
+            FontFallbackIter::new(self.font_system, &fonts, &family, &[], attrs.instance());
 
         let Some(font) = font_iter.next() else {
             return false;
@@ -1446,7 +1452,7 @@ impl ShapeLine {
                                 end: glyph.end as usize,
                                 font_size,
                                 font_id: face.font_id,
-                                font_weight: face.font_weight,
+                                instance: face.instance,
                                 glyph_id: glyph.glyph_id,
                                 x,
                                 y,

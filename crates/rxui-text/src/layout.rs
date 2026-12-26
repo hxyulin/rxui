@@ -12,8 +12,8 @@ pub struct LayoutGlyph {
     pub end: usize,
     /// Font size of the glyph
     pub font_size: f32,
-    /// Font weight of the glyph
-    pub font_weight: fontdb::Weight,
+    /// Look of the variable font
+    pub instance: crate::Instance,
     /// Font id of the glyph
     pub font_id: fontdb::ID,
     /// Number of the glyph in the font

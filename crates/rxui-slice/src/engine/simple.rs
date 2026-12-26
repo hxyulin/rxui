@@ -4,11 +4,13 @@ use super::{
     Caret, FontStyle, Request,
     fonts::{Fonts, Set},
     images::{Face, Images, Pen},
-    request,
 };
 
 /// Longer text is likely to wrap.
 const MAX_LEN: usize = 256;
+
+/// Styles to keep. When there are more, all go. A font can look different in each size.
+const MAX_STYLES: usize = 64;
 
 /// The styles of text, and the last text.
 #[derive(Debug, Default)]
@@ -37,10 +39,13 @@ impl Simple {
         if text.is_empty() || text.len() > MAX_LEN {
             return None;
         }
-        let request = request(style);
+        let request = fonts.request(style);
         let index = match self.styles.iter().position(|(key, ..)| *key == request) {
             Some(index) => index,
             None => {
+                if self.styles.len() >= MAX_STYLES {
+                    self.styles.clear();
+                }
                 let (set, _) = fonts.face(style);
                 let attrs = rxui_text::AttrsList::new(&fonts.attrs(style));
                 self.styles.push((request, set, attrs));
@@ -114,7 +119,7 @@ impl Run<'_> {
         let used = self.line.faces()[0];
         let face = Face {
             font: used.font_id,
-            weight: used.font_weight.0,
+            instance: used.instance,
             italic: used.fake_italic,
             size: (style.size * pen.scale).to_bits(),
         };

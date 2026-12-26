@@ -519,6 +519,21 @@ fn assert_as_with_all_fonts(engine: &mut Engine, text: &str, style: &FontStyle) 
     assert_eq!(own, expected, "{text} {style:?}");
     assert!(!own.is_empty());
 }
+/// Small text of macOS has wider letters and more space between them.
+#[test]
+#[cfg(target_os = "macos")]
+fn the_system_font_depends_on_the_size() {
+    let mut engine = with_system(None);
+    for text in ["Settings", "Быстрая лиса", &"Settings ".repeat(40)] {
+        let mut width = |size| engine.measure(text, &style(size), Fit::Line)[0];
+        let (small, large) = (width(13.), width(26.));
+        assert!((1.8..1.98).contains(&(large / small)), "{small} {large}");
+        assert_eq!(width(13.), small);
+    }
+    let mut other = self::engine();
+    let mut width = |size| other.measure("Settings", &style(size), Fit::Line)[0];
+    assert!((width(26.) / width(13.) - 2.).abs() < 1e-4);
+}
 #[test]
 #[cfg(target_os = "macos")]
 fn usual_text_does_not_read_all_fonts() {

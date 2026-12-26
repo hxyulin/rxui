@@ -4,7 +4,7 @@
 //! space between them. So a table per font keeps the glyph of each character, and its advance
 //! before each other character. The shaper fills the table the first time a pair appears.
 //! [`FontRules`] tells which pairs need the shaper every time.
-use crate::{self as cosmic, AttrsList, AttrsOwned, FontSystem, ShapeFace, ShapeGlyph};
+use crate::{self as cosmic, AttrsList, AttrsOwned, FontSystem, Instance, ShapeFace, ShapeGlyph};
 use font_rules::{CHARS, FontRules, char_index};
 use std::{ops::Range, sync::Arc};
 
@@ -41,13 +41,13 @@ impl Default for Pairs {
     }
 }
 
-/// What a font in one weight has taught.
+/// What a font in one look has taught.
 pub(crate) struct Table {
     font: fontdb::ID,
-    weight: fontdb::Weight,
+    instance: Instance,
     features: cosmic::FontFeatures,
     units_per_em: f32,
-    /// The same for all weights.
+    /// The same for all looks.
     rules: Arc<FontRules>,
     /// For words without and with Latin letters: a font can have separate rules for them.
     pairs: [Pairs; 2],
@@ -99,15 +99,15 @@ impl FontSystem {
         let ltr = unicode_bidi::Level::ltr();
         crate::shape::shape_word(self, " ", &list, 0..1, ltr, &mut glyphs, &mut faces);
         let face = faces[glyphs.first()?.face as usize];
-        let (font, weight) = (face.font_id, face.font_weight);
+        let (font, instance) = (face.font_id, face.instance);
         let features = &attrs.font_features;
         let known = self.tables.all.iter().position(|table| {
-            (table.font, table.weight) == (font, weight) && table.features == *features
+            (table.font, table.instance) == (font, instance) && table.features == *features
         });
         if let Some(at) = known {
             return Some((at, face));
         }
-        let opened = self.get_font(font, weight)?;
+        let opened = self.get_font(font, instance)?;
         let index = self.db().face(font)?.index;
         let mut same = self.tables.all.iter();
         let rules = match same.find(|table| table.font == font && table.features == *features) {
@@ -120,7 +120,7 @@ impl FontSystem {
         };
         self.tables.all.push(Table {
             font,
-            weight,
+            instance,
             features: features.clone(),
             units_per_em: f32::from(opened.metrics().units_per_em),
             rules,

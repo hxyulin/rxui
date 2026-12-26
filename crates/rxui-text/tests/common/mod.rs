@@ -121,12 +121,12 @@ impl DrawTestCfg {
             let baseline = n as f32 * self.line_height + middle + line.max_ascent;
             let start = if self.at_right { room - line.w } else { 0. };
             for glyph in &line.glyphs {
-                let font = fonts.get_font(glyph.font_id, glyph.font_weight).unwrap();
+                let font = fonts.get_font(glyph.font_id, glyph.instance).unwrap();
                 let font = font.as_swash();
                 let weight = swash::Tag::from_be_bytes(*b"wght");
                 let coords = font
                     .variations()
-                    .normalized_coords([(weight, f32::from(glyph.font_weight.0))]);
+                    .normalized_coords([(weight, f32::from(glyph.instance.weight.0))]);
                 let mut scaler = context
                     .builder(font)
                     .size(self.font_size)

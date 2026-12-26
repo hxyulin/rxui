@@ -38,7 +38,11 @@ fn in_one_line<'a>(text: &'a str, spans: &'a [Span]) -> (Cow<'a, str>, Cow<'a, [
 
 impl Engine {
     fn shape_rich(&mut self, text: &str, spans: &[Span], style: &FontStyle) -> u64 {
-        let request = super::request(style);
+        let mut request = self.fonts.request(style);
+        for span in spans {
+            // A part in another font can look different in each size.
+            request.4 = request.4.max(self.fonts.request(&span.style_in(style)).4);
+        }
         let fonts: Box<[(usize, u32)]> = spans.iter().map(|s| (s.end(), s.font())).collect();
         let key = FxBuildHasher.hash_one((text, &fonts, request));
         if let Some(known) = self.rich.get(&key)

@@ -5,9 +5,9 @@
 use super::fallback::Fallbacks;
 use crate::shape::ShapeBuffer;
 use crate::table::Tables;
-use crate::{AttrsOwned, Font, HashMap};
+use crate::{AttrsOwned, Font, HashMap, Instance};
 use fontdb::{FaceInfo, Query, Style};
-use skrifa::MetadataProvider;
+use skrifa::{MetadataProvider, raw::TableProvider as _};
 use std::fmt;
 use std::sync::Arc;
 
@@ -73,7 +73,10 @@ pub struct FontSystem {
     db: fontdb::Database,
 
     /// Cache for loaded fonts from the database.
-    font_cache: HashMap<(fontdb::ID, fontdb::Weight), Option<Arc<Font>>>,
+    font_cache: HashMap<(fontdb::ID, Instance), Option<Arc<Font>>>,
+
+    /// Whether a font looks different in each size.
+    optical: HashMap<fontdb::ID, bool>,
 
     /// Cache for font matches. There are few, so nobody hashes the names.
     font_matches_cache: Vec<(AttrsOwned, Arc<Vec<FontMatchKey>>)>,
@@ -106,6 +109,7 @@ impl FontSystem {
             locale,
             db,
             font_cache: HashMap::default(),
+            optical: HashMap::default(),
             font_matches_cache: Vec::new(),
             shape_buffer: ShapeBuffer::default(),
             tables: Tables::default(),
@@ -135,10 +139,25 @@ impl FontSystem {
         &mut self.db
     }
 
-    /// Get a font by its ID and weight.
-    pub fn get_font(&mut self, id: fontdb::ID, weight: fontdb::Weight) -> Option<Arc<Font>> {
+    /// Whether a font looks different in each size, as those of Apple with a table `trak` do. Other
+    /// fonts with an axis `opsz` keep their usual look.
+    pub fn is_optical(&mut self, id: fontdb::ID) -> bool {
+        *self.optical.entry(id).or_insert_with(|| {
+            let has_table = |data: &[u8], index| {
+                let font = skrifa::FontRef::from_index(data, index);
+                font.is_ok_and(|font| font.trak().is_ok())
+            };
+            self.db.with_face_data(id, has_table) == Some(true)
+        })
+    }
+
+    /// Get a font by its ID, weight and size.
+    pub fn get_font(&mut self, id: fontdb::ID, mut instance: Instance) -> Option<Arc<Font>> {
+        if instance.optical_size != 0 && !self.is_optical(id) {
+            instance.optical_size = 0;
+        }
         self.font_cache
-            .entry((id, weight))
+            .entry((id, instance))
             .or_insert_with(|| {
                 #[allow(unsafe_code)]
                 // SAFETY: the file must not change while it is mapped. Those who add a font file
@@ -147,7 +166,7 @@ impl FontSystem {
                 unsafe {
                     self.db.make_shared_face_data(id);
                 }
-                if let Some(font) = Font::new(&self.db, id, weight) {
+                if let Some(font) = Font::new(&self.db, id, instance) {
                     Some(Arc::new(font))
                 } else {
                     log::warn!(
@@ -162,7 +181,7 @@ impl FontSystem {
 
     pub(crate) fn get_font_matches(&mut self, attrs: &AttrsOwned) -> Arc<Vec<FontMatchKey>> {
         let mut known = self.font_matches_cache.iter();
-        if let Some((_, keys)) = known.find(|(known, _)| known.compatible(attrs)) {
+        if let Some((_, keys)) = known.find(|(known, _)| known.same_font(attrs)) {
             return Arc::clone(keys);
         }
         // Clear the cache first if it reached the size limit

@@ -3,7 +3,6 @@ use super::{
     Caret, CaretLine, FontStyle, Request,
     fonts::Fonts,
     images::{Face, Images, Pen},
-    request,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::{hash::BuildHasher, ops::Range};
@@ -55,7 +54,7 @@ pub(super) fn paragraph_ranges(text: &str) -> impl Iterator<Item = Range<usize>>
 impl ShapedLines {
     fn line(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> u64 {
         self.clock += 1;
-        let request = request(style);
+        let request = fonts.request(style);
         let key = FxBuildHasher.hash_one((text, request));
         if let Some(entry) = self.entries.get_mut(&key)
             && *entry.text == *text

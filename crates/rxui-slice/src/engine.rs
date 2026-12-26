@@ -370,10 +370,11 @@ fn blank_line_break(c: char) -> char {
     }
 }
 
-/// What decides the glyphs of a text, apart from its size.
-type Request = (u16, FontFamily, bool, bool);
+/// What decides the glyphs of a text. The last number is the size in quarters of a point for fonts
+/// that look different in each; see [`Fonts::request`].
+type Request = (u16, FontFamily, bool, bool, u16);
 fn request(style: &FontStyle) -> Request {
-    (style.weight, style.family, style.italic, style.tabular)
+    (style.weight, style.family, style.italic, style.tabular, 0)
 }
 /// How `rxui-text` finds the font of a style.
 fn attrs<'a>(family: rxui_text::Family<'a>, style: &FontStyle) -> rxui_text::Attrs<'a> {

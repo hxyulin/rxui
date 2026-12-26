@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // From cosmic-text 0.19.0, src/font/mod.rs. Copyright (c) 2022 System76. Changed; see CHANGES.md.
 
-//! Fonts that are open for a weight.
+//! Fonts that are open for a weight and a size.
 use fontdb::Style;
 use harfrust::Shaper;
 use self_cell::self_cell;
@@ -31,8 +31,31 @@ self_cell!(
     }
 );
 
+/// Which of the looks of a variable font a text has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Instance {
+    /// Sets the axis `wght`.
+    pub weight: fontdb::Weight,
+    /// The size of the text in quarters of a point if the font looks different in each size, or 0.
+    /// That sets the axis `opsz` and selects from the table `trak`, which fonts of Apple have.
+    pub optical_size: u16,
+}
+impl Instance {
+    /// The axes that differ from those of the font.
+    pub fn axes(self) -> impl Iterator<Item = ([u8; 4], f32)> {
+        let weight = (*b"wght", f32::from(self.weight.0));
+        [weight]
+            .into_iter()
+            .chain(self.points().map(|points| (*b"opsz", points)))
+    }
+    fn points(self) -> Option<f32> {
+        (self.optical_size != 0).then_some(f32::from(self.optical_size) / 4.)
+    }
+}
+
 /// A font
 pub struct Font {
+    pub(crate) instance: Instance,
     swash: (u32, swash::CacheKey),
     harfrust: OwnedFace,
     id: fontdb::ID,
@@ -83,7 +106,7 @@ impl Font {
 }
 
 impl Font {
-    fn new(db: &fontdb::Database, id: fontdb::ID, weight: fontdb::Weight) -> Option<Self> {
+    fn new(db: &fontdb::Database, id: fontdb::ID, instance: Instance) -> Option<Self> {
         let info = db.face(id)?;
 
         let data = match &info.source {
@@ -102,7 +125,7 @@ impl Font {
         let font_ref = FontRef::from_index((*data).as_ref(), info.index).ok()?;
         let location = font_ref
             .axes()
-            .location([(Tag::new(b"wght"), weight.0 as f32)]);
+            .location(instance.axes().map(|(tag, value)| (Tag::new(&tag), value)));
         let metrics = font_ref.metrics(Size::unscaled(), &location);
 
         let (shaper_instance, shaper_data) = {
@@ -113,6 +136,7 @@ impl Font {
         };
 
         Some(Self {
+            instance,
             id: info.id,
             swash: {
                 let swash = swash::FontRef::from_index((*data).as_ref(), info.index as usize)?;
@@ -135,6 +159,7 @@ impl Font {
                     let shaper = shaper_data
                         .shaper(&font_ref)
                         .instance(Some(shaper_instance))
+                        .point_size(instance.points())
                         .build();
                     Ok::<_, ReadError>(shaper)
                 },
