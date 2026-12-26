@@ -99,7 +99,7 @@ The 962 tests of `rxui` describe the behavior that has to stay. They are not tra
 | Part | Needed by | State |
 | --- | --- | --- |
 | `ui.grid()` | Neither application | Named |
-| Inspector and hot reload | Development | [Designed](design-0.3-tools.md) |
+| Inspector | Development | [Designed](design-0.3-tools.md) |
 
 Neither application needs pinch, an own editor that takes an input method, or a host for Windows.
 
@@ -389,7 +389,8 @@ with the feature `wgpu`. `rxui::accesskit` can go when `Role` is a type of RXUI.
 | `accessibility` | Stays; `native` includes it | |
 | `image-decoding` | Stays | It brings decoders |
 | `native-dialogs`, `desktop-services`, `native-menus`, `native-docking` | Go away; `native` has them | Without them, a program would have one or two crates less, and a dialog that does not open |
-| `devtools`, `hot-reload` | Come back with these tools | See [what is open](design-0.3-open.md) |
+| `hot-reload` | Stays; `rxui dev` turns it on | [Hot reload](hot-reload.md) |
+| `devtools` | Comes back with the inspector | See [what is open](design-0.3-open.md) |
 
 **The Rust version stays 1.98.1.** 0.3 also compiles with 1.97.1, but not with 1.89, because it uses three
 newer functions of the standard library. The highest version that a dependency needs is 1.92. So a lower

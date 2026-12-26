@@ -53,7 +53,8 @@ wgpu elsewhere.
 | Browsers | A view on a canvas, without screen readers |
 | Windows | No windows yet. `App` is missing there, and the rest of the crate compiles |
 
-The inspector, hot reload and the `rxui` command of 0.2 do not work with 0.3 yet. [What is
+`rxui dev` applies edits [while an application runs](docs/hot-reload.md), on macOS with Apple silicon and on
+x86-64 Linux. The inspector and the other commands of `rxui` do not work with 0.3 yet. [What is
 open](docs/design-0.3-open.md) lists what waits.
 
 ## Features
