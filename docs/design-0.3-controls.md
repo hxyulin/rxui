@@ -237,9 +237,10 @@ changed.
 | Toolbar, 10 buttons | 42,000 | 311 | 11.5 |
 | Menu, closed, 10 items | 6,100 | 41 | 11.0 |
 | Toasts, none | 11,100 | 55 | |
+| Dock, 10 panels in 3 groups | 113,000 | 964 | 20.3 |
 
-A change runs only the bindings of its control. A pane of a split is a part of its own. The last three are from
-one control in a window of its own. The change of a toolbar and of an open menu is a check mark. To open the menu
+A change runs only the bindings of its control. A pane of a split is a part of its own. The last four are from
+one control in a window of its own. The change of a dock is a title. The change of a toolbar and of an open menu is a check mark. To open the menu
 costs 220 thousand instructions, and to show a toast 100.
 
 The bytes of a checkbox are: 400 for four elements, 340 for what three of them have besides, 170 for the state
@@ -379,6 +380,7 @@ value. "Keeps" is what `ui.keep` holds.
 | Tree | `tree(&self.files, \|ui\| ..).selection(&self.chosen)` | `files` is a `TreeState`, see [below](#a-tree) |
 | Toolbar | `toolbar(\|bar\| { bar.item(..); bar.menu(..); })` | What does not fit goes into a menu, see [below](#menus-and-toolbars) |
 | Menu | `menu(&open, &file)`, `context_menu(&at, &file)` | `file` is a `Menu`, as for the menu bar. See [below](#menus-and-toolbars) |
+| Dock | `dock(&state).empty(..).on_close(..).on_commit(..)` | `state` is a `DockState` of the application with the panels and their places. See [Docking](design-0.3-docking.md#the-dock) |
 | Toasts | `toasts(&self.toasts)` | A `ListValue<Toast>` of the application, see [below](#toasts) |
 
 Some calls differ from the first proposal:
@@ -408,7 +410,8 @@ draws the border of the focus itself. The group names itself with `accessibility
 
 The example `control_pictures` compiles the sources of `src/controls` as its own code. So it does not build if
 a control uses something that an application cannot use, a method included. It also draws the controls in all
-themes, and `data_pictures` draws the table, the tree, the toolbar, menus and toasts. `cargo test` builds both.
+themes, `data_pictures` draws the table, the tree, the toolbar, menus and toasts, and `dock_pictures` draws the
+dock. `cargo test` builds all of them.
 
 Options use the type of the application, such as an enum, and not a `Key` as in 0.2. So the application needs no
 conversion, and a missing case is visible in a `match`.

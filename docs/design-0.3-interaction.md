@@ -306,7 +306,12 @@ folder
 
 **Between windows.** The payload belongs to the application and not to a window. The system tells only the
 window with the press where the pointer is, so the host looks for the window below it and calls
-`Windows::move_drag`. The tabs of the example `dock` go to other places and to other windows this way.
+`Windows::move_drag`. The tabs of a [dock](design-0.3-docking.md#the-dock) go to other places and to other windows this
+way.
+
+A release outside of all windows runs `on_drop_outside` at the source, before `on_drag_end`. On Wayland with several
+windows, the desktop has the drag and does not say why it ended. Escape while the pointer is outside then looks
+like a release.
 
 **Files from the system** are a payload too:
 
