@@ -159,6 +159,35 @@ fn lines_of_carets_agree_with_the_glyphs() {
         }
     }
 }
+/// A key in one paragraph must not lay out all others in the view again.
+#[test]
+fn an_edit_keeps_the_places_of_other_paragraphs() {
+    use crate::lines::{Lines, Position, Shape};
+    let mut engine = engine();
+    let shape = Shape {
+        style: style(14.),
+        width: Some(300.),
+        share: 0.,
+    };
+    let mut lines = Lines::default();
+    let old = "one\ntwo\nthree\nfour\nfive\nsix";
+    lines.update(&mut engine, old, shape);
+    lines.need(&mut engine, old, &(0..6), &[0], true);
+    let new = old.replace("one", "ones");
+    lines.update(&mut engine, &new, shape);
+    // The view is not known yet.
+    lines.need(&mut engine, &new, &(0..0), &[4], false);
+    let has_place = |lines: &Lines| {
+        let of = |word| Position {
+            at: new.find(word).unwrap(),
+            is_end: false,
+        };
+        ["ones", "four", "six"].map(|word| lines.place(of(word)).is_some())
+    };
+    assert_eq!(has_place(&lines), [true; 3]);
+    lines.need(&mut engine, &new, &(0..4), &[4], true);
+    assert_eq!(has_place(&lines), [true, true, false]);
+}
 /// Every character is reached with the arrow keys, and each step goes to the side of its key.
 #[test]
 fn arrow_keys_go_over_the_screen() {
@@ -172,7 +201,7 @@ fn arrow_keys_go_over_the_screen() {
     };
     let mut lines = Lines::default();
     lines.update(&mut engine, text, shape);
-    lines.need(&mut engine, text, &(0..3), &[]);
+    lines.need(&mut engine, text, &(0..3), &[], true);
     let place = |at: Position| lines.place(at).unwrap();
     for to_left in [false, true] {
         for (start, end) in [(0, 16), (17, 27)] {

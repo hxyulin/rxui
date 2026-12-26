@@ -468,3 +468,19 @@ fn a_page_scrolls_to_the_caret_of_a_long_area() {
     t.write("x");
     assert_eq!(y(&mut t), 81.);
 }
+
+#[test]
+fn a_key_in_a_long_text_writes_only_the_view() {
+    let mut view = Note::new(&"some text\n".repeat(300));
+    view.most = 10;
+    let mut t = note(view);
+    go(&mut t, 0);
+    assert!(t.window().text_committed("x"));
+    t.frame();
+    let mut window = t.window();
+    // Unused room is all zeros.
+    let written = window.scene().data.iter().filter(|i| i.space_kind != 0);
+    let written = written.count();
+    // Ten lines of eight letters, and little else.
+    assert!((80..100).contains(&written), "{written}");
+}
