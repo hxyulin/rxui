@@ -11,7 +11,7 @@ unsound = "all"
 yanked = "deny"
 # Unmaintained crates with no known vulnerability, pulled in only by other crates.
 ignore = [
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: from fontdb 0.23 (cosmic-text 0.19) and ab_glyph (winit 0.30 on Wayland)" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: from fontdb 0.23 (rxui-text, and cosmic-text 0.19) and ab_glyph (winit 0.30 on Wayland)" },
     { id = "RUSTSEC-2026-0370", reason = "zvariant 5: from accesskit_unix and opener, which still use zbus 5" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names 4: same as zvariant 5" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5: same as zvariant 5" },

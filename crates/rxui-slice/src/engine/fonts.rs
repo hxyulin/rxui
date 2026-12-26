@@ -254,7 +254,7 @@ impl Fonts {
         faces: &[(Set, Option<ID>)],
     ) -> cosmic::ShapeLine {
         let shape = |fonts: &mut _| {
-            cosmic::ShapeLine::new(fonts, text, attrs, cosmic::Shaping::Advanced, 8)
+            cosmic::ShapeLine::new(fonts, text, attrs, 8)
         };
         if faces.iter().all(|(set, _)| *set == Set::Few) {
             let line = shape(&mut self.few);

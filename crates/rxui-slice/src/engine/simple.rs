@@ -68,8 +68,6 @@ struct Learned {
     ascent: f32,
     descent: f32,
     attrs: cosmic::AttrsList,
-    /// Shaping a word needs the text direction, whose type cosmic-text does not export.
-    span: cosmic::ShapeSpan,
     rules: FontRules,
     /// For words without and with Latin letters: a font can have separate rules for them.
     tables: [Table; 2],
@@ -162,7 +160,7 @@ impl Learned {
         let (set, _) = fonts.face(style);
         let attrs = cosmic::AttrsList::new(&fonts.attrs(style));
         let fonts = fonts.set(set);
-        let line = cosmic::ShapeLine::new(fonts, " ", &attrs, cosmic::Shaping::Advanced, 8);
+        let line = cosmic::ShapeLine::new(fonts, " ", &attrs, 8);
         let span = line.spans.into_iter().next()?;
         let glyph = span.words.first()?.glyphs.first()?.clone();
         let font = fonts.get_font(glyph.font_id, glyph.font_weight)?;
@@ -172,14 +170,11 @@ impl Learned {
             set,
             font: glyph.font_id,
             weight: glyph.font_weight.0,
-            italic: glyph
-                .cache_key_flags
-                .contains(cosmic::CacheKeyFlags::FAKE_ITALIC),
+            italic: glyph.fake_italic,
             units_per_em: f32::from(font.metrics().units_per_em),
             ascent: glyph.ascent,
             descent: glyph.descent,
             attrs,
-            span,
             rules: FontRules::new(&font, index, features),
             tables: Default::default(),
         })
@@ -277,9 +272,8 @@ impl Learned {
             text,
             &self.attrs,
             word[0].start as usize..chars[range.end].start as usize,
-            self.span.level,
+            cosmic::Level::ltr(),
             false,
-            cosmic::Shaping::Advanced,
         )
         .glyphs;
         // Another font can have another height, and vertical offsets are rare.

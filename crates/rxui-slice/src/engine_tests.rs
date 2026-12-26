@@ -516,8 +516,7 @@ fn assert_as_with_all_fonts(engine: &mut Engine, text: &str, style: &FontStyle) 
     let attrs = cosmic::AttrsList::new(&engine.fonts.attrs(style));
     let own = glyphs(engine.fonts.shape(text, &attrs, &faces));
     let all = engine.fonts.set(fonts::Set::All);
-    let shaping = cosmic::Shaping::Advanced;
-    let expected = glyphs(cosmic::ShapeLine::new(all, text, &attrs, shaping, 8));
+    let expected = glyphs(cosmic::ShapeLine::new(all, text, &attrs, 8));
     assert_eq!(own, expected, "{text} {style:?}");
     assert!(!own.is_empty());
 }

@@ -25,7 +25,7 @@ struct Entry {
 pub(super) struct ShapedLines {
     entries: FxHashMap<u64, Entry>,
     clock: u64,
-    scratch: cosmic::ShapeBuffer,
+    scratch: cosmic::LayoutBuffer,
     laid: Vec<cosmic::LayoutLine>,
 }
 impl std::fmt::Debug for ShapedLines {
@@ -237,7 +237,7 @@ fn shape(fonts: &mut Fonts, text: &str, style: &FontStyle) -> cosmic::ShapeLine 
 }
 pub(super) fn lay_out(
     line: &cosmic::ShapeLine,
-    scratch: &mut cosmic::ShapeBuffer,
+    scratch: &mut cosmic::LayoutBuffer,
     laid: &mut Vec<cosmic::LayoutLine>,
     text: &str,
     style: &FontStyle,
@@ -257,9 +257,6 @@ pub(super) fn lay_out(
         width,
         wrap,
         cosmic::Ellipsize::None,
-        None,
         laid,
-        None,
-        cosmic::Hinting::Disabled,
     );
 }

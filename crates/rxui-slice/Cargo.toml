@@ -68,8 +68,8 @@ accesskit_winit = { version = "0.34.1", optional = true }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 image_codec = { package = "image", version = "0.25.10", default-features = false, features = ["png", "jpeg"], optional = true }
 log = "0.4.29"
-cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
 rustc-hash = "2.1.5"
+rxui-text.workspace = true
 swash = { version = "0.2.10", default-features = false, features = ["std", "scale", "render"] }
 unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.13.3"

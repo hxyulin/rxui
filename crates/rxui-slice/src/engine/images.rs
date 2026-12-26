@@ -43,11 +43,10 @@ pub(super) struct Face {
 }
 impl Face {
     pub fn of(glyph: &cosmic::LayoutGlyph, scale: f32) -> Self {
-        let flags = glyph.cache_key_flags;
         Self {
             font: glyph.font_id,
             weight: glyph.font_weight.0,
-            italic: flags.contains(cosmic::CacheKeyFlags::FAKE_ITALIC),
+            italic: glyph.fake_italic,
             size: (glyph.font_size * scale).to_bits(),
         }
     }

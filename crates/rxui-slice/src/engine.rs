@@ -21,7 +21,7 @@ use crate::{
     scene::GlyphUpload,
     text::{Caret, CaretLine, Fit, FontFamily, FontStyle, Glyph, RichText, TextEngine, TextPart},
 };
-use cosmic_text as cosmic;
+use rxui_text as cosmic;
 pub(crate) use families::add_font;
 use fonts::Fonts;
 use images::{Images, Pen};
@@ -58,7 +58,7 @@ pub struct Engine {
     images: Images,
     cuts: rustc_hash::FxHashMap<u64, Cut>,
     rich: rustc_hash::FxHashMap<u64, rich::Shaped>,
-    scratch: cosmic::ShapeBuffer,
+    scratch: cosmic::LayoutBuffer,
     laid: Vec<cosmic::LayoutLine>,
 }
 #[derive(Debug)]
