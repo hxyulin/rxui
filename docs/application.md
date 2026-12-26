@@ -35,7 +35,7 @@ it.
 | `rendering(Rendering::Gpu)` | Draws with the GPU. See below |
 | `keep_running(true)` | Goes on without windows. By default, the application quits with its last window |
 | `shortcuts(false)` | No keys for closing and quitting |
-| `icon(..)` | The icon on X11. On macOS it comes from the bundle, and on Wayland from the `.desktop` file |
+| `icon(..)` | The icon on X11 and Windows. On macOS it comes from the bundle, and on Wayland from the `.desktop` file |
 | `texts(..)` | Other words for "More", "Quit" and the other texts of RXUI, which are English |
 
 ## The CPU or the GPU
@@ -44,7 +44,7 @@ RXUI draws with the CPU by default. This needs less memory, and is cheap if smal
 `Rendering::Gpu` is better for a window that changes completely in each frame, such as large charts that scroll.
 [The CPU and the GPU](performance/cpu-and-gpu-0.3.md) has measurements.
 
-macOS uses Metal. Linux needs the feature `wgpu`, and draws with Vulkan. Without a usable GPU, RXUI draws with the
+macOS uses Metal. Linux and Windows need the feature `wgpu`, and draw with Vulkan and Direct3D 12. Without a usable GPU, RXUI draws with the
 CPU and logs it.
 
 ## Windows
@@ -164,21 +164,22 @@ impl Page {
 
 ## Menus
 
-`cx.set_menus(MenuBar::standard().menu(file))` sets the menu bar of macOS. `standard()` has the usual menus of an
-application, for editing and for windows. Other systems show no menu bar. Use a
-[menu in the window](controls.md#menus-and-toolbars) there.
+`cx.set_menus(MenuBar::new().menu(file).menu(Menu::edit()).menu(Menu::window()))` sets the menus of the application.
+macOS shows them at the top of the screen. On other systems, put a [`menu_bar()`](controls.md#the-menu-bar) at the top
+of each window. The shortcuts of the items work without a bar too.
 
 ## Settings of the system
 
 `cx.system()` and `ui.system()` have the values `color_scheme`, `high_contrast`, `reduce_motion`,
-`reduce_transparency` and `accent_color`. The theme and animations follow the first three without any code.
+`reduce_transparency`, `accent_color` and `text_percent`. The theme and animations follow the first three without any
+code. The sizes of the theme follow the last one, which only Windows has.
 
 ## Features
 
 | Feature | Meaning |
 | --- | --- |
 | `native` | `App` and windows. On by default. It includes `accessibility` |
-| `wgpu` | The GPU on Linux, WebGPU, and [embedding](embedding.md) in a wgpu program |
+| `wgpu` | The GPU on Linux and Windows, WebGPU, and [embedding](embedding.md) in a wgpu program |
 | `image-decoding` | `Image::decode` for PNG and JPEG |
 | `web`, `webgl` | A canvas of a page, see [Browsers](web.md) |
 | `accessibility` | Screen readers, without `native` |
@@ -186,7 +187,8 @@ application, for editing and for windows. Other systems show no menu bar. Use a
 
 ## Limits
 
-- Microsoft Windows has no windows yet. `App` does not exist there.
+- Nobody has tried RXUI on Microsoft Windows yet. [Its page](design-0.3-windows.md) says what is not certain.
+- On Windows, hot reload and the `rxui` command do not work, and a video cannot use the memory of a decoder.
 - An application on macOS does not hear about a file that the Finder opens with it.
 - There are no icons in the system tray, no notifications, and no way to allow only one running process.
 - On Linux, dialogs for files need the portal of the desktop or the program `zenity`.

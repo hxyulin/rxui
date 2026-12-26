@@ -525,6 +525,11 @@ impl Window {
                     }
                     Request::Focus(_) => {}
                     Request::Blur => self.set_focus(None, false),
+                    Request::Borrow((e, birth)) if self.tree.is_live(e, birth) => {
+                        self.borrow_focus((e, birth));
+                    }
+                    Request::Borrow(_) => {}
+                    Request::Return => self.return_focus(),
                     Request::Reveal(e, row) => self.reveals.push((e, row)),
                     Request::Role(role) => {
                         self.leave_menu();
@@ -611,6 +616,10 @@ impl Window {
             false => EventState::ending(Data::RawKey(event)),
         };
         self.dispatch(&path, On::RawKey, &state);
+        if state.prevented.get() {
+            self.alt.is_used();
+        }
+        self.follow_alt(event);
         state.prevented.get()
     }
     /// A key was pressed. The order is:
@@ -623,7 +632,8 @@ impl Window {
     /// 5. Copying selected text of labels, Up and Down in an input, Tab, Escape for popups and
     ///    dialogs, Enter for the default button of a dialog, and the key for a context menu.
     /// 6. The shortcuts for closing and quitting, if the window has them, see
-    ///    [`Self::set_shortcuts`], and those of the menus, see [`crate::Cx::set_menus`].
+    ///    [`Self::set_shortcuts`], those of the menus, see [`crate::Cx::set_menus`], and the keys of a
+    ///    menu bar in the window, see [`crate::Element::on_menu_key`].
     /// 7. Page Up, Page Down, Home, End and the arrow keys scroll the closest area around the
     ///    focus that can move.
     ///
@@ -698,7 +708,7 @@ impl Window {
             Key::F(10) if modifiers == Key::F(10).with_shift().modifiers => {
                 self.open_context_menu(&path, None)
             }
-            _ => self.shortcut_pressed(event) || self.area_key(event),
+            _ => self.shortcut_pressed(event) || self.menu_bar_key(event) || self.area_key(event),
         };
         #[cfg(debug_assertions)]
         if !is_used {

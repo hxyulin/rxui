@@ -185,6 +185,7 @@ impl Input {
             native.unlock();
         }
         self.capture.show_cursor(native);
+        window.forget_alt();
         while let Some((_, code)) = self.keyboard.down.pop() {
             window.raw_key(RawKeyEvent {
                 code,

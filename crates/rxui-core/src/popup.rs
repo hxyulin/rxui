@@ -404,7 +404,7 @@ impl Window {
                 // The popup with the focus can have closed a moment ago.
                 let before = match &self.tree.focus_back {
                     Some(back) if self.focused().is_none() => back.clone(),
-                    _ => self.focus.clone(),
+                    _ => self.focus_to_return(),
                 };
                 self.tree.note_anchor(holder);
                 let popup = Popup {

@@ -65,6 +65,7 @@ mod list;
     allow(dead_code, reason = "only macOS shows them")
 )]
 mod menu;
+mod menu_keys;
 #[cfg(target_os = "macos")]
 mod metal;
 mod movable;
@@ -145,6 +146,7 @@ pub use image::{Image, ImageError, ImageFit};
 pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent, WheelPhase};
 pub use list::{DerivedList, ListValue, Row, RowId, StoredList};
 pub use menu::{Menu, MenuBar, MenuEntry, MenuItem, MenuRole};
+pub use menu_keys::MenuKey;
 pub use movable::Movable;
 pub use native::{MotionEvent, PointerLock, WindowEvent, WindowHandle, unlock_pointer};
 pub use open::Opened;

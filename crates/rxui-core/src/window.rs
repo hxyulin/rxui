@@ -12,6 +12,7 @@ use crate::{
     },
     input::{Named, Pointer},
     list::{RowId, Step},
+    menu_keys::{AltKey, Borrowed},
     movable::Store,
     native::{self, Place, Shared},
     record::{
@@ -162,6 +163,9 @@ pub struct Window {
     pub(crate) access: Option<Box<crate::access::AccessTree>>,
     /// Raw keys that are down, and the elements that got their press.
     pub(crate) raw_held: Vec<(KeyCode, Vec<Named>)>,
+    pub(crate) alt: AltKey,
+    /// An element has the focus only for now.
+    pub(crate) borrowed: Option<Borrowed>,
     /// Shared with the handles of the application.
     pub(crate) native: Rc<Shared>,
     pub(crate) place: Rc<Place>,
@@ -287,6 +291,8 @@ impl Window {
             #[cfg(feature = "accessibility")]
             access: None,
             raw_held: Vec::new(),
+            alt: AltKey::default(),
+            borrowed: None,
             native,
             place,
             title: None,

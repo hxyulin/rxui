@@ -1,7 +1,7 @@
 # Guide
 
 This guide starts with a counter and ends with an application that has several windows. It needs Rust
-1.98.1 or newer, on macOS or Linux. RXUI has no windows on Microsoft Windows yet.
+1.98.1 or newer, on macOS or Linux. Nobody has tried RXUI 0.3 on Microsoft Windows yet.
 
 ## The first program
 

@@ -1,5 +1,5 @@
 //! Five things that VoiceOver says.
-use super::{Check, Checks, check};
+use super::{Check, Checks, check, here};
 use rxui::{
     Align, Binding, Control, Entity, Icon, ListValue, Role, Selection, Ui, Value, View, theme,
 };
@@ -72,22 +72,46 @@ impl Voice {
             saves: 0,
             on: checks.judged(
                 "on",
-                "Press Cmd+F5, or fn+Cmd+F5. VoiceOver speaks. Tab goes to the next control, and VoiceOver says the words beside it.",
+                here(
+                    "Press Cmd+F5, or fn+Cmd+F5. VoiceOver speaks. Tab goes to the next control, and VoiceOver says the words beside it.",
+                    "Press Ctrl+Windows+Enter. The Narrator speaks. Tab goes to the next control, and the Narrator says the words beside it.",
+                ),
             ),
             button: checks.seen(
                 "button",
-                "Tab to “Save” and press Space. VoiceOver reads the message that appears.",
+                here(
+                    "Tab to “Save” and press Space. VoiceOver reads the message that appears.",
+                    "Tab to “Save” and press Space. The Narrator reads the message that appears.",
+                ),
             ),
             checkbox: checks.seen(
                 "checkbox",
-                "Tab to the checkbox and press Space. VoiceOver says that it is on.",
+                here(
+                    "Tab to the checkbox and press Space. VoiceOver says that it is on.",
+                    "Tab to the checkbox and press Space. The Narrator says that it is on.",
+                ),
             ),
-            input: checks.seen("input", "Tab to the input and write a letter. VoiceOver says it."),
+            input: checks.seen(
+                "input",
+                here(
+                    "Tab to the input and write a letter. VoiceOver says it.",
+                    "Tab to the input and write a letter. The Narrator says it.",
+                ),
+            ),
             list: checks.seen(
                 "list",
-                "Tab to the list and press Down a few times. VoiceOver reads each city.",
+                here(
+                    "Tab to the list and press Down a few times. VoiceOver reads each city.",
+                    "Tab to the list and press Down a few times. The Narrator reads each city.",
+                ),
             ),
-            off: checks.judged("off", "Press Cmd+F5 again. VoiceOver is off."),
+            off: checks.judged(
+                "off",
+                here(
+                    "Press Cmd+F5 again. VoiceOver is off.",
+                    "Press Ctrl+Windows+Enter again. The Narrator is off.",
+                ),
+            ),
         };
         let (wraps, name, city) = (page.wraps.clone(), page.name.clone(), page.city.clone());
         let city = rxui::derive(move || city.get());

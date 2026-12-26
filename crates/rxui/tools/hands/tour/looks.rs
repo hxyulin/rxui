@@ -1,5 +1,5 @@
 //! The themes, the density, and the system that switches to dark.
-use super::{Check, Checks, open_settings};
+use super::{Check, Checks, here, open_settings};
 use rxui::{
     Align, ColorScheme, Cx, Density, Entity, Icon, TextRole, ThemeMode, Ui, Value, View, theme,
 };
@@ -41,11 +41,17 @@ impl Looks {
             ),
             sizes: checks.seen(
                 "sizes",
-                "Press “Compact”. Everything gets a little smaller, and nothing is cut.",
+                here(
+                    "Press “Compact”. Everything gets a little smaller, and nothing is cut.",
+                    "Press “Compact”. Everything gets a little smaller, and nothing is cut. Then change the text size in the settings under “Accessibility”. The texts here follow.",
+                ),
             ),
             system: checks.seen(
                 "system",
-                "Press “System”, then “Settings”. Switch the Mac between light and dark there. This window follows at once.",
+                here(
+                    "Press “System”, then “Settings”. Switch the Mac between light and dark there. This window follows at once.",
+                    "Press “System”, then “Settings”. Switch between light and dark there, and choose another accent color. This window follows at once.",
+                ),
             ),
             title: checks.judged("title", "The title bar has the colors of the window, also with “Light” and “Dark”."),
         };
@@ -162,7 +168,7 @@ impl View for Looks {
                 ui.button("Settings")
                     .quiet()
                     .leading_icon(Icon::SETTINGS)
-                    .on_click(|_, _| open_settings("Appearance"));
+                    .on_click(|_, _| open_settings(here("Appearance", "colors")));
             });
             ui.row().gap(6.).show(|ui| {
                 for (density, name) in [

@@ -6,7 +6,7 @@ use crate::{
 };
 use std::{borrow::Cow, fmt, path::PathBuf};
 
-/// The icon of all windows on X11, as rows of red, green, blue and alpha with 8 bits.
+/// The icon of all windows on X11 and Windows, as rows of red, green, blue and alpha with 8 bits.
 ///
 /// macOS takes the icon of the bundle, and Wayland that of the `.desktop` file with the ID of the
 /// application.
@@ -77,7 +77,7 @@ impl App {
     /// An application with this ID, such as `org.example.monitor`.
     ///
     /// Linux finds the `.desktop` file by it, with the name and the icon. Saved places of windows
-    /// belong to it too. It should never change, and has only letters, digits, dots, dashes and
+    /// belong to it too, on Windows in a folder of this name in `%LOCALAPPDATA%`. It should never change, and has only letters, digits, dots, dashes and
     /// underscores.
     pub fn new(id: impl Into<String>) -> Self {
         Self {
@@ -91,7 +91,8 @@ impl App {
             keeps_running: false,
         }
     }
-    /// Sets the icon of the windows on X11.
+    /// Sets the icon of the windows on X11 and Windows. Without it, Windows shows the icon with the
+    /// number 1 in the resources of the program.
     pub fn icon(mut self, icon: AppIcon) -> Self {
         self.icon = Some(icon);
         self

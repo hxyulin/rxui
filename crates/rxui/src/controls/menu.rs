@@ -1,5 +1,5 @@
 //! A menu in the window: below a button, or at the pointer.
-use super::typed::Typed;
+use super::{menu_bar::BarState, typed::Typed};
 use crate::{
     Align, Color, Control, Cx, ElementRef, Icon, Key, KeyEvent, Menu, MenuEntry, MenuItem,
     MenuRole, Role, Side, Task, Ui, Value, WindowEvent, theme,
@@ -20,6 +20,8 @@ pub struct MenuPopup {
 enum Opening {
     Flag(Value<bool>),
     Point(Value<Option<[f32; 2]>>),
+    /// It is this menu of a bar.
+    Bar(BarState, usize),
 }
 /// Shows a [`Menu`] below the element before it while `open` is true. A choice, a press outside and
 /// Escape set `open` to false.
@@ -71,6 +73,13 @@ pub fn context_menu(at: &Value<Option<[f32; 2]>>, menu: &Menu) -> MenuPopup {
         menu: menu.clone(),
     }
 }
+/// A menu of a menu bar, below its title.
+pub(super) fn menu_of_bar(bar: &BarState, at: usize, menu: &Menu) -> MenuPopup {
+    MenuPopup {
+        opening: Opening::Bar(bar.clone(), at),
+        menu: menu.clone(),
+    }
+}
 impl<V: 'static> Control<V> for MenuPopup {
     fn show(self, ui: &mut Ui<'_, V>) {
         ui.control(self, |this, ui| match &this.opening {
@@ -79,6 +88,15 @@ impl<V: 'static> Control<V> for MenuPopup {
                     ui.add(Level::root(this));
                 })
                 .distance(PADDING);
+            }
+            Opening::Bar(bar, at) => {
+                let at = *at;
+                let is_open = bar.open.derive(move |open| *open == Some(at));
+                ui.popup(&is_open, |this, ui| {
+                    ui.add(Level::root(this));
+                })
+                .distance(PADDING)
+                .on_close_request(|this, _| this.opening.close());
             }
             Opening::Point(at) => {
                 let is_open = at.derive(Option::is_some);
@@ -105,6 +123,13 @@ impl Opening {
         match self {
             Self::Flag(open) => open.set(false),
             Self::Point(at) => at.set(None),
+            Self::Bar(bar, _) => bar.open.set(None),
+        }
+    }
+    /// Goes to the next menu of a bar, or to the one before it.
+    fn step(&self, back: bool) {
+        if let Self::Bar(bar, at) = self {
+            bar.show(bar.beside(*at, back), true);
         }
     }
 }
@@ -209,12 +234,13 @@ impl Level {
             _ => {}
         }
     }
-    /// Closes a submenu, or the menu itself with `closes_all`.
+    /// Closes a submenu, or the menu itself with `closes_all`. Otherwise a bar goes to the menu before
+    /// it.
     fn leave(&self, closes_all: bool) {
         match &self.around {
             Some(open) => open.set(None),
             None if closes_all => self.opening.close(),
-            None => {}
+            None => self.opening.step(true),
         }
     }
     fn key(&self, e: &KeyEvent, cx: &mut Cx<'_, Self>) {
@@ -225,6 +251,7 @@ impl Level {
             (Key::Right, Some(at)) if self.is_submenu(at) => {
                 return self.open_submenu(at, true, cx);
             }
+            (Key::Right, _) => return self.opening.step(false),
             (Key::Char(letter), _) if letter != ' ' || self.state.typed.is_active() => {
                 let fits = |at: usize, typed: &str| {
                     let title = title(&self.menu.entries()[at]);
@@ -293,7 +320,10 @@ impl<V: 'static> Control<V> for Level {
         }
         ui.control(self, |this, ui| {
             ui.on_mount(|this, cx| {
-                let by_key = this.here.by_key.take();
+                let by_key = match &this.opening {
+                    Opening::Bar(bar, _) if this.around.is_none() => bar.by_key.take(),
+                    _ => this.here.by_key.take(),
+                };
                 if by_key {
                     this.here.lit.set(this.usable().next());
                 }

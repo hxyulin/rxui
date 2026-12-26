@@ -9,6 +9,7 @@ mod field;
 mod kept;
 mod matcher;
 mod menu;
+mod menu_bar;
 mod number_field;
 mod options;
 mod places;

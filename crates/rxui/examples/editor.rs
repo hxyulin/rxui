@@ -45,7 +45,6 @@ struct Document {
     is_given_up: bool,
     /// The window closes after saving.
     closing: Option<CloseRequest>,
-    has_menu: Value<bool>,
 }
 
 impl Document {
@@ -72,7 +71,6 @@ impl Document {
                 question: Value::new(None),
                 is_given_up: false,
                 closing: None,
-                has_menu: Value::new(false),
             }
         })
     }
@@ -178,14 +176,7 @@ impl View for Document {
             .on_command(&self.commands.save_as, Self::save_as)
             .show(|ui| {
                 // macOS shows the menus at the top of the screen.
-                if !cfg!(target_os = "macos") {
-                    ui.row().padding(4.).show(|ui| {
-                        ui.button("File")
-                            .quiet()
-                            .on_click(|this, _| this.has_menu.set(true));
-                        ui.add(menu(&self.has_menu, &self.commands.menu()));
-                    });
-                }
+                ui.add(menu_bar());
                 ui.part(|this, ui| {
                     if let Some(mistake) = this.mistake.get() {
                         let close = ui.listener(|this: &mut Self, (), _| this.mistake.set(None));
@@ -231,7 +222,8 @@ impl View for Document {
 fn main() -> Result<(), AppError> {
     App::new("org.example.editor").run(|cx| {
         let commands = Commands::new();
-        cx.set_menus(MenuBar::standard().menu(commands.menu()));
+        let menus = MenuBar::new().menu(commands.menu());
+        cx.set_menus(menus.menu(Menu::edit()).menu(Menu::window()));
         Document::open_window(&Document::new(commands, None, String::new()), cx);
     })
 }

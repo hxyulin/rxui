@@ -49,7 +49,7 @@ impl Default for SystemState {
 /// ones.
 ///
 /// Linux tells them through the settings portal of the desktop. Without it, they stay at `None` and
-/// `false`.
+/// `false`. macOS and Windows always tell them.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct SystemSettings {

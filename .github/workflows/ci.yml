@@ -64,19 +64,16 @@ jobs:
       - run: cargo test --workspace --all-features --locked --no-fail-fast
       - run: cargo check --workspace --all-targets --all-features --locked
 
-  # RXUI has no windows there yet, so `App` and the examples that use it are missing.
   windows:
-    timeout-minutes: 30
-    name: RXUI without windows, and draglet (Windows)
+    timeout-minutes: 45
+    name: All features (Windows)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check -p rxui -p rxui-core --all-features --target x86_64-pc-windows-msvc --locked
-        env:
-          RUSTFLAGS: -D warnings
-      - run: cargo check -p rxui -p rxui-core --lib --tests --no-default-features --features wgpu,accessibility,image-decoding --target x86_64-pc-windows-msvc --locked
-      - run: cargo test -p draglet -p rxui-cli --all-features --locked --no-fail-fast
+      - run: cargo clippy -p rxui -p rxui-core --all-targets --all-features --locked -- -D warnings
+      - run: cargo check -p rxui -p rxui-core --all-features --target aarch64-pc-windows-msvc --locked
+      - run: cargo test --workspace --all-features --locked --no-fail-fast
 
   web:
     timeout-minutes: 30

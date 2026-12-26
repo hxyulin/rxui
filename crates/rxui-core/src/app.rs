@@ -163,7 +163,7 @@ impl WindowOptions {
     ///
     /// Without this, a window on macOS opens in the middle of the screen, or a little below and
     /// beside another one of the application that is there already. On X11, the window manager
-    /// chooses. Wayland gives no application a say, and it and a browser ignore this.
+    /// chooses, and so does Windows. Wayland gives no application a say, and it and a browser ignore this.
     pub fn position(mut self, position: [f32; 2]) -> Self {
         self.position = Some(position);
         self
