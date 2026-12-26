@@ -96,6 +96,8 @@ pub(crate) struct Shared {
     pub new_title: RefCell<Option<String>>,
     wishes: RefCell<Vec<Wish>>,
     known: Cell<Known>,
+    /// See [`WindowHandle::position`].
+    pub position: Cell<Option<[f32; 2]>>,
     /// The system has a request for the pointer, and has not answered.
     pub is_waiting: Cell<bool>,
     /// The place that asked for the pointer last. The lock ends when it leaves the window.
@@ -133,6 +135,7 @@ pub(crate) fn enter(window: u16) -> (Rc<Shared>, Rc<Place>) {
         new_title: RefCell::default(),
         wishes: RefCell::default(),
         known: Cell::default(),
+        position: Cell::default(),
         is_waiting: Cell::default(),
         asked_by: Cell::default(),
     });
@@ -327,6 +330,15 @@ impl WindowHandle {
     pub fn is_waiting_for_lock(&self) -> bool {
         self.shared().is_some_and(|s| s.is_waiting.get())
     }
+    /// Where the top left corner of the frame is, in logical pixels from the top left of the main
+    /// screen, as [`WindowOptions::position`](crate::WindowOptions::position) takes it. A part does
+    /// not follow this.
+    ///
+    /// None before the window appears, and where the system does not tell it: on Wayland and in a
+    /// browser.
+    pub fn position(&self) -> Option<[f32; 2]> {
+        self.shared()?.position.get()
+    }
     /// Whether the window covers the whole screen. A part does not follow this.
     pub fn is_fullscreen(&self) -> bool {
         self.known().is_fullscreen
@@ -337,6 +349,10 @@ impl Window {
     /// Takes what the application asked for, in order.
     pub(crate) fn take_wishes(&mut self) -> Vec<Wish> {
         self.native.wishes.take()
+    }
+    /// The host tells where the window is.
+    pub(crate) fn set_position(&mut self, position: Option<[f32; 2]>) {
+        self.native.position.set(position);
     }
     /// What the application knows about the window.
     pub(crate) fn known(&self) -> Known {

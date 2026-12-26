@@ -174,6 +174,7 @@ pub(crate) enum On {
     Command,
     DragStart,
     DragEnd,
+    DropOutside,
     DragOver,
     DragLeave,
     Drop,
@@ -187,7 +188,12 @@ impl On {
     fn ignores_pointer(self) -> bool {
         matches!(
             self,
-            Self::Motion | Self::Window | Self::Command | Self::DragEnd | Self::Expand
+            Self::Motion
+                | Self::Window
+                | Self::Command
+                | Self::DragEnd
+                | Self::DropOutside
+                | Self::Expand
         )
     }
 }
@@ -789,6 +795,7 @@ impl Window {
     pub fn pointer_moved(&mut self, position: [f32; 2]) {
         self.pointer.position = Some(position);
         if self.is_drag_source() {
+            drag::note_pointer(position);
             return self.drag_to(Some(position));
         }
         if self.try_drag(position) {

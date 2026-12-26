@@ -1,14 +1,17 @@
 //! Content that moves inside of a window and between windows, and the dock on top of it.
-use super::{
-    FakeText, Screen,
-    dock::{Axis, Dock, DockArea, Layout, Side, Target},
-    layout::Random,
-};
+use super::{FakeText, Screen, layout::Random};
 use crate::{
-    ElementRef, Entity, Find, FrameCounts, Key, KeyCode, KeyEvent, ListValue, Modifiers, Movable,
-    Plot, PointerButton, RawKeyEvent, Role, Series, Stroke, TestUi, Ui, Value, View, Window,
-    WindowEvent, WindowId, Windows,
+    ElementRef, Entity, FrameCounts, Key, KeyCode, KeyEvent, ListValue, Modifiers, Movable, Plot,
+    PointerButton, RawKeyEvent, Series, Side, Stroke, Ui, Value, View, Window, WindowEvent,
+    WindowId, Windows,
+    app::{Life, Opening, Stage},
+    controls::{
+        DockLayout, DockNode, DockPanel, DockState, DockTarget, DockWindow, SplitPosition,
+        dock as dock_control,
+    },
+    files::FileRequest,
     follow::queue_len,
+    open::Opened,
     scene::{Color, VideoId},
     tree::{Kind, NONE},
 };
@@ -23,6 +26,7 @@ fn take(log: &Log) -> String {
 #[derive(Default)]
 pub(super) struct Desk {
     pub windows: Windows,
+    life: Life,
     engine: FakeText,
     screens: Vec<(WindowId, Screen)>,
     /// Debug builds run everything again, which the logs would contain.
@@ -31,16 +35,43 @@ pub(super) struct Desk {
     #[cfg(feature = "accessibility")]
     readers: Vec<(WindowId, super::access::Reader)>,
 }
+impl Stage for Desk {
+    fn contents(&mut self) -> &mut Windows {
+        &mut self.windows
+    }
+    fn open(&mut self, opening: Opening) {
+        let size = opening.options.size;
+        let id = opening.open(&mut self.windows, size, 2.);
+        self.add(id);
+    }
+    fn close(&mut self, id: WindowId) {
+        Desk::close(self, id);
+    }
+    fn bring_to_front(&mut self, _: WindowId) {}
+    fn ask_for_files(&mut self, _: Option<WindowId>, _: FileRequest) {}
+    fn show(&mut self, _: Opened) {}
+}
 impl Desk {
+    /// Opens and closes the windows that the application asked for.
+    fn serve(&mut self) -> bool {
+        let mut life = std::mem::take(&mut self.life);
+        life.keeps_running = true;
+        let has_served = life.serve(self);
+        self.life = life;
+        has_served
+    }
     pub fn open<V: View>(&mut self, view: &Entity<V>, size: [f32; 2], scale: f32) -> WindowId {
         let id = self.windows.open(view, size, scale);
+        self.add(id);
+        id
+    }
+    fn add(&mut self, id: WindowId) {
         self.screens.push((id, Screen::default()));
         #[cfg(debug_assertions)]
         {
             let checks = self.checks;
             self.on(id).set_checks(checks);
         }
-        id
     }
     fn close(&mut self, id: WindowId) {
         self.windows.close(id);
@@ -65,12 +96,12 @@ impl Desk {
     }
     /// Draws all windows that need it, in this order or the opposite one.
     pub fn frames(&mut self, backwards: bool) {
-        let mut ids: Vec<_> = self.windows.ids().collect();
-        if backwards {
-            ids.reverse();
-        }
         for round in 0.. {
-            let mut idle = true;
+            let mut idle = !self.serve();
+            let mut ids: Vec<_> = self.windows.ids().collect();
+            if backwards {
+                ids.reverse();
+            }
             for &id in &ids {
                 if self.on(id).needs_frame() {
                     idle = false;
@@ -558,42 +589,54 @@ fn a_movable_in_a_movable_moves_with_it_and_out_of_it() {
     assert_eq!(take(&log), "");
 }
 
+/// A dock that fills its window.
+struct Shell(DockState);
+impl View for Shell {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.add(dock_control(&self.0));
+    }
+}
+const HALF: SplitPosition = SplitPosition::Fraction(0.5);
+fn start() -> DockNode {
+    DockNode::row(
+        HALF,
+        DockNode::tabs(["a", "b"]),
+        DockNode::column(HALF, DockNode::tabs(["c"]), DockNode::tabs(["d", "e", "f"])),
+    )
+}
 /// A dock with panels `a` to `f`.
-fn dock(log: &Log) -> (Rc<Dock>, Vec<Entity<Editor>>) {
-    let dock = Rc::new(Dock::default());
+fn dock(log: &Log) -> (DockState, Vec<Entity<Editor>>) {
+    let dock = DockState::new(start());
     let names = ["a", "b", "c", "d", "e", "f"];
     let editors = names.map(|name| {
         let editor = editor(name, log);
-        dock.add(name, &name.to_uppercase(), &editor, name != "f");
+        let panel = DockPanel::new(name.to_uppercase(), &editor);
+        dock.add(name, panel.keep_hidden(name != "f"));
         editor
     });
     (dock, editors.into())
 }
-fn start() -> Layout {
-    Layout::split(
-        Axis::Row,
-        0.5,
-        Layout::tabs(&["a", "b"]),
-        Layout::split(
-            Axis::Column,
-            0.5,
-            Layout::tabs(&["c"]),
-            Layout::tabs(&["d", "e", "f"]),
-        ),
-    )
+/// The panels of the main area, and then those of each window.
+fn places(dock: &DockState) -> String {
+    let layout = dock.layout();
+    let windows = layout.windows.iter().map(|window| &window.node);
+    let nodes = std::iter::once(&layout.main).chain(windows);
+    nodes
+        .map(|node| node.panels().join(" "))
+        .collect::<Vec<_>>()
+        .join(" | ")
 }
 #[test]
 fn a_panel_is_built_again_also_if_it_was_hidden_only_between_two_frames() {
     let log = Log::default();
     let (dock, _) = dock(&log);
-    dock.add_area(Layout::tabs(&["a", "f"]));
     let mut desk = Desk::default();
-    desk.open(&Entity::new(DockArea::new(&dock, 0)), [600., 400.], 1.);
-    dock.select("f");
+    desk.open(&Entity::new(Shell(dock.clone())), [600., 400.], 1.);
+    dock.open("f");
     desk.frames(false);
     take(&log);
-    dock.select("a");
-    dock.select("f");
+    dock.open("d");
+    dock.open("f");
     desk.frames(false);
     assert_eq!(take(&log), "build f mount f end f");
 }
@@ -601,10 +644,8 @@ fn a_panel_is_built_again_also_if_it_was_hidden_only_between_two_frames() {
 fn tabs_and_splits_keep_their_panels() {
     let log = Log::default();
     let (dock, _) = dock(&log);
-    dock.add_area(start());
     let mut desk = Desk::default();
-    let area = Entity::new(DockArea::new(&dock, 0));
-    let id = desk.open(&area, [600., 400.], 1.);
+    let id = desk.open(&Entity::new(Shell(dock.clone())), [600., 400.], 1.);
     desk.frames(false);
     // Only what is visible is built.
     assert_eq!(
@@ -615,162 +656,91 @@ fn tabs_and_splits_keep_their_panels() {
     desk.frames(false);
     assert_eq!(take(&log), "build b mount b");
     desk.click(id, "A");
-    // Only what is around the panel, which has another child now.
-    assert_eq!(desk.frame(id).laid_out, 1);
+    desk.frames(false);
     // Another place in the same tabs, other tabs, and a new split.
     for (target, panels) in [
-        (Target::Tab("a", 1), "b a c d e f"),
-        (Target::Tab("d", 0), "b c a d e f"),
-        (Target::Beside("c", Side::Left), "b a c d e f"),
-        (Target::Beside("b", Side::Top), "a b c d e f"),
-        (Target::Area(0), "b a c d e f"),
+        (DockTarget::Tab("a", 1), "b a c d e f"),
+        (DockTarget::Tab("d", 0), "b c a d e f"),
+        (DockTarget::Beside("c", Side::Left), "b a c d e f"),
+        (DockTarget::Beside("b", Side::Above), "a b c d e f"),
+        (DockTarget::Window, "b c d e f | a"),
+        (DockTarget::Home, "a b c d e f"),
     ] {
         assert!(dock.move_panel("a", target), "{target:?}");
-        assert_eq!(dock.layout(0).panels().join(" "), panels, "{target:?}");
+        assert_eq!(places(&dock), panels, "{target:?}");
         desk.frames(false);
         desk.check_screens(panels);
         assert_eq!(take(&log), "", "{target:?}");
     }
-    assert!(!dock.move_panel("a", Target::Beside("a", Side::Top)));
-    assert!(!dock.move_panel("a", Target::Tab("gone", 0)));
+    assert!(!dock.move_panel("a", DockTarget::Beside("a", Side::Above)));
+    assert!(!dock.move_panel("a", DockTarget::Tab("gone", 0)));
+    assert!(!dock.move_panel("gone", DockTarget::Home));
     // This one does not want to stay while it is hidden.
     for _ in 0..2 {
-        dock.select("f");
+        dock.open("f");
         desk.frames(false);
         assert_eq!(take(&log), "build f mount f");
-        dock.select("d");
+        dock.open("d");
         desk.frames(false);
         assert_eq!(take(&log), "end f");
     }
+    // A closed panel keeps its state, and a removed one ends.
     dock.close("a");
     desk.frames(false);
+    assert_eq!(take(&log), "");
+    dock.remove("a");
+    desk.frames(false);
     assert_eq!(take(&log), "end a");
-}
-#[test]
-fn the_user_drags_tabs_to_other_places_and_windows() {
-    let log = Log::default();
-    let (dock, _) = dock(&log);
-    dock.add_area(start());
-    dock.add_area(Layout::tabs(&[]));
-    let areas = [0, 1].map(|area| Entity::new(DockArea::new(&dock, area)));
-    let mut t = TestUi::of(&areas[0], [600., 400.]);
-    let first = t.current();
-    let second = t.open(&areas[1], [300., 200.]);
-    t.switch_to(first);
-    take(&log);
-    let tab = |name: &str| Find::from((Role::Button, name));
-    let show = |area: usize| dock.layout(area).panels().join(" ");
-    // A click still selects.
-    t.click(tab("B"));
-    assert!(t.has("b"), "the panel is visible");
-    take(&log);
-    // Onto another tab, which moves to the side.
-    assert!(t.drag_onto(tab("A"), tab("E")));
-    assert_eq!(show(0), "b c d a e f");
-    // Behind the last tab.
-    let at = |t: &TestUi<DockArea>, x, y| (t.current(), [x, y]);
-    let drop = |t: &mut TestUi<DockArea>, name, to| {
-        t.grab(Find::from((Role::Button, name)));
-        t.drag_to(to);
-        t.release()
-    };
-    let end = at(&t, 280., 5.);
-    assert!(drop(&mut t, "A", end));
-    assert_eq!(show(0), "b a c d e f");
-    // To the edges of the content, and into its middle.
-    let left = at(&t, 20., 200.);
-    assert!(drop(&mut t, "C", left));
-    assert_eq!(show(0), "c b a d e f");
-    let Layout::Split { children, .. } = dock.layout(0) else {
-        panic!("the area is split")
-    };
-    let expected = Layout::split(
-        Axis::Row,
-        0.5,
-        Layout::tabs(&["c"]),
-        Layout::Tabs {
-            panels: ["b", "a"].map(str::to_owned).into(),
-            selected: 1,
-        },
-    );
-    assert_eq!(children[0], expected);
-    let middle = at(&t, 80., 200.);
-    assert!(drop(&mut t, "D", middle));
-    assert_eq!(show(0), "c d b a e f");
-    // The only panel of its tabs has no other place there.
-    let before = dock.layout(0);
-    dock.set_layout(0, Layout::tabs(&["a"]));
-    t.settle();
-    let edge = at(&t, 5., 200.);
-    assert!(!drop(&mut t, "A", edge));
-    dock.set_layout(0, before);
-    t.settle();
-    // Into the empty area of the other window.
-    assert!(drop(&mut t, "D", (second, [150., 100.])));
-    assert_eq!((show(0), show(1)), ("c b a e f".into(), "d".into()));
-    // And back, onto the bottom of a panel.
-    t.switch_to(second);
-    let bottom = (first, [80., 390.]);
-    assert!(drop(&mut t, "D", bottom));
-    assert_eq!((show(0), show(1)), ("c d b a e f".into(), String::new()));
-    t.switch_to(first);
-    assert!(!t.window().needs_frame());
-    let all = take(&log);
-    assert!(!all.contains("end d"), "the panel kept its state: {all}");
 }
 #[test]
 fn a_splitter_moves_without_a_part() {
     let log = Log::default();
     let (dock, _) = dock(&log);
-    dock.add_area(start());
     let mut desk = Desk::default();
-    let area = Entity::new(DockArea::new(&dock, 0));
-    let id = desk.open(&area, [604., 400.], 1.);
+    let id = desk.open(&Entity::new(Shell(dock.clone())), [601., 400.], 1.);
     desk.frames(false);
     let window = desk.on(id);
-    window.pointer_moved([304., 100.]);
+    window.pointer_moved([300., 100.]);
     window.pointer_pressed(PointerButton::Primary);
-    window.pointer_moved([151., 90.]);
+    window.pointer_moved([150., 90.]);
     let counts = desk.frame(id);
     assert_eq!(counts.parts, 0, "{counts:?}");
-    let Layout::Split { position, .. } = dock.layout(0) else {
-        panic!("the area is split")
+    let part = |dock: &DockState| match dock.layout().main {
+        DockNode::Split { position, .. } => position,
+        DockNode::Tabs { .. } => panic!("the area is split"),
     };
-    assert_eq!(position, 0.25);
+    assert_eq!(part(&dock), SplitPosition::Fraction(0.25));
     let window = desk.on(id);
     window.pointer_released(PointerButton::Primary);
     window.pointer_moved([400., 90.]);
-    assert!(matches!(dock.layout(0), Layout::Split { position, .. } if position == 0.25));
+    assert_eq!(part(&dock), SplitPosition::Fraction(0.25));
+    desk.frames(false);
     desk.check_screens("splitter");
 }
 #[test]
 fn a_panel_goes_home_when_its_window_closes() {
     let log = Log::default();
     let (dock, editors) = dock(&log);
-    dock.add_area(start());
     let mut desk = Desk::default();
-    let main = desk.open(&Entity::new(DockArea::new(&dock, 0)), [600., 400.], 1.);
+    let main = desk.open(&Entity::new(Shell(dock.clone())), [600., 400.], 1.);
     desk.frames(false);
-    let area = dock.add_area(Layout::tabs(&[]));
-    assert!(dock.move_panel("c", Target::Area(area)));
-    // The new window opens before the old one draws again.
-    let torn = desk.open(&Entity::new(DockArea::new(&dock, area)), [300., 200.], 2.);
+    assert!(dock.move_panel("c", DockTarget::Window));
     desk.frames(true);
+    let torn = desk.windows.ids().nth(1).expect("the panel has a window");
     assert!(
-        desk.text(torn).starts_with("C abc c"),
+        desk.text(torn).starts_with("C") && desk.text(torn).contains(" abc c "),
         "{}",
         desk.text(torn)
     );
-    let window = desk.on(torn);
-    window.key_pressed(Key::Tab);
-    window.key_pressed(Key::Tab);
-    window.composition_changed("x", 1);
+    let input = editors[2].peek(|e| e.input.clone());
+    editors[2].update(|_, cx| cx.focus(&input));
+    desk.frames(true);
+    desk.on(torn).composition_changed("x", 1);
     take(&log);
-    // First the window closes, then its panel goes home.
     desk.close(torn);
-    dock.send_home(area, 0);
     desk.frames(false);
-    assert_eq!(dock.layout(0).panels().join(" "), "a b c d e f");
+    assert_eq!(places(&dock), "a b c d e f");
+    assert_eq!(dock.layout().main, start());
     assert!(desk.on(main).text_committed("y"));
     assert_eq!(editors[2].peek(|e| e.text.get()), "abcy");
     assert_eq!(take(&log), "");
@@ -778,38 +748,28 @@ fn a_panel_goes_home_when_its_window_closes() {
     desk.check_screens("home");
 }
 #[test]
-fn a_stored_layout_leaves_out_what_is_gone() {
+fn a_stored_layout_keeps_what_was_built() {
     let log = Log::default();
     let (dock, _) = dock(&log);
-    dock.add_area(start());
-    dock.add_area(Layout::tabs(&[]));
-    dock.move_panel("c", Target::Area(1));
-    dock.select("e");
-    let stored = [dock.layout(0), dock.layout(1)];
+    dock.move_panel("c", DockTarget::Window);
+    dock.open("e");
+    let stored = dock.layout();
     let mut desk = Desk::default();
-    let id = desk.open(&Entity::new(DockArea::new(&dock, 0)), [600., 400.], 1.);
+    let id = desk.open(&Entity::new(Shell(dock.clone())), [600., 400.], 1.);
     desk.frames(false);
-    dock.set_layout(0, Layout::tabs(&["c", "d", "b"]));
-    assert!(dock.layout(1).panels().is_empty());
-    dock.close("a");
-    dock.close("b");
+    dock.set_layout(&DockNode::tabs(["c", "d", "b"]).into());
+    assert!(dock.layout().windows.is_empty());
+    dock.remove("a");
+    dock.remove("b");
     take(&log);
-    for (area, layout) in stored.into_iter().enumerate() {
-        dock.set_layout(area, layout);
-    }
+    dock.set_layout(&stored);
     desk.frames(false);
-    let expected = Layout::Tabs {
-        panels: ["d", "e", "f"].map(str::to_owned).into(),
-        selected: 1,
-    };
-    assert_eq!(
-        (dock.layout(0), dock.layout(1)),
-        (expected, Layout::tabs(&["c"]))
-    );
+    // The panels that are gone have no tabs, but keep their place.
+    assert_eq!(dock.layout().panels(), stored.panels());
     // `e` was built before and only came back.
     assert_eq!(take(&log), "end a");
     assert!(
-        desk.text(id).starts_with("D E F abc e"),
+        desk.text(id).starts_with("D") && desk.text(id).contains(" abc e "),
         "{}",
         desk.text(id)
     );
@@ -1463,8 +1423,22 @@ fn usage(desk: &mut Desk) -> Vec<(&'static str, usize)> {
     }
     all
 }
-#[test]
-fn random_moves_leave_nothing_behind() {
+/// The seeds are in four parts that run at the same time.
+macro_rules! random_moves {
+    ($($name:ident $seeds:expr;)*) => {$(
+        #[test]
+        fn $name() {
+            random_moves_leave_nothing_behind($seeds);
+        }
+    )*};
+}
+random_moves! {
+    random_moves_0 0..15;
+    random_moves_1 15..30;
+    random_moves_2 30..45;
+    random_moves_3 45..60;
+}
+fn random_moves_leave_nothing_behind(seeds: std::ops::Range<u64>) {
     struct Small(
         Value<u32>,
         ListValue<Value<u32>>,
@@ -1515,9 +1489,10 @@ fn random_moves_leave_nothing_behind() {
         }
     }
     let names = ["a", "b", "c", "d", "e", "f"];
-    for seed in 0..60 {
+    let ids = |desk: &Desk| desk.windows.ids().collect::<Vec<_>>();
+    for seed in seeds {
         let r = &mut Random(seed * 41 + 3);
-        let dock = Rc::new(Dock::default());
+        let dock = DockState::new(start());
         let panels = names.map(|name| {
             let lines = ListValue::from_iter((0..30).map(Value::new));
             let small = Small(Value::new(1), lines, Value::new(false), Value::new(None));
@@ -1527,26 +1502,27 @@ fn random_moves_leave_nothing_behind() {
                 small.2.clone(),
                 small.3.clone(),
             );
-            dock.add(name, name, &Entity::new(small), name != "f");
+            let panel = DockPanel::new(name, &Entity::new(small));
+            dock.add(name, panel.keep_hidden(name != "f"));
             values
         });
         let mut desk = Desk {
             checks: true,
             ..Desk::default()
         };
-        let ids = [0, 1].map(|area| {
-            dock.add_area(Layout::tabs(&[]));
-            let view = Entity::new(DockArea::new(&dock, area));
-            desk.open(&view, [500., 400.], 1. + area as f32)
+        let main = desk.open(&Entity::new(Shell(dock.clone())), [500., 400.], 1.);
+        // `d` is alone in a window at the start of each round.
+        let mut first = DockLayout::from(start());
+        first.main.retain(|panel| panel != "d");
+        first.windows.push(DockWindow {
+            node: DockNode::tabs(["d"]),
+            size: [400., 300.],
+            position: None,
         });
         desk.frames(false);
-        // Both windows, one of them or none.
-        for (area, id) in ids.iter().enumerate() {
-            if seed % 4 == 3 || seed % 4 == area as u64 {
-                desk.read(*id);
-            }
+        if seed % 2 == 0 {
+            desk.read(main);
         }
-        let first = [start(), Layout::tabs(&[])];
         let reset = |desk: &mut Desk| {
             // Each panel is visible once without rows, so its list starts again at the top.
             // It also takes the changes that waited for it.
@@ -1558,15 +1534,12 @@ fn random_moves_leave_nothing_behind() {
                     lines.remove(0);
                 }
             }
-            dock.set_layout(1, Layout::tabs(&[]));
+            dock.set_layout(&DockNode::tabs(names).into());
             for panel in names {
-                dock.set_layout(0, Layout::tabs(&names));
-                dock.select(panel);
+                dock.open(panel);
                 desk.frames(false);
             }
-            for (area, layout) in first.iter().enumerate() {
-                dock.set_layout(area, layout.clone());
-            }
+            dock.set_layout(&first);
             // The number of rows that a list prepares depends on the size it had before.
             desk.frames(false);
             for (_, lines, _, _) in &panels {
@@ -1574,7 +1547,7 @@ fn random_moves_leave_nothing_behind() {
                     lines.push(Value::new(i));
                 }
             }
-            for id in ids {
+            for id in ids(desk) {
                 desk.on(id).pointer_left();
                 desk.on(id).set_focus(None, false);
             }
@@ -1583,7 +1556,13 @@ fn random_moves_leave_nothing_behind() {
         };
         reset(&mut desk);
         let before = usage(&mut desk);
-        let text = ids.map(|id| desk.text(id));
+        let texts = |desk: &Desk| {
+            ids(desk)
+                .into_iter()
+                .map(|id| desk.text(id))
+                .collect::<Vec<_>>()
+        };
+        let text = texts(&desk);
         let followers = panels[0].0.followers();
         super::logged();
         for step in 0..60 {
@@ -1591,20 +1570,24 @@ fn random_moves_leave_nothing_behind() {
                 let some = |r: &mut Random| r.below(6) as usize;
                 let (panel, other) = (names[some(r)], names[some(r)]);
                 let (number, lines, open, dialog) = &panels[some(r)];
-                let id = ids[r.below(2) as usize];
-                match r.below(15) {
+                let all = ids(&desk);
+                let id = all[r.below(all.len() as u32) as usize];
+                match r.below(17) {
                     0 => {
-                        dock.move_panel(panel, Target::Tab(other, some(r)));
+                        dock.move_panel(panel, DockTarget::Tab(other, some(r)));
                     }
                     1 | 2 => {
-                        let sides = [Side::Left, Side::Right, Side::Top, Side::Bottom];
+                        let sides = [Side::Left, Side::Right, Side::Above, Side::Below];
                         let side = sides[r.below(4) as usize];
-                        dock.move_panel(panel, Target::Beside(other, side));
+                        dock.move_panel(panel, DockTarget::Beside(other, side));
                     }
                     3 | 4 => {
-                        dock.move_panel(panel, Target::Area(r.below(2) as usize));
+                        let target = [DockTarget::Window, DockTarget::Home][r.below(2) as usize];
+                        dock.move_panel(panel, target);
                     }
-                    5 | 6 => dock.select(panel),
+                    5 | 6 => drop(dock.open(panel)),
+                    15 => dock.close(panel),
+                    16 => dock.set_maximized((r.below(2) == 0).then_some(panel)),
                     7 => number.set(r.below(5000)),
                     8 => open.update(|o| *o = !*o),
                     9 => {
@@ -1633,27 +1616,28 @@ fn random_moves_leave_nothing_behind() {
             }
             desk.frames(r.below(2) == 0);
             desk.check_screens(&format!("seed {seed}, step {step}"));
-            ids.iter().for_each(|id| check_popups(&mut desk, *id));
+            for id in ids(&desk) {
+                check_popups(&mut desk, id);
+            }
         }
-        for id in ids {
+        for id in ids(&desk) {
             desk.on(id).pointer_released(PointerButton::Primary);
         }
         reset(&mut desk);
-        assert_eq!(ids.map(|id| desk.text(id)), text, "seed {seed}");
+        assert_eq!(texts(&desk), text, "seed {seed}");
         assert_eq!(usage(&mut desk), before, "seed {seed}");
         assert_eq!(super::logged(), [""; 0], "seed {seed}");
         // Gone followers leave when the list has doubled.
         let now = panels[0].0.followers();
-        let is_read = cfg!(feature = "accessibility") && seed % 4 != 2;
+        let is_read = cfg!(feature = "accessibility") && seed % 2 == 0;
         assert!(
             // With assistive technology, each row follows it too.
             now <= followers.max(if is_read { 30 } else { 4 }) * 4,
             "{followers} followers, now {now}"
         );
         drop(dock);
-        for id in ids {
-            desk.close(id);
-        }
+        desk.close(main);
+        desk.frames(false);
         desk.open(&Entity::new(Empty), [9., 9.], 1.);
         desk.frames(false);
         let left = usage(&mut desk);

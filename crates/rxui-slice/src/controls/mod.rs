@@ -23,6 +23,7 @@ mod callout;
 mod checkbox;
 mod combobox;
 mod disclosure;
+mod dock;
 mod field;
 mod matcher;
 mod menu;
@@ -48,6 +49,9 @@ pub use callout::{Callout, Tone, callout};
 pub use checkbox::{Checkbox, checkbox};
 pub use combobox::{Combobox, ComboboxItems, combobox};
 pub use disclosure::{Disclosure, disclosure};
+pub use dock::{
+    Dock, DockLayout, DockLayoutError, DockNode, DockPanel, DockState, DockTarget, DockWindow, dock,
+};
 pub use field::{Field, field};
 pub use matcher::{FuzzyMatcher, Match, Matcher, PassthroughMatcher, SubstringMatcher};
 pub use menu::{MenuPopup, context_menu, menu};
@@ -75,6 +79,8 @@ mod checkbox_tests;
 mod combobox_tests;
 #[cfg(test)]
 mod data_places_tests;
+#[cfg(test)]
+mod dock_tests;
 #[cfg(test)]
 mod field_tests;
 #[cfg(test)]

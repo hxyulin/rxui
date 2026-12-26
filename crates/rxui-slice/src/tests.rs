@@ -25,8 +25,6 @@ mod dashboard;
 mod depth;
 mod dialogs;
 mod disabled;
-#[path = "../examples/shared/dock.rs"]
-mod dock;
 mod docking;
 mod drag;
 mod edits;

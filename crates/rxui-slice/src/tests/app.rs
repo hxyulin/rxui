@@ -613,3 +613,33 @@ fn the_roles_of_edit_mean_the_input_or_the_selected_labels() {
     }
     assert_eq!(t.clipboard().as_deref(), Some("Read me"));
 }
+
+#[test]
+fn a_window_tells_where_it_is() {
+    struct Main(Option<WindowHandle>);
+    impl View for Main {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.button("Open").on_click(|this, cx| {
+                let options = WindowOptions::new("Second").position([30., 40.]);
+                this.0 = Some(cx.open_window(options, &Entity::new(Main(None))));
+            });
+        }
+    }
+    let mut t = TestUi::new(Main(None), [200., 100.]);
+    t.click("Open");
+    let window = t.read(|main| main.0.clone()).expect("it is open");
+    assert_eq!(window.position(), Some([30., 40.]));
+    window.close();
+    t.settle();
+    assert_eq!(window.position(), None);
+}
+#[test]
+fn a_control_reads_what_it_stores() {
+    let name = Value::new(3);
+    let (text, prop) = (crate::Text::from(&name), crate::Prop::from(&name));
+    let both = crate::derive(move || (text.get(), prop.get()));
+    assert_eq!(both.get(), ("3".into(), 3));
+    name.set(4);
+    assert_eq!(both.get(), ("4".into(), 4));
+    assert_eq!(crate::Text::from("fixed").get(), "fixed");
+}

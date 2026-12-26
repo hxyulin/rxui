@@ -124,12 +124,12 @@ fn a_panel_goes_to_the_second_window_and_back() {
     t.click((Role::TextInput, "Write a word"));
     t.write("kept");
     t.click("Count");
-    t.grab((Role::Button, "Note"));
+    t.grab((Role::Tab, "Note"));
     let log = t.find("Nothing happened").center();
     t.drag_to((first, [log[0], log[1] + 160.]));
     assert!(t.release());
     has_seen(&t, "dock inside");
-    t.grab((Role::Button, "Note"));
+    t.grab((Role::Tab, "Note"));
     t.switch_to(second);
     t.drag_over("No parts");
     assert!(t.release());
@@ -141,10 +141,12 @@ fn a_panel_goes_to_the_second_window_and_back() {
     has_seen(&t, "dock file");
     // The name is nobody's business.
     assert!(!file(&t).contains("plan.pdf"));
-    // The second window can go, and come back.
+    // The second window can go, and its panels come here. A panel can have another one.
     t.close(second);
-    assert!(t.has((Role::Button, "Parts")));
-    t.click("Open the second window");
+    assert!(t.has((Role::Tab, "Parts")));
+    t.grab((Role::Tab, "Parts"));
+    t.drag_outside();
+    t.release();
     assert_eq!(t.windows().len(), 2);
     t.click("Works");
     assert_eq!(t.windows().len(), 1);
@@ -295,7 +297,7 @@ fn pictures() {
                     save(&mut t, "2-dock-second");
                     let first = t.windows()[0];
                     t.switch_to(first);
-                    t.grab((Role::Button, "Note"));
+                    t.grab((Role::Tab, "Note"));
                     t.drag_over("Nothing happened");
                     save(&mut t, "2-dock-drag");
                     t.release();

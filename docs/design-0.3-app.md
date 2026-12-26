@@ -86,6 +86,7 @@ window.close();
   first window ends `run`.
 - In a [movable](design-0.3-docking.md), `cx.window()` means the window that shows the panel at that time.
   The handle from `cx.open_window` always means that window.
+- `window.position()` tells where the window is, as `WindowOptions::position` takes it. Wayland does not tell.
 - `window.is_open()` tells whether it is still there. Calls to a closed window do nothing.
 - A window keeps its view alive. If nothing else has the entity, it ends with the window.
 - All windows share their elements. So a panel can move to a window that opened a moment ago, and keeps the
