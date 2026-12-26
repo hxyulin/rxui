@@ -6,7 +6,7 @@
 //! `webgpu.wgsl`.
 use super::{
     area::Area,
-    light::{Ink, Light, Over},
+    light::{Ink, Light, ONE, Over},
     paint::Canvas,
     shape::{Place, pixel},
     stroke::{Numbers, SeriesLine, line_coverage},
@@ -107,7 +107,9 @@ impl SeriesLines {
 }
 
 impl Line {
-    /// Draws the line in an area with its columns.
+    /// Draws the line in an area with its columns. The compiler makes slower code of it as a part of
+    /// its caller.
+    #[inline(never)]
     pub fn draw(
         &self,
         area: Area,
@@ -118,6 +120,8 @@ impl Line {
     ) {
         let Area([left, top, _, bottom]) = area;
         let mut over = Over::new(light, ink, u32::MAX);
+        // What a full share leaves of the pixel below, which is nothing.
+        let hidden = light.mix(0, &ink.light, ONE);
         let stride = canvas.stride;
         for (group, rows) in self.groups.iter().enumerate() {
             if rows[0] >= bottom || rows[1] <= top {
@@ -157,9 +161,14 @@ impl Line {
                 if !column.is_solid {
                     continue;
                 }
-                for y in from..to {
-                    let pixel = &mut pixels[row(y)];
-                    *pixel = over.mix(light, ink, *pixel, ink.alpha);
+                if from >= to {
+                    continue;
+                }
+                let solid = pixels[row(from)..].iter_mut().step_by(stride);
+                let solid = solid.take((to - from) as usize);
+                match ink.alpha {
+                    ONE => solid.for_each(|pixel| *pixel = hidden),
+                    alpha => solid.for_each(|pixel| *pixel = over.mix(light, ink, *pixel, alpha)),
                 }
             }
         }
@@ -292,8 +301,8 @@ impl Line {
         let reach = self.width * 0.5 + 0.5;
         let [first, end] = column.parts;
         near.clear();
-        let parts = self.parts[first as usize..end as usize].iter().zip(first..);
-        near.extend(parts.map(|(part, i)| {
+        // As one `extend` it is a call for each column.
+        for (part, i) in self.parts[first as usize..end as usize].iter().zip(first..) {
             let side = x - i as f32 * self.step;
             let end = part.start + part.rise;
             let (low, high) = if part.rise < 0. {
@@ -301,13 +310,13 @@ impl Line {
             } else {
                 (part.start, end)
             };
-            Near {
+            near.push(Near {
                 rows: [low - reach, high + reach],
                 side,
                 along: side * part.shares[0],
                 part: *part,
-            }
-        }));
+            });
+        }
     }
     /// The shares of some rows of a column, from one on up or down. They are less than 0 where
     /// the line is out of reach.
