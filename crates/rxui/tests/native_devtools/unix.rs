@@ -114,7 +114,7 @@ fn client() -> Outcome<()> {
     assert!(input.get("value").is_none(), "{input}");
     let why = run("why", json!({ "element": "#result" }))?.to_string();
     assert!(
-        why.contains("saved.set at") && why.contains("native_devtools.rs"),
+        why.contains("saved.set at") && why.contains("native_devtools/unix.rs"),
         "{why}"
     );
 
