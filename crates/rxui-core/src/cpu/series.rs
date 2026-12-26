@@ -107,7 +107,9 @@ impl SeriesLines {
 }
 
 impl Line {
-    /// Draws the line in an area with its columns.
+    /// Draws the line in an area with its columns. The compiler makes slower code of it as a part of
+    /// its caller.
+    #[inline(never)]
     pub fn draw(
         &self,
         area: Area,
@@ -292,8 +294,8 @@ impl Line {
         let reach = self.width * 0.5 + 0.5;
         let [first, end] = column.parts;
         near.clear();
-        let parts = self.parts[first as usize..end as usize].iter().zip(first..);
-        near.extend(parts.map(|(part, i)| {
+        // As one `extend` it is a call for each column.
+        for (part, i) in self.parts[first as usize..end as usize].iter().zip(first..) {
             let side = x - i as f32 * self.step;
             let end = part.start + part.rise;
             let (low, high) = if part.rise < 0. {
@@ -301,13 +303,13 @@ impl Line {
             } else {
                 (part.start, end)
             };
-            Near {
+            near.push(Near {
                 rows: [low - reach, high + reach],
                 side,
                 along: side * part.shares[0],
                 part: *part,
-            }
-        }));
+            });
+        }
     }
     /// The shares of some rows of a column, from one on up or down. They are less than 0 where
     /// the line is out of reach.
