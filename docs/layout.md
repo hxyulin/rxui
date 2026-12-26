@@ -54,6 +54,8 @@ impl View for Editor {
 | Space between two groups | `ui.spacer()` between them, or `justify(Justify::SpaceBetween)` |
 | A part of the space | `width_fraction(0.3)` |
 | An element that shrinks if there is less room | `shrink_width()` |
+| An element that takes the space up to a limit | `fill_width().max_width(300.)` |
+| A text at the right end of a column | `align_self(Align::End, Align::Start)`. `text_align` needs a text with a width |
 
 **The two directions.** In a row, `align` is the place across, from top to bottom, and `justify` is the place
 along. In a column, it is the other way round.
@@ -127,6 +129,9 @@ impl View for Log {
 | `scroll_handle(&handle)` | Reads and sets the offset |
 | `stay_at_end(true)` | New content at the end stays visible while the end is visible |
 | `cx.reveal(&element_ref)` | Scrolls until this element is visible |
+
+Inside of the area, there is no limit for the height. So `fill_height()` gives a child nothing. To give children a share
+of the visible height, put `ui.sized` around the area and set their heights.
 
 The first step of a wheel gesture chooses the area that moves. The gesture stays there until it ends, also at the end
 of the area. For many rows, use `ui.list`, see [Lists](lists.md).
