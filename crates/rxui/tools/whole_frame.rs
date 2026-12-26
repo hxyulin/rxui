@@ -372,7 +372,7 @@ mod measure {
     struct Rows(ListValue<String>);
     impl View for Rows {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.scroll().fill_width().fill_height().show(|ui| {
+            ui.scroll().fill().show(|ui| {
                 ui.each(&self.0, |ui| {
                     ui.row().fill_width().height(20.).show(|ui| {
                         ui.text(|_, row, out| out.push(row)).width(200.);

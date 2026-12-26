@@ -413,7 +413,7 @@ impl View for Moving {
             for name in ["a", "b"] {
                 ui.button(name)
                     .on_raw_key(raw(name))
-                    .on_window(move |this: &mut Self, e, _| {
+                    .on_window(move |this, e, _| {
                         this.log.borrow_mut().push(format!("{name} {e:?}"));
                     });
             }

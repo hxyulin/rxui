@@ -29,7 +29,7 @@ use std::{
 /// ```
 /// # extern crate rxui_core as rxui;
 /// use rxui::Image;
-/// let red = Image::from_rgba8(2, 1, vec![255, 0, 0, 255, 255, 0, 0, 255]).unwrap();
+/// let red = Image::from_rgba([2, 1], vec![255, 0, 0, 255, 255, 0, 0, 255]).unwrap();
 /// assert_eq!(red.size(), [2, 1]);
 /// assert_eq!(red, red.clone());
 /// ```
@@ -56,7 +56,7 @@ pub(crate) struct Level {
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 impl Image {
-    /// Makes an image of rows without padding. Each pixel has red, green, blue and alpha as sRGB,
+    /// Makes an image with this width and height of rows without padding. Each pixel has red, green, blue and alpha as sRGB,
     /// not multiplied with the alpha. A `Vec` is not copied.
     ///
     /// One pixel is one logical unit, unless the element has another size.
@@ -64,9 +64,8 @@ impl Image {
     /// # Errors
     ///
     /// Fails if a side is zero, or if there are not `width * height * 4` bytes.
-    pub fn from_rgba8(
-        width: u32,
-        height: u32,
+    pub fn from_rgba(
+        [width, height]: [u32; 2],
         pixels: impl Into<Vec<u8>>,
     ) -> Result<Self, ImageError> {
         let mut pixels = pixels.into();
@@ -84,6 +83,13 @@ impl Image {
             is_opaque,
             smaller: OnceLock::new(),
         })))
+    }
+    /// The pixels without the alpha in their colors, as [`Self::from_rgba`] takes them.
+    #[cfg(all(target_os = "linux", feature = "native"))]
+    pub(crate) fn straight_pixels(&self) -> Vec<u8> {
+        let mut pixels = self.0.pixels.clone();
+        pixels::unmultiply(&mut pixels);
+        pixels
     }
     /// The most pixels that [`Self::decode`] takes: 67,108,864, such as 8,192 x 8,192.
     #[cfg(feature = "image-decoding")]
@@ -103,7 +109,7 @@ impl Image {
     /// work can not be stopped. So check the size of the file, and do not read many such files at
     /// the same time. If your application needs smaller images only, compare [`Self::size`] and
     /// drop those that are larger. For larger images, read the file with a library of your choice
-    /// and use [`Self::from_rgba8`].
+    /// and use [`Self::from_rgba`].
     ///
     /// # Errors
     ///
@@ -130,7 +136,7 @@ impl Image {
         let decoded = image_codec::DynamicImage::from_decoder(decoder)
             .map_err(failed)?
             .into_rgba8();
-        let image = Self::from_rgba8(width, height, decoded.into_raw())?;
+        let image = Self::from_rgba([width, height], decoded.into_raw())?;
         image.prepare();
         Ok(image)
     }
@@ -214,6 +220,7 @@ impl fmt::Debug for Image {
 
 /// How an image fits into an element with another shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImageFit {
     /// All of the image, as large as it can be. The rest of the element stays free.
     #[default]
@@ -399,7 +406,7 @@ mod tests {
     fn a_texture_lives_as_long_as_a_scene_shows_it() {
         let image = |side: u32| {
             let pixels = vec![255; (side * side * 4) as usize];
-            Image::from_rgba8(side, side, pixels).unwrap()
+            Image::from_rgba([side, side], pixels).unwrap()
         };
         let (large, small) = (image(64), image(8));
         let mut textures = Textures::default();

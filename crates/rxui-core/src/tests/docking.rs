@@ -1619,7 +1619,7 @@ fn random_moves_leave_nothing_behind(seeds: std::ops::Range<u64>) {
                     15 => dock.close(panel),
                     16 => dock.set_maximized((r.below(2) == 0).then_some(panel)),
                     7 => number.set(r.below(5000)),
-                    8 => open.update(|o| *o = !*o),
+                    8 => open.toggle(),
                     9 => {
                         lines.remove(some(r));
                         lines.push(Value::new(step));

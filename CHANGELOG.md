@@ -22,6 +22,8 @@ Version 0.3 has another way to describe a view, so an application has to change 
   windows and the opening of files, which had features of their own.
 - The CPU draws by default. `App::rendering(Rendering::Gpu)` asks for the GPU: Metal on macOS, and wgpu on Linux with
   the feature `wgpu`.
+- **Breaking:** the icon of the windows is `App::icon` in place of `WindowOptions::icon`.
+- **Breaking:** `Image::from_rgba([width, height], pixels)` replaces `Image::from_rgba8`.
 - `TestUi` finds elements by their text and role, and fails if there is not exactly one.
 - The gesture of a wheel stays in the area where it began.
 - The inspector has a window of its own. `rxui::inspector::install()` replaces `Application::inspector()`. It tells why an
@@ -54,6 +56,11 @@ Version 0.3 has another way to describe a view, so an application has to change 
 - `Embedded` draws a view into a texture of a wgpu program, or into memory.
 - The feature `webgl`, for browsers without WebGPU, and names and states for screen readers in browsers.
 - `TestUi::picture` draws a window without a GPU.
+- `Value::toggle` and `Value::take`, and `fill()` for both directions.
+- Debug builds report mistakes that compile, with the line in the application, and `TestUi::warnings` lists them. Among
+  them are an input that cannot change its text, a popup without room, `fill_height()` directly in a scroll area, and a
+  reference that two elements share. A panic about a value, a list or an entity that is used inside of itself says what
+  to write instead.
 
 ### Removed
 

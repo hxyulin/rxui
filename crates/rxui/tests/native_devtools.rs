@@ -21,7 +21,7 @@ struct Form {
 }
 impl View for Form {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let column = ui.column().fill_width().fill_height();
+        let column = ui.column().fill();
         column.background(theme::BACKGROUND).show(|ui| {
             ui.text_input(&self.name).accessibility_label("Name");
             ui.button("Save")

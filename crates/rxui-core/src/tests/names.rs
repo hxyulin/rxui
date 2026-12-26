@@ -132,8 +132,7 @@ fn an_outline_leaves_its_middle_free() {
                 );
                 c.fill_rect([110., 10., 40., 40.], 0., red);
             })
-            .fill_width()
-            .fill_height()
+            .fill()
             .accessibility_role(Role::Image);
         }
     }

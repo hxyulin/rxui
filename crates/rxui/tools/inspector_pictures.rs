@@ -65,7 +65,7 @@ impl View for Mistakes {
                 ui.label("Measurements of today").width(200.);
                 ui.button("Export").key("export");
             });
-            ui.scroll().fill_width().fill_height().show(|ui| {
+            ui.scroll().fill().show(|ui| {
                 ui.each(&self.0, |ui| {
                     ui.text(|_, row, out| write!(out, "Measurement {}", **row));
                 });

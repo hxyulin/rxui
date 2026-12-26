@@ -481,7 +481,7 @@ impl<V: 'static> Control<V> for Listening {
         ui.control(self, |this, ui| {
             ui.on_mount(|this, cx| {
                 this.log.add("mount");
-                let sender = cx.sender(|this: &mut Self, text, _| {
+                let sender = cx.sender(|this, text, _| {
                     this.log.add(format!("{} got {text}", this.name));
                 });
                 *this.out.borrow_mut() = Some(sender);

@@ -220,7 +220,7 @@ fn main() -> Result<(), AppError> {
 fn raw_keys_change_the_speed() {
     let mut t = TestUi::new(Hud::new(), [960., 540.]);
     for _ in 0..3 {
-        t.raw_key(RawKeyEvent::new(KeyCode::Char('W'), true));
+        t.raw_key(RawKeyEvent::press(KeyCode::Char('W')));
     }
     t.find("3 m/s");
 }

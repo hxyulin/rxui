@@ -119,7 +119,7 @@ impl<V: 'static> Ui<'_, V> {
     ) -> Element<'_, Self, kinds::Group> {
         let (entity, place, value) = (self.entity().clone(), self.place(), value.clone());
         self.group(NodeContent::Part(Rc::new(move |rec| {
-            value.read(|item| {
+            value.with(|item| {
                 start(rec, item);
                 entity.read(|view| f(view, item, &mut Ui::at(rec, &entity, place)));
             });

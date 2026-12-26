@@ -14,7 +14,7 @@ struct Panel {
 
 impl View for Panel {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.text_area(&self.text).fill_width().fill_height();
+        ui.text_area(&self.text).fill();
     }
 }
 
@@ -45,7 +45,7 @@ impl Workspace {
 
 impl View for Workspace {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let store = ui.listener(|this: &mut Self, layout: DockLayout, _| this.store(&layout));
+        let store = ui.listener(|this, layout: DockLayout, _| this.store(&layout));
         ui.add(dock(&self.dock).on_commit(store)).fill_height();
     }
 }

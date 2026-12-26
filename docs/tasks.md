@@ -66,7 +66,7 @@ struct Device {
 
 impl Device {
     fn new(cx: &mut Setup<Self>) -> Self {
-        let sender = cx.sender(|this: &mut Self, volts: f32, _cx| this.volts.set(volts));
+        let sender = cx.sender(|this, volts: f32, _cx| this.volts.set(volts));
         thread::spawn(move || {
             // `send` fails when the view is gone. This ends the thread.
             while sender.send(4.2).is_ok() {

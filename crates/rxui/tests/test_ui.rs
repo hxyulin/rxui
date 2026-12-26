@@ -345,8 +345,7 @@ fn a_lock_ends_when_its_panel_leaves() {
     m.t.window_event(WindowEvent::Lock(PointerLock::Locked));
     assert!(!m.handle().is_waiting_for_lock());
     assert_eq!(m.heard(), "Lock(Locked)");
-    m.t.window()
-        .raw_key(RawKeyEvent::new(KeyCode::Char('W'), true));
+    m.t.window().raw_key(RawKeyEvent::press(KeyCode::Char('W')));
     m.move_to(Some(1));
     // No key stays held.
     let heard = m.heard();

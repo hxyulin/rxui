@@ -11,7 +11,7 @@ struct Editor {
 
 impl View for Editor {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.text_area(&self.text).fill_width().fill_height();
+        ui.text_area(&self.text).fill();
     }
 }
 
@@ -72,7 +72,7 @@ struct Document {
 
 impl Document {
     fn new(cx: &mut Setup<Self>) -> Self {
-        cx.on_close_request(|this: &mut Self, request, cx| {
+        cx.on_close_request(|this, request, cx| {
             if this.is_modified.get() {
                 cx.prevent_default();
                 this.question.set(Some(request.clone()));

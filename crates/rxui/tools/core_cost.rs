@@ -198,7 +198,7 @@ impl View for Panel {
         ui.when(
             |this| this.show.get(),
             |this, ui| {
-                ui.scroll().fill_width().fill_height().show(|ui| {
+                ui.scroll().fill().show(|ui| {
                     ui.each(&this.signals, |ui| {
                         ui.row().gap(8.).show(|ui| {
                             ui.text(|_, signal, out| out.push(&signal.name)).width(120.);

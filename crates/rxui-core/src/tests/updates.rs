@@ -478,8 +478,7 @@ fn a_control_calls_the_application() {
             choose,
         };
         ui.control(combo, |_, ui| {
-            ui.button("choose")
-                .on_click(|this, _| this.open.update(|o| *o = !*o));
+            ui.button("choose").on_click(|this, _| this.open.toggle());
             ui.when(
                 move |_| open.get(),
                 move |_, ui| {
@@ -498,7 +497,7 @@ fn a_control_calls_the_application() {
     struct Form(Value<usize>);
     impl View for Form {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            let choose = ui.listener(|this: &mut Self, i, _| this.0.set(i));
+            let choose = ui.listener(|this, i, _| this.0.set(i));
             combobox(ui, &["zero", "one", "two"], choose);
             ui.label(&self.0);
         }

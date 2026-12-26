@@ -33,6 +33,7 @@ const MOST_REQUESTS: usize = 1000;
 /// What draws an application. It is a wish: without a usable GPU, the CPU draws.
 /// [`Cx::rendering`] tells what became of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Rendering {
     /// What suits most applications, which is the CPU. It needs much less memory and starts faster.
     #[default]

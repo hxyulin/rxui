@@ -644,3 +644,21 @@ fn messages_reach_a_view_in_a_test_of_an_application() {
     t.find("sum 5050");
     t.find("dialog 5050");
 }
+#[test]
+fn a_value_can_be_taken_and_a_bool_toggled() {
+    struct Page(Value<Option<u32>>, Value<bool>);
+    impl View for Page {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.text(|this, out| write!(out, "{:?} {}", this.0.get(), this.1.get()));
+        }
+    }
+    let mut t = crate::TestUi::new(Page(Value::new(Some(1)), Value::new(false)), [200., 50.]);
+    t.find("Some(1) false");
+    assert_eq!(t.read(|page| page.0.take()), Some(1));
+    t.read(|page| page.1.toggle());
+    t.settle();
+    t.find("None true");
+    // Taking nothing changes nothing.
+    assert_eq!(t.read(|page| page.0.take()), None);
+    assert_eq!(t.frame().values, 0);
+}

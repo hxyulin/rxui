@@ -4,6 +4,7 @@ use crate::{Align, Color, Control, Icon, Listener, Role, StandardText, Text, Ui,
 /// What a message is about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[allow(missing_docs, reason = "the names say it")]
+#[non_exhaustive]
 pub enum Tone {
     #[default]
     Neutral,
@@ -63,7 +64,7 @@ pub struct Callout {
 ///
 /// impl View for Page {
 ///     fn build(&self, ui: &mut Ui<'_, Self>) {
-///         let retry = ui.listener(|this: &mut Self, (), _| this.error.set(String::new()));
+///         let retry = ui.listener(|this, (), _| this.error.set(String::new()));
 ///         ui.add(callout(Tone::Danger, &self.error).title("Not saved").action("Try again", retry));
 ///     }
 /// }

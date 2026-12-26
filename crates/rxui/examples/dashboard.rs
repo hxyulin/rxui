@@ -168,13 +168,10 @@ impl View for Dashboard {
         ui.on_mount(Self::run);
         ui.on_unmount(|this, _| this.timer = None);
         ui.column()
-            .fill_width()
-            .fill_height()
+            .fill()
             .background(theme::BACKGROUND)
             .on_command(&self.pause, |this, _| {
-                this.model
-                    .is_paused
-                    .update(|is_paused| *is_paused = !*is_paused);
+                this.model.is_paused.toggle();
             })
             .on_command(&self.clear, |this, _| this.clear())
             .show(|ui| {
@@ -202,7 +199,7 @@ impl View for Dashboard {
                             .color(theme::TEXT_MUTED)
                             .tabular();
                     });
-                ui.add(dock(&self.dock)).fill_width().fill_height();
+                ui.add(dock(&self.dock)).fill();
             });
     }
 }
@@ -252,7 +249,7 @@ impl View for Charts {
 
 fn chart(ui: &mut Ui<'_, Charts>, signal: &Row<Signal>) {
     let signal = Signal::clone(signal);
-    let column = ui.column().fill_width().fill_height().gap(6.);
+    let column = ui.column().fill().gap(6.);
     column.show(|ui| {
         ui.row().gap(6.).show(|ui| {
             ui.label(signal.name).font_weight(600).fill_width();
@@ -262,8 +259,7 @@ fn chart(ui: &mut Ui<'_, Charts>, signal: &Row<Signal>) {
         });
         let name = signal.name;
         ui.canvas(move |this, c| draw(&this.0, &signal, c))
-            .fill_width()
-            .fill_height()
+            .fill()
             .background(theme::SURFACE)
             .radius(theme::RADIUS)
             .on_pointer_move(|this, e, _| this.0.pointer.set(Some(e.local[0])))
@@ -350,10 +346,7 @@ impl View for Values {
                 out.push(signal.unit)
             })
             .selection(&self.0.selected);
-        ui.add(values)
-            .fill_width()
-            .fill_height()
-            .accessibility_label("Values");
+        ui.add(values).fill().accessibility_label("Values");
     }
 }
 

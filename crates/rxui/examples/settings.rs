@@ -44,14 +44,13 @@ impl Page {
         self.draft.set(Some(Entity::new(draft)));
     }
     fn save(&mut self) {
-        if let Some(draft) = self.draft.get() {
+        if let Some(draft) = self.draft.take() {
             self.settings.set(draft.read(|draft| Settings {
                 name: draft.name.get(),
                 size: draft.size.get(),
                 wraps: draft.wraps.get(),
             }));
         }
-        self.draft.set(None);
     }
 }
 

@@ -121,7 +121,7 @@ impl View for Everything {
 }
 
 fn some_image(n: u32) -> Option<Image> {
-    let image = |[w, h]: [u32; 2]| Image::from_rgba8(w, h, vec![9; (w * h) as usize * 4]).unwrap();
+    let image = |[w, h]: [u32; 2]| Image::from_rgba([w, h], vec![9; (w * h) as usize * 4]).unwrap();
     (n > 0).then(|| image([n * 30, 20]))
 }
 fn everything(r: &mut Random) -> Test<Everything> {
@@ -175,10 +175,10 @@ fn a_changed_window_looks_like_a_new_one() {
                                 .set(f64::from(r.below(2000)) * 10f64.powi(some(r) as i32 % 5));
                         }
                         6 => v.filter.set(r.below(4) as usize),
-                        7 => v.open.update(|o| *o = !*o),
+                        7 => v.open.toggle(),
                         8 => v.width.set(r.below(200) as f32),
                         9 => v.fade.set(r.below(5) as f32 / 4.),
-                        12 => v.popup.update(|o| *o = !*o),
+                        12 => v.popup.toggle(),
                         13 => v.image.set(some_image(r.below(4))),
                         10 => v.title.set("t".repeat(r.below(40) as usize)),
                         11 => {
@@ -246,7 +246,7 @@ fn scrolling_and_resizing_leave_the_same_as_a_full_write() {
                         v.image.set(some_image(r.below(4)));
                     }),
                     // This moves the scroll area.
-                    6 => t.view.peek(|v| v.open.update(|open| *open = !*open)),
+                    6 => t.view.peek(|v| v.open.toggle()),
                     _ => {
                         // The scroll area is beside the list of all rows.
                         let scroll = t.rect(t.kind(crate::tree::Kind::Scroll));

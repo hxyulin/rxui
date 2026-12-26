@@ -40,7 +40,7 @@
 //! fn table<T>(rows: impl AnyList<T>) {}
 //! fn tree<T>(rows: impl StoredList<T>) {}
 //! fn title(ui: &mut impl AnyUi) {}
-//! fn shown(value: &impl Source<Item = f32>) -> f32 { value.read(|n| *n) }
+//! fn shown(value: &impl Source<Item = f32>) -> f32 { value.with(|n| *n) }
 //! let value = Value::new(1.);
 //! assert_eq!(shown(&value), 1.);
 //! ```

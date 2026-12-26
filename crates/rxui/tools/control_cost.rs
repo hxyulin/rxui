@@ -150,7 +150,7 @@ fn template(ui: Row<'_, '_>) {
             .gap(8.)
             .align(Align::Center)
             .pressable()
-            .on_click(|_, item, _| item.on.update(|on| *on = !*on))
+            .on_click(|_, item, _| item.on.toggle())
             .show(|ui| {
                 ui.stack()
                     .width(16.)
@@ -210,7 +210,7 @@ fn rows(name: &str, count: usize, is_virtual: bool, fill: fn(Row<'_, '_>)) {
     for i in 0..201 {
         let row = rows.get(i % 12).expect("there are more rows");
         let before = instructions();
-        row.on.update(|on| *on = !*on);
+        row.on.toggle();
         window.frame(engine);
         toggle.push(instructions() - before);
     }

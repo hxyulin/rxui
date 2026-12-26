@@ -81,10 +81,10 @@ impl Panel {
                 line.fade.set(some(r, 1));
                 line.text.set("l".repeat(r.below(9) as usize));
             }
-            11 => self.cuts.update(|on| *on = !*on),
-            12 => self.fades.update(|on| *on = !*on),
-            13 => self.popup.update(|on| *on = !*on),
-            14 => self.more.update(|on| *on = !*on),
+            11 => self.cuts.toggle(),
+            12 => self.fades.toggle(),
+            13 => self.popup.toggle(),
+            14 => self.more.toggle(),
             _ => self.place.set(r.below(4)),
         }
     }

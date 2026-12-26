@@ -192,8 +192,7 @@ impl<V: 'static, T: Number> Control<V> for NumberField<T> {
                             }
                         })
                         .on_propose(|this, text, _| this.state.draft.set(Some(text)))
-                        .fill_width()
-                        .fill_height()
+                        .fill()
                         .padding_right(BUTTONS)
                         .tabular()
                         .background(Color::NONE)
@@ -242,8 +241,7 @@ impl<V: 'static, T: Number> Control<V> for NumberField<T> {
 fn button<T: Number>(ui: &mut Ui<'_, Scope<T>>, icon: Icon, by: f64) {
     ui.stack()
         .key(by as i32)
-        .fill_width()
-        .fill_height()
+        .fill()
         .radius(theme::RADIUS_SMALL)
         .hover_background(theme::CONTROL_HOVER)
         .pressed_background(theme::CONTROL_PRESSED)
