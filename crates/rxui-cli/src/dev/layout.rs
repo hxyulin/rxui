@@ -5,7 +5,7 @@
 //! running code knows has another description now.
 use super::{
     format::source_name,
-    objects::{Contents, Failure, readable},
+    objects::{Contents, Failure, is_entry, readable},
     wrapper::hash,
 };
 use gimli::{
@@ -31,6 +31,8 @@ pub(super) struct Layouts {
     methods: HashMap<String, HashSet<u64>>,
     /// The ones that a trait object can call.
     called: HashSet<String>,
+    /// What each function captured that `subsecond` can replace, by symbol.
+    captures: HashMap<String, HashSet<u64>>,
 }
 impl Layouts {
     pub(super) fn merge(&mut self, other: Self) {
@@ -38,12 +40,26 @@ impl Layouts {
             (&mut self.types, other.types),
             (&mut self.statics, other.statics),
             (&mut self.methods, other.methods),
+            (&mut self.captures, other.captures),
         ] {
             for (name, hashes) in from {
                 into.entry(name).or_default().extend(hashes);
             }
         }
         self.called.extend(other.called);
+    }
+    /// Adds what a patch brought. Functions from before it keep what they captured then.
+    pub(super) fn merge_patch(&mut self, mut other: Self) {
+        let known = &self.captures;
+        other.captures.retain(|symbol, _| !known.contains_key(symbol));
+        self.merge(other);
+    }
+    /// Whether new code can use what this function captured in the running code. Object files
+    /// that did not change are not in `new`.
+    pub(super) fn same_captures(&self, new: &Self, entry: &str) -> bool {
+        let entry = source_name(entry);
+        let new = new.captures.get(entry);
+        new.is_none_or(|new| self.captures.get(entry).is_some_and(|old| new.is_subset(old)))
     }
     /// Forgets the types of statics that start again.
     pub(super) fn forget_statics(&mut self, symbols: &[String]) {
@@ -117,7 +133,7 @@ impl Layouts {
         };
         for node in &types.nodes {
             // Each closure is a type of its own, which only code from its own build uses.
-            if !node.name.contains("{closure") && !node.name.contains("_env#") {
+            if !has_closure(&node.name) {
                 let hashes = self.types.entry(node.name.clone()).or_default();
                 hashes.insert(hash_of(&node.parts));
             }
@@ -125,6 +141,12 @@ impl Layouts {
         for (symbol, parts) in &types.methods {
             let hashes = self.methods.entry(readable(symbol)).or_default();
             hashes.insert(hash_of(parts));
+        }
+        for (symbol, kind) in &types.entries {
+            let mut text = String::new();
+            types.describe(*kind, 0, &mut text);
+            let hashes = self.captures.entry(symbol.clone()).or_default();
+            hashes.insert(hash(&text));
         }
         for variable in &types.variables {
             let kind = types.names.get(&variable.kind);
@@ -148,6 +170,10 @@ impl Layouts {
         Ok(())
     }
 }
+/// Whether a type is a closure, or contains one by its name.
+fn has_closure(name: &str) -> bool {
+    name.contains("{closure") || name.contains("_env#")
+}
 /// Before the names of trait objects among the types.
 const TRAIT_OBJECT: &str = "dyn ";
 
@@ -160,6 +186,14 @@ struct Types {
     sizes: HashMap<UnitOffset, u64>,
     arrays: HashMap<UnitOffset, (UnitOffset, u64)>,
     nodes: Vec<Node>,
+    /// Indexes of the nodes.
+    places: HashMap<UnitOffset, usize>,
+    pointers: HashMap<UnitOffset, UnitOffset>,
+    /// Functions that `subsecond` can replace, with the type of the first parameter, which has
+    /// what they captured.
+    entries: Vec<(String, UnitOffset)>,
+    /// The symbols of functions whose first parameter has not come yet.
+    starts: Vec<Option<String>>,
     methods: Vec<(String, Vec<Part>)>,
     variables: Vec<Variable>,
 }
@@ -174,6 +208,8 @@ enum Inside {
     Nothing,
     Node(usize),
     Method(usize),
+    /// Before the first parameter.
+    Entry(usize),
     Array(UnitOffset),
 }
 struct Node {
@@ -235,6 +271,7 @@ impl Types {
                 self.sizes
                     .insert(entry.offset(), size.try_into().unwrap_or(0));
                 next = (name.clone(), Inside::Node(self.nodes.len()));
+                self.places.insert(entry.offset(), self.nodes.len());
                 let parts = vec![Part::Text(format!("{} {size}", entry.tag()))];
                 self.nodes.push(Node { name, parts });
             }
@@ -269,7 +306,10 @@ impl Types {
             gimli::DW_TAG_subprogram => {
                 next.1 = Inside::Nothing;
                 // The methods of trait implementations.
-                if let Some(symbol) = text(DW_AT_linkage_name)
+                if let Some(symbol) = text(DW_AT_linkage_name).filter(|name| is_entry(name)) {
+                    next.1 = Inside::Entry(self.starts.len());
+                    self.starts.push(Some(symbol));
+                } else if let Some(symbol) = text(DW_AT_linkage_name)
                     && (symbol.starts_with("_RNvX") || symbol.starts_with("_RNvY"))
                 {
                     next.1 = Inside::Method(self.methods.len());
@@ -280,6 +320,12 @@ impl Types {
             gimli::DW_TAG_formal_parameter => {
                 if let Inside::Method(method) = inside {
                     self.methods[method].1.extend(kind.map(Part::Type));
+                }
+                if let Inside::Entry(start) = inside
+                    && let Some(kind) = kind
+                    && let Some(symbol) = self.starts[start].take()
+                {
+                    self.entries.push((symbol, kind));
                 }
             }
             gimli::DW_TAG_variable => {
@@ -305,6 +351,9 @@ impl Types {
                 }
             }
             _ => {
+                if let (gimli::DW_TAG_pointer_type, Some(kind)) = (entry.tag(), kind) {
+                    self.pointers.insert(entry.offset(), kind);
+                }
                 // Pointers and numbers have a name, and neither fields nor a path.
                 if let Some(name) = text(DW_AT_name) {
                     self.names.insert(entry.offset(), name);
@@ -323,6 +372,26 @@ impl Types {
             });
         }
         Ok(())
+    }
+    /// Writes what a type contains, also behind pointers. Types without closures only have their
+    /// name here, because [`Layouts::conflict`] compares them.
+    fn describe(&self, offset: UnitOffset, depth: u32, text: &mut String) {
+        let name = self.name(offset, 0);
+        text.push_str(&name);
+        text.push(';');
+        if !has_closure(&name) || depth > 16 {
+            return;
+        }
+        if let Some(target) = self.pointers.get(&offset) {
+            self.describe(*target, depth + 1, text);
+        }
+        let node = self.places.get(&offset).map(|at| &self.nodes[*at]);
+        for part in node.into_iter().flat_map(|node| &node.parts) {
+            match part {
+                Part::Text(part) => text.push_str(part),
+                Part::Type(kind) => self.describe(*kind, depth + 1, text),
+            }
+        }
     }
     fn name(&self, offset: UnitOffset, depth: u32) -> String {
         if let Some(name) = self.names.get(&offset) {
@@ -361,6 +430,7 @@ mod tests {
             statics: HashMap::new(),
             methods: map(methods),
             called: called.iter().map(|name| (*name).to_owned()).collect(),
+            captures: HashMap::new(),
         }
     }
     #[test]
@@ -383,6 +453,21 @@ mod tests {
         let old = layouts(&[], &[("A::b", 1)], &["A::b"]);
         let expected = "the parameters of `A::b` changed";
         assert_eq!(old.conflict(&new).as_deref(), Some(expected));
+    }
+    #[test]
+    fn a_function_keeps_what_it_captured_first() {
+        let with = |hash| Layouts {
+            captures: HashMap::from([("_RNvC3app4call".into(), HashSet::from([hash]))]),
+            ..Layouts::default()
+        };
+        let entry = &symbol_of("_RNvC3app4call");
+        let mut old = with(1);
+        assert!(old.same_captures(&with(1), entry));
+        assert!(old.same_captures(&Layouts::default(), entry));
+        assert!(!old.same_captures(&with(2), entry));
+        assert!(!Layouts::default().same_captures(&with(2), entry));
+        old.merge_patch(with(2));
+        assert!(old.same_captures(&with(1), entry) && !old.same_captures(&with(2), entry));
     }
     #[test]
     fn a_static_with_another_type_does_not_stay() {
