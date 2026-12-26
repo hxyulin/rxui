@@ -61,6 +61,6 @@ fn replaced_objects_can_read_and_write_their_slot() {
     rows.push(Callback(Some(Box::new(move || {
         r.push(Callback(None));
     }))));
-    rows.set(0, Callback(None));
+    rows.set_at(0, Callback(None));
     assert_eq!(rows.len(), 2);
 }

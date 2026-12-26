@@ -11,8 +11,8 @@
 //! `--backend cpu|gpu` selects what draws. With `--listen`, each line of the standard input is a
 //! command, and the answer is the state of the application. A script can play the user that way.
 use rxui::{
-    CloseRequest, Color, ColorScheme, Command, Cx, Entity, FileDialog, Key, Listener, Menu,
-    MenuBar, MenuItem, Movable, Ui, Value, View, WindowHandle, WindowOptions,
+    CloseRequest, Color, ColorScheme, Command, Cx, Entity, FileDialog, Key, Menu, MenuBar,
+    MenuItem, Movable, Ui, Value, View, WindowHandle, WindowOptions,
 };
 use std::fmt::Write;
 
@@ -251,9 +251,8 @@ fn button<'u, 'a, V: 'static>(
 /// The menus of macOS. Their shortcuts work everywhere.
 fn set_menus(cx: &mut Cx<'_, Document>) {
     let item = |title, key, run: fn(&mut Document, &mut Cx<'_, Document>)| {
-        let run: Listener<()> = cx.listener(move |this, (), cx| run(this, cx));
         let command = Command::new(title).with_shortcut(Key::Char(key).with_command());
-        MenuItem::command(&command).on_click(run)
+        MenuItem::command(&command).on_click(cx, run)
     };
     let file = Menu::new("File")
         .item(item("Open…", 'o', Document::open))

@@ -1,7 +1,7 @@
 //! Radio buttons, segments and tabs, which share their keys.
 use super::testing::{Log, page};
-use crate::controls::{radio, segmented, tabs};
-use crate::{Checked, Key, Role, TestUi, Value};
+use crate::controls::{radio, segmented, select, tabs};
+use crate::{Checked, Find, Key, Role, TestUi, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Unit {
@@ -130,12 +130,11 @@ fn an_application_can_refuse_a_choice() {
         let (size, log) = (size.clone(), log.clone());
         move |ui| {
             let log = log.clone();
-            let ask = ui.listener(move |_, new, _| log.add(new));
             ui.add(
                 segmented(&size)
                     .option(1, "one")
                     .option(2, "two")
-                    .on_propose(ask),
+                    .on_propose(ui, move |_, new, _| log.add(new)),
             );
         }
     });
@@ -152,9 +151,12 @@ fn tabs_choose_and_close_with_keys() {
         let (now, log) = (page_now.clone(), log.clone());
         move |ui| {
             let log = log.clone();
-            let close = ui.listener(move |_, page, _| log.add(page));
             let strip = tabs(&now).tab(1, "Log").tab(2, "Files").tab(3, "Help");
-            ui.add(strip.disable(2).on_close(close));
+            ui.add(
+                strip
+                    .disable(2)
+                    .on_close(ui, move |_, page, _| log.add(page)),
+            );
             ui.button("after");
         }
     });
@@ -186,5 +188,24 @@ fn a_disabled_group_gets_no_input() {
     t.click("two");
     t.key(Key::Tab);
     assert!(t.focused().is_none());
+    assert_eq!(size.get(), 1);
+}
+
+#[test]
+fn options_come_from_data() {
+    let sizes = [(1, "Small"), (2, "Large")];
+    let size = Value::new(2);
+    let mut t = page({
+        let size = size.clone();
+        move |ui| {
+            ui.add(radio(&size).options(sizes));
+            ui.add(segmented(&size).options(sizes));
+            ui.add(tabs(&size).tabs(sizes));
+            ui.add(select(&size).options(sizes)).width(90.);
+        }
+    });
+    assert_eq!(t.texts().iter().filter(|text| *text == "Small").count(), 3);
+    t.click(Role::ComboBox);
+    t.click(Find::text("Small").inside(Role::ListBox));
     assert_eq!(size.get(), 1);
 }

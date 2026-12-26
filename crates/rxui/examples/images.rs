@@ -133,7 +133,7 @@ fn a_click_shows_the_picture_large() {
     let chosen = t.read(|this| this.chosen.get());
     assert_eq!(
         chosen.as_ref(),
-        t.read(|this| this.pictures.get(3)).as_deref()
+        t.read(|this| this.pictures.get_at(3)).as_deref()
     );
     assert_eq!(t.warnings(), []);
 }

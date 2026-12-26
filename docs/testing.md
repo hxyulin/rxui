@@ -17,10 +17,8 @@ impl View for Form {
             ui.text_input(&self.name).placeholder("Name");
             ui.add(checkbox(&self.is_public, "Public"));
             ui.button("Send").on_click(|this, _| this.sent.set(Some(this.name.get())));
-            ui.part(|this, ui| {
-                if let Some(name) = this.sent.get() {
-                    ui.label(format!("Sent {name}"));
-                }
+            ui.when_some(&self.sent, |_, name, ui| {
+                ui.label(format!("Sent {name}"));
             });
         });
     }

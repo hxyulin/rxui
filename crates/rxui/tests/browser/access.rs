@@ -59,16 +59,15 @@ impl View for Parts {
             ui.text_input(&self.secret).height(24.).password();
             ui.label("Notes");
             ui.text_area(&self.notes);
-            let volume = ui.listener(|this, gain, _| {
-                if !this.is_locked.get() {
-                    this.gain.set(gain);
-                }
-            });
             ui.add(
                 slider(&self.gain)
                     .range(0., 10.)
                     .step(1.)
-                    .on_propose(volume),
+                    .on_propose(ui, |this, gain, _| {
+                        if !this.is_locked.get() {
+                            this.gain.set(gain);
+                        }
+                    }),
             )
             .accessibility_label("Volume");
             ui.when(

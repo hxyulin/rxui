@@ -92,7 +92,7 @@ fn change(view: &Entity<Rounds>, window: &mut Window, r: &mut u32) {
         4 => view.read(|v| v.shows.toggle()),
         5 => {
             let text = format!("other {}", below(r, 99));
-            view.read(|v| v.rows.get(below(r, 20) as usize).unwrap().set(text));
+            view.read(|v| v.rows.get_at(below(r, 20) as usize).unwrap().set(text));
         }
         _ => {
             window.wheel([0., below(r, 80) as f32 - 35.]);

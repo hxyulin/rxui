@@ -34,7 +34,7 @@ it.
 | `themes(..)`, `theme_mode(..)`, `density(..)` | See [Style](style.md#themes) |
 | `rendering(Rendering::Gpu)` | Draws with the GPU. See below |
 | `keep_running(true)` | Goes on without windows. By default, the application quits with its last window |
-| `shortcuts(false)` | No keys for closing and quitting |
+| `closing_shortcuts(false)` | No keys for closing and quitting |
 | `icon(..)` | The icon on X11. On macOS it comes from the bundle, and on Wayland from the `.desktop` file |
 | `texts(..)` | Other words for "More", "Quit" and the other texts of RXUI, which are English |
 

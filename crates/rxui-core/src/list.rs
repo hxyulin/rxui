@@ -247,7 +247,7 @@ impl<T> Followed for Inner<T> {
 /// let id = names.push("Edsger");
 /// names.update(id, |name| *name = "Barbara");
 /// // `take` and `insert_row` are enough for an undo. The row keeps its ID.
-/// let row = names.take(id).unwrap();
+/// let row = names.remove(id).unwrap();
 /// names.insert_row(0, row);
 /// assert_eq!(names.position(id), Some(0));
 /// ```
@@ -346,9 +346,9 @@ impl<T: 'static> ListValue<T> {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    /// Returns a row.
+    /// Returns the row at a place. See also [`Self::get`].
     #[cfg_attr(debug_assertions, track_caller)]
-    pub fn get(&self, index: usize) -> Option<Row<T>> {
+    pub fn get_at(&self, index: usize) -> Option<Row<T>> {
         self.follow();
         read_in(&self.0.rows).rows.get(index).cloned()
     }
@@ -391,8 +391,8 @@ impl<T: 'static> ListValue<T> {
     pub fn derive_list(&self, f: impl Fn(&mut Vec<Row<T>>) + 'static) -> DerivedList<T> {
         derive_list(self.clone(), f)
     }
-    /// Finds a row, if it still is in the list. This looks at all rows.
-    pub fn find(&self, row: RowId) -> Option<Row<T>> {
+    /// Returns the row with an ID, if it still is in the list. This looks at all rows.
+    pub fn get(&self, row: RowId) -> Option<Row<T>> {
         self.with(|rows| rows.iter().find(|r| r.id == row).cloned())
     }
     /// The place of a row. This looks at all rows.
@@ -434,7 +434,7 @@ impl<T: 'static> ListValue<T> {
             self.push(data);
         }
     }
-    /// Inserts a row that [`Self::take`] or [`Self::remove`] gave, for example to undo that. It keeps
+    /// Inserts a row that [`Self::remove`] or [`Self::remove_at`] gave, for example to undo that. It keeps
     /// its ID, which this returns. Only a row that is in the list already, or that comes from another
     /// one, can get a new ID.
     ///
@@ -458,12 +458,12 @@ impl<T: 'static> ListValue<T> {
             id
         })
     }
-    /// Removes the row at an index and returns it. See also [`Self::take`].
+    /// Removes the row at a place and returns it. See also [`Self::remove`].
     ///
     /// # Panics
     /// If there is no such row.
     #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
-    pub fn remove(&self, index: usize) -> Row<T> {
+    pub fn remove_at(&self, index: usize) -> Row<T> {
         let len = read_in(&self.0.rows).rows.len();
         assert!(
             index < len,
@@ -478,9 +478,9 @@ impl<T: 'static> ListValue<T> {
     }
     /// Removes the row with an ID, and returns it if it was in the list. This looks at all rows.
     #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
-    pub fn take(&self, row: RowId) -> Option<Row<T>> {
+    pub fn remove(&self, row: RowId) -> Option<Row<T>> {
         let index = self.place(row)?;
-        Some(self.remove(index))
+        Some(self.remove_at(index))
     }
     /// Removes the rows for which `f` returns `false`.
     #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
@@ -546,7 +546,7 @@ impl<T: 'static> ListValue<T> {
     /// let counts = ListValue::from([1, 2]);
     /// let id = counts.push(3);
     /// counts.update(id, |n| *n += 1);
-    /// assert_eq!(**counts.find(id).as_ref().unwrap(), 4);
+    /// assert_eq!(**counts.get(id).as_ref().unwrap(), 4);
     /// ```
     #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn update<R>(&self, row: RowId, f: impl FnOnce(&mut T) -> R) -> Option<R>
@@ -558,7 +558,7 @@ impl<T: 'static> ListValue<T> {
         let result = f(&mut data);
         // `f` may have changed the list.
         if let Some(index) = self.place(row) {
-            self.set(index, data);
+            self.set_at(index, data);
         }
         Some(result)
     }
@@ -566,12 +566,12 @@ impl<T: 'static> ListValue<T> {
     fn place(&self, row: RowId) -> Option<usize> {
         read_in(&self.0.rows).rows.iter().position(|r| r.id == row)
     }
-    /// Replaces the data of a row, which stays the same row. All its bindings run again.
+    /// Replaces the data of the row at a place. It stays the same row, and all its bindings run again.
     ///
     /// # Panics
     /// If there is no such row.
     #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
-    pub fn set(&self, index: usize, data: T) {
+    pub fn set_at(&self, index: usize, data: T) {
         let len = read_in(&self.0.rows).rows.len();
         assert!(
             index < len,
@@ -675,12 +675,12 @@ impl<T: 'static> DerivedList<T> {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    /// Returns a row.
-    pub fn get(&self, index: usize) -> Option<Row<T>> {
+    /// Returns the row at a place. See also [`Self::get`].
+    pub fn get_at(&self, index: usize) -> Option<Row<T>> {
         self.with(|rows| rows.get(index).cloned())
     }
-    /// Finds a row, if it is in the list. This looks at all rows.
-    pub fn find(&self, row: RowId) -> Option<Row<T>> {
+    /// Returns the row with an ID, if it is in the list. This looks at all rows.
+    pub fn get(&self, row: RowId) -> Option<Row<T>> {
         self.with(|rows| rows.iter().find(|r| r.id == row).cloned())
     }
     /// The place of a row. This looks at all rows.

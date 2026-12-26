@@ -78,7 +78,7 @@ A control takes `impl Into<Binding<T>>`. This is a `&Value<T>` or a `&Derived<T>
 ```rust,ignore
 ui.add(checkbox(&self.wrap, "Wrap lines"));                        // writes the value
 ui.add(checkbox(&self.shared, "Share")
-    .on_propose(ui.listener(|this, on, cx| this.ask_to_share(on, cx)))); // only asks
+    .on_propose(ui, |this, on, cx| this.ask_to_share(on, cx))); // only asks
 ```
 
 The rule is the one of text inputs. Without `on_propose`, the control writes its value. With it, the
@@ -207,7 +207,7 @@ ui.add(
         ui.content(|this, ui| this.show_editor(ui)),
     )
     .min(120., 240.)
-    .on_commit(ui.listener(|this, at, _| this.store(at))),
+    .on_commit(ui, |this, at, _| this.store(at)),
 );
 ```
 
@@ -378,9 +378,9 @@ value. "Keeps" is what `ui.keep` holds.
 | Disclosure | `disclosure(&open, "Advanced")` | Only the header. The content is `ui.when(..)` below it |
 | Split | `split_row(&position, first, second).min(120., 240.)`, `split_column(..)` | Position in pixels or as a fraction. `on_commit` |
 | Field | `field("Name").help("..").error(&mistake).show(ui, \|ui\| { ui.text_input(&self.name); })` | Names and describes the control. `.beside(80.)` puts the label at the left |
-| Callout | `callout(Tone::Danger, "..").title("..").action("Retry", listener)` | `.on_dismiss(..)` adds a button to close it |
+| Callout | `callout(Tone::Danger, "..").title("..").action("Retry", ui, f)` | `.on_dismiss(..)` adds a button to close it |
 | Progress, spinner | `progress(&part)`, `indeterminate_progress()`, `spinner()` | From 0 to 1, or without a number. A spinner draws ten times per second, and the bar without a number in each frame |
-| Dialog buttons | `dialog_buttons().show(ui, \|ui, role\| match role { .. })` | In the order of the system, see [Dialogs](design-0.3-dialogs.md#buttons-in-the-order-of-the-system) |
+| Dialog buttons | `dialog_buttons(ui).affirmative(\|ui\| ..).cancel(\|ui\| ..)` | In the order of the system, see [Dialogs](design-0.3-dialogs.md#buttons-in-the-order-of-the-system) |
 | Table | `table(&rows, 22.).column("id", "ID", Width::fixed(80.), \|_, row, out\| ..)` | See [below](#a-table) |
 | Tree | `tree(&self.files, \|ui\| ..).selection(&self.chosen)` | `files` is a `TreeState`, see [below](#a-tree) |
 | Toolbar | `toolbar(\|bar\| { bar.item(..); bar.menu(..); })` | What does not fit goes into a menu, see [below](#menus-and-toolbars) |
@@ -457,7 +457,7 @@ ui.add(
 
 The struct of a table has the type of the view, because its functions get the view. Rust finds the type for a
 function that ignores the view, as above. A function that uses it has to name it: `|this: &Self, row, out|`. For
-the same reason, `on_propose` of a control takes `ui.listener(...)` and not a closure.
+the same reason, `on_propose` of a control takes `ui` before the function.
 
 10,000 rows with 8 columns, of which 26 rows are visible. The numbers are thousands of instructions:
 
@@ -518,7 +518,7 @@ or close them either.
 ```rust,ignore
 let file = Menu::new("File")
     .item(MenuItem::command(&self.save).icon(Icon::SAVE))
-    .item(MenuItem::new("Grid").checked(&self.has_grid).on_click(ui.listener(|this, (), _| this.toggle())))
+    .item(MenuItem::new("Grid").checked(&self.has_grid).on_click(ui, |this, _| this.toggle()))
     .heading("Recent")
     .submenu(recent);
 
@@ -569,7 +569,7 @@ menu bar in the window and no vertical toolbar.
 ### Toasts
 
 ```rust,ignore
-this.toasts.push(Toast::new("Deleted").tone(Tone::Success).action("Undo", undo));
+this.toasts.push(Toast::new("Deleted").tone(Tone::Success).action("Undo", cx, |this, _| this.undo()));
 
 ui.add(toasts(&self.toasts)); // Once in a window, anywhere in it.
 ```

@@ -11,6 +11,7 @@ use crate::{
     native::WindowHandle,
     react::{self, Reaction},
     refs::{ElementRef, Request, request, request_blur},
+    seal::Sealed,
     send::{self, Sender},
     tasks::{self, TaskResult},
     theme::{self, Density, ThemeMode, Themes},
@@ -634,6 +635,63 @@ impl<E> fmt::Debug for Listener<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Listener")
     }
+}
+/// What a listener can belong to: a [`Ui`](crate::Ui), a [`Cx`], a [`Setup`] or a [`WeakEntity`].
+///
+/// A method for a listener takes one of them and the function, as in
+/// `switch(&self.on, "On").on_propose(ui, |this, on, cx| ..)`. It only tells which view the function
+/// gets. The compiler needs it before the function, because a control does not know its view.
+///
+/// The method of a control of your own is the same:
+///
+/// ```
+/// # extern crate rxui_core as rxui;
+/// use rxui::{Control, Cx, Listener, Listens, Ui};
+///
+/// struct Stars {
+///     choose: Option<Listener<u32>>,
+/// }
+/// impl Stars {
+///     fn on_choose<L: Listens>(
+///         mut self,
+///         ui: &L,
+///         f: impl Fn(&mut L::View, u32, &mut Cx<'_, L::View>) + 'static,
+///     ) -> Self {
+///         self.choose = Some(ui.listener(f));
+///         self
+///     }
+/// }
+/// ```
+///
+/// Only RXUI implements it.
+pub trait Listens: Sealed {
+    /// What the function gets and can change.
+    type View: 'static;
+    /// Makes a listener of this view. It does not keep the view, and does nothing after its end.
+    fn listener<E: 'static>(
+        &self,
+        f: impl Fn(&mut Self::View, E, &mut Cx<'_, Self::View>) + 'static,
+    ) -> Listener<E>;
+}
+macro_rules! listens {
+    ($($owner:ty: |$this:ident| $entity:expr;)+) => {$(
+        impl<V: 'static> Listens for $owner {
+            type View = V;
+            fn listener<E: 'static>(
+                &self,
+                f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
+            ) -> Listener<E> {
+                let $this = self;
+                Listener::new($entity, f)
+            }
+        }
+    )+};
+}
+listens! {
+    crate::Ui<'_, V>: |ui| ui.entity().downgrade();
+    Cx<'_, V>: |cx| cx.entity.downgrade();
+    Setup<V>: |cx| cx.entity.clone();
+    WeakEntity<V>: |entity| entity.clone();
 }
 impl<E: 'static> Listener<E> {
     /// It does not keep the entity, as nothing does that calls back into one.

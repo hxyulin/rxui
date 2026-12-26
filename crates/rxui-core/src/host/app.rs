@@ -137,7 +137,7 @@ impl App {
     }
     /// Whether Cmd+W and Cmd+Q on macOS, and Ctrl+W and Ctrl+Q elsewhere, close a window and quit.
     /// The default is `true`. A program that steers with the keyboard should turn this off.
-    pub fn shortcuts(mut self, are_on: bool) -> Self {
+    pub fn closing_shortcuts(mut self, are_on: bool) -> Self {
         self.has_shortcuts = are_on;
         self
     }

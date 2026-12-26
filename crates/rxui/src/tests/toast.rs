@@ -1,6 +1,6 @@
 //! Messages in the corner: their time, their buttons and what is behind them.
 use crate::controls::{Toast, Tone, toasts};
-use crate::{Align, Key, ListValue, Role, Row, RowId, TestUi, Ui, Value, View, theme};
+use crate::{Align, Key, ListValue, Role, Row, TestUi, Ui, Value, View, theme};
 use std::time::Duration;
 
 struct Page {
@@ -13,8 +13,10 @@ impl View for Page {
         ui.stack().fill().show(|ui| {
             ui.column().fill().show(|ui| {
                 ui.button("Save").on_click(|this, cx| {
-                    let undo = cx.listener(|this, (), _| this.log.set("undo".into()));
-                    this.messages.push(Toast::new("Saved").action("Undo", undo));
+                    this.messages.push(
+                        Toast::new("Saved")
+                            .action("Undo", cx, |this, _| this.log.set("undo".into())),
+                    );
                 });
                 ui.spacer();
                 ui.button("Behind")
@@ -23,9 +25,9 @@ impl View for Page {
             });
             let mut shown = toasts(&self.messages);
             if self.refuses {
-                shown = shown.on_propose(ui.listener(|this, _: RowId, _| {
+                shown = shown.on_propose(ui, |this, _, _| {
                     this.log.set("asked".into());
-                }));
+                });
             }
             ui.add(shown);
         });
@@ -108,7 +110,7 @@ fn a_screen_reader_gets_each_new_message_once() {
         p.messages
             .push(Toast::new("Sent").description("To three people"));
         let first = p.messages.with(|all| Row::id(&all[0]));
-        p.messages.take(first);
+        p.messages.remove(first);
     });
     t.settle();
     assert_eq!(said(&t), "Sent To three people");
@@ -172,8 +174,10 @@ fn form() -> TestUi<Form> {
 }
 fn push(t: &mut TestUi<Form>) {
     t.update(|form, cx| {
-        let undo = cx.listener(|this: &mut Form, (), _| this.log.set("undo".into()));
-        form.messages.push(Toast::new("Saved").action("Undo", undo));
+        form.messages.push(
+            Toast::new("Saved")
+                .action("Undo", cx, |this: &mut Form, _| this.log.set("undo".into())),
+        );
     });
     t.settle();
 }

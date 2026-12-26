@@ -208,7 +208,7 @@ fn rows(name: &str, count: usize, is_virtual: bool, fill: fn(Row<'_, '_>)) {
     let (mut window, _, bytes) = create(engine);
     let mut toggle = Vec::new();
     for i in 0..201 {
-        let row = rows.get(i % 12).expect("there are more rows");
+        let row = rows.get_at(i % 12).expect("there are more rows");
         let before = instructions();
         row.on.toggle();
         window.frame(engine);

@@ -1,6 +1,6 @@
 //! Options below each other, of which one is chosen.
 use super::options::{GroupState, Keys, Options, group};
-use crate::{Align, Binding, Color, Control, Listener, Role, Text, Ui, theme};
+use crate::{Align, Binding, Color, Control, Cx, Listens, Role, Text, Ui, theme};
 
 /// Options of which one is chosen, from [`radio`].
 pub struct Radio<T: 'static> {
@@ -52,6 +52,11 @@ impl<T: Clone + PartialEq + 'static> Radio<T> {
         self.options.add(value, label.into());
         self
     }
+    /// Adds options from data: `.options(units.iter().map(|unit| (*unit, unit.name())))`.
+    pub fn options<L: Into<Text>>(self, all: impl IntoIterator<Item = (T, L)>) -> Self {
+        all.into_iter()
+            .fold(self, |all, (value, label)| all.option(value, label))
+    }
     /// The user cannot choose the option with this value, which is one of those before.
     pub fn disable(mut self, value: T) -> Self {
         self.options.disable(&value);
@@ -63,8 +68,12 @@ impl<T: Clone + PartialEq + 'static> Radio<T> {
         self
     }
     /// Gets the choice instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<T>) -> Self {
-        self.options.chosen = self.options.chosen.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.options.chosen = self.options.chosen.on_propose(ui, f);
         self
     }
 }

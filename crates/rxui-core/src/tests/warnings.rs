@@ -1,5 +1,5 @@
 //! What debug builds tell about mistakes that compile.
-use crate::{Binding, Color, Control, ListValue, Listener, Role, TestUi, Ui, Value, View};
+use crate::{Binding, Color, Control, ListValue, Role, TestUi, Ui, Value, View};
 use std::rc::Rc;
 
 type Build = dyn Fn(&mut Ui<'_, Page>);
@@ -201,12 +201,14 @@ fn a_control_whose_listener_sets_nothing_is_reported() {
         let value = Value::new(0);
         let mut t = page(move |ui| {
             let to = value.clone();
-            let f: Listener<u32> = ui.listener(move |_, new, _| {
-                if is_set {
-                    to.set(new);
-                }
-            });
-            ui.add(More(Binding::from(&value).on_propose(f)));
+            ui.add(More(Binding::from(&value).on_propose(
+                ui,
+                move |_, new, _| {
+                    if is_set {
+                        to.set(new);
+                    }
+                },
+            )));
         });
         for _ in 0..3 {
             t.click("more");

@@ -11,12 +11,12 @@ fn logged(
     let (value, log) = (value.clone(), log.clone());
     page(move |ui: &mut Ui<'_, Page>| {
         let (now, asked, done) = (value.clone(), log.clone(), log.clone());
-        let ask = ui.listener(move |_, new: f32, _| {
-            asked.add(new);
-            now.set(new);
-        });
-        let commit = ui.listener(move |_, new: f32, _| done.add(format!("={new}")));
-        let slider = set(slider(&value)).on_propose(ask).on_commit(commit);
+        let slider = set(slider(&value))
+            .on_propose(ui, move |_, new, _| {
+                asked.add(new);
+                now.set(new);
+            })
+            .on_commit(ui, move |_, new, _| done.add(format!("={new}")));
         ui.add(slider)
             .width(116.)
             .accessibility_label("Gain")

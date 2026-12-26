@@ -228,7 +228,7 @@ impl Panel {
     }
     fn chosen_element(&self) -> Option<u32> {
         let row = self.chosen.get()?;
-        self.nodes.find(row).map(|node| node.id)
+        self.nodes.get(row).map(|node| node.id)
     }
 
     /// Looks at the application. Returns a row of the tree that has to come into view.
@@ -434,7 +434,7 @@ impl Panel {
     /// The frame that the user chose, or the newest one.
     fn frame_now(&self) -> Option<Row<FrameInfo>> {
         match self.frame.get() {
-            Some(row) => self.frames.find(row),
+            Some(row) => self.frames.get(row),
             None => self.frames.with(|frames| frames.last().cloned()),
         }
     }

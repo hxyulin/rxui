@@ -107,7 +107,7 @@ mod measure {
     const CASES: [(&str, bool, Change); 14] = [
         ("nothing", true, |_, _, _| ()),
         ("one opacity of many", true, |page, _, t| {
-            let row = page.rows.get(t % 12).expect("a row");
+            let row = page.rows.get_at(t % 12).expect("a row");
             row.on.toggle();
         }),
         ("one opacity beside many", true, |page, _, t| {
@@ -153,7 +153,7 @@ mod measure {
                 let (name, on) = ("another row".into(), Value::new(false));
                 page.rows.insert(5, Item { name, on });
             } else {
-                page.rows.remove(5);
+                page.rows.remove_at(5);
             }
         }),
     ];

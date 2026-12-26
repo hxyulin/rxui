@@ -1,5 +1,5 @@
 //! A box with a mark and a text.
-use crate::{Align, Binding, Checked, Color, Control, Icon, Listener, Role, Text, Ui, theme};
+use crate::{Align, Binding, Checked, Color, Control, Cx, Icon, Listens, Role, Text, Ui, theme};
 use std::any::TypeId;
 
 /// A box with a mark and a text, from [`checkbox`].
@@ -36,8 +36,12 @@ pub fn checkbox<T>(on: impl Into<Binding<T>>, label: impl Into<Text>) -> Checkbo
 }
 impl<T> Checkbox<T> {
     /// Gets the new state instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<T>) -> Self {
-        self.on = self.on.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.on = self.on.on_propose(ui, f);
         self
     }
 }

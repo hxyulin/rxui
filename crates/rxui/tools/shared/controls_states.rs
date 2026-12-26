@@ -104,7 +104,7 @@ impl Page {
         let strip = tabs(&self.page).tab(1, "Log").tab(2, "Problems");
         ui.add(strip.tab(3, "Off").disable(3));
         let strip = tabs(&self.page).tab(1, "main.rs").tab(2, "lib.rs");
-        ui.add(strip.on_close(ui.listener(|_, _, _| {})));
+        ui.add(strip.on_close(ui, |_, _, _| {}));
         ui.row().gap(20.).align(Align::Center).show(|ui| {
             ui.add(slider(&self.gain)).accessibility_label("Gain");
             ui.add(slider(&self.gain))
@@ -169,15 +169,14 @@ impl Page {
             ui.add(size(&self.unit)).width(90.).disabled(true);
         });
         ui.column().fill_width().gap(8.).show(|ui| {
-            let close = ui.listener(|_, (), _| {});
             let message = callout(
                 Tone::Danger,
                 "The disk is full, so the file is only in memory.",
             );
             let message = message
                 .title("Not saved")
-                .action("Try again", close.clone());
-            ui.add(message.on_dismiss(close));
+                .action("Try again", ui, |_, _| {});
+            ui.add(message.on_dismiss(ui, |_, _| {}));
             for (tone, text) in [
                 (Tone::Neutral, "Nothing changed since yesterday"),
                 (Tone::Accent, "A new version is there"),

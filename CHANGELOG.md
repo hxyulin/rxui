@@ -16,7 +16,7 @@ Version 0.3 has another way to describe a view, so an application has to change 
 - **Breaking:** a change of a plain field needs `cx.notify()`. Debug builds warn if it is missing.
 - **Breaking:** layout has rules of its own in place of flexbox. A border takes no room.
 - **Breaking:** controls are in `rxui::controls`. They take a value of the application and write to it, or propose a
-  change with `on_propose`.
+  change with `on_propose`. A listener of a control takes `ui` first: `.on_commit(ui, |this, size, cx| ..)`.
 - **Breaking:** popups and dialogs follow a value. They have no background until they call `raised()`.
 - **Breaking:** the feature `native` is on by default. It contains the menus, the dialogs for files, the docking between
   windows and the opening of files, which had features of their own.
@@ -56,6 +56,9 @@ Version 0.3 has another way to describe a view, so an application has to change 
 - `Embedded` draws a view into a texture of a wgpu program, or into memory.
 - The feature `webgl`, for browsers without WebGPU, and names and states for screen readers in browsers.
 - `TestUi::picture` draws a window without a GPU.
+- `ui.when_some` shows elements for the content of an `Option`, and keeps them from one item to the next.
+- `controls::dialog_buttons` puts the buttons of a dialog in the order of the system.
+- `select`, `radio`, `segmented`, `tabs` and `Menu` take their choices from a list, with `options`, `tabs` and `items`.
 - `Value::toggle` and `Value::take`, and `fill()` for both directions.
 - Debug builds report mistakes that compile, with the line in the application, and `TestUi::warnings` lists them. Among
   them are an input that cannot change its text, a popup without room, `fill_height()` directly in a scroll area, and a

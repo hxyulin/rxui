@@ -177,12 +177,10 @@ impl AreaView {
                 }
             });
         });
-        ui.part(|this, ui| {
-            if let Some(name) = this.parts.menu_for.get() {
-                let menu = this.tab_menu(&name, ui);
-                if !menu.entries().is_empty() {
-                    ui.add_keyed(&name, context_menu(&this.parts.menu_at, &menu));
-                }
+        ui.when_some(&self.parts.menu_for, |this, name, ui| {
+            let menu = this.tab_menu(name, ui);
+            if !menu.entries().is_empty() {
+                ui.add_keyed(name, context_menu(&this.parts.menu_at, &menu));
             }
         });
     }
@@ -495,8 +493,7 @@ impl AreaView {
         let mut menu = Menu::new(self.state.title(name));
         let item = |title: StandardText, f: fn(&Self, &Name)| {
             let name = name.clone();
-            let run = ui.listener(move |this, (), _| f(this, &name));
-            MenuItem::new(title.get()).on_click(run)
+            MenuItem::new(title.get()).on_click(ui, move |this, _| f(this, &name))
         };
         let has = |f: fn(&super::DockPanel) -> &crate::Prop<bool>| self.state.has(name, f);
         let Some((_, group)) = self.state.find(name) else {

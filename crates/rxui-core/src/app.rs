@@ -513,7 +513,7 @@ impl<V: 'static> Cx<'_, V> {
     /// t.click("Log");
     /// t.switch_to(t.windows()[1]);
     /// assert!(t.has("Nothing happened"));
-    /// assert_eq!(t.wishes().title, "Log");
+    /// assert_eq!(t.requested().title, "Log");
     /// ```
     pub fn open_window<W: View>(
         &mut self,

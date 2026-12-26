@@ -499,8 +499,8 @@ ui.row()
     .transition(Spring::new(Duration::from_millis(200), 1.)) // an element
     .bind_opacity(|this| if this.is_open.get() { 1. } else { 0.4 })
     .show(|ui| ...);
-ui.when(|this| this.note.get().is_some(), |this, ui| {
-    ui.label(&this.text)
+ui.when_some(&self.note, |_, note, ui| {
+    ui.label(note)
         .transition(Spring::default())
         .enter_from(Pose::FADED.with_offset([0., 8.]))
         .exit_to(Pose::FADED);

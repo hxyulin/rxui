@@ -1,5 +1,7 @@
 //! A message in a page.
-use crate::{Align, Color, Control, Icon, Listener, Role, StandardText, Text, Ui, theme};
+use crate::{
+    Align, Color, Control, Cx, Icon, Listener, Listens, Role, StandardText, Text, Ui, theme,
+};
 
 /// What a message is about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -64,8 +66,11 @@ pub struct Callout {
 ///
 /// impl View for Page {
 ///     fn build(&self, ui: &mut Ui<'_, Self>) {
-///         let retry = ui.listener(|this, (), _| this.error.set(String::new()));
-///         ui.add(callout(Tone::Danger, &self.error).title("Not saved").action("Try again", retry));
+///         ui.add(callout(Tone::Danger, &self.error).title("Not saved").action(
+///             "Try again",
+///             ui,
+///             |this, _| this.error.set(String::new()),
+///         ));
 ///     }
 /// }
 /// ```
@@ -85,13 +90,23 @@ impl Callout {
         self
     }
     /// Adds a button below the message.
-    pub fn action(mut self, label: impl Into<Text>, f: Listener<()>) -> Self {
+    pub fn action<L: Listens>(
+        mut self,
+        label: impl Into<Text>,
+        ui: &L,
+        f: impl Fn(&mut L::View, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        let f = ui.listener(move |view, (), cx| f(view, cx));
         self.actions.push((label.into(), f));
         self
     }
     /// Adds a button in the corner to close the message. The application then removes it.
-    pub fn on_dismiss(mut self, f: Listener<()>) -> Self {
-        self.dismiss = Some(f);
+    pub fn on_dismiss<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.dismiss = Some(ui.listener(move |view, (), cx| f(view, cx)));
         self
     }
 }

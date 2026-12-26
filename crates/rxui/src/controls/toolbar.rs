@@ -58,11 +58,10 @@ impl Entry {
 /// impl View for Page {
 ///     fn build(&self, ui: &mut Ui<'_, Self>) {
 ///         ui.add(toolbar(|bar| {
-///             let toggle = ui.listener(|this, (), _| {
-///                 this.has_grid.toggle();
-///             });
 ///             let grid = MenuItem::new("Grid").icon(Icon::LAYOUT_GRID);
-///             bar.item(grid.checked(&self.has_grid).on_click(toggle));
+///             bar.item(grid.checked(&self.has_grid).on_click(ui, |this, _| {
+///                 this.has_grid.toggle();
+///             }));
 ///             bar.separator();
 ///             bar.item(MenuItem::new("Export").disabled(true));
 ///         }));
