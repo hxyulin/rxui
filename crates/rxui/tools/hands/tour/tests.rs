@@ -33,7 +33,7 @@ fn each_answer_opens_the_next_step_and_is_in_the_file() {
     let mut t = start(Step::ALL);
     for (at, step) in Step::ALL.iter().copied().enumerate() {
         assert!(t.has(step.title()));
-        assert!(t.has(&format!("{} of 7", at + 1)));
+        assert!(t.has(&format!("{} of {}", at + 1, Step::ALL.len())));
         assert_eq!(t.unnamed(), []);
         assert_eq!(t.warnings(), []);
         if step == Step::Docking {

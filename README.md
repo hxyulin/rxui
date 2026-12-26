@@ -74,7 +74,7 @@ RXUI contains:
 | macOS 14 or newer | Works |
 | Linux with Wayland or X11 | Works |
 | Browsers | A view in a canvas. Tested in Chromium only |
-| Microsoft Windows 10 and 11 | **Not tried yet.** [The code](docs/design-0.3-windows.md) is complete enough for a test, and compiles |
+| Microsoft Windows 10 and 11 | **Not tried yet**, only [under Wine](docs/design-0.3-windows.md) |
 
 The CPU draws by default. The GPU is a choice, with Metal on macOS and wgpu on Linux and Windows.
 [The CPU and the GPU](docs/performance/cpu-and-gpu-0.3.md) compares them.

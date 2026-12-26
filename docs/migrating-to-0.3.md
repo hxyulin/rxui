@@ -4,14 +4,14 @@ Version 0.3 has another way to describe a view. In 0.2, `view` ran again after e
 and what changes is in values. So an application has to change its views. Its data, its threads and most of its logic
 stay.
 
-**Nobody has tried 0.3 on Microsoft Windows yet.** It has windows there, and [its page](design-0.3-windows.md) says what
-is not certain. An application that needs Windows tests this first, or stays on 0.2.
+**Nobody has tried 0.3 on Microsoft Windows yet.** It has windows there, which ran only under Wine.
+[Its page](design-0.3-windows.md) says what is not certain. An application that needs Windows tests this first, or stays on 0.2.
 
 ## What else to check first
 
 | | 0.2 | 0.3 |
 | --- | --- | --- |
-| Microsoft Windows | Yes | Not tried yet |
+| Microsoft Windows | Yes | Only tried under Wine |
 | Drawing | GPU | CPU by default. `App::rendering(Rendering::Gpu)` asks for the GPU |
 | `grid()` | Yes | Not there. Use rows, columns, `width_fraction` and `ui.wrap()` |
 | A theme for a part of a window | Yes | Only for a whole window |

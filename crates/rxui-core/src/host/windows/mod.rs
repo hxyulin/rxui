@@ -127,7 +127,7 @@ impl Native for System {
 struct Shown {
     content: ContentId,
     canvas: WindowCanvas,
-    /// Dropped before the window that it belongs to.
+    /// Dropped before `system`, whose procedure it calls, and before the window.
     access: Accessibility,
     /// Dropped before the window that it belongs to.
     output: Output,
@@ -275,11 +275,13 @@ impl State {
             .with_window_icon(icon.clone())
             .with_taskbar_icon(icon);
         let native = (event_loop.create_window(attributes)).map_err(AppError::Window)?;
-        let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         let native = Arc::new(native);
         let hook = Handle::new(&native)
             .and_then(|handle| Hook::new(handle, self.shell.proxy.clone()))
             .ok_or(AppError::Unsupported)?;
+        // It puts its own procedure around the one of the hook, and has to take it away first. In the
+        // other order, the hook would bring back the procedure of an adapter that is gone.
+        let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         if let Some(drags) = &mut self.drags
             && let Err(error) = drags.register(&native)
         {

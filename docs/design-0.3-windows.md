@@ -2,8 +2,8 @@
 
 Part of the [0.3 design](design-0.3.md). The code is in `crates/rxui-core/src/host/windows/`.
 
-**Nobody has run this on Windows yet.** It compiles, its plain logic has tests that run on all systems, and
-[the last section](#what-was-tried) says what else was tried. This page says what the code should do and why, and what
+**Nobody has run this on Windows yet.** It ran under Wine 11, which is another implementation of the same calls.
+[The last section](#what-was-tried) says what that showed. This page says what the code should do and why, and what
 to look at first.
 
 It is for Windows 10 22H2 and Windows 11, on x86-64 and ARM.
@@ -40,8 +40,7 @@ for the rest of the interval.
 
 - With several screens, `DwmFlush` follows the window manager and not the screen of the window. So a window on a faster
   screen can get fewer frames than that screen shows.
-- `DCompositionWaitForCompositorClock` could replace it, but Windows 10 does not have it. The program `clock_check` in
-  the folder of the check for the machine measures both.
+- `DCompositionWaitForCompositorClock` could replace it, but Windows 10 does not have it. Both have to be measured on Windows first.
 - A new size draws at once and does not wait for the clock.
 
 ## Loops of the system
@@ -49,6 +48,9 @@ for the rest of the interval.
 While the user moves or resizes a window, or its menu is open, Windows runs a loop of its own. winit then sends events
 of windows, but no longer says when it waits. A subclass of the window (`hook.rs`) does the rest of the work after each
 message, and a timer keeps tasks and animations going.
+
+The adapter for screen readers puts a procedure of its own around that of the window. The hook has to be there first
+and go last. In the other order, the program ended with an error when a window closed.
 
 A new size arrives inside of this loop. RXUI lays out and draws before it returns, so the new border and the new
 picture come together. The background brush of the window is empty, so Windows paints nothing in between.
@@ -117,7 +119,13 @@ were in the lock file before. `rfd`, `accesskit_winit` and `winit` are the same 
 | --- | --- |
 | Compiles and has no warnings of clippy | `x86_64-pc-windows-gnu`, with all features, all tests and examples |
 | Tests that run on every system | Meaning of messages, choice of rectangles, wheel, settings, names of fonts, the menu bar and its keys |
+| Under Wine 11, the tests of `rxui-core`, `rxui` and `draglet` | All pass |
+| Under Wine 11, with the CPU and without a screen | A program that sends messages and mouse input to a window and reads its pixels: first picture, small changes, lost pictures, sizes, keys, fullscreen, minimizing, another scale, the clipboard, 20 windows that open and close, the end of a session |
+| Under Wine, in the loops of the system | While the edge was dragged, the right edge had its color in 99.9% of all looks. While the title bar was held, an animation had 120 frames in 2 s |
+| Under Wine, not possible | Direct3D 12. RXUI logged it and drew with the CPU |
 | On Windows | Nothing |
+
+Wine has no window manager, so this says nothing about tearing or about what a person sees while resizing.
 
 Not certain, and to look at first:
 
