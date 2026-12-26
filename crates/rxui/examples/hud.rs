@@ -81,6 +81,7 @@ impl View for Hud {
                         write!(out, "{} ", this.speed.get())?;
                         out.color(WEAK).push("m/s")
                     })
+                    .color(LIGHT)
                     .font_size(56.)
                     .font_weight(600)
                     .tabular();
@@ -139,7 +140,6 @@ fn panel(ui: &mut Ui<'_, Hud>, title: &str, side: Align, show: impl FnOnce(&mut 
         .border(1.5)
         .border_color(LINE)
         .background(PANEL)
-        .color(LIGHT)
         .show(|ui| {
             ui.label(title).font_size(26.).color(WEAK);
             show(ui);
