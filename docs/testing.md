@@ -76,9 +76,9 @@ A click goes to the middle of the element. It fails if something else is above i
 
 ## Pictures
 
-`t.picture(1.)` draws the window with the CPU and returns its pixels. Letters are wider than in a window, because
-`TestUi` gives each one the same width. So texts can wrap at other places. For the real font, use
-`TestUi::with_engine`:
+`TestUi::new` uses no fonts. Each letter has the same width, so a test gives the same sizes on each computer, and texts
+can wrap at other places than in a window. `t.picture(1.)` returns the pixels of the window, but without letters. For
+real text, use `TestUi::with_engine`:
 
 ```rust
 use rxui::{render::engine::Engine, *};

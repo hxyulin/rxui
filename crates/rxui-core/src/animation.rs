@@ -37,6 +37,15 @@ const STEP: Duration = Duration::from_millis(4);
 /// How something moves to a new place: like a mass on a spring with a damper.
 ///
 /// A new target in the middle of a movement keeps the speed, so nothing jumps.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// use std::time::Duration;
+///
+/// let width = Value::new(100.);
+/// width.animate_to(240., Spring::new(Duration::from_millis(300), 1.));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spring {
     /// Radians per second, without damping.

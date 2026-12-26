@@ -35,6 +35,23 @@ use crate::{
 use std::{fmt, hash::Hash, marker::PhantomData, rc::Rc};
 
 /// Something that an application shows.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// struct Page {
+///     name: Value<String>,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.column().padding(16.).gap(8.).show(|ui| {
+///             ui.text_input(&self.name);
+///             ui.text(|this, out| write!(out, "Hello {}", this.name.get()));
+///         });
+///     }
+/// }
+/// ```
 pub trait View: Sized + 'static {
     /// Creates the elements, once for each place where the view is shown.
     ///
@@ -47,6 +64,22 @@ pub trait View: Sized + 'static {
 ///
 /// It is a struct with the settings, and usually comes from a function such as `slider(&value)`. The
 /// controls of RXUI and those of an application are made in the same way.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// struct Badge(Text);
+///
+/// impl<V: 'static> Control<V> for Badge {
+///     fn show(self, ui: &mut Ui<'_, V>) {
+///         ui.label(&self.0).padding_x(6.).radius(8.).background(theme::ACCENT_SUBTLE);
+///     }
+/// }
+///
+/// fn header<V: 'static>(ui: &mut Ui<'_, V>) {
+///     ui.add(Badge("New".into())).margin(4.);
+/// }
+/// ```
 pub trait Control<V: 'static> {
     /// Creates the elements, usually with [`Ui::control`]. What the control remembers comes from
     /// [`Ui::keep`], whose keys belong to this control only.

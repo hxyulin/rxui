@@ -40,6 +40,25 @@ impl Followed for Inner {
 /// With eight or more samples in each column of pixels, the line gets four points per column, which
 /// keep the lowest and the highest sample. It then looks almost the same: a peak can be up to a
 /// quarter of a pixel beside its place. So drawing does not take longer with more samples.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// struct Page {
+///     load: Series,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.canvas(|this, c| {
+///             let [width, height] = c.size();
+///             let plot = Plot::new([0., 0., width, height], 0. ..100.);
+///             c.series(&this.load, &plot, Stroke::new(2., theme::ACCENT));
+///         })
+///         .height(120.);
+///     }
+/// }
+/// ```
 #[derive(Clone)]
 pub struct Series(Rc<Inner>);
 impl fmt::Debug for Series {

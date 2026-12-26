@@ -20,7 +20,7 @@ rxui = { version = "0.3", default-features = false, features = ["web"] }
 
 - **A font is necessary.** A browser gives no access to the fonts of the system.
 - **The page sets the size of the canvas** with CSS, without a border and padding.
-- `mount()` does the same as `spawn` and returns a `WebApp`. Dropping it removes the view.
+- `mount(..).await` does the same as `spawn` and returns a `WebApp`. Dropping it removes the view.
 
 The examples [`web_dashboard`](../crates/rxui/examples/web_dashboard.rs) and
 [`web_hud`](../crates/rxui/examples/web_hud.rs) have their HTML file beside them. This builds both and serves them:

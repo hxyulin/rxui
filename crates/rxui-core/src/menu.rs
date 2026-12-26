@@ -215,6 +215,18 @@ impl From<Menu> for MenuEntry {
     }
 }
 /// A list of items with a title.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// let save = Command::new("Save").with_shortcut(Key::Char('s').with_command());
+/// let recent = Menu::new("Recent").item(MenuItem::new("notes.txt"));
+/// let file = Menu::new("File")
+///     .item(MenuItem::command(&save).icon(Icon::SAVE))
+///     .separator()
+///     .submenu(recent);
+/// assert_eq!(file.entries().len(), 3);
+/// ```
 #[derive(Clone, Debug)]
 #[must_use = "add it to a menu bar"]
 pub struct Menu {

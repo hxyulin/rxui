@@ -21,6 +21,31 @@ struct Choice<T> {
 ///
 /// Up, Down, Enter and Space open the popup. Letters search for an option, also while it is closed.
 /// It is as wide as its text, so in a column it usually gets a width.
+///
+/// ```
+/// use rxui::{controls::*, *};
+///
+/// #[derive(Clone, Copy, PartialEq)]
+/// enum Unit {
+///     Degrees,
+///     Radians,
+/// }
+///
+/// struct Page {
+///     unit: Value<Unit>,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.add(
+///             select(&self.unit)
+///                 .option(Unit::Degrees, "Degrees")
+///                 .option(Unit::Radians, "Radians"),
+///         )
+///         .width(160.);
+///     }
+/// }
+/// ```
 pub fn select<T: Clone + PartialEq + 'static>(chosen: impl Into<Binding<T>>) -> Select<T> {
     Select {
         chosen: chosen.into(),

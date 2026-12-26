@@ -464,6 +464,14 @@ thread_local! {
 }
 
 /// Sets a [`Value`] from any thread. Only the newest value counts.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// let level = Value::new(0.);
+/// let writer = level.writer();
+/// std::thread::spawn(move || writer.set(0.5));
+/// ```
 pub struct Writer<T> {
     slot: Arc<Slot<T>>,
     id: u64,

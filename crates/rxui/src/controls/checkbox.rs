@@ -14,6 +14,20 @@ pub struct Checkbox<T: 'static> {
 ///
 /// The label is the name for assistive technology. With an empty one, write
 /// `ui.add(checkbox(&on, "")).accessibility_label("Wrap lines")`.
+///
+/// ```
+/// use rxui::{controls::*, *};
+///
+/// struct Page {
+///     wraps: Value<bool>,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.add(checkbox(&self.wraps, "Wrap long lines"));
+///     }
+/// }
+/// ```
 pub fn checkbox<T>(on: impl Into<Binding<T>>, label: impl Into<Text>) -> Checkbox<T> {
     Checkbox {
         on: on.into(),

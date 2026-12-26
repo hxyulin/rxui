@@ -10,6 +10,22 @@ use std::{
 ///
 /// If a view is shown in several places, it means the element in the window that the current
 /// event came from.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// struct Page {
+///     name: Value<String>,
+///     input: ElementRef,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.text_input(&self.name).reference(&self.input);
+///         ui.button("Rename").on_click(|this, cx| cx.focus(&this.input));
+///     }
+/// }
+/// ```
 #[derive(Clone, Default)]
 pub struct ElementRef(Rc<RefCell<Vec<(u16, Named)>>>);
 identity! {
