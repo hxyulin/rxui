@@ -5,6 +5,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use crate::fallback::FontFallbackIter;
+use crate::table::{breaks_at_spaces, is_simple, is_visible_ascii, split_at_spaces};
 use crate::{AttrsList, AttrsOwned, Ellipsize, Font, FontSystem, LayoutGlyph, LayoutLine};
 use fontdb::Style;
 use std::cmp::{max, min};
@@ -396,7 +397,7 @@ pub struct ShapeFace {
 }
 
 /// Shapes a word, whose glyphs go to the end of `glyphs`, and their faces to `faces`.
-pub fn shape_word(
+pub(crate) fn shape_word(
     font_system: &mut FontSystem,
     line: &str,
     attrs_list: &AttrsList,
@@ -509,12 +510,12 @@ impl Span {
 }
 
 /// A shaped line (or paragraph)
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ShapeLine {
     /// Whether the paragraph goes from right to left.
     pub rtl: bool,
     /// Its parts that go in one direction, in the order of the text.
-    spans: Box<[Span]>,
+    spans: Vec<Span>,
     /// The ends of the words, after a zero.
     words: Vec<WordEnd>,
     glyphs: Vec<ShapeGlyph>,
@@ -522,35 +523,162 @@ pub struct ShapeLine {
     ellipsis_span: Option<Span>,
 }
 
-/// The parts of a [`ShapeLine`] while it is made.
+/// Whether a line has only characters whose direction is from left to right or that of the line, so
+/// that the rules of Unicode need not be asked. Others can be so as well.
+fn is_left_to_right(line: &str) -> bool {
+    let is_plain =
+        |c| matches!(c, '\t' | ' '..='~' | '\u{a0}'..='\u{58f}' | '\u{2010}'..='\u{2027}');
+    is_visible_ascii(line) || line.chars().all(is_plain)
+}
+
+/// A [`ShapeLine`] while it is made.
 struct Builder<'a> {
     font_system: &'a mut FontSystem,
     line: &'a str,
     attrs_list: &'a AttrsList,
-    rtl: bool,
-    spans: Vec<Span>,
-    words: Vec<WordEnd>,
-    glyphs: Vec<ShapeGlyph>,
-    faces: Vec<ShapeFace>,
+    out: &'a mut ShapeLine,
+    /// Where the style of the last word is valid.
+    style: Range<usize>,
+    /// The table of that style and the place of its face in the line, once a word has asked.
+    table: Option<Option<(usize, u32)>>,
 }
 
 impl Builder<'_> {
+    /// The table for all of a word from left to right, and the place of its face.
+    fn table(&mut self, range: &Range<usize>) -> Option<(usize, u32)> {
+        if !self.style.contains(&range.start) {
+            self.style = self.attrs_list.range_at(range.start);
+            self.table = None;
+        }
+        if range.end > self.style.end {
+            return None;
+        }
+        if self.table.is_none() {
+            // To read the rules of a font takes time, which text in other scripts does not need.
+            let first = self.line[range.clone()].chars().next()?;
+            if first == ' ' || !is_simple(first.encode_utf8(&mut [0; 4])) {
+                return None;
+            }
+            let attrs = self.attrs_list.get_span(range.start);
+            let found = self.font_system.table_of(attrs);
+            let faces = &mut self.out.faces;
+            self.table = Some(found.map(|(table, face)| (table, index_of(faces, face))));
+        }
+        self.table?
+    }
     fn push_word(&mut self, range: Range<usize>, level: unicode_bidi::Level, blank: bool) {
-        shape_word(
-            self.font_system,
-            self.line,
+        let table = match level.is_rtl() {
+            true => None,
+            false => self.table(&range),
+        };
+        let (word, start) = (&self.line[range.clone()], self.out.glyphs.len());
+        let is_known = table.is_some_and(|(table, face)| {
+            let table = self.font_system.tables.get(table);
+            table.push(word, range.start, face, &mut self.out.glyphs)
+        });
+        if !is_known {
+            shape_word(
+                self.font_system,
+                self.line,
+                self.attrs_list,
+                range,
+                level,
+                &mut self.out.glyphs,
+                &mut self.out.faces,
+            );
+            if let Some((table, _)) = table {
+                let table = self.font_system.tables.get(table);
+                table.learn(word, &self.out.glyphs[start..], &self.out.faces);
+            }
+        }
+        let end = WordEnd::new(self.out.glyphs.len(), blank);
+        self.out.words.push(end);
+    }
+    /// Whether the font draws two characters as a ligature (e.g. "|>" or "!="), or in another way
+    /// than each of them.
+    fn is_ligature(&mut self, at: usize, c1: char, c2: char) -> bool {
+        let attrs = self.attrs_list.get_span(at);
+        if let Some((table, _)) = self.font_system.table_of(attrs)
+            && !self.font_system.tables.get(table).joins(c1, c2)
+        {
+            return false;
+        }
+        let probe_text = format!("{c1}{c2}");
+        let fonts = self.font_system.get_font_matches(attrs);
+        let family = attrs.family();
+
+        let mut font_iter =
+            FontFallbackIter::new(self.font_system, &fonts, &family, &[], attrs.weight);
+
+        let Some(font) = font_iter.next() else {
+            return false;
+        };
+        let (mut glyphs, mut faces) = (Vec::new(), Vec::new());
+        let scratch = font_iter.shape_caches();
+        shape_fallback(
+            scratch,
+            &mut glyphs,
+            &mut faces,
+            &font,
+            &probe_text,
             self.attrs_list,
-            range,
-            level,
-            &mut self.glyphs,
-            &mut self.faces,
+            0,
+            probe_text.len(),
+            false,
         );
-        self.words.push(WordEnd::new(self.glyphs.len(), blank));
+
+        // With fewer glyphs than characters, it is a ligature (e.g. -> becoming 1 arrow). With the
+        // same number, they might be contextual alternates (e.g. |> becoming 2 special glyphs).
+        // Then a glyph is not the one that the font has for its character alone.
+        let charmap = font.as_swash().charmap();
+        glyphs.len() < 2
+            || glyphs.len() == 2
+                && (glyphs[0].glyph_id, glyphs[1].glyph_id) != (charmap.map(c1), charmap.map(c2))
+    }
+    /// Shapes all parts of a line that may have both directions.
+    fn push_paragraphs(&mut self) {
+        let bidi = unicode_bidi::BidiInfo::new(self.line, None);
+        let rtl = if bidi.paragraphs.is_empty() {
+            false
+        } else {
+            bidi.paragraphs[0].level.is_rtl()
+        };
+
+        log::trace!("Line {}: '{}'", if rtl { "RTL" } else { "LTR" }, self.line);
+
+        self.out.rtl = rtl;
+
+        for para_info in &bidi.paragraphs {
+            let line_rtl = para_info.level.is_rtl();
+            assert_eq!(line_rtl, rtl);
+
+            let line_range = para_info.range.clone();
+            let levels = ShapeLine::adjust_levels(&unicode_bidi::Paragraph::new(&bidi, para_info));
+
+            // Find consecutive level runs. We use this to create Spans.
+            // Each span is a set of characters with equal levels.
+            let mut start = line_range.start;
+            let mut run_level = levels[start];
+
+            for (i, &new_level) in levels
+                .iter()
+                .enumerate()
+                .take(line_range.end)
+                .skip(start + 1)
+            {
+                if new_level != run_level {
+                    // End of the previous run, start of a new one.
+                    self.push_span(start..i, run_level);
+                    start = i;
+                    run_level = new_level;
+                }
+            }
+            self.push_span(start..line_range.end, run_level);
+        }
     }
     /// Shape a span into a set of words.
     fn push_span(&mut self, span_range: Range<usize>, level: unicode_bidi::Level) {
-        let (line, attrs_list) = (self.line, self.attrs_list);
-        let span = &line[span_range.start..span_range.end];
+        let span = &self.line[span_range.clone()];
 
         log::trace!(
             "  Span {}: '{}'",
@@ -558,73 +686,64 @@ impl Builder<'_> {
             span
         );
 
-        let first_word = self.words.len();
-        let first_glyph = self.glyphs.len();
+        let first_word = self.out.words.len();
+        let first_glyph = self.out.glyphs.len();
+        if breaks_at_spaces(span) {
+            for (word, blank) in split_at_spaces(span) {
+                let range = span_range.start + word.start..span_range.start + word.end;
+                self.push_word(range, level, blank);
+            }
+        } else {
+            self.push_words(span_range, level);
+        }
+
+        // Put the glyphs of each word in the direction of the line, and the words as well.
+        let against = self.out.rtl != level.is_rtl();
+        if against {
+            self.out.glyphs[first_glyph..].reverse();
+            // Each word ends now where it started, as seen from the other end.
+            let (first, last) = (first_glyph, self.out.glyphs.len());
+            let blanks: Vec<bool> = self.out.words[first_word..]
+                .iter()
+                .map(|w| w.blank())
+                .collect();
+            let mut ends: Vec<usize> = self.out.words[first_word - 1..]
+                .iter()
+                .map(|w| w.glyph())
+                .collect();
+            ends.pop();
+            let mirrored = ends.into_iter().zip(blanks).rev();
+            for (word, (start, blank)) in self.out.words[first_word..].iter_mut().zip(mirrored) {
+                *word = WordEnd::new(first + last - start, blank);
+            }
+        }
+        // The first step turned the glyphs around as well.
+        if self.out.rtl != against {
+            for ends in self.out.words[first_word - 1..].windows(2) {
+                self.out.glyphs[ends[0].glyph()..ends[1].glyph()].reverse();
+            }
+        }
+        self.out.spans.push(Span {
+            level,
+            words: first_word as u32 - 1..self.out.words.len() as u32 - 1,
+        });
+    }
+    /// Shapes the parts of a span between the places where Unicode lets it break.
+    fn push_words(&mut self, span_range: Range<usize>, level: unicode_bidi::Level) {
+        let span = &self.line[span_range.clone()];
         let mut start_word = 0;
         for (end_lb, _) in unicode_linebreak::linebreaks(span) {
             // Check if this break opportunity splits a likely ligature (e.g. "|>" or "!=")
             if end_lb > 0 && end_lb < span.len() {
-                let start_idx = span_range.start;
                 let pre_char = span[..end_lb].chars().last();
                 let post_char = span[end_lb..].chars().next();
-
-                if let (Some(c1), Some(c2)) = (pre_char, post_char) {
-                    // Only probe if both are punctuation (optimization for coding ligatures)
-                    if c1.is_ascii_punctuation() && c2.is_ascii_punctuation() {
-                        let probe_text = format!("{}{}", c1, c2);
-                        let attrs = attrs_list.get_span(start_idx + end_lb);
-                        let fonts = self.font_system.get_font_matches(attrs);
-                        let family = attrs.family();
-
-                        let mut font_iter = FontFallbackIter::new(
-                            self.font_system,
-                            &fonts,
-                            &family,
-                            &[],
-                            attrs.weight,
-                        );
-
-                        if let Some(font) = font_iter.next() {
-                            let (mut glyphs, mut faces) = (Vec::new(), Vec::new());
-                            let scratch = font_iter.shape_caches();
-                            shape_fallback(
-                                scratch,
-                                &mut glyphs,
-                                &mut faces,
-                                &font,
-                                &probe_text,
-                                attrs_list,
-                                0,
-                                probe_text.len(),
-                                false,
-                            );
-
-                            // 1. If we have fewer glyphs than chars, it's definitely a ligature (e.g. -> becoming 1 arrow).
-                            if glyphs.len() < probe_text.chars().count() {
-                                continue;
-                            }
-
-                            // 2. If we have the same number of glyphs, they might be contextual alternates (e.g. |> becoming 2 special glyphs).
-                            // Check if the glyphs match the standard "cmap" (character to glyph) mapping.
-                            // If they differ, the shaper substituted them, so we should keep them together.
-                            if glyphs.len() == probe_text.chars().count() {
-                                let charmap = font.as_swash().charmap();
-                                let mut is_modified = false;
-                                for (i, c) in probe_text.chars().enumerate() {
-                                    let std_id = charmap.map(c);
-                                    if glyphs[i].glyph_id != std_id {
-                                        is_modified = true;
-                                        break;
-                                    }
-                                }
-
-                                if is_modified {
-                                    // Ligature/Contextual Alternate detected!
-                                    continue;
-                                }
-                            }
-                        }
-                    }
+                // Only probe if both are punctuation (optimization for coding ligatures)
+                if let (Some(c1), Some(c2)) = (pre_char, post_char)
+                    && c1.is_ascii_punctuation()
+                    && c2.is_ascii_punctuation()
+                    && self.is_ligature(span_range.start + end_lb, c1, c2)
+                {
+                    continue;
                 }
             }
 
@@ -660,34 +779,6 @@ impl Builder<'_> {
             }
             start_word = end_lb;
         }
-
-        // Put the glyphs of each word in the direction of the line, and the words as well.
-        let against = self.rtl != level.is_rtl();
-        if against {
-            self.glyphs[first_glyph..].reverse();
-            // Each word ends now where it started, as seen from the other end.
-            let (first, last) = (first_glyph, self.glyphs.len());
-            let blanks: Vec<bool> = self.words[first_word..].iter().map(|w| w.blank()).collect();
-            let mut ends: Vec<usize> = self.words[first_word - 1..]
-                .iter()
-                .map(|w| w.glyph())
-                .collect();
-            ends.pop();
-            let mirrored = ends.into_iter().zip(blanks).rev();
-            for (word, (start, blank)) in self.words[first_word..].iter_mut().zip(mirrored) {
-                *word = WordEnd::new(first + last - start, blank);
-            }
-        }
-        // The first step turned the glyphs around as well.
-        if self.rtl != against {
-            for ends in self.words[first_word - 1..].windows(2) {
-                self.glyphs[ends[0].glyph()..ends[1].glyph()].reverse();
-            }
-        }
-        self.spans.push(Span {
-            level,
-            words: first_word as u32 - 1..self.words.len() as u32 - 1,
-        });
     }
 }
 
@@ -786,58 +877,60 @@ impl ShapeLine {
         attrs_list: &AttrsList,
         tab_width: u16,
     ) -> Self {
-        let bidi = unicode_bidi::BidiInfo::new(line, None);
-        let rtl = if bidi.paragraphs.is_empty() {
-            false
-        } else {
-            bidi.paragraphs[0].level.is_rtl()
-        };
+        let mut out = Self::default();
+        out.shape(font_system, line, attrs_list, tab_width);
+        // Lines are kept for long.
+        out.spans.shrink_to_fit();
+        out.words.shrink_to_fit();
+        out.glyphs.shrink_to_fit();
+        out.faces.shrink_to_fit();
+        out
+    }
 
-        log::trace!("Line {}: '{}'", if rtl { "RTL" } else { "LTR" }, line);
-
+    /// Same as [`Self::new`], with the memory of this line.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::new`].
+    pub fn shape(
+        &mut self,
+        font_system: &mut FontSystem,
+        line: &str,
+        attrs_list: &AttrsList,
+        tab_width: u16,
+    ) {
+        self.rtl = false;
+        self.spans.clear();
+        self.words.clear();
+        self.words.push(WordEnd::new(0, false));
+        self.glyphs.clear();
+        self.glyphs.reserve(line.len());
+        self.faces.clear();
+        self.ellipsis_span = None;
+        if line.is_empty() {
+            return;
+        }
+        font_system.tables.limit();
         let mut out = Builder {
             font_system,
             line,
             attrs_list,
-            rtl,
-            spans: Vec::new(),
-            words: vec![WordEnd::new(0, false)],
-            glyphs: Vec::with_capacity(line.len()),
-            faces: Vec::new(),
+            out: self,
+            style: 0..0,
+            table: None,
         };
-
-        for para_info in &bidi.paragraphs {
-            let line_rtl = para_info.level.is_rtl();
-            assert_eq!(line_rtl, rtl);
-
-            let line_range = para_info.range.clone();
-            let levels = Self::adjust_levels(&unicode_bidi::Paragraph::new(&bidi, para_info));
-
-            // Find consecutive level runs. We use this to create Spans.
-            // Each span is a set of characters with equal levels.
-            let mut start = line_range.start;
-            let mut run_level = levels[start];
-
-            for (i, &new_level) in levels
-                .iter()
-                .enumerate()
-                .take(line_range.end)
-                .skip(start + 1)
-            {
-                if new_level != run_level {
-                    // End of the previous run, start of a new one.
-                    out.push_span(start..i, run_level);
-                    start = i;
-                    run_level = new_level;
-                }
-            }
-            out.push_span(start..line_range.end, run_level);
+        if is_left_to_right(line) {
+            out.push_span(0..line.len(), unicode_bidi::Level::ltr());
+        } else {
+            out.push_paragraphs();
         }
-
-        // Adjust for tabs
+        self.set_tabs(line, tab_width);
+    }
+    /// Adjust for tabs
+    fn set_tabs(&mut self, line: &str, tab_width: u16) {
         if line.contains('\t') {
             let mut x = 0.0;
-            for glyph in &mut out.glyphs {
+            for glyph in &mut self.glyphs {
                 if line.get(glyph.start as usize..glyph.end as usize) == Some("\t") {
                     // Tabs are shaped as spaces, so they will always have the x_advance of a space.
                     let tab_x_advance = f32::from(tab_width) * glyph.x_advance;
@@ -846,19 +939,6 @@ impl ShapeLine {
                 }
                 x += glyph.x_advance;
             }
-        }
-
-        // Lines are kept for long.
-        out.words.shrink_to_fit();
-        out.glyphs.shrink_to_fit();
-        out.faces.shrink_to_fit();
-        Self {
-            rtl,
-            spans: out.spans.into(),
-            words: out.words,
-            glyphs: out.glyphs,
-            faces: out.faces,
-            ellipsis_span: None,
         }
     }
 
@@ -870,6 +950,17 @@ impl ShapeLine {
     /// The faces of the glyphs, and perhaps others.
     pub fn faces(&self) -> &[ShapeFace] {
         &self.faces
+    }
+    /// The words of a line from left to right, and whether each is a white space. A line can break
+    /// between them.
+    pub fn words(&self) -> impl Iterator<Item = (&[ShapeGlyph], bool)> {
+        let ends = self.words.windows(2);
+        ends.map(|ends| {
+            (
+                &self.glyphs[ends[0].glyph()..ends[1].glyph()],
+                ends[1].blank(),
+            )
+        })
     }
     /// The number of parts between which the line can break, with each white space for itself.
     pub fn word_count(&self) -> usize {

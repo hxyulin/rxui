@@ -244,6 +244,16 @@ impl AttrsList {
         self.spans.push((range, AttrsOwned::new(attrs)));
     }
 
+    /// Where the text around an index has the same attributes, or more of it.
+    pub(crate) fn range_at(&self, index: usize) -> Range<usize> {
+        let at = self.spans.partition_point(|(range, _)| range.end <= index);
+        let start = at.checked_sub(1).map_or(0, |at| self.spans[at].0.end);
+        match self.spans.get(at) {
+            Some((range, _)) if range.start <= index => range.clone(),
+            next => start..next.map_or(usize::MAX, |(range, _)| range.start),
+        }
+    }
+
     /// Get the attribute span for an index
     ///
     /// This returns a span that contains the index

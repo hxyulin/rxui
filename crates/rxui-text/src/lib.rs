@@ -29,4 +29,7 @@ mod line_ending;
 pub use self::shape::*;
 mod shape;
 
+pub use self::table::is_simple;
+mod table;
+
 type HashMap<K, V> = rustc_hash::FxHashMap<K, V>;

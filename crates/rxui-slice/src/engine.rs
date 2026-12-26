@@ -13,8 +13,6 @@ mod shaped;
 mod simple;
 
 // The rules that decide which text can use the table are the file of 0.2, unchanged.
-#[path = "../../rxui-draw/src/text/font_rules.rs"]
-mod font_rules;
 
 use crate::{
     icon::Icon,

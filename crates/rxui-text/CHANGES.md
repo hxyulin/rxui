@@ -30,6 +30,12 @@ change.
   one line. cosmic-text has a second way for that, which loses the first word of a line that starts
   against the direction of its paragraph, such as the number in "123 45 مرحبا". Its lines with an ellipsis
   have the same fault, or a width that is too small. Both are gone.
+- A paragraph has one list of glyphs instead of an allocation for each word (`ShapeLine::glyphs`).
+- `ShapeLine::measure` gives the size of a text without making glyphs.
+- `table.rs` and `table/font_rules.rs` are new. Words in Latin letters take their glyphs from a table that the
+  shaper fills. Text with only characters from left to right skips the rules for both directions, and simple
+  text skips the rules for line breaks.
+- `FontSystem::set_db` keeps the fonts open that both databases have.
 - `FontSystem` finds the fonts of a style without copying the name of the family.
 - A slanted glyph has a field `fake_italic` instead of flags.
 

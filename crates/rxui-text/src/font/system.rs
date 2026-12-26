@@ -4,6 +4,7 @@
 //! The fonts that text can use, and which of them suit it best.
 use super::fallback::Fallbacks;
 use crate::shape::ShapeBuffer;
+use crate::table::Tables;
 use crate::{AttrsOwned, Font, HashMap};
 use fontdb::{FaceInfo, Query, Style};
 use skrifa::MetadataProvider;
@@ -80,6 +81,9 @@ pub struct FontSystem {
     /// Scratch buffer for shaping.
     pub(crate) shape_buffer: ShapeBuffer,
 
+    /// What fonts have taught about words.
+    pub(crate) tables: Tables,
+
     /// List of fallbacks
     pub(crate) fallbacks: Fallbacks,
 }
@@ -104,6 +108,7 @@ impl FontSystem {
             font_cache: HashMap::default(),
             font_matches_cache: Vec::new(),
             shape_buffer: ShapeBuffer::default(),
+            tables: Tables::default(),
         }
     }
 
@@ -117,9 +122,16 @@ impl FontSystem {
         &self.db
     }
 
+    /// Replaces the database. A face with the same ID has to be the same, so its font stays open.
+    pub fn set_db(&mut self, db: fontdb::Database) {
+        self.font_cache.retain(|_, font| font.is_some());
+        *self.db_mut() = db;
+    }
+
     /// Get a mutable reference to the database.
     pub fn db_mut(&mut self) -> &mut fontdb::Database {
         self.font_matches_cache.clear();
+        self.tables.forget_styles();
         &mut self.db
     }
 

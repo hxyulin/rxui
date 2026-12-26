@@ -62,11 +62,11 @@ impl Fonts {
             return false;
         }
         match self.all {
-            Some(_) => {
-                self.all = Some(system(db));
+            Some(ref mut all) => {
+                all.set_db(db);
                 self.keep(|face| new.contains(&face.id));
             }
-            None => self.few = system(db),
+            None => self.few.set_db(db),
         }
         self.forget();
         true
@@ -145,7 +145,7 @@ impl Fonts {
         for id in others {
             db.remove_face(id);
         }
-        self.few = system(db);
+        self.few.set_db(db);
     }
 
     /// Finds the font of a family, which `few` has then.

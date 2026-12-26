@@ -129,6 +129,7 @@
 
 mod buffer;
 mod distance_field;
+#[path = "../../../rxui-text/src/table/font_rules.rs"]
 mod font_rules;
 mod interaction;
 mod layout;
