@@ -58,7 +58,7 @@ window = [
 image-decoding = ["dep:image_codec"]
 
 # A canvas of a page, drawn with the CPU. It exists only on wasm32. Add `wgpu` for WebGPU.
-web = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
+web = ["accessibility", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 # WebGL2 for browsers without WebGPU. The download grows much.
 webgl = ["web", "wgpu", "wgpu/webgl"]
 
@@ -204,6 +204,7 @@ web-sys = { version = "0.3.106", optional = true, features = [
     "Element",
     "Event",
     "EventTarget",
+    "FocusEvent",
     "FocusOptions",
     "HtmlCanvasElement",
     "HtmlElement",
@@ -215,9 +216,11 @@ web-sys = { version = "0.3.106", optional = true, features = [
     "MouseEvent",
     "Navigator",
     "Node",
+    "NodeList",
     "Performance",
     "PointerEvent",
     "ResizeObserver",
+    "Text",
     "WebGl2RenderingContext",
     "WebGlContextAttributes",
     "WheelEvent",

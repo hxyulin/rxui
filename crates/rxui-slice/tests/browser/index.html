@@ -12,7 +12,7 @@
   </head>
   <body>
     <button id="before">Before</button>
-    <canvas id="rxui"></canvas>
+    <canvas id="rxui" aria-label="Demo"></canvas>
     <button id="after">After</button>
     <script type="module">
       import * as page from "./web_check.js";
@@ -24,7 +24,8 @@
       }
       await page.default();
       const drawn = await page.mount(
-        query.get("view") ?? "form", query.has("gpu"), query.has("above"));
+        query.get("view") ?? "form", query.has("gpu"), query.has("above"),
+        query.has("silent"));
       window.page = Object.assign({ drawn }, page);
     </script>
   </body>
