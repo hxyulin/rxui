@@ -106,8 +106,12 @@ struct Drag {
     preview: Option<Fill>,
     /// The window with the pressed button, or zero for files.
     source: u16,
+    /// The last place of the pointer in the window with the pressed button, also outside of it.
+    pointer: [f32; 2],
     /// The listeners for the end. They stay if their elements go.
     ends: Vec<End>,
+    /// The same for a release outside of all windows.
+    outside: Vec<End>,
 }
 thread_local! {
     static DRAG: RefCell<Option<Drag>> = const { RefCell::new(None) };
@@ -125,15 +129,50 @@ fn current() -> Option<u32> {
 pub(crate) fn is_active() -> bool {
     current().is_some()
 }
+/// How a drag ends.
+#[derive(Clone, Copy, PartialEq)]
+enum Ending {
+    /// An element took it.
+    Taken,
+    /// The user released it where nothing takes it, or cancelled it.
+    Dropped,
+    /// The user released it above no window.
+    Outside,
+}
 /// Ends the drag, and tells the elements where it began.
-fn finish(was_dropped: bool) {
+fn finish(ending: Ending) {
     let Some(drag) = DRAG.take() else {
         return;
     };
-    let calls = drag.ends.into_iter().map(|end| -> Rc<dyn Fn()> {
-        Rc::new(move || end(&EventState::new(Data::Dropped(was_dropped))))
+    let mut calls: Vec<Rc<dyn Fn()>> = Vec::new();
+    if ending == Ending::Outside {
+        let event = Rc::new(EventState::new(Data::Dragged(Dragged {
+            payload: drag.payload,
+            pointer: Cell::new(PointerEvent::new(drag.pointer, None)),
+            modifiers: held_modifiers(),
+            asks: false,
+            is_taken: Cell::new(false),
+        })));
+        for call in drag.outside {
+            let event = event.clone();
+            calls.push(Rc::new(move || call(&event)));
+        }
+    }
+    for end in drag.ends {
+        let was_dropped = ending == Ending::Taken;
+        calls.push(Rc::new(move || {
+            end(&EventState::new(Data::Dropped(was_dropped)));
+        }));
+    }
+    defer(calls);
+}
+/// The pointer moved in the window with the pressed button.
+pub(crate) fn note_pointer(position: [f32; 2]) {
+    DRAG.with_borrow_mut(|drag| {
+        if let Some(drag) = drag {
+            drag.pointer = position;
+        }
     });
-    defer(calls.collect());
 }
 
 /// What a window knows about the drag above it.
@@ -206,6 +245,28 @@ impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
             entity.update_for(None, |view, cx| f(view, event.was_dropped(), cx));
         };
         self.listen(On::DragEnd, false, Rc::new(call))
+    }
+    /// The user released something with a payload of this type outside of all windows of the
+    /// application, for example to give it a window of its own. The drag began in this element, or in
+    /// one inside of it. Runs before [`Self::on_drag_end`], which gets `false`.
+    ///
+    /// The place is seen from the window where the drag began, so it can be negative.
+    /// [`WindowHandle::position`](crate::WindowHandle::position) tells where that window is. Escape
+    /// does not run this. While several windows are open on Wayland, the compositor has the drag. Then
+    /// the place is the last one inside of the window, and Escape while the pointer is outside looks
+    /// like a release.
+    #[track_caller]
+    pub fn on_drop_outside<T: 'static>(
+        self,
+        f: impl Fn(&mut V, &DragEvent<T>, &mut Cx<'_, V>) + 'static,
+    ) -> Self {
+        let entity = self.view().clone();
+        let call = move |event: &EventState| {
+            if let Some(drag) = event.dragged().event::<T>() {
+                entity.update_for(None, |view, cx| f(view, &drag, cx));
+            }
+        };
+        self.listen(On::DropOutside, false, Rc::new(call))
     }
     /// Something with a payload of this type is above the element. It runs for each movement.
     ///
@@ -335,7 +396,7 @@ impl Window {
         let event = EventState::new(Data::Pointer(start));
         ASKS.set(true);
         let mut wanted = None;
-        let mut ends = Vec::new();
+        let (mut ends, mut outside) = (Vec::new(), Vec::new());
         for &e in &path {
             if wanted.is_none() {
                 self.dispatch_to(e, On::DragStart, &event);
@@ -344,9 +405,14 @@ impl Window {
             if wanted.is_some()
                 && let Some(extra) = self.tree.extra(e.0).filter(|_| self.tree.is_live(e.0, e.1))
             {
-                for listener in extra.listeners.iter().filter(|l| l.on == On::DragEnd) {
+                for listener in &extra.listeners {
+                    let all = match listener.on {
+                        On::DragEnd => &mut ends,
+                        On::DropOutside => &mut outside,
+                        _ => continue,
+                    };
                     if let Call::View(f) = &listener.call {
-                        ends.push(f.clone());
+                        all.push(f.clone());
                     }
                 }
             }
@@ -363,13 +429,15 @@ impl Window {
             payload,
             preview: Some(preview),
             source: self.id,
+            pointer: position,
             ends,
+            outside,
         });
         self.drag_to(Some(position));
         true
     }
     fn start_drag(&mut self, drag: Drag) {
-        finish(false);
+        finish(Ending::Dropped);
         let id = NEXT.replace(NEXT.get() + 1);
         DRAG.set(Some(Drag { id, ..drag }));
         self.dismiss_tooltip();
@@ -491,6 +559,7 @@ impl Window {
     /// payload.
     pub fn drop_drag(&mut self) -> bool {
         let payload = DRAG.with_borrow(|drag| drag.as_ref().map(|d| d.payload.clone()));
+        let is_outside = self.drag_above.is_none();
         let target = (self.drag_above.as_ref())
             .filter(|above| Some(above.id) == current() && !above.is_refused)
             .and_then(|above| Some((above.target?, above.position)));
@@ -507,7 +576,11 @@ impl Window {
             self.dispatch_to(target, On::Drop, &event);
             was_dropped = event.dragged().is_taken.get();
         }
-        finish(was_dropped);
+        finish(match was_dropped {
+            true => Ending::Taken,
+            false if is_outside => Ending::Outside,
+            false => Ending::Dropped,
+        });
         self.run_requests();
         self.update_hover();
         was_dropped
@@ -516,7 +589,7 @@ impl Window {
     pub fn cancel_drag(&mut self) -> bool {
         let had_one = current().is_some();
         self.leave_drag();
-        finish(false);
+        finish(Ending::Dropped);
         self.run_requests();
         self.update_hover();
         had_one
@@ -529,7 +602,9 @@ impl Window {
             payload: Rc::new(Files { paths }),
             preview: None,
             source: 0,
+            pointer: [0.; 2],
             ends: Vec::new(),
+            outside: Vec::new(),
         });
         // The files can be other ones than before.
         self.leave_drag();
@@ -572,7 +647,7 @@ impl Window {
     /// A window that closes ends the drag that began in it.
     pub(crate) fn drop_source(&self) {
         if self.is_drag_source() {
-            finish(false);
+            finish(Ending::Dropped);
         }
     }
 
@@ -661,6 +736,13 @@ impl Windows {
             }
         }
     }
+    /// Whether the drag is above one of the windows.
+    #[cfg(all(target_os = "linux", feature = "window"))]
+    pub(crate) fn has_drag_above(&mut self) -> bool {
+        let ids: Vec<_> = self.ids().collect();
+        ids.into_iter()
+            .any(|id| self.get(id).is_some_and(|window| window.has_drag_above()))
+    }
     /// Drops what is dragged into the window that it is above. Returns whether an element took it.
     pub fn drop_drag(&mut self) -> bool {
         let ids: Vec<_> = self.ids().collect();
@@ -670,7 +752,7 @@ impl Windows {
                 return window.drop_drag();
             }
         }
-        finish(false);
+        finish(Ending::Outside);
         false
     }
 }

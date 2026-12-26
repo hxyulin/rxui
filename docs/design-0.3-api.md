@@ -328,6 +328,7 @@ Each listener gets `this` first and `cx` last. In a row, `row` comes second: `|t
 | `on_link` | `\|this, id: u32, cx\|` | A link in a text |
 | `on_drag_start`, `on_drag_end` | `\|this, e: &PointerEvent, cx\|`, `\|this, was_taken: bool, cx\|` | The first calls `cx.start_drag(data, \|this, ui\| ..)` |
 | `on_drag_over::<T>`, `on_drop::<T>`, `on_drag_leave` | `\|this, e: &DragEvent<T>, cx\|`, the last one `\|this, cx\|` | Dragging with data, also files. See [Interaction](design-0.3-interaction.md#dragging-with-data) |
+| `on_drop_outside::<T>` | `\|this, e: &DragEvent<T>, cx\|` | At the source: a release outside of all windows |
 
 `on_click`, `on_pointer_down`, `on_wheel` and `on_key` also exist as `on_x_capture`. These run from the outside inwards,
 before the others.
@@ -480,7 +481,7 @@ impl<V: 'static> Control<V> for Stepper {
 | `ui.control(state, \|this, ui\| ..)` | Elements whose functions get the state of the control as `this` |
 | `Binding<T>` | The value of a control. `From<&Value<T>>` writes, `From<&Derived<T>>` only shows. `get`, `with`, `propose(x)`, `commit(&listener)` |
 | `.on_propose(listener)` of the control | Replaces writing by a listener. The control stores it with `binding.on_propose(listener)` |
-| `Prop<T>`, `Text` | A property or a text that the control stores and passes on. A value, a `&Value` or a `&Derived` |
+| `Prop<T>`, `Text` | A property or a text that the control stores and passes on. A value, a `&Value` or a `&Derived`. `get` reads it |
 | `Listener<E>`, `ui.listener(\|this, event, cx\| ..)`, `cx.listener(..)` | A function of the view that a control can store and `call`. It does not keep the view alive |
 | `Content`, `ui.content(\|this, ui\| ..)`, `ui.insert(&content)` | Elements of the application inside a control |
 | `ui.keep(key, \|\| init)` | State that the control keeps while it is shown. Two keys with the same `Hash` are the same key |
@@ -575,6 +576,7 @@ Labels, buttons, inputs, lists and dialogs are known to screen readers without w
 | `WindowOptions::new(title)` | The title can be a `&Value`. `size`, `min_size`, `max_size`, `background`, `fullscreen`, `resizable`, `frame`, `always_on_top`, `saved_as(name)`, `theme`, `video` |
 | `cx.window()` | The `WindowHandle` of this listener. `None` if no window shows the view, as in a message from another thread |
 | `window.focus()`, `close()`, `request_close()`, `is_open()` | |
+| `window.position()` | Where the window is. `None` on Wayland and in a browser. It follows no value |
 | `window.set_fullscreen(bool)`, `is_fullscreen()`, `has_focus()` | |
 | `window.lock_pointer()`, `unlock_pointer()`, `pointer_lock()`, `set_cursor_hidden(bool)` | |
 | `unlock_pointer()` | A free function, for a panic hook |
@@ -709,6 +711,7 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | Tree | `tree(&state, \|ui\| ..).selection(&selection)`, with `TreeState::new(&nodes, key, parent)`. `nodes` can be a derived list |
 | Menu | `menu(&is_open, &menu)`, `context_menu(&at, &menu)` with a `Value<Option<[f32; 2]>>` |
 | Toolbar | `toolbar(\|bar\| { bar.item(item); bar.labeled_item(item); bar.menu(menu); bar.separator(); bar.content(content); bar.content_or(content, item); })` |
+| Dock | `dock(&state)` with `DockState::new(DockNode::row(position, DockNode::tabs(["files"]), ..))` and `state.add("files", DockPanel::new("Files", &view))` |
 | Toasts | `toasts(&list)` with `Toast::new("Saved").tone(..).action("Undo", listener).timeout(..)` |
 | Field, callout | `field("Name").error(&mistake).show(ui, \|ui\| ..)`, `callout(Tone::Danger, "..")` |
 | Progress, spinner | `progress(&part)`, `spinner()` |

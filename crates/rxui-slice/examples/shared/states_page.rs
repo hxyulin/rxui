@@ -1,11 +1,9 @@
 //! What a window shows only while the user does something: chosen rows, scroll bars, selected text,
 //! a tooltip, popups, and a drag above a dock.
-use super::dock::{Axis, Dock, DockArea, Layout};
 use rxui_slice::{
-    Align, AnySelection, Entity, ListValue, Movable, MultiSelection, ScrollBars, Selection, Ui,
-    Value, View, theme,
+    Align, AnySelection, Entity, ListValue, MultiSelection, ScrollBars, Selection, Ui, Value, View,
+    controls::*, theme,
 };
-use std::rc::Rc;
 
 const NAMES: [&str; 12] = [
     "Antenna", "Battery", "Camera", "Display", "Encoder", "Filter", "Gimbal", "Heater", "Input",
@@ -17,7 +15,7 @@ pub struct States {
     one: Selection,
     many: MultiSelection,
     pub card: Value<bool>,
-    dock: Movable,
+    dock: DockState,
 }
 struct Panel(&'static str);
 impl View for Panel {
@@ -33,22 +31,20 @@ impl States {
         for at in [1, 2, 4] {
             many.toggle(&rows.get(at).unwrap());
         }
-        let dock = Rc::new(Dock::default());
-        for name in ["Files", "Search", "Preview"] {
-            dock.add(name, name, &Entity::new(Panel(name)), true);
-        }
-        let area = dock.add_area(Layout::split(
-            Axis::Row,
-            0.4,
-            Layout::tabs(&["Files", "Search"]),
-            Layout::tabs(&["Preview"]),
+        let dock = DockState::new(DockNode::row(
+            SplitPosition::Fraction(0.4),
+            DockNode::tabs(["Files", "Search"]),
+            DockNode::tabs(["Preview"]),
         ));
+        for name in ["Files", "Search", "Preview"] {
+            dock.add(name, DockPanel::new(name, &Entity::new(Panel(name))));
+        }
         Entity::new(Self {
             rows,
             one,
             many,
             card: Value::new(false),
-            dock: Movable::new(&Entity::new(DockArea::new(&dock, area))),
+            dock,
         })
     }
     fn list(&self, selection: &impl AnySelection, ui: &mut Ui<'_, Self>) {
@@ -93,7 +89,7 @@ impl View for States {
                 });
             });
             ui.stack().fill_width().height(150.).show(|ui| {
-                ui.movable(&self.dock);
+                ui.add(dock(&self.dock));
             });
         });
     }

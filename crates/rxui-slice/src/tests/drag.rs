@@ -33,6 +33,9 @@ impl View for Page {
                         .on_drag_end(|this, was_dropped, _| {
                             this.note(format!("end {was_dropped}"));
                         })
+                        .on_drop_outside(|this, e: &DragEvent<Item>, _| {
+                            this.note(format!("outside {:?} {:?}", e.payload, e.position));
+                        })
                         .show(|ui| {
                             ui.button("source")
                                 .width(80.)
@@ -229,6 +232,28 @@ fn escape_and_the_system_end_a_drag() {
     t.settle();
     assert_eq!(log(&t), "start [40.0, 10.0], end false");
     assert!(!t.has("preview") && !t.window().needs_frame());
+}
+
+#[test]
+fn a_release_outside_of_all_windows_is_told() {
+    let mut t = page();
+    t.grab("source");
+    t.window().pointer_moved([-30., 500.]);
+    t.window().pointer_released(PointerButton::Primary);
+    t.settle();
+    let text = "start [40.0, 10.0], outside Item(7) [-30.0, 500.0], end false";
+    assert_eq!(log(&t), text);
+    // As a host with several windows does it.
+    t.grab("source");
+    t.window().pointer_moved([-30., 500.]);
+    t.drag_outside();
+    assert!(!t.release());
+    assert_eq!(log(&t), text);
+    // Escape out there only ends the drag.
+    t.grab("source");
+    t.drag_outside();
+    t.key(Key::Escape);
+    assert_eq!(log(&t), "start [40.0, 10.0], end false");
 }
 
 #[test]

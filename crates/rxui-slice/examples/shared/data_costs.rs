@@ -289,4 +289,33 @@ pub fn run() {
         }
         d.toasts.push(Toast::new("Saved"));
     });
+
+    let mut panels = Run::new("dock, 10 panels in 3 groups", dock_state, |d, ui| {
+        ui.add(dock(&d.0));
+    });
+    panels.cost("another tab", |d, _, i| {
+        d.0.open(["0", "1"][i % 2]);
+    });
+    panels.cost("another title", |d, _, i| d.1.set(format!("{i}")));
+    panels.cost("a panel to another group and back", |d, _, i| {
+        d.0.move_panel("2", DockTarget::Tab(["9", "0"][i % 2], usize::MAX));
+    });
+}
+fn dock_state() -> (DockState, Value<String>) {
+    let title = Value::new(String::from("0"));
+    let tabs = |from: u32, to| DockNode::tabs((from..to).map(|n| n.to_string()));
+    let half = SplitPosition::Fraction(0.5);
+    let right = DockNode::column(half, tabs(4, 7), tabs(7, 10));
+    let state = DockState::new(DockNode::row(half, tabs(0, 4), right));
+    for n in 0..10 {
+        let page = Entity::new(Page((), |(), ui| {
+            ui.label("text");
+        }));
+        let panel = match n {
+            0 => DockPanel::new(&title, &page),
+            _ => DockPanel::new(n.to_string(), &page),
+        };
+        state.add(n.to_string(), panel);
+    }
+    (state, title)
 }

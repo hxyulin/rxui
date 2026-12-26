@@ -131,7 +131,13 @@ impl State {
                     contents.0.drop_drag();
                     has_ended = true;
                 }
+                // The compositor says this for Escape and for a release above none of our windows.
                 Event::Cancelled { .. } => {
+                    if contents.0.has_drag_above()
+                        && let Some(id) = content
+                    {
+                        contents.get(id).cancel_drag();
+                    }
                     contents.0.move_drag(None);
                     contents.0.drop_drag();
                     has_ended = true;

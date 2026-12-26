@@ -667,6 +667,11 @@ impl<T> Prop<T> {
     }
 }
 impl<T: Clone> Prop<T> {
+    /// The value now, for a control that calculates with it. A part or a binding that calls this
+    /// follows the values behind it.
+    pub fn get(&self) -> T {
+        self.now()
+    }
     /// The value now. What runs follows the values behind it.
     pub(crate) fn now(&self) -> T {
         match &self.0 {
@@ -758,6 +763,20 @@ pub struct Text(pub(crate) TextSource);
 pub(crate) enum TextSource {
     Fixed(Words),
     Bound(Run),
+}
+impl Text {
+    /// The text now, for a control that needs it for something else than an element. A part or a
+    /// binding that calls this follows the values behind it.
+    pub fn get(&self) -> String {
+        match &self.0 {
+            TextSource::Fixed(words) => words.as_str().to_owned(),
+            TextSource::Bound(run) => {
+                let mut out = Out::default();
+                run.run(&mut out);
+                out.as_str().to_owned()
+            }
+        }
+    }
 }
 impl fmt::Debug for Text {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

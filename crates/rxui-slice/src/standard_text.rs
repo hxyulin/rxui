@@ -38,6 +38,26 @@ texts! {
     Dismiss "Dismiss",
     /// The button that closes a tab.
     Close "Close",
+    /// The button of a dock for the tabs that do not fit.
+    AllTabs "All tabs",
+    /// The mark for changes at a tab of a dock, for assistive technology.
+    Modified "Modified",
+    /// In the menu of a tab of a dock.
+    SplitLeft "Split left",
+    /// In the menu of a tab of a dock.
+    SplitRight "Split right",
+    /// In the menu of a tab of a dock.
+    SplitUp "Split up",
+    /// In the menu of a tab of a dock.
+    SplitDown "Split down",
+    /// In the menu of a tab of a dock.
+    ToMainWindow "Move to the main window",
+    /// In the menu of a tab of a dock.
+    ToNewWindow "Move to a new window",
+    /// In the menu of a tab of a dock.
+    Maximize "Maximize",
+    /// In the menu of a tab of a dock that shows one panel in full size.
+    Restore "Restore",
     /// The name of a spinner for assistive technology.
     Loading "Loading",
     /// A combobox without a result.
@@ -170,6 +190,6 @@ mod tests {
         assert_eq!(MenuRole::SelectAll.title(), "<Select All>");
         super::forget();
         assert_eq!(MenuRole::SelectAll.title(), "Select All");
-        assert_eq!(StandardText::ALL.len(), 22);
+        assert_eq!(StandardText::ALL.len(), 32);
     }
 }

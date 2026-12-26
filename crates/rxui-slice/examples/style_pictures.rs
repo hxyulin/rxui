@@ -4,8 +4,6 @@
 //! cargo run -p rxui-slice --example style_pictures -- folder
 //! ```
 #[cfg(target_os = "macos")]
-#[path = "shared/dock.rs"]
-mod dock;
 #[cfg(target_os = "macos")]
 #[path = "shared/states_page.rs"]
 mod states_page;

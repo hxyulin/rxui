@@ -1,14 +1,6 @@
-//! Tabs of a dock go to other places and to a second window, and a file comes from the Finder.
-#[path = "../../shared/dock.rs"]
-mod dock;
-
+//! Tabs of a dock go to other places and to other windows, and a file comes from the Finder.
 use super::{Check, Checks};
-use dock::{Axis, Dock, DockArea, Layout};
-use rxui_slice::{
-    Align, Cx, DragEvent, Entity, Files, Ui, Value, View, WindowHandle, WindowOptions, derive,
-    theme,
-};
-use std::rc::Rc;
+use rxui_slice::{Align, DragEvent, Entity, Files, Ui, Value, View, controls::*, derive, theme};
 
 const NOTE: &str = "note";
 
@@ -37,25 +29,6 @@ impl View for Plain {
         ui.label(self.0).margin(12.).color(theme::TEXT_MUTED);
     }
 }
-/// The other window with a part of the dock.
-struct Second {
-    dock: Rc<Dock>,
-    area: Entity<DockArea>,
-    is_open: Value<bool>,
-}
-impl View for Second {
-    fn build(&self, ui: &mut Ui<'_, Self>) {
-        // The user can close it at any time.
-        ui.on_unmount(|this, _| {
-            this.dock.send_home(1, 0);
-            this.is_open.set(false);
-        });
-        ui.stack().fill_width().fill_height().show(|ui| {
-            ui.view(&self.area);
-        });
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
     Left,
@@ -70,10 +43,7 @@ impl Place {
     }
 }
 pub struct Docking {
-    dock: Rc<Dock>,
-    areas: [Entity<DockArea>; 2],
-    second: Option<WindowHandle>,
-    is_open: Value<bool>,
+    dock: DockState,
     /// The box below the file that the user holds.
     over: Value<Option<Place>>,
     /// The name of the last file, and its box.
@@ -85,27 +55,30 @@ pub struct Docking {
 }
 impl Docking {
     pub fn new(checks: &Checks) -> Entity<Self> {
-        let dock = Rc::new(Dock::default());
+        let mut layout = DockLayout::from(DockNode::row(
+            SplitPosition::Fraction(0.5),
+            DockNode::tabs([NOTE, "plan"]),
+            DockNode::tabs(["log"]),
+        ));
+        layout.windows.push(DockWindow {
+            node: DockNode::tabs(["parts"]),
+            size: [340., 240.],
+            position: None,
+        });
+        let dock = DockState::new(layout);
         let note = Note {
             text: Value::default(),
             count: Value::new(0),
         };
-        dock.add(NOTE, "Note", &Entity::new(note), true);
-        dock.add(
-            "plan",
-            "Plan",
-            &Entity::new(Plain("Nothing is planned")),
-            true,
-        );
-        dock.add("log", "Log", &Entity::new(Plain("Nothing happened")), true);
-        dock.add("parts", "Parts", &Entity::new(Plain("No parts")), true);
-        let (left, right) = (Layout::tabs(&[NOTE, "plan"]), Layout::tabs(&["log"]));
-        dock.add_area(Layout::split(Axis::Row, 0.5, left, right));
-        dock.add_area(Layout::tabs(&["parts"]));
+        dock.add(NOTE, DockPanel::new("Note", &Entity::new(note)));
+        for (name, title, text) in [
+            ("plan", "Plan", "Nothing is planned"),
+            ("log", "Log", "Nothing happened"),
+            ("parts", "Parts", "No parts"),
+        ] {
+            dock.add(name, DockPanel::new(title, &Entity::new(Plain(text))));
+        }
         let page = Self {
-            areas: [0, 1].map(|area| Entity::new(DockArea::new(&dock, area))),
-            second: None,
-            is_open: Value::new(false),
             over: Value::default(),
             dropped: Value::default(),
             inside: checks.seen(
@@ -114,7 +87,7 @@ impl Docking {
             ),
             outside: checks.seen(
                 "outside",
-                "Drag the tab “Note” into the window “Second”. Move that window first if it covers this one.",
+                "Drag the tab “Note” into the window “Parts”, or out of all windows. Move that window first if it covers this one.",
             ),
             state: checks.judged("state", "The word and the number went along each time."),
             file: checks.seen(
@@ -123,7 +96,7 @@ impl Docking {
             ),
             dock: dock.clone(),
         };
-        let places = derive(move || [dock.layout(0), dock.layout(1)]);
+        let places = derive(move || dock.layout());
         let start = places.get();
         let page = Entity::new(page);
         page.update(|_, cx| {
@@ -133,15 +106,11 @@ impl Docking {
         });
         page
     }
-    fn look(&self, start: &[Layout; 2], now: &[Layout; 2]) {
-        // The window closed, which brings its panels here too.
-        if !self.is_open.get() {
-            return;
-        }
-        let has = |layout: &Layout| layout.panels().iter().any(|p| p == NOTE);
-        if has(&now[1]) {
-            self.outside.see("the panel is in the second window");
-        } else if now[0].panels() != start[0].panels() {
+    fn look(&self, start: &DockLayout, now: &DockLayout) {
+        let has = |window: &DockWindow| window.node.panels().contains(&NOTE);
+        if now.windows.iter().any(has) {
+            self.outside.see("the panel is in another window");
+        } else if now.windows.len() == 1 && now.main.panels() != start.main.panels() {
             self.inside.see("the panel has another place");
         }
     }
@@ -149,16 +118,6 @@ impl Docking {
         [&self.inside, &self.outside, &self.state, &self.file]
             .map(Check::clone)
             .to_vec()
-    }
-    fn open_second(&mut self, cx: &mut Cx<'_, Self>) {
-        let second = Second {
-            dock: self.dock.clone(),
-            area: self.areas[1].clone(),
-            is_open: self.is_open.clone(),
-        };
-        self.is_open.set(true);
-        let options = WindowOptions::new("Second").size([340., 240.]);
-        self.second = Some(cx.open_window(options.saved_as("second"), &Entity::new(second)));
     }
     fn drop_files(&self, place: Place, e: &DragEvent<Files>) {
         let paths = &e.payload.paths;
@@ -206,12 +165,6 @@ impl Docking {
 }
 impl View for Docking {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.on_mount(|this, cx| this.open_second(cx));
-        ui.on_unmount(|this, _| {
-            if let Some(second) = this.second.take() {
-                second.close();
-            }
-        });
         ui.column().fill_width().fill_height().gap(12.).show(|ui| {
             ui.stack()
                 .fill_width()
@@ -220,15 +173,8 @@ impl View for Docking {
                 .border_color(theme::DIVIDER)
                 .background(theme::BACKGROUND)
                 .show(|ui| {
-                    ui.view(&self.areas[0]);
+                    ui.add(dock(&self.dock));
                 });
-            ui.when(
-                |this| !this.is_open.get(),
-                |_, ui| {
-                    ui.button("Open the second window")
-                        .on_click(|this, cx| this.open_second(cx));
-                },
-            );
             ui.row().fill_width().gap(12.).show(|ui| {
                 self.show_box(Place::Left, ui);
                 self.show_box(Place::Right, ui);
