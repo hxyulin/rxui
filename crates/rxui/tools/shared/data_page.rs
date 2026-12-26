@@ -1,7 +1,7 @@
 //! One page with a table, a tree, a toolbar, menus and toasts.
 use rxui::{
-    Align, Command, Entity, Icon, Key, ListValue, Menu, MenuItem, MenuRole, Role, Row, Selection,
-    Ui, Value, View, controls::*, theme,
+    Align, Command, Cx, Entity, Icon, Key, ListValue, Menu, MenuItem, MenuRole, Role, Row,
+    Selection, Ui, Value, View, controls::*, theme,
 };
 
 pub struct File {
@@ -94,7 +94,7 @@ impl Page {
     fn file_menu(&self, ui: &Ui<'_, Self>) -> Menu {
         let toggle = |value: &Value<bool>| {
             let value = value.clone();
-            ui.listener(move |_: &mut Self, (), _| value.update(|on| *on = !*on))
+            move |_: &mut Self, _: &mut Cx<'_, Self>| value.toggle()
         };
         let recent = Menu::new("Open recent")
             .item(MenuItem::new("design.md"))
@@ -110,12 +110,12 @@ impl Page {
             .item(
                 MenuItem::new("Grid")
                     .checked(&self.has_grid)
-                    .on_click(toggle(&self.has_grid)),
+                    .on_click(ui, toggle(&self.has_grid)),
             )
             .item(
                 MenuItem::new("Wrap lines")
                     .checked(&self.has_wrap)
-                    .on_click(toggle(&self.has_wrap)),
+                    .on_click(ui, toggle(&self.has_wrap)),
             )
             .separator()
             .role(MenuRole::Copy)
@@ -126,13 +126,12 @@ impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         let file = self.file_menu(ui);
         ui.stack()
-            .fill_width()
-            .fill_height()
+            .fill()
             .background(theme::BACKGROUND)
             .on_command(&self.commands.save, |_, _| {})
             .on_command(&self.commands.find, |_, _| {})
             .show(|ui| {
-                ui.column().fill_width().fill_height().show(|ui| {
+                ui.column().fill().show(|ui| {
                     ui.add(toasts(&self.messages));
                     ui.row()
                         .fill_width()
@@ -142,12 +141,11 @@ impl View for Page {
                         .border_bottom(1.)
                         .border_color(theme::DIVIDER)
                         .show(|ui| {
-                            ui.button("File")
-                                .on_click(|this, _| this.menu.update(|open| *open = !*open));
+                            ui.button("File").on_click(|this, _| this.menu.toggle());
                             ui.add(menu(&self.menu, &file));
                             ui.add(self.bar(ui)).fill_width();
                         });
-                    ui.row().fill_width().fill_height().show(|ui| {
+                    ui.row().fill().show(|ui| {
                         ui.column()
                             .width(240.)
                             .fill_height()
@@ -160,10 +158,7 @@ impl View for Page {
                                     .fill_height()
                                     .accessibility_label("Files");
                             });
-                        ui.add(self.table(ui))
-                            .fill_width()
-                            .fill_height()
-                            .accessibility_label("Sizes");
+                        ui.add(self.table(ui)).fill().accessibility_label("Sizes");
                     });
                 });
                 ui.add(context_menu(&self.menu_at, &file));
@@ -174,7 +169,7 @@ impl Page {
     fn bar(&self, ui: &Ui<'_, Self>) -> Toolbar {
         let toggle = |value: &Value<bool>| {
             let value = value.clone();
-            ui.listener(move |_: &mut Self, (), _| value.update(|on| *on = !*on))
+            move |_: &mut Self, _: &mut Cx<'_, Self>| value.toggle()
         };
         toolbar(|bar| {
             bar.labeled_item(MenuItem::command(&self.commands.save).icon(Icon::SAVE));
@@ -185,12 +180,12 @@ impl Page {
                 MenuItem::new("Grid")
                     .icon(Icon::LAYOUT_GRID)
                     .checked(&self.has_grid)
-                    .on_click(toggle(&self.has_grid)),
+                    .on_click(ui, toggle(&self.has_grid)),
             );
             bar.item(
                 MenuItem::new("Wrap lines")
                     .checked(&self.has_wrap)
-                    .on_click(toggle(&self.has_wrap)),
+                    .on_click(ui, toggle(&self.has_wrap)),
             );
             bar.separator();
             bar.menu(
@@ -230,7 +225,7 @@ impl Page {
                 rows.reverse();
             }
         });
-        let remove = ui.listener(|this: &mut Self, row, _| drop(this.files.take(row)));
+        let remove = ui.listener(|this, row, _| drop(this.files.remove(row)));
         let [name, size] = &self.widths;
         table(&files, theme::ROW_HEIGHT)
             .column("name", "Name", Width::pixels(name), |_, file, out| {

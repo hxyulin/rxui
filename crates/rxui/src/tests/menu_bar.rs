@@ -1,7 +1,7 @@
 //! The menu bar in the window, with pointer and keys.
 use crate::controls::menu_bar;
 use crate::{
-    Command, Key, KeyCode, Menu, MenuBar, MenuItem, RawKeyEvent, Role, TestUi, Ui, Value, View,
+    Command, Cx, Key, KeyCode, Menu, MenuBar, MenuItem, RawKeyEvent, Role, TestUi, Ui, Value, View,
     WindowEvent,
 };
 
@@ -12,23 +12,24 @@ struct Page {
     /// With the shortcut Alt+H.
     hide: Command,
 }
+/// What a click on an item writes.
+fn write(what: &'static str) -> impl Fn(&mut Page, &mut Cx<'_, Page>) + 'static {
+    move |this, _| this.log.update(|log| log.push_str(what))
+}
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.on_mount(|this, cx| {
-            let log = |what: &'static str| {
-                cx.listener(move |this: &mut Self, (), _| {
-                    this.log.update(|log| log.push_str(what));
-                })
-            };
-            let recent = Menu::new("Recent").item(MenuItem::new("Alpha").on_click(log("alpha ")));
+            let recent =
+                Menu::new("Recent").item(MenuItem::new("Alpha").on_click(cx, write("alpha ")));
             let file = Menu::new("File")
-                .item(MenuItem::new("New").on_click(log("new ")))
+                .item(MenuItem::new("New").on_click(cx, write("new ")))
                 .submenu(recent)
                 .item(MenuItem::command(&this.save));
-            let go = Menu::new("Go").item(MenuItem::new("Back").on_click(log("back ")));
-            let help = Menu::new("Help").item(MenuItem::command(&this.hide).on_click(log("hide ")));
-            let bar =
-                MenuBar::new().app_item(MenuItem::new("Settings…").on_click(log("settings ")));
+            let go = Menu::new("Go").item(MenuItem::new("Back").on_click(cx, write("back ")));
+            let help =
+                Menu::new("Help").item(MenuItem::command(&this.hide).on_click(cx, write("hide ")));
+            let bar = MenuBar::new()
+                .app_item(MenuItem::new("Settings…").on_click(cx, write("settings ")));
             cx.set_menus(bar.menu(file).menu(go).menu(help));
         });
         ui.column().show(|ui| {
@@ -59,7 +60,10 @@ fn page() -> TestUi<Page> {
     t
 }
 fn alt(t: &mut TestUi<Page>, is_down: bool) {
-    t.raw_key(RawKeyEvent::new(KeyCode::AltLeft, is_down));
+    t.raw_key(match is_down {
+        true => RawKeyEvent::press(KeyCode::AltLeft),
+        false => RawKeyEvent::release(KeyCode::AltLeft),
+    });
 }
 fn tap_alt(t: &mut TestUi<Page>) {
     alt(t, true);

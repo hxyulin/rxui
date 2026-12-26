@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 
 /// How the application chooses among its [`Themes`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ThemeMode {
     /// As the system is set, also for high contrast.
     #[default]
@@ -19,6 +20,7 @@ pub enum ThemeMode {
 }
 /// How much room controls and text take. It counts for all windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Density {
     /// Text of 13 points in controls that are 28 high.
     #[default]

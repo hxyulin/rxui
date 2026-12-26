@@ -71,13 +71,13 @@ fn rows_follow_the_list() {
     // Three bindings for the new row, and none for the others.
     assert_eq!((frame.bindings, frame.parts), (3, 1));
     t.compare_with_new("insert");
-    list.remove(0);
+    list.remove_at(0);
     list.push(signal("y", 3.));
     list.move_row(0, 2);
     assert_eq!(t.frame().bindings, 3);
     assert_eq!(t.screen.text(), "b 1.0V + c 1.0V + x 2.0V + y 3.0V +");
     t.compare_with_new("remove, push and move");
-    list.set(1, signal("new", 4.));
+    list.set_at(1, signal("new", 4.));
     assert_eq!(t.frame().bindings, 3);
     assert_eq!(t.screen.text(), "b 1.0V + new 4.0V + x 2.0V + y 3.0V +");
     t.compare_with_new("set");
@@ -85,7 +85,7 @@ fn rows_follow_the_list() {
 #[test]
 fn one_value_of_a_row_runs_one_binding() {
     let (mut t, list) = panel(&["a", "b", "c"]);
-    list.get(1).unwrap().voltage.set(9.);
+    list.get_at(1).unwrap().voltage.set(9.);
     let frame = t.frame();
     assert_eq!((frame.bindings, frame.laid_out, frame.texts), (1, 0, 1));
     assert_eq!(t.screen.text(), "a 1.0V + b 9.0V + c 1.0V +");
@@ -93,9 +93,9 @@ fn one_value_of_a_row_runs_one_binding() {
 #[test]
 fn a_row_can_go_while_its_value_changes() {
     let (mut t, list) = panel(&["a", "b", "c"]);
-    let row = list.get(1).unwrap();
+    let row = list.get_at(1).unwrap();
     row.voltage.set(5.);
-    list.remove(1);
+    list.remove_at(1);
     row.voltage.set(6.);
     assert_eq!(t.frame().bindings, 0);
     assert_eq!(t.screen.text(), "a 1.0V + c 1.0V +");
@@ -103,21 +103,21 @@ fn a_row_can_go_while_its_value_changes() {
     assert_eq!(t.frame().bindings, 0);
     // A row that comes and goes in one frame never shows.
     list.push(signal("d", 1.));
-    list.remove(2);
+    list.remove_at(2);
     assert_eq!(t.text(), "a 1.0V + c 1.0V +");
     t.compare_with_new("after removal");
 }
 #[test]
 fn a_reused_slot_starts_new() {
     let (mut t, list) = panel(&["a", "b", "c"]);
-    let old = list.get(1).unwrap();
+    let old = list.get_at(1).unwrap();
     let selection = t.view.peek(|v| v.selection.clone());
     t.click("b");
     selection.select(&old);
     t.frame();
     let place = t.find("b");
     assert!(t.window.tree.has(place, crate::tree::flag::HOVER));
-    list.remove(1);
+    list.remove_at(1);
     list.insert(1, signal("new", 2.));
     // The pointer is not over the new row while it has no size yet, so look before the frame
     // finds it again.
@@ -127,14 +127,14 @@ fn a_reused_slot_starts_new() {
     assert!(!t.window.tree.has(place, crate::tree::flag::HOVER));
     // The new row is not selected, although it uses the slot of the old one.
     assert_eq!(
-        selection.get().and_then(|id| list.find(id)).map(|_| ()),
+        selection.get().and_then(|id| list.get(id)).map(|_| ()),
         None
     );
     assert!(t.screen.shown().iter().all(|s| s.color != Color::theme(1)));
     old.voltage.set(8.);
     let frame = t.frame();
     assert_eq!((frame.bindings, frame.instances), (0, 0));
-    list.get(1).unwrap().voltage.set(3.);
+    list.get_at(1).unwrap().voltage.set(3.);
     assert_eq!(t.frame().bindings, 1);
     assert_eq!(t.screen.text(), "a 1.0V + new 3.0V + c 1.0V +");
 }
@@ -144,9 +144,9 @@ fn a_selection_updates_two_rows() {
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     let (mut t, list) = panel(&names);
     let selection = t.view.peek(|v| v.selection.clone());
-    selection.select(&list.get(2).unwrap());
+    selection.select(&list.get_at(2).unwrap());
     assert_eq!(t.frame().bindings, 1);
-    selection.select(&list.get(7).unwrap());
+    selection.select(&list.get_at(7).unwrap());
     let frame = t.frame();
     assert_eq!((frame.bindings, frame.laid_out), (2, 0));
     t.compare_with_new("selection");
@@ -190,7 +190,7 @@ fn two_views_of_one_list_have_two_selections() {
         )
     };
     let (mut a, mut b) = (Test::new(half()), Test::new(half()));
-    let id = |at: usize| Some(Row::id(&list.get(at).unwrap()));
+    let id = |at: usize| Some(Row::id(&list.get_at(at).unwrap()));
     let colored = |t: &Test<Half>, n: u32| {
         let shown = t.screen.shown();
         shown.iter().filter(|s| s.color == Color::theme(n)).count()
@@ -213,7 +213,7 @@ fn two_views_of_one_list_have_two_selections() {
         a.compare_with_new("two selections");
     }
     assert!(first.followers() < 10);
-    list.remove(29 % 5);
+    list.remove_at(29 % 5);
     a.frame();
     assert_eq!(colored(&a, 1), 0);
     first.set(None);
@@ -222,11 +222,11 @@ fn two_views_of_one_list_have_two_selections() {
 #[test]
 fn listeners_of_rows_see_the_current_row() {
     let (mut t, list) = panel(&["a", "b"]);
-    list.set(0, signal("changed", 1.));
+    list.set_at(0, signal("changed", 1.));
     t.frame();
     t.click("+");
     assert!(t.text().ends_with("changed"));
-    list.remove(0);
+    list.remove_at(0);
     t.frame();
     t.click("+");
     assert!(t.text().ends_with("+ b"));
@@ -257,9 +257,9 @@ fn a_filtered_list_keeps_rows() {
     assert_eq!(t.screen.text(), "peach=1 pear=1");
     t.compare_with_new("filtered");
     // A value of a hidden row, and one of a shown row.
-    list.get(1).unwrap().voltage.set(5.);
+    list.get_at(1).unwrap().voltage.set(5.);
     assert_eq!(t.frame().bindings, 0);
-    list.get(0).unwrap().voltage.set(5.);
+    list.get_at(0).unwrap().voltage.set(5.);
     assert_eq!(t.text(), "peach=1 pear=5");
     list.push(signal("peanut", 2.));
     assert_eq!(t.text(), "peach=1 peanut=2 pear=5");
@@ -316,13 +316,13 @@ fn parts_and_conditions_work_in_rows() {
     let list = ListValue::from([signal("a", 1.), signal("b", 6.)]);
     let mut t = Test::new(Mixed(list.clone()));
     assert_eq!(t.screen.text().replace(' ', ""), "a|bhigh6||");
-    list.get(0).unwrap().voltage.set(7.);
+    list.get_at(0).unwrap().voltage.set(7.);
     assert_eq!(t.text().replace(' ', ""), "ahigh7|||bhigh6||");
     t.compare_with_new("condition");
     t.click("7");
-    list.remove(1);
+    list.remove_at(1);
     assert_eq!(t.text(), "a");
-    list.set(0, signal("c", 2.));
+    list.set_at(0, signal("c", 2.));
     assert_eq!(t.text(), "c||");
     t.compare_with_new("set");
 }
@@ -370,7 +370,7 @@ fn functions_of_rows_capture_and_hear_all_events() {
     t.window.pointer_moved([5., 25.]);
     t.window.pointer_pressed(crate::PointerButton::Primary);
     t.window.wheel([0., 3.]);
-    list.set(1, 7);
+    list.set_at(1, 7);
     t.frame();
     t.window.wheel([0., 4.]);
     t.window.pointer_left();
@@ -403,7 +403,7 @@ fn a_new_template_keeps_rows_of_the_same_structure() {
     assert_eq!(t.text(), "1 v2 2 v2");
     assert_eq!(t.find("2"), second);
     t.compare_with_new("same structure");
-    list.get(1).unwrap().voltage.set(5.);
+    list.get_at(1).unwrap().voltage.set(5.);
     assert_eq!(t.frame().bindings, 1);
     list.push(signal("c", 7.));
     assert_eq!(t.text(), "1 v2 5 v2 7 v2");
@@ -447,7 +447,7 @@ fn a_virtual_list_creates_only_rows_near_the_view() {
     t.window.wheel([0., 1e9]);
     assert!(t.text().ends_with("99999 end"));
     list.push(100_000);
-    list.remove(0);
+    list.remove_at(0);
     // The visible rows keep their place.
     assert!(t.text().ends_with("98 end 99999 end"));
     t.window.wheel([0., 1e9]);
@@ -544,7 +544,7 @@ fn a_list_keeps_its_offset_when_something_appears_beside_it() {
     // Fewer rows still move it back.
     t.view.peek(|v| {
         while v.0.len() > 15 {
-            v.0.remove(0);
+            v.0.remove_at(0);
         }
     });
     t.frame();

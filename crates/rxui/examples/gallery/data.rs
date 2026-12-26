@@ -97,11 +97,10 @@ impl Data {
         }
     }
     fn close_all(&self, ui: &Ui<'_, Self>) -> MenuItem {
-        let close = ui.listener(|this: &mut Self, (), _| this.tree.replace_open([]));
-        MenuItem::new("Close all folders").on_click(close)
+        MenuItem::new("Close all folders").on_click(ui, |this, _| this.tree.replace_open([]))
     }
     fn tools(&self, ui: &Ui<'_, Self>) -> Toolbar {
-        let open = ui.listener(|this: &mut Self, (), _| {
+        let open = MenuItem::new("Open all folders").on_click(ui, |this, _| {
             let folders = this.files.with(|files| {
                 let folders = files.iter().filter(|file| file.is_folder());
                 folders.map(|file| file.path.clone()).collect::<Vec<_>>()
@@ -109,21 +108,19 @@ impl Data {
             this.tree.replace_open(folders);
         });
         toolbar(|bar| {
-            let open = MenuItem::new("Open all folders").on_click(open);
             bar.item(open.icon(Icon::FOLDER_OPEN));
             bar.item(self.close_all(ui).icon(Icon::FOLDER));
             bar.separator();
             let sizes = [("Name", Column::Name), ("Size", Column::Size)];
             let order = sizes.map(|(title, column)| {
-                let sort = ui.listener(move |this: &mut Self, (), _| {
+                MenuItem::new(title).on_click(ui, move |this, _| {
                     this.sort.set(Some(Sort {
                         column,
                         is_descending: false,
                     }));
-                });
-                MenuItem::new(title).on_click(sort)
+                })
             });
-            bar.menu(order.into_iter().fold(Menu::new("Sort by"), Menu::item));
+            bar.menu(Menu::new("Sort by").items(order));
         })
     }
     fn nodes(&self) -> impl Control<Self> + use<> {
@@ -138,8 +135,7 @@ impl Data {
         .selection(&self.node)
         .search_by(|file| file.name().to_owned())
     }
-    fn table(&self, ui: &Ui<'_, Self>) -> impl Control<Self> + use<> {
-        let remove = ui.listener(|this: &mut Self, row, _| drop(this.files.take(row)));
+    fn table(&self) -> impl Control<Self> + use<> {
         table(&self.shown, theme::ROW_HEIGHT)
             .column(
                 Column::Name,
@@ -164,7 +160,7 @@ impl Data {
             .column_with(Column::Remove, "", Width::fixed(40.), move |ui| {
                 ui.icon_button(Icon::TRASH, "Remove")
                     .height(theme::ROW_HEIGHT)
-                    .on_click(move |_, file, _| remove.call(Row::id(file)));
+                    .on_click(|this: &mut Self, file, _| drop(this.files.remove(Row::id(file))));
             })
             .align(Align::Center)
             .unsorted()
@@ -176,30 +172,25 @@ impl Data {
 
 impl View for Data {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().show(|ui| {
+        ui.column().fill().show(|ui| {
             ui.add(self.tools(ui)).fill_width();
             let nodes = ui.content(|this, ui| {
                 ui.add(this.nodes())
-                    .fill_width()
-                    .fill_height()
+                    .fill()
                     .accessibility_label("Files")
                     .on_context_menu(|this, e, _| this.menu_at.set(Some(e.position)));
                 let menu = Menu::new("Files").item(this.close_all(ui));
                 ui.add(context_menu(&this.menu_at, &menu));
             });
             let rows = ui.content(|this, ui| {
-                ui.add(this.table(ui))
-                    .fill_width()
-                    .fill_height()
-                    .accessibility_label("Sizes");
+                ui.add(this.table()).fill().accessibility_label("Sizes");
             });
             ui.add(
                 split_row(&self.split, nodes, rows)
                     .min(160., 300.)
                     .label("Width of the files"),
             )
-            .fill_width()
-            .fill_height();
+            .fill();
         });
     }
 }

@@ -101,6 +101,11 @@ pub trait AnyUi: Sealed {
 }
 /// Hides the private type in [`AnyUi`].
 pub struct SiteOf(Site);
+impl fmt::Debug for SiteOf {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SiteOf").finish_non_exhaustive()
+    }
+}
 
 /// Creates the elements of a view or a part of it.
 pub struct Ui<'a, V: 'static> {
@@ -1233,6 +1238,13 @@ impl<'u, U: AnyUi, K> Element<'u, U, K> {
         /// Takes the height that is left, or the whole height if it is not in a column.
         fill_height() node {
             node.unbind(Target::Height); node.style.layout.size[1] = Length::new(Length::FILL, 1.); }
+        /// Takes the room that is left in both directions: [`Self::fill_width`] and
+        /// [`Self::fill_height`].
+        fill() node {
+            node.unbind(Target::Width);
+            node.unbind(Target::Height);
+            node.style.layout.size = [Length::new(Length::FILL, 1.); 2];
+        }
         /// Like [`Self::fill_width`], with a part of the room that grows with `weight`.
         fill_width_weight(weight: f32) node {
             node.unbind(Target::Width);

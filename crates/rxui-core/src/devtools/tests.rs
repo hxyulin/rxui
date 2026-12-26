@@ -38,11 +38,13 @@ impl View for Form {
         ui.column().width(400.).height(300.).show(|ui| {
             ui.row().show(|ui| {
                 for name in ["first", "second"] {
-                    ui.button("Save").key(name).width(80.).height(20.).on_click(
-                        |this: &mut Self, _| {
+                    ui.button("Save")
+                        .key(name)
+                        .width(80.)
+                        .height(20.)
+                        .on_click(|this, _| {
                             this.saved.update(|n| *n += 1);
-                        },
-                    );
+                        });
                 }
                 ui.button("Undo")
                     .key(7)

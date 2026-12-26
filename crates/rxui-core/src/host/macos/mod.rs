@@ -297,7 +297,8 @@ impl State {
         let options = opening.options.clone();
         let chosen = attributes.position;
         let is_free = !options.is_fullscreen && !attributes.maximized;
-        let native = (event_loop.create_window(attributes)).map_err(AppError::Window)?;
+        let native =
+            (event_loop.create_window(attributes)).map_err(|e| AppError::Window(e.into()))?;
         if is_free {
             // winit opens the content there, and not the frame. Without a place, it takes the middle.
             let place = chosen.or_else(|| {

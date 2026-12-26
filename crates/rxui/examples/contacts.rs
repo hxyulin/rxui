@@ -55,13 +55,13 @@ impl Contacts {
         let Some(id) = self.selection.get() else {
             return;
         };
-        if let (Some(index), Some(row)) = (self.contacts.position(id), self.contacts.take(id)) {
+        if let (Some(index), Some(row)) = (self.contacts.position(id), self.contacts.remove(id)) {
             self.undo.push(Step::Insert(index, row));
             cx.notify();
         }
     }
     fn rename(&mut self, id: RowId, name: String, cx: &mut Cx<'_, Self>) {
-        if let Some(old) = self.contacts.find(id) {
+        if let Some(old) = self.contacts.get(id) {
             self.undo.push(Step::Change(id, (*old).clone()));
             self.contacts.update(id, |contact| contact.name = name);
             cx.notify();
@@ -85,8 +85,7 @@ impl Contacts {
 impl View for Contacts {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.row()
-            .fill_width()
-            .fill_height()
+            .fill()
             .on_command_when(
                 &self.delete,
                 |this| this.selection.get().is_some(),
@@ -114,14 +113,14 @@ impl View for Contacts {
                         };
                         ui.text_input_with(move |this, out| {
                             this.contacts
-                                .find(id)
+                                .get(id)
                                 .map_or(Ok(()), |row| out.push(&row.name))
                         })
                         .accessibility_label("Name")
                         .on_propose(move |this, name, cx| this.rename(id, name, cx));
                         ui.text(move |this, out| {
                             this.contacts
-                                .find(id)
+                                .get(id)
                                 .map_or(Ok(()), |row| out.push(&row.phone))
                         });
                     });
@@ -164,13 +163,13 @@ fn a_new_name_can_be_undone() {
     t.click((Role::TextInput, "Name"));
     t.write("!");
     assert_eq!(
-        t.read(|this| this.contacts.get(2).unwrap().name.clone()),
+        t.read(|this| this.contacts.get_at(2).unwrap().name.clone()),
         "Linus!"
     );
     t.click("Undo");
     t.find((Role::TextInput, "Name"));
     assert_eq!(
-        t.read(|this| this.contacts.get(2).unwrap().name.clone()),
+        t.read(|this| this.contacts.get_at(2).unwrap().name.clone()),
         "Linus"
     );
 }

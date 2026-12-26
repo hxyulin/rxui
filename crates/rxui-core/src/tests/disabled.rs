@@ -87,7 +87,7 @@ fn an_input_in_a_disabled_container_cannot_be_edited() {
 fn rows_are_disabled_one_by_one() {
     let mut t = form();
     t.click("row");
-    t.view.peek(|v| v.rows.get(0).unwrap().set(true));
+    t.view.peek(|v| v.rows.get_at(0).unwrap().set(true));
     t.frame();
     t.click("row");
     assert_eq!(t.view.peek(|v| v.clicks.get()), 10);

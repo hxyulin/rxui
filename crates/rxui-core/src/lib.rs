@@ -132,7 +132,7 @@ pub use canvas::{Canvas, Plot, Stroke, TextStyle, Transform};
 pub use close::CloseRequest;
 pub use commands::Command;
 pub use drag::{DragEvent, Files};
-pub use entity::{Cx, Entity, Listener, Setup, WeakEntity};
+pub use entity::{Cx, Entity, Listener, Listens, Setup, WeakEntity};
 pub use files::FileDialog;
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
 pub use heights::RowHeight;
@@ -140,7 +140,7 @@ pub use heights::RowHeight;
     any(target_os = "macos", target_os = "linux", windows),
     feature = "native"
 ))]
-pub use host::{App, AppError, AppIcon};
+pub use host::{App, AppError};
 pub use icon::{Icon, IconError};
 pub use image::{Image, ImageError, ImageFit};
 pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent, WheelPhase};
@@ -166,7 +166,7 @@ pub use source::{DialogState, OpenState};
 pub use standard_text::StandardText;
 pub use style::{Align, Ellipsis, Gradient, Justify, Shadow, Size, TextRole};
 pub use tasks::{TaskError, TaskResult};
-pub use test_ui::{Find, TestElement, TestPicture, TestUi, Wishes};
+pub use test_ui::{Find, Requested, TestElement, TestPicture, TestUi};
 pub use text::FontFamily;
 pub use text_line::TextLine;
 pub use text_target::{TextContext, TextEvent};

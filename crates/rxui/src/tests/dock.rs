@@ -2,7 +2,7 @@
 use super::testing::Log;
 use crate::controls::*;
 use crate::{
-    Command, Entity, Find, Icon, Key, KeyEvent, MenuItem, Modifiers, PointerButton, Role, Side,
+    Command, Cx, Entity, Find, Icon, Key, KeyEvent, MenuItem, Modifiers, PointerButton, Role, Side,
     TestUi, Ui, Value, View, WindowId, theme,
 };
 
@@ -31,14 +31,15 @@ impl View for Desk {
         let empty = ui.content(|_, ui| {
             ui.label("nothing is open");
         });
-        let commit = ui.listener(|this: &mut Self, layout: DockLayout, _| {
-            this.log.add(layout.panels().concat());
-        });
-        let mut dock = dock(&self.state).empty(empty).on_commit(commit);
+        let mut dock = dock(&self.state)
+            .empty(empty)
+            .on_commit(ui, |this, layout, _| {
+                this.log.add(layout.panels().concat());
+            });
         if self.asks {
-            dock = dock.on_close(ui.listener(|this: &mut Self, name: String, _| {
+            dock = dock.on_close(ui, |this, name, _| {
                 this.log.add(format!("?{name}"));
-            }));
+            });
         }
         ui.add(dock);
     }
@@ -208,7 +209,7 @@ fn a_panel_gets_a_window_and_comes_home() {
     );
     let window = t.windows()[1];
     t.switch_to(window);
-    assert_eq!(t.wishes().title, "Panel A");
+    assert_eq!(t.requested().title, "Panel A");
     assert!(t.has("kept"));
     // As large as it was.
     assert_eq!(state.layout().windows[0].size, [300., 401.]);
@@ -223,7 +224,7 @@ fn a_panel_gets_a_window_and_comes_home() {
     t.switch_to(window);
     assert!(drag(&mut t, "A", (here, [10., 9.])));
     t.switch_to(window);
-    assert_eq!(t.wishes().title, "Panel D");
+    assert_eq!(t.requested().title, "Panel D");
     log.take();
     assert!(t.request_close());
     assert_eq!(log.take(), "abcd");
@@ -566,9 +567,11 @@ fn the_application_changes_the_menu_and_adds_buttons() {
     struct Own(DockState, Value<String>);
     impl View for Own {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            let run = ui.listener(|this: &mut Self, (), _| this.1.update(|log| log.push('!')));
-            let pin = MenuItem::new("Pin").on_click(run.clone());
-            let split = MenuItem::new("Split").icon(Icon::COLUMNS_2).on_click(run);
+            let run = |this: &mut Self, _: &mut Cx<'_, Self>| this.1.update(|log| log.push('!'));
+            let pin = MenuItem::new("Pin").on_click(ui, run);
+            let split = MenuItem::new("Split")
+                .icon(Icon::COLUMNS_2)
+                .on_click(ui, run);
             ui.add(
                 dock(&self.0)
                     .tab_menu(move |name, menu| match name {
@@ -755,8 +758,7 @@ impl View for Shell {
             cx.set_menus(crate::MenuBar::new().menu(file));
         });
         ui.column()
-            .fill_width()
-            .fill_height()
+            .fill()
             .on_command_when(&self.save, is_changed, |this, _| this.log.add("page"))
             .on_command(&self.wide, |_, cx| {
                 cx.window().expect("a key ran it").set_fullscreen(true);
@@ -831,9 +833,9 @@ fn commands_of_the_page_work_in_all_windows() {
     assert_eq!(log.take(), "page page");
     // The listener runs for the window of its view.
     assert!(t.key(Key::F(2)));
-    assert!(!t.wishes().is_fullscreen);
+    assert!(!t.requested().is_fullscreen);
     t.switch_to(main);
-    assert!(t.wishes().is_fullscreen);
+    assert!(t.requested().is_fullscreen);
     t.switch_to(own);
 
     // The key and the menu follow the page, also before it has drawn a frame.
@@ -889,14 +891,14 @@ fn a_panel_decides_about_its_window() {
     assert_eq!(state.layout().windows[0].size, [700., 300.]);
     let own = t.windows()[1];
     t.switch_to(own);
-    assert_eq!(t.wishes().title, "Log of today");
+    assert_eq!(t.requested().title, "Log of today");
     title.set("Log".into());
     t.settle();
-    assert_eq!(t.wishes().title, "Log");
+    assert_eq!(t.requested().title, "Log");
     // The title follows the panel that shows.
     state.move_panel("c", DockTarget::Tab("b", 1));
     t.settle();
-    assert_eq!(t.wishes().title, "C");
+    assert_eq!(t.requested().title, "C");
 
     // The size from a stored layout counts more.
     t.resize([500., 350.]);

@@ -148,7 +148,7 @@ fn a_selection_survives_the_filter() {
     let mut t = Test::new(Filtered::new(10_000));
     let (rows, filter) = t.view.peek(|v| (v.rows.clone(), v.filter.clone()));
     let selection = t.view.peek(|v| v.selection.clone());
-    let row = rows.get(3).unwrap();
+    let row = rows.get_at(3).unwrap();
     t.click("channel 00003");
     t.frame();
     assert_eq!(lit(&t), ["channel00003"]);
@@ -278,7 +278,7 @@ fn a_dashboard_needs_few_draws() {
     for i in 0..300 {
         number.set(10f64.powi(i % 9));
         line.set(wave(96, i as usize));
-        let row = services.get(i as usize * 7 % 200).unwrap();
+        let row = services.get_at(i as usize * 7 % 200).unwrap();
         row.state.set(i as usize % 3);
         row.load.set(10f64.powi(i % 5));
         if i % 10 == 0 {

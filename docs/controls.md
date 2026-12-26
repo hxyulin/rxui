@@ -51,14 +51,14 @@ margin, `disabled`, a tooltip and other properties.
 | Button | `ui.button("Save")`, with `primary()`, `quiet()` or `danger()`. `ui.icon_button(Icon::X, "Close")` |
 | Input | `ui.text_input(&name)`, `ui.text_area(&text)`, see [Text](text.md#inputs) |
 | Checkbox, switch | `checkbox(&is_on, "Wrap")`, `switch(&is_on, "Wi-Fi")`. With a `Value<Checked>`, a checkbox can be mixed |
-| Choice of a few | `radio(&unit).option(..)`, `segmented(&unit).option(..)` |
+| Choice of a few | `radio(&unit).option(..)`, `segmented(&unit).option(..)`. For options from data, `.options(all)`, also of a `select` |
 | Choice of many | `select(&size).option(..)`, `combobox(&items, \|item\| item.name.clone()).on_choose(..)` |
 | Number | `slider(&gain).range(0., 1.)`, `number_field(&size).range(6., 72.)` |
-| Tabs | `tabs(&page).tab(Page::Log, "Log")`. The content is `ui.switch(&page, ..)` below it |
+| Tabs | `tabs(&page).tab(Page::Log, "Log")`, or `.tabs(all)`. The content is `ui.switch(&page, ..)` below it |
 | Disclosure | `disclosure(&is_open, "Advanced")`. The content is `ui.when(..)` below it |
 | Split | `split_row(&position, ui.content(..), ui.content(..)).min(120., 240.)`, `split_column(..)` |
 | Field | `field("Name").help("..").error(&mistake).show(ui, \|ui\| ..)` |
-| Message | `callout(Tone::Danger, "..").action("Retry", listener)`, `toasts(&list)` |
+| Message | `callout(Tone::Danger, "..").action("Retry", ui, \|this, cx\| ..)`, `toasts(&list)` |
 | Progress | `progress(&part)` from 0 to 1, `indeterminate_progress()` without a number, `spinner()` |
 | Menu, toolbar | `menu_bar()`, `menu(&is_open, &file)`, `context_menu(&at, &file)`, `toolbar(\|bar\| ..)` |
 | Table, tree | See [Lists](lists.md#tables) |
@@ -79,15 +79,18 @@ struct Sharing {
 
 impl View for Sharing {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let ask = ui.listener(|this: &mut Self, wants: bool, _| match wants {
-            true => this.question.set(Some(())),
-            false => this.is_shared.set(false),
-        });
-        ui.add(switch(&self.is_shared, "Share").on_propose(ask));
+        ui.add(
+            switch(&self.is_shared, "Share").on_propose(ui, |this, wants, _| match wants {
+                true => this.question.set(Some(())),
+                false => this.is_shared.set(false),
+            }),
+        );
     }
 }
 ```
 
+- **The listener of a control takes `ui` first.** A control does not know its view, and `ui` tells the compiler what
+  `this` is. In a listener or a task, `cx` does the same.
 - **`on_commit`** runs once at the end of a drag or after a key. Use it to store a value or to add a step for undo.
 - To only react to a change, use [`cx.on_change`](state.md#reactions).
 - A control can also show a `Derived`. It then needs `on_propose`, because nobody can write a derived value.
@@ -143,11 +146,11 @@ struct Page {
 
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let grid = ui.listener(|this: &mut Self, (), _| this.has_grid.update(|is_on| *is_on = !*is_on));
+        let grid = MenuItem::new("Grid").checked(&self.has_grid);
         let file = Menu::new("File")
             .item(MenuItem::command(&self.save).icon(Icon::SAVE))
             .separator()
-            .item(MenuItem::new("Grid").checked(&self.has_grid).on_click(grid));
+            .item(grid.on_click(ui, |this, _| this.has_grid.toggle()));
         ui.column()
             .fill_height()
             .on_command(&self.save, |_, _| println!("saved"))
@@ -241,8 +244,12 @@ fn stepper(value: impl Into<Binding<i32>>, name: impl Into<Text>) -> Stepper {
 }
 
 impl Stepper {
-    fn on_propose(mut self, f: Listener<i32>) -> Self {
-        self.value = self.value.on_propose(f);
+    fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, i32, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.value = self.value.on_propose(ui, f);
         self
     }
 }
@@ -267,7 +274,8 @@ impl<V: 'static> Control<V> for Stepper {
 | --- | --- |
 | `Binding<T>` | The value. `propose(x)` writes it, or calls the listener of `on_propose` |
 | `Text`, `Prop<T>` | A text or a property that can follow a value |
-| `Listener<E>` | A function of the view, from `ui.listener(..)`. `call(event)` runs it |
+| `Listener<E>` | A function of the view that a control stores. `ui.listener(f)` makes it from the function of a method such as `on_propose`, and `call(event)` runs it |
+| `Listens` | What such a method takes before the function: `ui` or `cx` |
 | `Content` | Elements of the view, from `ui.content(..)`. `ui.insert(&content)` shows them |
 | `ui.keep(key, \|\| ..)` | State that the control keeps while it is shown, such as whether it is open |
 

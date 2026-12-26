@@ -25,6 +25,22 @@ pub(crate) fn premultiply(pixels: &mut [u8]) -> bool {
     false
 }
 
+/// Undoes [`premultiply`], as far as eight bits allow.
+#[cfg(any(test, all(any(target_os = "linux", windows), feature = "native")))]
+pub(crate) fn unmultiply(pixels: &mut [u8]) {
+    let light = &*LIGHT;
+    for [r, g, b, a] in pixels.as_chunks_mut::<4>().0 {
+        let alpha = u32::from(*a);
+        if alpha == 0 || alpha == 255 {
+            continue;
+        }
+        for v in [r, g, b] {
+            let whole = (u32::from(light.decode[usize::from(*v)]) * 255 + alpha / 2) / alpha;
+            *v = light.encode[whole.min(0xffff) as usize];
+        }
+    }
+}
+
 /// Weights are parts of this.
 const WHOLE: u32 = 1 << 15;
 /// The first pixel that a pixel of half the size covers, and the weights of the first three. An odd
@@ -95,6 +111,23 @@ pub(crate) fn halved([width, height]: [u32; 2], pixels: &[u8]) -> ([u32; 2], Vec
 mod tests {
     use super::*;
 
+    #[test]
+    fn unmultiply_undoes_premultiply() {
+        for alpha in [255, 200, 128, 64] {
+            let mut pixels: Vec<u8> = (0..=255).flat_map(|v| [v, 255 - v, 90, alpha]).collect();
+            let straight = pixels.clone();
+            premultiply(&mut pixels);
+            unmultiply(&mut pixels);
+            // Dark values lose steps when they get less light.
+            let most = if alpha == 255 { 0 } else { 4 };
+            for (at, (a, b)) in straight.iter().zip(&pixels).enumerate() {
+                assert!(
+                    a.abs_diff(*b) <= most,
+                    "{a} became {b} at {at}, alpha {alpha}"
+                );
+            }
+        }
+    }
     #[test]
     fn an_even_image_stays_even_at_each_size() {
         for size in [[1, 1], [2, 2], [3, 5], [7, 4], [1, 9], [640, 3], [33, 1]] {

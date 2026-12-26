@@ -185,7 +185,7 @@ fn all_processors_draw_the_same_pixels() {
             sum = (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
         }
     }
-    assert_eq!(sum, 0xd7ac_7ff6_d264_c08d, "{sum:#x}");
+    assert_eq!(sum, 0x6342_87f8_62a9_30b8, "{sum:#x}");
 }
 
 /// Few images again and again, above one color and above several, cut and whole, also after their

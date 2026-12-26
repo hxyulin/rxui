@@ -121,7 +121,7 @@ impl View for Everything {
 }
 
 fn some_image(n: u32) -> Option<Image> {
-    let image = |[w, h]: [u32; 2]| Image::from_rgba8(w, h, vec![9; (w * h) as usize * 4]).unwrap();
+    let image = |[w, h]: [u32; 2]| Image::from_rgba([w, h], vec![9; (w * h) as usize * 4]).unwrap();
     (n > 0).then(|| image([n * 30, 20]))
 }
 fn everything(r: &mut Random) -> Test<Everything> {
@@ -165,27 +165,29 @@ fn a_changed_window_looks_like_a_new_one() {
                             v.signals.insert(at, signal(&name, r.below(900).into()));
                         }
                         1 if n > 0 => {
-                            v.signals.remove(some(r));
+                            v.signals.remove_at(some(r));
                         }
                         2 if n > 0 => v.signals.move_row(some(r), some(r)),
-                        3 if n > 0 => v.signals.set(some(r), signal("set", r.below(900).into())),
+                        3 if n > 0 => v
+                            .signals
+                            .set_at(some(r), signal("set", r.below(900).into())),
                         4 | 5 if n > 0 => {
-                            let row = v.signals.get(some(r)).unwrap();
+                            let row = v.signals.get_at(some(r)).unwrap();
                             row.voltage
                                 .set(f64::from(r.below(2000)) * 10f64.powi(some(r) as i32 % 5));
                         }
                         6 => v.filter.set(r.below(4) as usize),
-                        7 => v.open.update(|o| *o = !*o),
+                        7 => v.open.toggle(),
                         8 => v.width.set(r.below(200) as f32),
                         9 => v.fade.set(r.below(5) as f32 / 4.),
-                        12 => v.popup.update(|o| *o = !*o),
+                        12 => v.popup.toggle(),
                         13 => v.image.set(some_image(r.below(4))),
                         10 => v.title.set("t".repeat(r.below(40) as usize)),
                         11 => {
                             v.plain = r.below(9) as usize;
                             cx.notify();
                             if n > 0 {
-                                let row = v.signals.get(some(r)).unwrap();
+                                let row = v.signals.get_at(some(r)).unwrap();
                                 v.selection.select(&row);
                             }
                         }
@@ -238,7 +240,7 @@ fn scrolling_and_resizing_leave_the_same_as_a_full_write() {
                     }
                     2 => t.view.peek(|v| {
                         let at = r.below(v.signals.len() as u32) as usize;
-                        v.signals.remove(at);
+                        v.signals.remove_at(at);
                         v.signals.insert(at / 2, signal("new", f64::from(step)));
                     }),
                     3 => t.view.peek(|v| {
@@ -246,7 +248,7 @@ fn scrolling_and_resizing_leave_the_same_as_a_full_write() {
                         v.image.set(some_image(r.below(4)));
                     }),
                     // This moves the scroll area.
-                    6 => t.view.peek(|v| v.open.update(|open| *open = !*open)),
+                    6 => t.view.peek(|v| v.open.toggle()),
                     _ => {
                         // The scroll area is beside the list of all rows.
                         let scroll = t.rect(t.kind(crate::tree::Kind::Scroll));

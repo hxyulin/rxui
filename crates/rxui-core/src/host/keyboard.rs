@@ -281,7 +281,7 @@ fn code(place: PhysicalKey) -> KeyCode {
                 return KeyCode::Char(c);
             }
             let number = name.strip_prefix('F').and_then(|n| n.parse().ok());
-            number.map_or(KeyCode::Other, KeyCode::Function)
+            number.map_or(KeyCode::Other, KeyCode::F)
         }
     }
 }
@@ -338,7 +338,7 @@ mod tests {
         let code = |place| code(PhysicalKey::Code(place));
         assert_eq!(code(Place::KeyW), KeyCode::Char('W'));
         assert_eq!(code(Place::Digit7), KeyCode::Char('7'));
-        assert_eq!(code(Place::F12), KeyCode::Function(12));
+        assert_eq!(code(Place::F12), KeyCode::F(12));
         assert_eq!(code(Place::ArrowUp), KeyCode::Up);
         assert_eq!(code(Place::Numpad7), KeyCode::Other);
         assert_eq!(code(Place::Fn), KeyCode::Other);

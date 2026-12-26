@@ -5,8 +5,8 @@ use super::{
 };
 use crate::{
     Align, Binding, Control, Cursor, Cx, ElementRef, Icon, Justify, Key, KeyEvent, Listener,
-    Modifiers, Out, PointerButton, Role, Row, RowHeight, RowId, RowUi, ScrollAxes, ScrollHandle,
-    Text, Ui, Value, derive, theme,
+    Listens, Modifiers, Out, PointerButton, Role, Row, RowHeight, RowId, RowUi, ScrollAxes,
+    ScrollHandle, Text, Ui, Value, derive, theme,
 };
 use std::{fmt, rc::Rc};
 
@@ -244,14 +244,22 @@ impl<V: 'static, R: TableRows, K: Clone + PartialEq + 'static> Table<V, R, K> {
     }
     /// Gets a new order instead of the value of [`Self::sort`], and can refuse it. It comes after
     /// that.
-    pub fn on_propose(mut self, f: Listener<Option<Sort<K>>>) -> Self {
-        self.sort = self.sort.map(|sort| sort.on_propose(f));
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, Option<Sort<K>>, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.sort = self.sort.map(|sort| sort.on_propose(ui, f));
         self
     }
     /// Runs once with a column and its new width after the user moved its edge, for example to store
     /// it.
-    pub fn on_commit(mut self, f: Listener<(K, f32)>) -> Self {
-        self.commit = Some(f);
+    pub fn on_commit<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, (K, f32), &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.commit = Some(ui.listener(f));
         self
     }
     /// Lets the user choose rows: a [`Selection`](crate::Selection) or a
@@ -268,8 +276,12 @@ impl<V: 'static, R: TableRows, K: Clone + PartialEq + 'static> Table<V, R, K> {
         self
     }
     /// A double click on a row, or Enter with a [`Self::selection`].
-    pub fn on_open(mut self, f: Listener<RowId>) -> Self {
-        self.open = Some(f);
+    pub fn on_open<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, RowId, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.open = Some(ui.listener(f));
         self
     }
     /// Typing the start of this text chooses the next row that has it. It needs a
@@ -439,7 +451,7 @@ impl<K: Clone + PartialEq + 'static> Header<K> {
         if let (Some(commit), Some(width)) = (&self.commit, self.heads[at].width.binding()) {
             let commit = commit.clone();
             // It gets the width after the application answered.
-            width.commit(&cx.listener(move |this: &mut Self, width, _| {
+            width.commit(&cx.listener(move |this, width, _| {
                 commit.call((this.heads[at].key.clone(), at_least(width)));
             }));
         }

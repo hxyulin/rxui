@@ -76,7 +76,7 @@ impl View for Movement {
                 }
             });
             ui.button("Details").on_click(|this, _| {
-                this.is_open.update(|is_open| *is_open = !*is_open);
+                this.is_open.toggle();
             });
             ui.when(
                 |this| this.is_open.get(),

@@ -141,7 +141,7 @@ fn what_closes_gives_its_places_back() {
         t.frame();
         // Some rows leave before the others.
         let (left, new) = ((n * 7 % 40) as usize, (n * 11 % 40) as usize);
-        rows.remove(left);
+        rows.remove_at(left);
         t.frame();
         rows.insert(new, n);
         if n % 10 == 9 {
@@ -154,7 +154,7 @@ fn what_closes_gives_its_places_back() {
         {
             *most = size.max(*most);
         }
-        rows.remove(new);
+        rows.remove_at(new);
         rows.insert(left, left as u32);
         movable.set(None);
         open.set(false);

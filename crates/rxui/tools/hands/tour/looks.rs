@@ -16,6 +16,7 @@ fn name(mode: ThemeMode) -> &'static str {
         ThemeMode::Light => "Light",
         ThemeMode::Dark => "Dark",
         ThemeMode::HighContrast => "High contrast",
+        _ => "Other",
     }
 }
 pub struct Looks {
@@ -58,7 +59,7 @@ impl Looks {
         let page = Entity::new(page);
         page.update(|_, cx| {
             let scheme = cx.system().color_scheme;
-            cx.on_change(&scheme, |this: &mut Self, scheme, _| {
+            cx.on_change(&scheme, |this, scheme, _| {
                 if this.mode.get() == ThemeMode::System {
                     this.system.see(match scheme {
                         Some(ColorScheme::Dark) => "the system became dark",
@@ -156,7 +157,7 @@ impl View for Looks {
             cx.set_theme_mode(ThemeMode::System);
             cx.set_density(Density::Balanced);
         });
-        ui.column().fill_width().fill_height().gap(18.).show(|ui| {
+        ui.column().fill().gap(18.).show(|ui| {
             ui.row().gap(6.).show(|ui| {
                 for mode in MODES {
                     let color = self.mode.derive(move |now| chosen(*now == mode));

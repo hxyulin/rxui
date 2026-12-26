@@ -146,7 +146,11 @@ impl Transform {
         [c * x - s * y + dx, s * x + c * y + dy]
     }
     fn size(self) -> f32 {
-        self.turn[0].hypot(self.turn[1])
+        match self.turn {
+            // A canvas asks for each shape, and few turn anything.
+            [scale, 0.] => scale.abs(),
+            [cos, sin] => cos.hypot(sin),
+        }
     }
     fn angle(self) -> f32 {
         self.turn[1].atan2(self.turn[0])
@@ -305,17 +309,21 @@ enum Shape {
         scale: f32,
         line: TextLine,
     },
-    Series {
-        series: Series,
-        plot: Plot,
-        stroke: Stroke,
-        /// Number of its instance among those of the element, and the samples written so far.
-        slot: u32,
-        written: Range<u64>,
-        /// The space of that instance, and how many samples each point of the line stands for.
-        space: u32,
-        every: u32,
-    },
+    // It is large, and few canvases have more than some, but one can have thousands of boxes.
+    Series(Box<Curve>),
+}
+/// A series on a canvas.
+#[derive(Clone, Debug, PartialEq)]
+struct Curve {
+    series: Series,
+    plot: Plot,
+    stroke: Stroke,
+    /// Number of its instance among those of the element, and the samples written so far.
+    slot: u32,
+    written: Range<u64>,
+    /// The space of that instance, and how many samples each point of the line stands for.
+    space: u32,
+    every: u32,
 }
 /// What a canvas drew last.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -390,13 +398,22 @@ impl<'a> Canvas<'a> {
     /// The most points of a [`Self::polyline`] or a polygon. Each pixel near the shape looks at all of
     /// them.
     pub const MAX_POINTS: usize = 256;
-    pub(crate) fn new(engine: &'a mut dyn TextEngine, size: [f32; 2], theme: Value<Theme>) -> Self {
+    /// Has room for as many shapes as the last drawing.
+    pub(crate) fn new(
+        engine: &'a mut dyn TextEngine,
+        size: [f32; 2],
+        theme: Value<Theme>,
+        last: &Drawing,
+    ) -> Self {
         Self {
             engine,
             size,
             theme,
             transform: Transform::NONE,
-            drawing: Drawing::default(),
+            drawing: Drawing {
+                shapes: Vec::with_capacity(last.shapes.len()),
+                ..Drawing::default()
+            },
         }
     }
     /// Width and height of the element. The closure runs again if they change.
@@ -734,7 +751,7 @@ impl<'a> Canvas<'a> {
         let [_, step, high, unit] = plot.scale(series);
         let is_shown = area[2] > 0. && area[3] > 0. && step > 0.;
         if is_finite(&area) && is_finite(&[step, high, unit]) && is_shown && stroke.is_shown() {
-            self.drawing.shapes.push(Shape::Series {
+            self.drawing.shapes.push(Shape::Series(Box::new(Curve {
                 series: series.clone(),
                 plot,
                 stroke,
@@ -742,7 +759,7 @@ impl<'a> Canvas<'a> {
                 written: 0..0,
                 space: 0,
                 every: 1,
-            });
+            })));
         }
     }
     /// Changes the places of all shapes that `f` draws. Transforms inside of others add up.
@@ -790,7 +807,7 @@ impl Drawing {
                 instance,
                 &self.points[points.start as usize..points.end as usize],
             ),
-            Shape::Text { .. } | Shape::Line { .. } | Shape::Series { .. } => return false,
+            Shape::Text { .. } | Shape::Line { .. } | Shape::Series(_) => return false,
         };
         let [x, y, w, h] = instance.rect;
         let p = [at[0] - x, at[1] - y];
@@ -842,7 +859,7 @@ impl Drawing {
     /// Handles to all series.
     pub fn series(&self) -> impl Iterator<Item = &Series> {
         self.shapes.iter().filter_map(|shape| match shape {
-            Shape::Series { series, .. } => Some(series),
+            Shape::Series(curve) => Some(&curve.series),
             _ => None,
         })
     }
@@ -855,20 +872,9 @@ impl Drawing {
             && self.targets == other.targets
             && self.lines == other.lines
             && shapes.into_iter().all(|(a, b)| match (a, b) {
-                (
-                    Shape::Series {
-                        series: a,
-                        plot: b,
-                        stroke: c,
-                        ..
-                    },
-                    Shape::Series {
-                        series: x,
-                        plot: y,
-                        stroke: z,
-                        ..
-                    },
-                ) => (a, b, c) == (x, y, z),
+                (Shape::Series(a), Shape::Series(b)) => {
+                    (&a.series, &a.plot, a.stroke) == (&b.series, &b.plot, b.stroke)
+                }
                 (
                     Shape::Image {
                         instance: a,
@@ -945,22 +951,15 @@ impl Drawing {
                     shaped += 1;
                     line.write(engine, *at, *scale, raster, space, glyphs, &mut parts, out);
                 }
-                Shape::Series {
-                    series,
-                    plot,
-                    stroke,
-                    slot,
-                    written,
-                    space: written_space,
-                    every,
-                } => {
-                    *slot = (out.len() - first) as u32;
-                    *written = series.known();
-                    (*written_space, *every) = (space, plot.every(series, raster));
-                    out.extend(series_start(series, plot, *stroke, space, *every));
-                    match every {
-                        1 => series.write(0..series.entries(), out),
-                        _ => series.write_thin(*every, out),
+                Shape::Series(curve) => {
+                    curve.slot = (out.len() - first) as u32;
+                    curve.written = curve.series.known();
+                    curve.space = space;
+                    curve.every = curve.plot.every(&curve.series, raster);
+                    out.extend(curve.start());
+                    match curve.every {
+                        1 => curve.series.write(0..curve.series.entries(), out),
+                        every => curve.series.write_thin(every, out),
                     }
                 }
             }
@@ -983,39 +982,30 @@ impl Drawing {
     /// the element.
     pub fn write_samples(&mut self, mut write: impl FnMut(u32, &[Instance])) {
         for shape in &mut self.shapes {
-            let Shape::Series {
-                series,
-                plot,
-                stroke,
-                slot,
-                written,
-                space,
-                every,
-            } = shape
-            else {
+            let Shape::Series(curve) = shape else {
                 continue;
             };
-            let known = series.known();
-            if *written == known {
+            let known = curve.series.known();
+            if curve.written == known {
                 continue;
             }
-            if *every > 1 {
-                let start = series_start(series, plot, *stroke, *space, *every);
-                write(*slot, &start);
-                series.thin_entries_since(*every, written, |entry, entries| {
-                    write(*slot + 2 + entry as u32, entries);
+            let (slot, every) = (curve.slot, curve.every);
+            if every > 1 {
+                write(slot, &curve.start());
+                (curve.series).thin_entries_since(every, &curve.written, |entry, entries| {
+                    write(slot + 2 + entry as u32, entries);
                 });
-                *written = known;
+                curve.written = known;
                 continue;
             }
-            write(*slot + 1, &[plot.head(series)]);
+            write(slot + 1, &[curve.plot.head(&curve.series)]);
             let mut entries = Vec::new();
-            for part in series.entries_since(written.end) {
+            for part in curve.series.entries_since(curve.written.end) {
                 entries.clear();
-                series.write(part.clone(), &mut entries);
-                write(*slot + 2 + part.start as u32, &entries);
+                curve.series.write(part.clone(), &mut entries);
+                write(slot + 2 + part.start as u32, &entries);
             }
-            *written = known;
+            curve.written = known;
         }
     }
 }
@@ -1036,33 +1026,30 @@ pub(crate) fn image_instance(
         ..Instance::default()
     }
 }
-/// The first two entries of a series with a point for each `every` samples.
-fn series_start(
-    series: &Series,
-    plot: &Plot,
-    stroke: Stroke,
-    space: u32,
-    every: u32,
-) -> [Instance; 2] {
-    let [mut left, mut step, high, unit] = plot.scale(series);
-    let mut head = plot.head(series);
-    if every > 1 {
-        // The place 0 of the line is a sample, which can be between two points.
-        let (start, every) = (plot.start(series), f64::from(every));
-        let point = (start / every).floor();
-        left += ((point * every - start) * f64::from(step)) as f32;
-        step *= every as f32;
-        head = series.thin_head(every as u32, point);
+impl Curve {
+    /// The first two entries of the series.
+    fn start(&self) -> [Instance; 2] {
+        let (series, plot) = (&self.series, &self.plot);
+        let [mut left, mut step, high, unit] = plot.scale(series);
+        let mut head = plot.head(series);
+        if self.every > 1 {
+            // The place 0 of the line is a sample, which can be between two points.
+            let (start, every) = (plot.start(series), f64::from(self.every));
+            let point = (start / every).floor();
+            left += ((point * every - start) * f64::from(step)) as f32;
+            step *= every as f32;
+            head = series.thin_head(self.every, point);
+        }
+        let line = Instance {
+            rect: plot.area,
+            shape: [left, step, high, unit],
+            color: self.stroke.color,
+            border: self.stroke.width,
+            space_kind: Instance::pack(self.space, Kind::Series),
+            ..Instance::default()
+        };
+        [line, head]
     }
-    let line = Instance {
-        rect: plot.area,
-        shape: [left, step, high, unit],
-        color: stroke.color,
-        border: stroke.width,
-        space_kind: Instance::pack(space, Kind::Series),
-        ..Instance::default()
-    };
-    [line, head]
 }
 fn distance(p: Point, a: Point, b: Point) -> f32 {
     let [dx, dy] = [b[0] - a[0], b[1] - a[1]];

@@ -135,13 +135,11 @@ fn an_application_can_refuse() {
         let (on, may) = (on.clone(), may.clone());
         move |ui| {
             let (set, may) = (on.clone(), may.clone());
-            ui.add(
-                checkbox(&on, "Share").on_propose(ui.listener(move |_, new, _| {
-                    if may.get() {
-                        set.set(new);
-                    }
-                })),
-            );
+            ui.add(checkbox(&on, "Share").on_propose(ui, move |_, new, _| {
+                if may.get() {
+                    set.set(new);
+                }
+            }));
         }
     });
     t.click("Share");
@@ -166,7 +164,7 @@ fn a_derived_value_needs_a_listener() {
             ui.add(checkbox(number.derive(|n| *n > 1), "fixed"));
             let set = number.clone();
             let large = checkbox(number.derive(|n| *n > 1), "large");
-            ui.add(large.on_propose(ui.listener(move |_, on, _| set.set(if on { 5 } else { 0 }))));
+            ui.add(large.on_propose(ui, move |_, on, _| set.set(if on { 5 } else { 0 })));
         }
     });
     t.click("fixed");
@@ -481,7 +479,7 @@ impl<V: 'static> Control<V> for Listening {
         ui.control(self, |this, ui| {
             ui.on_mount(|this, cx| {
                 this.log.add("mount");
-                let sender = cx.sender(|this: &mut Self, text, _| {
+                let sender = cx.sender(|this, text, _| {
                     this.log.add(format!("{} got {text}", this.name));
                 });
                 *this.out.borrow_mut() = Some(sender);
@@ -555,7 +553,7 @@ fn panes(size: [f32; 2], at: &Value<SplitPosition>, log: &Log) -> TestUi<Page> {
         ui.add(
             split_row(&at, ui.content(ran("left")), ui.content(ran("right")))
                 .min(50., 100.)
-                .on_commit(ui.listener(move |_, at, _| done.add(format!("{at:?}")))),
+                .on_commit(ui, move |_, at, _| done.add(format!("{at:?}"))),
         );
     })
 }
@@ -668,13 +666,13 @@ fn a_split_commits_what_the_application_made_of_it() {
             let empty = ui.content(|_, _| ());
             ui.add(
                 split_row(&at, empty.clone(), empty)
-                    .on_propose(ui.listener(move |_, new, _| {
+                    .on_propose(ui, move |_, new, _| {
                         let SplitPosition::Pixels(new) = new else {
                             return;
                         };
                         set.set(SplitPosition::Pixels((new / 50.).round() * 50.));
-                    }))
-                    .on_commit(ui.listener(move |_, at, _| log.add(format!("{at:?}")))),
+                    })
+                    .on_commit(ui, move |_, at, _| log.add(format!("{at:?}"))),
             );
         }
     });
@@ -1041,15 +1039,17 @@ fn a_binding_reads_and_proposes() {
     binding.propose(2);
     assert_eq!((value.get(), binding.get()), (2, 2));
     // A listener decides alone.
-    let (log, handler) = (log(), Rc::new(RefCell::new(None)));
+    let (log, handler) = (log(), Rc::new(RefCell::new(Some(Binding::from(&value)))));
     let mut t = page({
         let (log, handler) = (log.clone(), Rc::clone(&handler));
         move |ui| {
             let log = log.clone();
-            *handler.borrow_mut() = Some(ui.listener(move |_, n: i32, _| log.add(n.to_string())));
+            let binding = handler.take().unwrap();
+            let binding = binding.on_propose(ui, move |_, n, _| log.add(n.to_string()));
+            *handler.borrow_mut() = Some(binding);
         }
     });
-    let binding = binding.on_propose(handler.take().unwrap());
+    let binding = handler.take().unwrap();
     t.update(|_, _| binding.propose(3));
     assert_eq!((binding.get(), log.take().as_str()), (2, "3"));
 }

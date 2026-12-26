@@ -88,7 +88,7 @@ its rows ask. A change then runs only the old and the new row.
 
 The selection is not part of the list data, so two views of one list can have two selections. Rows
 keep their IDs in a derived list. A filter therefore hides the selected row, but does not unselect
-it. A row that is removed from its list stays selected too, and `list.find(id)` tells that it is
+it. A row that is removed from its list stays selected too, and `list.get(id)` tells that it is
 gone.
 
 ## The macro

@@ -55,7 +55,7 @@ impl View for Rounds {
                         .translate(&this.by)
                         .opacity(&this.fade)
                         .show(|ui| {
-                            ui.block().fill_width().fill_height().background(BLUE);
+                            ui.block().fill().background(BLUE);
                             ui.label("a text in the corner of an area").wrap();
                         });
                 },
@@ -89,10 +89,10 @@ fn change(view: &Entity<Rounds>, window: &mut Window, r: &mut u32) {
             v.by.set([below(r, 90) as f32 / 1.7, below(r, 60) as f32 - 40.])
         }),
         3 => view.read(|v| v.fade.set(below(r, 100) as f32 / 100.)),
-        4 => view.read(|v| v.shows.update(|on| *on = !*on)),
+        4 => view.read(|v| v.shows.toggle()),
         5 => {
             let text = format!("other {}", below(r, 99));
-            view.read(|v| v.rows.get(below(r, 20) as usize).unwrap().set(text));
+            view.read(|v| v.rows.get_at(below(r, 20) as usize).unwrap().set(text));
         }
         _ => {
             window.wheel([0., below(r, 80) as f32 - 35.]);

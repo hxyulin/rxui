@@ -33,8 +33,9 @@ pub struct MenuBarRow {
 /// impl View for Page {
 ///     fn build(&self, ui: &mut Ui<'_, Self>) {
 ///         ui.on_mount(|_, cx| {
-///             let clear = cx.listener(|this: &mut Self, (), _| this.log.set(String::new()));
-///             let file = Menu::new("File").item(MenuItem::new("Clear the log").on_click(clear));
+///             let clear = MenuItem::new("Clear the log");
+///             let file = Menu::new("File")
+///                 .item(clear.on_click(cx, |this, _| this.log.set(String::new())));
 ///             cx.set_menus(MenuBar::new().menu(file).menu(Menu::edit()));
 ///         });
 ///         ui.column().show(|ui| {
@@ -272,7 +273,7 @@ mod tests {
         assert_eq!(of(&["Ärger", "Файл"]), all("äф"));
         // Nothing is left for the third one, and nobody types the last one with one key.
         assert_eq!(
-            of(&["A", "Ab", "Ba", "文件"]),
+            of(&["A", "Ab", "Bab", "文件"]),
             [Some('a'), Some('b'), None, None]
         );
         assert_eq!(letters(["Äb", "Äb"].into_iter())[1], Some((2, 'b')));

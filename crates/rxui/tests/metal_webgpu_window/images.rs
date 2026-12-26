@@ -31,7 +31,7 @@ fn picture([width, height]: [u32; 2], seed: u32, is_clear: bool) -> Image {
             pixels.extend([r, g, b, alpha]);
         }
     }
-    Image::from_rgba8(width, height, pixels).unwrap()
+    Image::from_rgba([width, height], pixels).unwrap()
 }
 
 /// All that an element can do with an image.
@@ -72,7 +72,7 @@ impl View for Gallery {
                 ui.image(small).width(75.5).height(41.3).fit(ImageFit::Fill);
                 // Above and below others.
                 ui.stack().width(70.).height(60.).show(|ui| {
-                    ui.block().fill_width().fill_height().background(line);
+                    ui.block().fill().background(line);
                     ui.image(logo).width(60.).height(40.).offset([5., 5.]);
                     ui.label("above").offset([12., 20.]);
                 });
@@ -170,7 +170,7 @@ fn fine_lines_become_gray() {
         }
     }
     let pixels = (0..512 * 512).flat_map(|i| [[0, 0, 0, 255], [255; 4]][(i + i / 512) % 2]);
-    let lines = Image::from_rgba8(512, 512, pixels.collect::<Vec<u8>>()).unwrap();
+    let lines = Image::from_rgba([512, 512], pixels.collect::<Vec<u8>>()).unwrap();
     let size = physical(1.);
     let mut screens = all_screens(size);
     show(
@@ -242,9 +242,9 @@ fn change(view: &Entity<Album>, window: &mut Window, r: &mut u32) {
                 1 | 2 => v.map.set(Some(some_image(r))),
                 3 => v.width.set(20. + below(r, 200) as f32 / 1.7),
                 4 => drop(v.images.insert(at, some_image(r))),
-                5 if v.images.len() > 4 => drop(v.images.remove(at)),
+                5 if v.images.len() > 4 => drop(v.images.remove_at(at)),
                 5 => {}
-                _ => v.images.set(at, some_image(r)),
+                _ => v.images.set_at(at, some_image(r)),
             }
         });
     }
@@ -374,7 +374,7 @@ fn a_thousand_images_that_come_and_go_need_no_memory() {
     let mut start = 0;
     for step in 0..1100u32 {
         // Each has a megabyte, on each backend. One of three frames shows none.
-        let image = || Image::from_rgba8(512, 512, vec![step as u8 | 1; 512 * 512 * 4]).unwrap();
+        let image = || Image::from_rgba([512, 512], vec![step as u8 | 1; 512 * 512 * 4]).unwrap();
         view.read(|v| v.0.set((step % 3 > 0).then(image)));
         show(&mut window, &mut text, &mut screens);
         if step % 10 == 0 {

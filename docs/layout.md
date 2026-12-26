@@ -43,7 +43,7 @@ impl View for Editor {
 2. A container is as large as its content along its direction. A column in a column takes the whole width, and a row
    in a row takes the whole height.
 3. `fill_width()` and `fill_height()` take the space that is left. Several of them share it, and
-   `fill_width_weight(2.)` takes two shares.
+   `fill_width_weight(2.)` takes two shares. `fill()` does both.
 4. `width(..)` and `height(..)` set a fixed size. `min_width`, `max_width`, `min_height` and `max_height` limit it.
 
 | You want | Write |
@@ -63,8 +63,7 @@ along. In a column, it is the other way round.
 **Padding, margin and border.** `padding` is the space inside of an element, and `margin` the space outside. A border
 takes no space. A child covers it, unless there is padding.
 
-**A view** has the size of its outermost element. Give that element `fill_width()` or `fill_height()` if the view
-should fill the window.
+**A view** has the size of its outermost element. Give that element `fill()` if the view should fill the window.
 
 ## Above each other
 
@@ -74,8 +73,7 @@ use rxui::*;
 fn avatar<V: 'static>(ui: &mut Ui<'_, V>, count: &Derived<String>) {
     ui.stack().width(48.).height(48.).show(|ui| {
         ui.block()
-            .fill_width()
-            .fill_height()
+            .fill()
             .radius(24.)
             .background(theme::ACCENT);
         ui.label(count).align_self(Align::End, Align::Start);
@@ -95,6 +93,9 @@ Content of `ui.when`, `ui.part` and `ui.view` is a group. To place it in a stack
 
 `ui.scroll()` is a column that scrolls. It needs a limit for its height: `fill_height()`, a height, or a container
 that gives it one.
+
+Its children have no end to fill in the direction in which it scrolls. A child with `fill_height()` is as high as its
+content there, and debug builds warn about it.
 
 ```rust
 use rxui::*;
@@ -138,7 +139,8 @@ of the area. For many rows, use `ui.list`, see [Lists](lists.md).
 
 ## Content that depends on the space
 
-`ui.window_size()` is a value with the size of the window. `ui.sized` gives the space at its place:
+`ui.window_size()` is the size of the window. Read it in a function, such as that of `ui.part`, which then follows it.
+`ui.sized` gives the space at its place:
 
 ```rust
 use rxui::*;

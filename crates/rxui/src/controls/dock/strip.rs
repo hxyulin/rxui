@@ -240,7 +240,7 @@ impl AreaView {
                 })
                 .on_click({
                     let is_open = is_open.clone();
-                    move |_, _| is_open.update(|open| *open = !*open)
+                    move |_, _| is_open.toggle()
                 });
             let all = group.tabs.get().into_iter().map(|Tab { name, .. }| {
                 let title = this.state.title(&name);
@@ -248,8 +248,9 @@ impl AreaView {
                     let name = name.clone();
                     move |now| now.as_ref() == Some(&name)
                 });
-                let choose = ui.listener(move |this: &mut Self, (), _| this.select(&name));
-                MenuItem::new(title).checked(is_active).on_click(choose)
+                MenuItem::new(title)
+                    .checked(is_active)
+                    .on_click(ui, move |this, _| this.select(&name))
             });
             let all = all.fold(Menu::new(StandardText::AllTabs.get()), Menu::item);
             ui.add(menu(&is_open, &all));

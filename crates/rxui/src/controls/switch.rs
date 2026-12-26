@@ -1,5 +1,5 @@
 //! A switch with a text.
-use crate::{Align, Binding, Control, Listener, Role, Text, Ui, theme};
+use crate::{Align, Binding, Control, Cx, Listens, Role, Text, Ui, theme};
 
 /// Width and height of the track, and the size of the knob.
 const TRACK: [f32; 2] = [28., 16.];
@@ -38,8 +38,12 @@ pub fn switch(on: impl Into<Binding<bool>>, label: impl Into<Text>) -> Switch {
 }
 impl Switch {
     /// Gets the new state instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<bool>) -> Self {
-        self.on = self.on.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, bool, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.on = self.on.on_propose(ui, f);
         self
     }
 }

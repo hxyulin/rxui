@@ -8,7 +8,7 @@ mod strip;
 pub use layout::{DockLayout, DockLayoutError, DockNode, DockWindow};
 pub use state::{DockPanel, DockState, DockTarget};
 
-use crate::{Content, Control, Listener, Menu, MenuItem, Ui};
+use crate::{Content, Control, Cx, Listens, Menu, MenuItem, Ui};
 use area::{AreaView, Settings};
 use std::rc::Rc;
 
@@ -120,15 +120,23 @@ impl Dock {
     /// Gets the name of a panel that the user wants to close. The application calls
     /// [`DockState::close`] or [`DockState::remove`], or asks first. Without this, the panel closes
     /// and keeps its state for [`DockState::open`].
-    pub fn on_close(mut self, f: Listener<String>) -> Self {
-        self.0.close = Some(f);
+    pub fn on_close<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, String, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.0.close = Some(ui.listener(f));
         self
     }
     /// Gets the layout after the user changed it: once at the end of a drag, and after a click or a
     /// key. The system does not tell when a window moves, so an application that stores the layout
     /// also reads [`DockState::layout`] at its end.
-    pub fn on_commit(mut self, f: Listener<DockLayout>) -> Self {
-        self.0.commit = Some(f);
+    pub fn on_commit<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, DockLayout, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.0.commit = Some(ui.listener(f));
         self
     }
 }

@@ -1,6 +1,6 @@
 //! A dialog that changes a copy of the settings, and keeps it only with "Save".
 use rxui::{
-    controls::{DialogButtonRole, checkbox, dialog_buttons},
+    controls::{checkbox, dialog_buttons},
     *,
 };
 
@@ -44,14 +44,13 @@ impl Page {
         self.draft.set(Some(Entity::new(draft)));
     }
     fn save(&mut self) {
-        if let Some(draft) = self.draft.get() {
+        if let Some(draft) = self.draft.take() {
             self.settings.set(draft.read(|draft| Settings {
                 name: draft.name.get(),
                 size: draft.size.get(),
                 wraps: draft.wraps.get(),
             }));
         }
-        self.draft.set(None);
     }
 }
 
@@ -77,18 +76,18 @@ impl View for Page {
                 .show(|ui| {
                     ui.label("Settings").text_role(TextRole::Heading);
                     ui.view(draft);
-                    dialog_buttons().show(ui, |ui, role| match role {
-                        DialogButtonRole::Affirmative => {
-                            ui.button("Save")
-                                .primary()
-                                .default_button()
-                                .on_click(|this, _| this.save());
-                        }
-                        DialogButtonRole::Alternative => {}
-                        DialogButtonRole::Cancel => {
-                            ui.button("Cancel").on_click(|this, _| this.draft.set(None));
-                        }
-                    });
+                    ui.add(
+                        dialog_buttons(ui)
+                            .affirmative(|ui| {
+                                ui.button("Save")
+                                    .primary()
+                                    .default_button()
+                                    .on_click(|this, _| this.save());
+                            })
+                            .cancel(|ui| {
+                                ui.button("Cancel").on_click(|this, _| this.draft.set(None));
+                            }),
+                    );
                 });
         })
         .backdrop(theme::SCRIM);

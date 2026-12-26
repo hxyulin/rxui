@@ -46,7 +46,7 @@ impl Gallery {
 
 impl View for Gallery {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let column = ui.column().fill_width().fill_height();
+        let column = ui.column().fill();
         column.background(theme::BACKGROUND).show(|ui| {
             ui.row()
                 .padding(12.)
@@ -77,11 +77,9 @@ impl View for Gallery {
                     Page::Data => ui.view(&this.data),
                     Page::Dock => ui.view(&this.docks),
                 }
-                .fill_width()
-                .fill_height();
+                .fill();
             })
-            .fill_width()
-            .fill_height();
+            .fill();
         });
     }
 }

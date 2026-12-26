@@ -198,7 +198,7 @@ impl View for Panel {
         ui.when(
             |this| this.show.get(),
             |this, ui| {
-                ui.scroll().fill_width().fill_height().show(|ui| {
+                ui.scroll().fill().show(|ui| {
                     ui.each(&this.signals, |ui| {
                         ui.row().gap(8.).show(|ui| {
                             ui.text(|_, signal, out| out.push(&signal.name)).width(120.);
@@ -239,7 +239,7 @@ fn rows(count: usize) {
     let mut spent = Vec::new();
     let mut last = FrameCounts::default();
     for i in 0..401 {
-        let row = signals.get(i * 7 % 12).expect("there are 12 rows");
+        let row = signals.get_at(i * 7 % 12).expect("there are 12 rows");
         let before = instructions();
         row.voltage.set(i as f64 + 0.5);
         last = window.frame(&mut Fixed);

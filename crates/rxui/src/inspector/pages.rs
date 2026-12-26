@@ -30,19 +30,15 @@ const BAR: f32 = 4.;
 impl View for Panel {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.on_unmount(|this, _| this.close());
-        ui.column()
-            .fill_width()
-            .fill_height()
-            .background(theme::BACKGROUND)
-            .show(|ui| {
-                self.header(ui);
-                ui.switch(&self.page, |this, page, ui| match page {
-                    Page::Elements => this.elements(ui),
-                    Page::Problems => this.problems(ui),
-                    Page::Values => this.values(ui),
-                    Page::Updates => this.updates(ui),
-                });
+        ui.column().fill().background(theme::BACKGROUND).show(|ui| {
+            self.header(ui);
+            ui.switch(&self.page, |this, page, ui| match page {
+                Page::Elements => this.elements(ui),
+                Page::Problems => this.problems(ui),
+                Page::Values => this.values(ui),
+                Page::Updates => this.updates(ui),
             });
+        });
     }
 }
 impl Panel {
@@ -65,7 +61,7 @@ impl Panel {
                         })
                     })
                     .leading_icon(Some(Icon::SEARCH))
-                    .on_click(|this, _| this.is_picking.update(|on| *on = !*on));
+                    .on_click(|this, _| this.is_picking.toggle());
                 let problems = self.problem_count.derive(|count| match count {
                     0 => "Problems".to_owned(),
                     count => format!("Problems ({count})"),
@@ -82,10 +78,8 @@ impl Panel {
                     if windows.len() < 2 {
                         return;
                     }
-                    let all = windows.into_iter().map(|window| (window.id, window.title));
-                    let choice = all.fold(select(&this.window), |select, (id, title)| {
-                        select.option(Some(id), title)
-                    });
+                    let all = windows.into_iter();
+                    let choice = select(&this.window).options(all.map(|w| (Some(w.id), w.title)));
                     ui.add(choice).max_width(200.).accessibility_label("Window");
                 });
             });
@@ -95,8 +89,7 @@ impl Panel {
         let nodes = ui.content(|this, ui| {
             let nodes = tree(&this.tree, |ui| {
                 ui.row()
-                    .fill_width()
-                    .fill_height()
+                    .fill()
                     .align(Align::Center)
                     .gap(8.)
                     .on_hover(|this: &mut Panel, node, is_over, _| match is_over {
@@ -123,22 +116,17 @@ impl Panel {
             .selection(&this.chosen)
             .search_by(|node| node.label.clone());
             ui.add(nodes)
-                .fill_width()
-                .fill_height()
+                .fill()
                 .reference(&this.tree_list)
                 .accessibility_label("Elements");
         });
         let details = ui.content(|_, ui| {
-            ui.scroll()
-                .fill_width()
-                .fill_height()
-                .background(theme::SURFACE)
-                .show(|ui| {
-                    ui.part(|this, ui| match this.shown.get() {
-                        Some(shown) => details(ui, &shown),
-                        None => empty(ui, "Choose an element, or pick one in the window"),
-                    });
+            ui.scroll().fill().background(theme::SURFACE).show(|ui| {
+                ui.part(|this, ui| match this.shown.get() {
+                    Some(shown) => details(ui, &shown),
+                    None => empty(ui, "Choose an element, or pick one in the window"),
                 });
+            });
         });
         ui.add(split_row(&self.splits[0], nodes, details).min(160., 200.));
     }
@@ -150,8 +138,7 @@ impl Panel {
         );
         ui.list(&self.problems, 44., |ui| {
             ui.row()
-                .fill_width()
-                .fill_height()
+                .fill()
                 .align(Align::Center)
                 .gap(8.)
                 .padding_x(12.)
@@ -186,8 +173,7 @@ impl Panel {
                     });
                 });
         })
-        .fill_width()
-        .fill_height()
+        .fill()
         .accessibility_label("Problems");
     }
 
@@ -242,10 +228,7 @@ impl Panel {
             .align(Align::End)
             .sort(&self.sort)
             .search_by(|value| value.name.clone().unwrap_or_default());
-        ui.add(values)
-            .fill_width()
-            .fill_height()
-            .accessibility_label("Values");
+        ui.add(values).fill().accessibility_label("Values");
     }
 
     fn updates(&self, ui: &mut Ui<'_, Self>) {
@@ -258,8 +241,7 @@ impl Panel {
             .border_color(theme::DIVIDER)
             .show(|ui| {
                 ui.canvas(Self::graph)
-                    .fill_width()
-                    .fill_height()
+                    .fill()
                     .accessibility_label("Times of the frames");
                 ui.icon_button(Icon::PAUSE, "Stop the list")
                     .quiet()
@@ -298,22 +280,15 @@ impl Panel {
                 )
                 .unsorted()
                 .selection(&this.frame);
-            ui.add(frames)
-                .fill_width()
-                .fill_height()
-                .accessibility_label("Frames");
+            ui.add(frames).fill().accessibility_label("Frames");
         });
         let details = ui.content(|_, ui| {
-            ui.scroll()
-                .fill_width()
-                .fill_height()
-                .background(theme::SURFACE)
-                .show(|ui| {
-                    ui.part(|this, ui| match this.frame_now() {
-                        Some(frame) => this.frame_details(ui, &frame),
-                        None => empty(ui, "Nothing changed yet"),
-                    });
+            ui.scroll().fill().background(theme::SURFACE).show(|ui| {
+                ui.part(|this, ui| match this.frame_now() {
+                    Some(frame) => this.frame_details(ui, &frame),
+                    None => empty(ui, "Nothing changed yet"),
                 });
+            });
         });
         ui.add(split_row(&self.splits[1], list, details).min(200., 200.));
     }

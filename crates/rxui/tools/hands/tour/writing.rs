@@ -55,7 +55,7 @@ impl Writing {
         let text = page.text.clone();
         let page = Entity::new(page);
         page.update(|_, cx| {
-            cx.on_change(&text, |this: &mut Self, now, _| this.changed(now));
+            cx.on_change(&text, |this, now, _| this.changed(now));
         });
         page
     }
@@ -100,7 +100,7 @@ impl Writing {
 }
 impl View for Writing {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().gap(20.).show(|ui| {
+        ui.column().fill().gap(20.).show(|ui| {
             ui.text_area(&self.text)
                 .accessibility_label("Text")
                 .min_lines(10)

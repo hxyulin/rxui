@@ -81,7 +81,7 @@ impl Root {
         Entity::new_with(|setup| {
             let times = Value::new(0);
             setup.on_change(&times, |_, times, _| eprintln!("HANDLER one {times}"));
-            tick(setup.sender(|this: &mut Self, (), _| this.times.update(|times| *times += 1)));
+            tick(setup.sender(|this, (), _| this.times.update(|times| *times += 1)));
             Self { state, times, more: Entity::new(More) }
         })
     }

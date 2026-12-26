@@ -1,7 +1,7 @@
 //! The value of a control.
 use crate::{
     edit::InputSpec,
-    entity::{Listener, run_deferred},
+    entity::{Cx, Listener, Listens, run_deferred},
     record::{Site, Text, report},
     value::{Derived, Value},
 };
@@ -53,11 +53,15 @@ impl<T: fmt::Debug> fmt::Debug for Binding<T> {
 }
 impl<T: 'static> Binding<T> {
     /// Gives each proposal to `f` instead of setting the value. A control has a method with the
-    /// same name that calls this: `self.value = self.value.on_propose(f)`.
+    /// same name that calls this: `self.value = self.value.on_propose(ui, f)`. See [`Listens`].
     #[must_use]
-    pub fn on_propose(self, f: Listener<T>) -> Self {
+    pub fn on_propose<L: Listens>(
+        self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
         Self {
-            propose: Some(f),
+            propose: Some(ui.listener(f)),
             ..self
         }
     }

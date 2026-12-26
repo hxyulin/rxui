@@ -42,10 +42,10 @@ open. An application that opens no window waits for one.
 | Method | Meaning |
 | --- | --- |
 | `new(id)` | The ID of the application. Linux finds the `.desktop` file by it, and saved places of windows belong to it |
-| `icon(AppIcon)` | The icon of windows on X11. macOS takes the one of the bundle, and Wayland the one of the `.desktop` file |
+| `icon(image)` | The icon of windows on X11. macOS takes the one of the bundle, and Wayland the one of the `.desktop` file |
 | `font`, `font_file`, `font_family`, `system_fonts` | Installed fonts are read only when a text needs them. The first own font turns them off on purpose, see [Fonts](design-0.3-style.md#fonts). `font_file` maps a file instead of copying it |
 | `rendering(Rendering)` | `Auto`, `Cpu` or `Gpu`. `Auto` is the CPU. `Gpu` without a usable GPU falls back to the CPU and logs it. `cx.rendering()` tells which one the application really uses |
-| `shortcuts(false)` | No keys for closing and quitting, see [Shortcuts](#shortcuts) |
+| `closing_shortcuts(false)` | No keys for closing and quitting, see [Shortcuts](#shortcuts) |
 | `keep_running(true)` | The application goes on without windows. By default it quits with the last one, also on macOS |
 | `host()` | For measurements and tests with real windows. An application does not need it |
 
@@ -113,8 +113,7 @@ let document = Entity::new_with(|cx| {
 ui.dialog(&self.question, |_, _, ui| {
     ui.button("Discard").on_click(|this, _| {
         this.is_given_up.set(true);
-        if let Some(request) = this.question.get() {
-            this.question.set(None);
+        if let Some(request) = this.question.take() {
             request.repeat();
         }
     });
@@ -165,7 +164,7 @@ way is better than two.
 let save = Command::new("Save").with_shortcut(Key::Char('s').with_command());
 let file = Menu::new("File")
     .item(MenuItem::command(&save))
-    .item(MenuItem::new("Import…").on_click(cx.listener(|this, (), cx| this.import(cx))));
+    .item(MenuItem::new("Import…").on_click(cx, |this, cx| this.import(cx)));
 cx.set_menus(MenuBar::standard().menu(file));
 ```
 
@@ -236,7 +235,7 @@ This section comes from the source of winit and RXUI. Nobody tried it with a bun
 | Quit | Cmd+Q | Ctrl+Q |
 | Copy, cut, paste, undo, redo, select all | Cmd | Ctrl |
 
-`App::shortcuts(false)` turns the first two rows off. A program that steers with the keyboard needs this,
+`App::closing_shortcuts(false)` turns the first two rows off. A program that steers with the keyboard needs this,
 because Ctrl and W are often held together. The menu of macOS then has "Quit" without a key. The keys of the
 last row belong to text, and stay.
 

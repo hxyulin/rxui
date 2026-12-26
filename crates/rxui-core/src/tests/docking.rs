@@ -427,13 +427,13 @@ fn tasks_and_subscriptions_go_on() {
             writer
         });
         let writer = task.join().unwrap();
-        lines.get(0).unwrap().set(77);
+        lines.get_at(0).unwrap().set(77);
         let followers = news.followers();
         let id = t.go(step);
         let text = t.desk.text(id);
         assert!(text.contains(" 41 ") && text.contains("line77"), "{text}");
         std::thread::spawn(move || writer.set(42)).join().unwrap();
-        lines.remove(0);
+        lines.remove_at(0);
         lines.insert(0, Value::new(88));
         t.desk.frames(false);
         let text = t.desk.text(id);
@@ -851,12 +851,12 @@ fn a_row_moves_to_another_list_and_to_full_screen() {
     desk.frames(false);
     assert_eq!(take(&log), "focus true");
     // To the other list, in another order, to full screen and back.
-    lists[0].remove(0);
+    lists[0].remove_at(0);
     lists[1].push(panels[0].clone());
     desk.frames(false);
     desk.check_screens("another list");
     lists[0].insert(0, panels[0].clone());
-    lists[1].remove(0);
+    lists[1].remove_at(0);
     desk.frames(false);
     desk.check_screens("back");
     large.set(Some(panels[0].clone()));
@@ -1262,14 +1262,14 @@ fn rows_of_several_kinds_move_and_change_while_hidden() {
     // A row gets another kind while it is hidden, and while it is shown.
     places[1].set(0);
     desk.frames(false);
-    rows.set(0, 4);
+    rows.set_at(0, 4);
     rows.push(5);
     assert!(!ids.iter().any(|id| desk.on(*id).needs_frame()));
     places[0].set(1);
     desk.frames(false);
     desk.check_screens("shown again");
     assert_eq!(desk.text(ids[0]), "4 2 odd3 odd5");
-    rows.set(1, 7);
+    rows.set_at(1, 7);
     desk.frames(false);
     desk.check_screens("changed");
     assert_eq!(desk.text(ids[0]), "4 odd7 odd3 odd5");
@@ -1561,7 +1561,7 @@ fn random_moves_leave_nothing_behind(seeds: std::ops::Range<u64>) {
                 open.set(false);
                 number.set(1);
                 while !lines.is_empty() {
-                    lines.remove(0);
+                    lines.remove_at(0);
                 }
             }
             dock.set_layout(&DockNode::tabs(names).into());
@@ -1619,9 +1619,9 @@ fn random_moves_leave_nothing_behind(seeds: std::ops::Range<u64>) {
                     15 => dock.close(panel),
                     16 => dock.set_maximized((r.below(2) == 0).then_some(panel)),
                     7 => number.set(r.below(5000)),
-                    8 => open.update(|o| *o = !*o),
+                    8 => open.toggle(),
                     9 => {
-                        lines.remove(some(r));
+                        lines.remove_at(some(r));
                         lines.push(Value::new(step));
                     }
                     10 => {

@@ -234,7 +234,7 @@ impl Tour {
         }
     }
     fn show_step(&self, page: &Page, ui: &mut Ui<'_, Self>) {
-        ui.row().fill_width().fill_height().gap(20.).show(|ui| {
+        ui.row().fill().gap(20.).show(|ui| {
             ui.scroll().width(280.).fill_height().gap(14.).show(|ui| {
                 for check in self.checks(page) {
                     check::show(ui, &check);
@@ -248,8 +248,7 @@ impl Tour {
                 }
             });
             ui.column()
-                .fill_width()
-                .fill_height()
+                .fill()
                 .padding(16.)
                 .radius(theme::RADIUS_LARGE)
                 .border(1.)
@@ -277,7 +276,7 @@ impl Tour {
             });
     }
     fn show_end(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().gap(12.).show(|ui| {
+        ui.column().fill().gap(12.).show(|ui| {
             for step in &self.steps {
                 let Some((answer, note)) = Answer::of(*step, &self.record) else {
                     continue;
@@ -303,33 +302,28 @@ impl Tour {
 }
 impl View for Tour {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column()
-            .fill_width()
-            .fill_height()
-            .padding(20.)
-            .gap(16.)
-            .show(|ui| {
-                ui.row().fill_width().align(Align::Center).show(|ui| {
-                    ui.text(|this, out| {
-                        let step = this.steps.get(this.at.get());
-                        out.push(step.map_or("Thank you", |step| step.title()))
-                    })
-                    .text_role(TextRole::Title)
-                    .fill_width();
-                    ui.text(|this, out| {
-                        let (at, count) = (this.at.get(), this.steps.len());
-                        match at < count {
-                            true => out.push(&format!("{} of {count}", at + 1)),
-                            false => Ok(()),
-                        }
-                    })
-                    .color(theme::TEXT_MUTED);
-                });
-                ui.switch(&self.page, |this, page, ui| match page {
-                    Some(page) => this.show_step(page, ui),
-                    None => this.show_end(ui),
-                });
+        ui.column().fill().padding(20.).gap(16.).show(|ui| {
+            ui.row().fill_width().align(Align::Center).show(|ui| {
+                ui.text(|this, out| {
+                    let step = this.steps.get(this.at.get());
+                    out.push(step.map_or("Thank you", |step| step.title()))
+                })
+                .text_role(TextRole::Title)
+                .fill_width();
+                ui.text(|this, out| {
+                    let (at, count) = (this.at.get(), this.steps.len());
+                    match at < count {
+                        true => out.push(&format!("{} of {count}", at + 1)),
+                        false => Ok(()),
+                    }
+                })
+                .color(theme::TEXT_MUTED);
             });
+            ui.switch(&self.page, |this, page, ui| match page {
+                Some(page) => this.show_step(page, ui),
+                None => this.show_end(ui),
+            });
+        });
     }
 }
 /// The words for a Mac, or those for Windows.

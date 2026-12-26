@@ -128,10 +128,10 @@ mod tests {
     use super::*;
 
     fn down(code: KeyCode) -> RawKeyEvent {
-        RawKeyEvent::new(code, true)
+        RawKeyEvent::press(code)
     }
     fn up(code: KeyCode) -> RawKeyEvent {
-        RawKeyEvent::new(code, false)
+        RawKeyEvent::release(code)
     }
     #[test]
     fn only_alt_alone_goes_to_the_menus() {

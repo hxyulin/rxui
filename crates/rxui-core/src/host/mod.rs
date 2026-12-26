@@ -48,7 +48,7 @@ use crate::{
     clipboard, settings, value::set_waker,
 };
 use access::Accessibility;
-pub use app::{App, AppIcon};
+pub use app::App;
 pub use graphics::{GraphicsError, Target};
 pub use hardware::{VideoBuffer, VideoError};
 use input::Input;
@@ -86,9 +86,9 @@ pub enum AppError {
     /// thread.
     Unsupported,
     /// The event loop failed.
-    EventLoop(winit::error::EventLoopError),
+    EventLoop(SystemError),
     /// The system could not create a window.
-    Window(winit::error::OsError),
+    Window(SystemError),
     /// Drawing failed, also with a new backend.
     Graphics(GraphicsError),
     /// The system has no memory for the content of a window.
@@ -109,7 +109,17 @@ impl fmt::Display for AppError {
         }
     }
 }
-impl std::error::Error for AppError {}
+impl std::error::Error for AppError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::EventLoop(error) | Self::Window(error) => Some(&**error),
+            Self::Graphics(error) => Some(error),
+            Self::Unsupported | Self::NoSurface | Self::InvalidFont(_) => None,
+        }
+    }
+}
+/// What the system says about a failure.
+type SystemError = Box<dyn std::error::Error + Send + Sync>;
 impl From<GraphicsError> for AppError {
     fn from(error: GraphicsError) -> Self {
         Self::Graphics(error)
@@ -214,12 +224,12 @@ struct Shell {
     root: Entity<()>,
     life: Life,
     places: places::Places,
-    /// See [`App::shortcuts`].
+    /// See [`App::closing_shortcuts`].
     has_shortcuts: bool,
     /// See [`App::new`].
     id: String,
     #[cfg_attr(target_os = "macos", allow(dead_code, reason = "the bundle has it"))]
-    icon: Option<AppIcon>,
+    icon: Option<crate::Image>,
     /// The number of the next window.
     opened: usize,
     /// The number of the last frame.
@@ -292,7 +302,7 @@ impl Host {
     fn with(renderer: impl FnOnce() -> Result<Renderer, AppError>) -> Result<Self, AppError> {
         let mut builder = EventLoop::with_user_event();
         State::prepare(&mut builder);
-        let event_loop = builder.build().map_err(AppError::EventLoop)?;
+        let event_loop = builder.build().map_err(|e| AppError::EventLoop(e.into()))?;
         set_waker(waker(event_loop.create_proxy()));
         #[cfg_attr(not(feature = "devtools"), allow(unused_mut))]
         let mut shell = Shell {
@@ -361,7 +371,7 @@ impl Host {
         crate::app::forget_requests();
         match state.shell.failure {
             Some(error) => Err(error),
-            None => result.map_err(AppError::EventLoop),
+            None => result.map_err(|e| AppError::EventLoop(e.into())),
         }
     }
 }

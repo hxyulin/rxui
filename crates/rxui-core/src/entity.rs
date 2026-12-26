@@ -11,6 +11,7 @@ use crate::{
     native::WindowHandle,
     react::{self, Reaction},
     refs::{ElementRef, Request, request, request_blur, request_here},
+    seal::Sealed,
     send::{self, Sender},
     tasks::{self, TaskResult},
     theme::{self, Density, ThemeMode, Themes},
@@ -161,6 +162,7 @@ impl<V: 'static> Entity<V> {
     ///
     /// # Panics
     /// If the entity is being updated.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn read<R>(&self, f: impl FnOnce(&V) -> R) -> R {
         self.follow();
         self.peek(f)
@@ -169,6 +171,7 @@ impl<V: 'static> Entity<V> {
     ///
     /// # Panics
     /// If the entity is being read or updated.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn update<R>(&self, f: impl FnOnce(&mut V, &mut Cx<'_, V>) -> R) -> R {
         let result = self.update_for(None, f);
         #[cfg(debug_assertions)]
@@ -182,6 +185,7 @@ impl<V: 'static> Entity<V> {
     pub fn downgrade(&self) -> WeakEntity<V> {
         WeakEntity(Rc::downgrade(&self.0))
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn update_for<R>(
         &self,
         event: Option<&EventState>,
@@ -189,11 +193,12 @@ impl<V: 'static> Entity<V> {
     ) -> R {
         follow::touch();
         let _updating = Updating::start();
-        let mut value = self
-            .0
-            .value
-            .try_borrow_mut()
-            .expect("the entity is not used further up the call stack");
+        let Ok(mut value) = self.0.value.try_borrow_mut() else {
+            panic!(
+                "this updates an entity while a listener, `read` or `update` of the same one runs. \
+                 Use its `this`, or do it afterwards"
+            );
+        };
         f(
             &mut value,
             &mut Cx {
@@ -204,12 +209,16 @@ impl<V: 'static> Entity<V> {
     }
     /// Reads without following.
     #[inline]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn peek<R>(&self, f: impl FnOnce(&V) -> R) -> R {
-        let value = self.0.value.try_borrow();
-        if value.is_err() {
+        let Ok(value) = self.0.value.try_borrow() else {
             follow::leave_derive();
-        }
-        f(&value.expect("the entity is not updated further up the call stack"))
+            panic!(
+                "this reads an entity while a listener or `update` of the same one runs. Use its \
+                 `this`, or do it afterwards"
+            );
+        };
+        f(&value)
     }
     pub(crate) fn attach(&self, new: impl Attached + 'static) {
         let mut attached = self.0.attached.borrow_mut();
@@ -637,6 +646,63 @@ impl<E> fmt::Debug for Listener<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Listener")
     }
+}
+/// What a listener can belong to: a [`Ui`](crate::Ui), a [`Cx`], a [`Setup`] or a [`WeakEntity`].
+///
+/// A method for a listener takes one of them and the function, as in
+/// `switch(&self.on, "On").on_propose(ui, |this, on, cx| ..)`. It only tells which view the function
+/// gets. The compiler needs it before the function, because a control does not know its view.
+///
+/// The method of a control of your own is the same:
+///
+/// ```
+/// # extern crate rxui_core as rxui;
+/// use rxui::{Control, Cx, Listener, Listens, Ui};
+///
+/// struct Stars {
+///     choose: Option<Listener<u32>>,
+/// }
+/// impl Stars {
+///     fn on_choose<L: Listens>(
+///         mut self,
+///         ui: &L,
+///         f: impl Fn(&mut L::View, u32, &mut Cx<'_, L::View>) + 'static,
+///     ) -> Self {
+///         self.choose = Some(ui.listener(f));
+///         self
+///     }
+/// }
+/// ```
+///
+/// Only RXUI implements it.
+pub trait Listens: Sealed {
+    /// What the function gets and can change.
+    type View: 'static;
+    /// Makes a listener of this view. It does not keep the view, and does nothing after its end.
+    fn listener<E: 'static>(
+        &self,
+        f: impl Fn(&mut Self::View, E, &mut Cx<'_, Self::View>) + 'static,
+    ) -> Listener<E>;
+}
+macro_rules! listens {
+    ($($owner:ty: |$this:ident| $entity:expr;)+) => {$(
+        impl<V: 'static> Listens for $owner {
+            type View = V;
+            fn listener<E: 'static>(
+                &self,
+                f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
+            ) -> Listener<E> {
+                let $this = self;
+                Listener::new($entity, f)
+            }
+        }
+    )+};
+}
+listens! {
+    crate::Ui<'_, V>: |ui| ui.entity().downgrade();
+    Cx<'_, V>: |cx| cx.entity.downgrade();
+    Setup<V>: |cx| cx.entity.clone();
+    WeakEntity<V>: |entity| entity.clone();
 }
 impl<E: 'static> Listener<E> {
     /// It does not keep the entity, as nothing does that calls back into one.

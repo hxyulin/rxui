@@ -34,7 +34,7 @@ impl View for Menu {
             ui.block().height(&self.top);
             ui.button("anchor")
                 .width(100.)
-                .on_click(|this, _| this.open.update(|o| *o = !*o));
+                .on_click(|this, _| this.open.toggle());
             ui.popup(&self.open, |this, ui| {
                 ui.scroll().background(Color::theme(3)).show(|ui| {
                     for i in 0..this.rows {

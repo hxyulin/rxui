@@ -397,7 +397,7 @@ impl View for Form {
                     .focusable(true)
                     .accessibility_role(Role::Switch)
                     .accessibility_checked(&self.on)
-                    .on_click(|this, _| this.on.update(|on| *on = !*on))
+                    .on_click(|this, _| this.on.toggle())
                     .show(|ui| {
                         ui.block().width(8.).height(8.).background(Color::theme(0));
                         ui.label("Logging");
@@ -410,8 +410,7 @@ impl View for Form {
                     .accessibility_label("Speed")
                     .accessibility_number(&self.speed, [0., 10.], 2.)
                     .on_accessibility_change(|this, new, _| this.speed.set(new));
-                ui.button("Menu")
-                    .on_click(|this, _| this.open.update(|open| *open = !*open));
+                ui.button("Menu").on_click(|this, _| this.open.toggle());
                 ui.popup(&self.open, |_, ui| {
                     ui.button("Close all");
                 });
@@ -547,7 +546,7 @@ struct Search(ListValue<String>, Value<String>);
 impl View for Search {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.label("City");
-        let choose = ui.listener(|this: &mut Self, city: String, _| this.1.set(city));
+        let choose = ui.listener(|this, city: String, _| this.1.set(city));
         controls::combobox(ui, "city", &self.0, &self.1, choose);
     }
 }
@@ -688,7 +687,7 @@ fn the_dashboard_has_no_decoration_and_small_updates() {
     let list = t.reader().role(Native::ListBox);
     assert_eq!(list.data().size_of_set(), Some(1000));
     t.compare_access("start");
-    let row = view.peek(|v| v.services.get(2).unwrap());
+    let row = view.peek(|v| v.services.get_at(2).unwrap());
     row.load.set(0.123);
     t.frame();
     assert_eq!(t.reader().last.len(), 1, "one text of a row");
@@ -927,24 +926,24 @@ fn updates_give_the_same_tree_as_a_new_start() {
                         let at = r.below(n.max(1)) as usize;
                         match what {
                             7 => drop(v.rows.insert(at.min(n as usize), new(r))),
-                            8 if n > 0 => drop(v.rows.remove(at)),
+                            8 if n > 0 => drop(v.rows.remove_at(at)),
                             9 if n > 0 => v.rows.move_row(at, r.below(n) as usize),
                             10 if n > 0 => {
-                                let row = v.rows.get(at).unwrap();
+                                let row = v.rows.get_at(at).unwrap();
                                 row.voltage.set(r.below(900).into());
                                 v.selection.select(&row);
                             }
                             15 | 16 => v.place.set(r.below(3)),
-                            17 => side.peek(|s| s.menu.update(|o| *o = !*o)),
+                            17 => side.peek(|s| s.menu.toggle()),
                             18 => side.peek(|s| s.lit.set(r.below(5))),
                             19 => side.peek(|s| s.ask.update(|a| *a = a.is_none().then_some(1))),
-                            11 => v.open.update(|o| *o = !*o),
-                            12 => v.dialog.update(|o| *o = !*o),
-                            13 => v.decorated.update(|o| *o = !*o),
+                            11 => v.open.toggle(),
+                            12 => v.dialog.toggle(),
+                            13 => v.decorated.toggle(),
                             14 => match r.below(3) {
-                                0 => v.off.update(|o| *o = !*o),
-                                1 => v.hidden.update(|o| *o = !*o),
-                                _ if n > 0 => v.rows.set(at, new(r)),
+                                0 => v.off.toggle(),
+                                1 => v.hidden.toggle(),
+                                _ if n > 0 => v.rows.set_at(at, new(r)),
                                 _ => {}
                             },
                             _ => {}
@@ -1096,7 +1095,7 @@ fn a_hidden_panel_has_no_nodes_and_sends_nothing() {
         t.side.peek(|s| {
             s.text.set(text.into());
             s.lit.set(2);
-            s.rows.remove(0);
+            s.rows.remove_at(0);
         });
     };
     change(&t, "unseen");
@@ -1386,7 +1385,7 @@ fn rows_of_several_kinds_have_their_own_properties() {
         t.reader().role(Native::ListBoxOption).is_selected(),
         Some(true)
     );
-    t.view.peek(|v| v.0.set(0, 4));
+    t.view.peek(|v| v.0.set_at(0, 4));
     t.frame();
     t.compare_access("another kind");
     assert_eq!(t.reader().outline().matches("ListBoxOption").count(), 2);
@@ -1556,7 +1555,7 @@ fn a_list_with_a_selection_tells_the_chosen_row() {
     t.frame();
     t.compare_access("the end");
     assert_eq!(t.reader().focus().label().as_deref(), Some("row 49"));
-    t.view.peek(|v| drop(v.0.remove(49)));
+    t.view.peek(|v| drop(v.0.remove_at(49)));
     t.frame();
     t.compare_access("a removed row");
     assert_eq!(t.reader().focus().label().as_deref(), Some("row 48"));
@@ -1715,7 +1714,7 @@ fn a_wrap_container_is_a_group_only_with_a_name() {
     let end = "Label \"plain\"\nGroup \"Tags\"\nLabel \"one\"\nLabel \"two\"\nLabel \"three\"\n";
     assert!(outline.ends_with(end), "{outline}");
     assert_eq!(outline.matches("Group").count(), 1, "{outline}");
-    tags.remove(1);
+    tags.remove_at(1);
     t.frame();
     t.compare_access("one tag less");
 }

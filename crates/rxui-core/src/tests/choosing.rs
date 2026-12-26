@@ -50,7 +50,7 @@ impl<S> Files<S> {
         }
     }
     fn id(&self, at: usize) -> RowId {
-        Row::id(&self.all.get(at).unwrap())
+        Row::id(&self.all.get_at(at).unwrap())
     }
 }
 impl<S: AnySelection + 'static> View for Files<S> {
@@ -184,19 +184,19 @@ fn a_control_in_a_row_uses_its_click() {
 fn the_row_after_a_removed_one_is_chosen() {
     let mut t = one(10);
     t.click("file3");
-    t.update(|v, _| drop(v.all.remove(3)));
+    t.update(|v, _| drop(v.all.remove_at(3)));
     assert_eq!(chosen(&t), [4]);
     // Two at once, and others before them.
     t.update(|v, _| {
         v.all.insert(0, 50);
-        drop(v.all.remove(4));
-        drop(v.all.remove(4));
-        drop(v.all.remove(1));
+        drop(v.all.remove_at(4));
+        drop(v.all.remove_at(4));
+        drop(v.all.remove_at(1));
     });
     assert_eq!(chosen(&t), [6]);
     t.key(Key::End);
     assert_eq!(chosen(&t), [9]);
-    t.update(|v, _| drop(v.all.remove(v.all.len() - 1)));
+    t.update(|v, _| drop(v.all.remove_at(v.all.len() - 1)));
     assert_eq!(chosen(&t), [8]);
     // A filter hides it.
     t.update(|v, _| v.least.set(9));
@@ -221,7 +221,7 @@ fn the_application_can_choose() {
     t.key(Key::Tab);
     t.key(Key::Down);
     assert_eq!(chosen(&t), [1]);
-    t.update(|v, _| v.selection.select(&v.all.get(80).unwrap()));
+    t.update(|v, _| v.selection.select(&v.all.get_at(80).unwrap()));
     assert!(chosen(&t).is_empty());
     t.key(Key::Down);
     assert_eq!(chosen(&t), [80]);
@@ -296,12 +296,12 @@ fn removed_rows_leave_a_selection_of_many() {
     let mut t = many(20);
     t.click("file1");
     click_with(&mut t, 3, SHIFT);
-    t.update(|v, _| drop(v.all.remove(2)));
+    t.update(|v, _| drop(v.all.remove_at(2)));
     assert_eq!(chosen(&t), [1, 3]);
     // The active one goes, and another is still chosen.
-    t.update(|v, _| drop(v.all.remove(2)));
+    t.update(|v, _| drop(v.all.remove_at(2)));
     assert_eq!(chosen(&t), [1]);
-    t.update(|v, _| drop(v.all.remove(1)));
+    t.update(|v, _| drop(v.all.remove_at(1)));
     assert_eq!(chosen(&t), [4]);
     t.update(|v, _| {
         v.selection
@@ -369,7 +369,7 @@ fn random_steps_are_like_a_vector() {
                 } else {
                     at
                 };
-                t.update(|v, _| drop(v.all.remove(at)));
+                t.update(|v, _| drop(v.all.remove_at(at)));
                 let gone = rows.remove(at);
                 anchor = anchor.filter(|n| *n != gone.0);
                 if active == Some(gone.0) {
@@ -502,7 +502,7 @@ fn a_row_can_have_controls() {
     // The control used the click.
     assert_eq!(selection.get(), None);
     t.click("about c");
-    assert_eq!(selection.get(), Some(Row::id(&rows.get(2).unwrap())));
+    assert_eq!(selection.get(), Some(Row::id(&rows.get_at(2).unwrap())));
 
     // Each row has a select with a state of its own, which moves with the row.
     t.click(Find::text("Small").nth(1));
@@ -548,7 +548,7 @@ fn keys_and_clicks_skip_rows_that_nobody_can_choose() {
     let mut t = TestUi::new(view, [200., 200.]);
     let now = {
         let (rows, chosen) = (rows.clone(), chosen.clone());
-        move || chosen.get().map(|id| *rows.find(id).unwrap())
+        move || chosen.get().map(|id| *rows.get(id).unwrap())
     };
     let press = |t: &mut TestUi<_>, key: Key| {
         t.key(key);
@@ -575,7 +575,7 @@ fn keys_and_clicks_skip_rows_that_nobody_can_choose() {
     let nine = rows.with(|rows| Row::id(&rows[9]));
     chosen.set(Some(nine));
     t.settle();
-    rows.remove(9);
+    rows.remove_at(9);
     t.settle();
     assert_eq!(press(&mut t, Key::Down), Some(12));
     t.key(Key::Home);
@@ -612,7 +612,7 @@ fn ranges_skip_rows_that_nobody_can_choose() {
     t.click("1");
     t.key(with(Key::End, SHIFT));
     assert_eq!(chosen.len(), 22);
-    let is_heading = |id: &RowId| *rows.find(*id).unwrap() % 10 == 0;
+    let is_heading = |id: &RowId| *rows.get(*id).unwrap() % 10 == 0;
     assert!(!chosen.get().iter().any(is_heading));
 }
 /// The same rows, which are not in memory.

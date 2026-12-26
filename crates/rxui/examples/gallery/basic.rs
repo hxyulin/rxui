@@ -150,10 +150,9 @@ impl Basic {
         });
     }
     fn messages(&self, ui: &mut Ui<'_, Self>) {
-        let close = ui.listener(|_, (), _| {});
         let failed = callout(Tone::Danger, "The disk is full.")
             .title("Not saved")
-            .action("Try again", close);
+            .action("Try again", ui, |_, _| {});
         ui.add(failed);
         ui.add(callout(Tone::Warning, "Two files are large"));
         ui.add(callout(Tone::Success, "All tests passed"));
@@ -164,20 +163,22 @@ impl Basic {
             ui.button("Menu")
                 .trailing_icon(Icon::CHEVRON_DOWN)
                 .on_click(|this, _| this.has_menu.set(true));
-            let copy = ui.listener(|_, (), cx| {
-                cx.write_clipboard("Gallery");
-            });
             let online = self.is_online.clone();
-            let turn = ui.listener(move |_, (), _| online.update(|on| *on = !*on));
             let recent = Menu::new("Open recent")
                 .item(MenuItem::new("notes.txt"))
                 .item(MenuItem::new("plan.txt"));
             let items = Menu::new("More")
-                .item(MenuItem::new("Copy").icon(Icon::COPY).on_click(copy))
+                .item(
+                    MenuItem::new("Copy")
+                        .icon(Icon::COPY)
+                        .on_click(ui, |_, cx| {
+                            cx.write_clipboard("Gallery");
+                        }),
+                )
                 .item(
                     MenuItem::new("Online")
                         .checked(&self.is_online)
-                        .on_click(turn),
+                        .on_click(ui, move |_, _| online.toggle()),
                 )
                 .submenu(recent)
                 .separator()
@@ -200,8 +201,7 @@ impl Basic {
             });
 
             ui.button("Toast").on_click(|this, cx| {
-                let undo = cx.listener(|_, (), _| {});
-                let toast = Toast::new("Moved to the trash").action("Undo", undo);
+                let toast = Toast::new("Moved to the trash").action("Undo", cx, |_, _| {});
                 this.messages.push(toast);
             });
 
@@ -243,7 +243,7 @@ fn section<V: 'static>(ui: &mut Ui<'_, V>, title: &str, show: impl FnOnce(&mut U
 
 impl View for Basic {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.scroll().fill_width().fill_height().show(|ui| {
+        ui.scroll().fill().show(|ui| {
             ui.row().padding(24.).gap(40.).show(|ui| {
                 ui.column().fill_width().gap(28.).show(|ui| {
                     section(ui, "Buttons", |ui| self.buttons(ui));

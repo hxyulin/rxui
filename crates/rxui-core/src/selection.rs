@@ -76,6 +76,11 @@ pub struct Seen {
 /// What both kinds of selection are for a list.
 #[derive(Clone)]
 pub struct Choice(Rc<Inner>);
+impl fmt::Debug for Choice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Choice").finish_non_exhaustive()
+    }
+}
 impl Choice {
     #[cfg_attr(feature = "devtools", track_caller)]
     fn new(many: Option<RefCell<Many>>) -> Self {
@@ -341,8 +346,8 @@ pub(crate) fn take_found() -> Vec<Choice> {
 ///
 /// let names = ListValue::from(vec!["Ada", "Grace"]);
 /// let chosen = Selection::new();
-/// chosen.select(&names.get(1).unwrap());
-/// let row = chosen.get().and_then(|id| names.find(id));
+/// chosen.select(&names.get_at(1).unwrap());
+/// let row = chosen.get().and_then(|id| names.get(id));
 /// assert_eq!(row.map(|name| *name), Some("Grace"));
 /// ```
 #[derive(Clone)]
@@ -385,7 +390,7 @@ impl Selection {
     }
     /// The selected row. When it leaves a list with this selection, the next one is selected. A
     /// list without [`Element::selection`](crate::Element::selection) does not know of this one, so
-    /// the row stays selected, and [`ListValue::find`](crate::ListValue::find) tells whether it
+    /// the row stays selected, and [`ListValue::get`](crate::ListValue::get) tells whether it
     /// still exists.
     pub fn get(&self) -> Option<RowId> {
         self.0.follow();

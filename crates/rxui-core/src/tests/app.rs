@@ -87,10 +87,10 @@ fn a_listener_opens_a_window_with_a_title_that_follows() {
     };
     assert_eq!(t.current(), first);
     t.switch_to(second);
-    assert_eq!(t.wishes().title, "Changed: false");
+    assert_eq!(t.requested().title, "Changed: false");
     assert_eq!(t.window().around.size.get(), [300., 200.]);
     t.update(|page, _| page.is_changed.set(true));
-    assert_eq!(t.wishes().title, "Changed: true");
+    assert_eq!(t.requested().title, "Changed: true");
 }
 #[test]
 fn a_view_refuses_to_close_and_closes_after_a_question() {
@@ -119,17 +119,17 @@ fn quitting_asks_one_window_after_the_other_and_closes_all_or_none() {
     t.window_event(WindowEvent::Focus(true));
     assert!(!t.request_quit());
     assert_eq!(take(&log), "second quit?");
-    assert!(t.wishes().wants_focus);
+    assert!(t.requested().wants_focus);
     t.window_event(WindowEvent::Focus(true));
-    assert!(!t.wishes().wants_focus);
+    assert!(!t.requested().wants_focus);
     // Its answer goes on with the other window.
     t.click("Discard");
     assert_eq!(take(&log), "second quit?, first quit?");
     assert_eq!(t.windows(), [first, second]);
     let changed = "Changed: true";
-    assert_eq!(t.wishes().title, changed);
+    assert_eq!(t.requested().title, changed);
     t.switch_to(first);
-    assert!(t.wishes().wants_focus);
+    assert!(t.requested().wants_focus);
     t.click("Discard");
     assert_eq!(
         take(&log),
@@ -225,10 +225,10 @@ fn a_panel_goes_to_a_window_that_opens_later() {
     // The handle means the new window, also after it closed.
     let handle = t.read(|desk| desk.other.clone().unwrap());
     assert!(handle.is_open());
-    assert_eq!(t.wishes().title, "Panel");
+    assert_eq!(t.requested().title, "Panel");
     handle.focus();
     t.settle();
-    assert!(t.wishes().wants_focus);
+    assert!(t.requested().wants_focus);
     handle.close();
     t.settle();
     assert!(!handle.is_open());
@@ -386,7 +386,7 @@ fn a_hidden_tab_is_asked_too() {
     assert_eq!(take(&log), "shown close?, hidden close?");
     assert!(!t.request_quit());
     assert_eq!(take(&log), "shown quit?, hidden quit?");
-    assert!(t.wishes().wants_focus, "the window that showed it last");
+    assert!(t.requested().wants_focus, "the window that showed it last");
     // It can also be a tab of this window.
     let other = t.open(&Page::asked("other", &log), [300., 200.]);
     t.switch_to(other);
@@ -518,10 +518,10 @@ struct Tools {
 impl View for Tools {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.on_mount(|this, cx| {
-            let open =
-                cx.listener(|this: &mut Self, (), _| this.log.borrow_mut().push("open".into()));
             let file = Menu::new("File")
-                .item(MenuItem::command(&this.open).on_click(open))
+                .item(MenuItem::command(&this.open).on_click(cx, |this, _| {
+                    this.log.borrow_mut().push("open".into());
+                }))
                 .item(MenuItem::command(&this.save));
             cx.set_menus(MenuBar::standard().menu(file));
         });

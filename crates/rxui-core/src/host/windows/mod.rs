@@ -265,7 +265,7 @@ impl State {
     fn open(&mut self, event_loop: &ActiveEventLoop, opening: Opening) -> Result<(), AppError> {
         let options = opening.options.clone();
         let icon = match &self.shell.icon {
-            Some(icon) => Icon::from_rgba(icon.pixels.clone(), icon.size[0], icon.size[1])
+            Some(icon) => Icon::from_rgba(icon.straight_pixels(), icon.size()[0], icon.size()[1])
                 .inspect_err(|error| log::warn!("the icon cannot be used: {error}"))
                 .ok(),
             // The first icon of the program, which the file manager shows too.
@@ -274,7 +274,8 @@ impl State {
         let attributes = life::attributes(&self.shell, event_loop, &opening)
             .with_window_icon(icon.clone())
             .with_taskbar_icon(icon);
-        let native = (event_loop.create_window(attributes)).map_err(AppError::Window)?;
+        let native =
+            (event_loop.create_window(attributes)).map_err(|e| AppError::Window(e.into()))?;
         let native = Arc::new(native);
         let hook = Handle::new(&native)
             .and_then(|handle| Hook::new(handle, self.shell.proxy.clone()))

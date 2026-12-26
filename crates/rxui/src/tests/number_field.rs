@@ -11,14 +11,16 @@ fn logged(
     let (value, log) = (value.clone(), log.clone());
     page(move |ui: &mut Ui<'_, Page>| {
         let (now, asked, done) = (value.clone(), log.clone(), log.clone());
-        let ask = ui.listener(move |_, new: f64, _| {
-            asked.add(new);
-            now.set(new);
-        });
-        let commit = ui.listener(move |_, new: f64, _| done.add(format!("={new}")));
         ui.label("Size");
-        ui.add(set(number_field(&value)).on_propose(ask).on_commit(commit))
-            .key("size");
+        ui.add(
+            set(number_field(&value))
+                .on_propose(ui, move |_, new, _| {
+                    asked.add(new);
+                    now.set(new);
+                })
+                .on_commit(ui, move |_, new, _| done.add(format!("={new}"))),
+        )
+        .key("size");
         ui.button("next");
     })
 }

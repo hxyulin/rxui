@@ -1,7 +1,7 @@
 //! The controls in the rows of a list and in a dialog.
 use super::testing::Log;
 use crate::controls::{checkbox, combobox, number_field, radio, segmented, select, slider, switch};
-use crate::{Find, Key, KeyEvent, ListValue, Role, Row, TestUi, Ui, Value, View};
+use crate::{Find, Key, KeyEvent, ListValue, Role, TestUi, Ui, Value, View};
 
 struct Channel {
     on: Value<bool>,
@@ -44,7 +44,7 @@ fn each_row_has_its_own_controls() {
     assert_eq!(t.find_all(Role::ListBox).len(), 1);
     t.click((Role::Option, "Wide"));
     let now = |at: usize| {
-        let row = channels.get(at).unwrap();
+        let row = channels.get_at(at).unwrap();
         (row.on.get(), row.gain.get(), row.mode.get(), row.size.get())
     };
     assert_eq!(now(0), (false, 0., 0, 0));
@@ -106,8 +106,10 @@ impl View for Form {
                 ui.add(radio(&this.unit).option(1, "one").option(2, "two"));
                 ui.add(number_field(&this.size).label("Size"));
                 ui.add(select(&this.unit).option(1, "first").option(2, "last"));
-                let choose = ui.listener(|this, name: Row<String>, _| this.log.add(&*name));
-                ui.add(combobox(&this.names, String::clone).on_choose(choose));
+                ui.add(
+                    combobox(&this.names, String::clone)
+                        .on_choose(ui, |this, name, _| this.log.add(&*name)),
+                );
                 ui.button("Save")
                     .default_button()
                     .on_click(|this, _| this.log.add("saved"));

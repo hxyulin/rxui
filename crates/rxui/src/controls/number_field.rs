@@ -1,8 +1,8 @@
 //! A number that the user writes.
 use super::number::{Number, Rule};
 use crate::{
-    Align, Binding, Color, Control, Cx, Icon, Key, KeyEvent, Listener, PointerButton, Task, Text,
-    Ui, Value, theme,
+    Align, Binding, Color, Control, Cx, Icon, Key, KeyEvent, Listener, Listens, PointerButton,
+    Task, Text, Ui, Value, theme,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -77,13 +77,21 @@ impl<T: Number> NumberField<T> {
         self
     }
     /// Gets the number instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<T>) -> Self {
-        self.number = self.number.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.number = self.number.on_propose(ui, f);
         self
     }
     /// Runs after a draft became the number, after a key, and once at the end of a held button.
-    pub fn on_commit(mut self, f: Listener<T>) -> Self {
-        self.commit = Some(f);
+    pub fn on_commit<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.commit = Some(ui.listener(f));
         self
     }
 }
@@ -192,8 +200,7 @@ impl<V: 'static, T: Number> Control<V> for NumberField<T> {
                             }
                         })
                         .on_propose(|this, text, _| this.state.draft.set(Some(text)))
-                        .fill_width()
-                        .fill_height()
+                        .fill()
                         .padding_right(BUTTONS)
                         .tabular()
                         .background(Color::NONE)
@@ -242,8 +249,7 @@ impl<V: 'static, T: Number> Control<V> for NumberField<T> {
 fn button<T: Number>(ui: &mut Ui<'_, Scope<T>>, icon: Icon, by: f64) {
     ui.stack()
         .key(by as i32)
-        .fill_width()
-        .fill_height()
+        .fill()
         .radius(theme::RADIUS_SMALL)
         .hover_background(theme::CONTROL_HOVER)
         .pressed_background(theme::CONTROL_PRESSED)

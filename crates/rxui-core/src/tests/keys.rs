@@ -225,7 +225,7 @@ fn the_focus_scrolls_to_its_element() {
             })
             .height(60.)
             .reference(&self.1);
-            ui.on_mount(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get(700).unwrap())));
+            ui.on_mount(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get_at(700).unwrap())));
         }
     }
     let mut t = Test::new(Areas(ListValue::from_iter(0..1000), ElementRef::new()));
@@ -235,7 +235,7 @@ fn the_focus_scrolls_to_its_element() {
     t.frame();
     assert!(t.screen.text().starts_with("deep"), "{}", t.screen.text());
     t.view
-        .update(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get(2).unwrap())));
+        .update(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get_at(2).unwrap())));
     assert_eq!(t.text(), "deep 2 3 4");
 }
 #[test]
@@ -259,17 +259,17 @@ fn a_row_with_the_focus_stays_while_its_list_scrolls() {
     t.frame();
     let focused = t.window.focus[0];
     t.view
-        .update(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get(700).unwrap())));
+        .update(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get_at(700).unwrap())));
     assert_eq!(t.text(), "698 edit 699 edit 700 edit");
     assert_eq!(t.window.focus.first(), Some(&focused));
     // It is still the first row, also after others come before it.
     rows.insert(0, Value::new("new".into()));
-    rows.get(1).unwrap().set("changed".into());
+    rows.get_at(1).unwrap().set("changed".into());
     t.view
-        .update(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get(0).unwrap())));
+        .update(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get_at(0).unwrap())));
     assert_eq!(t.text(), "new edit changed edit 1 edit");
     assert_eq!(t.window.focused(), Some(focused.0));
-    rows.remove(1);
+    rows.remove_at(1);
     t.frame();
     assert_eq!(t.window.focused(), None);
 }
@@ -413,7 +413,7 @@ impl View for Moving {
             for name in ["a", "b"] {
                 ui.button(name)
                     .on_raw_key(raw(name))
-                    .on_window(move |this: &mut Self, e, _| {
+                    .on_window(move |this, e, _| {
                         this.log.borrow_mut().push(format!("{name} {e:?}"));
                     });
             }

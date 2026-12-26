@@ -92,7 +92,6 @@ fn stripes(ui: &mut Ui<'_, Shapes>, radii: [f32; 4], border: f32) {
                     c.fill_rect([i as f32 * 10., 0., 10., 150.], 0., color);
                 }
             })
-            .fill_width()
-            .fill_height();
+            .fill();
         });
 }

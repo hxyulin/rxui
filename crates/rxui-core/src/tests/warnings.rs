@@ -1,5 +1,5 @@
 //! What debug builds tell about mistakes that compile.
-use crate::{Binding, Color, Control, ListValue, Listener, TestUi, Ui, Value, View};
+use crate::{Binding, Color, Control, ListValue, Role, TestUi, Ui, Value, View};
 use std::rc::Rc;
 
 type Build = dyn Fn(&mut Ui<'_, Page>);
@@ -30,6 +30,73 @@ fn an_offset_needs_a_stack() {
         });
     });
     assert_eq!(found, ["`offset` only works"; 2]);
+}
+#[test]
+fn an_input_of_a_derived_value_is_reported() {
+    let is_fast = Value::new(true);
+    let text = is_fast.derive(bool::to_string);
+    let mut t = page(move |ui| _ = ui.text_input(&text));
+    t.click(Role::TextInput);
+    assert_eq!(t.warnings(), []);
+    t.write("a");
+    let warnings = t.warnings();
+    assert!(
+        warnings.len() == 1 && warnings[0].message.contains("on_propose"),
+        "{warnings:?}"
+    );
+}
+#[test]
+fn a_popup_without_room_is_reported() {
+    let show = |is_first: bool| {
+        let mut t = page(move |ui| {
+            ui.column().fill().show(|ui| {
+                let popup = |ui: &mut Ui<'_, Page>| {
+                    ui.popup(&Value::new(true), |_, ui| _ = ui.label("inside"));
+                };
+                if is_first {
+                    popup(ui);
+                }
+                ui.button("a");
+                if !is_first {
+                    popup(ui);
+                }
+            });
+        });
+        t.settle();
+        t.warnings().len()
+    };
+    assert_eq!((show(true), show(false)), (1, 0));
+}
+#[test]
+fn nothing_fills_the_direction_of_scrolling() {
+    let found = warned(|ui| {
+        ui.scroll().show(|ui| {
+            ui.block().fill();
+            ui.column().fill_width().show(|ui| _ = ui.block().fill());
+            ui.spacer();
+            ui.block().fill_height().bind_height(|_| 9.);
+            ui.list(&ListValue::from([1]), 20., |ui| _ = ui.block());
+        });
+        ui.scroll().axes(crate::ScrollAxes::Horizontal).show(|ui| {
+            ui.block().fill_width().height(9.);
+            ui.block().fill_height().width(9.);
+        });
+    });
+    assert_eq!(found, ["this cannot fill"; 2]);
+}
+#[test]
+fn a_reference_names_one_element_here() {
+    let [twice, once] = [(); 2].map(|()| crate::ElementRef::new());
+    let found = warned(move |ui| {
+        ui.button("a").reference(&twice);
+        ui.button("b").reference(&twice);
+        for is_shown in [true, false] {
+            let once = once.clone();
+            let f = move |_: &Page, ui: &mut Ui<'_, Page>| _ = ui.button("c").reference(&once);
+            ui.when(move |this| this.1.get() == is_shown, f);
+        }
+    });
+    assert_eq!(found, ["another element here"]);
 }
 #[test]
 fn a_border_color_needs_a_border() {
@@ -134,12 +201,14 @@ fn a_control_whose_listener_sets_nothing_is_reported() {
         let value = Value::new(0);
         let mut t = page(move |ui| {
             let to = value.clone();
-            let f: Listener<u32> = ui.listener(move |_, new, _| {
-                if is_set {
-                    to.set(new);
-                }
-            });
-            ui.add(More(Binding::from(&value).on_propose(f)));
+            ui.add(More(Binding::from(&value).on_propose(
+                ui,
+                move |_, new, _| {
+                    if is_set {
+                        to.set(new);
+                    }
+                },
+            )));
         });
         for _ in 0..3 {
             t.click("more");

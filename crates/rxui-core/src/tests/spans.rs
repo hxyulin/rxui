@@ -209,9 +209,9 @@ fn a_changed_text_looks_like_a_new_one() {
         view.peek(|v| {
             v.step.set(step * 37 % 211);
             if step % 5 == 0 {
-                v.wide.update(|w| *w = !*w);
+                v.wide.toggle();
             }
-            v.rows.set((step % 3) as usize, step * 13 % 97);
+            v.rows.set_at((step % 3) as usize, step * 13 % 97);
         });
         t.frame();
         t.compare_with_new(&format!("step {step}"));

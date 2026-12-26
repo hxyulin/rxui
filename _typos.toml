@@ -22,3 +22,7 @@ tham = "tham"
 vai = "vai"
 # A mistake that a user corrects, in a test of the browser host.
 teh = "teh"
+# Unfinished words in tests of input methods.
+caf = "caf"
+mor = "mor"
+abd = "abd"

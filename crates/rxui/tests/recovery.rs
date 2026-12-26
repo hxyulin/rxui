@@ -28,10 +28,10 @@ fn rows() {
     let mut t = TestUi::new(Rows(rows.clone(), f.clone()), [300., 200.]);
     f.set(true);
     t.settle();
-    rows.set(0, 3);
+    rows.set_at(0, 3);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.settle()));
     assert!(result.is_err());
-    rows.set(0, 4);
+    rows.set_at(0, 4);
     t.settle();
     assert!(t.texts().iter().any(|s| *s == "4"));
 }
@@ -43,7 +43,7 @@ fn caught(f: impl FnOnce()) {
 #[test]
 fn replacement_and_indices_are_atomic() {
     let rows = ListValue::from([1, 2]);
-    let old = Row::id(&rows.get(0).unwrap());
+    let old = Row::id(&rows.get_at(0).unwrap());
     caught(|| {
         rows.replace([1, 2, 3], |n| {
             assert_ne!(*n, 3);
@@ -131,9 +131,9 @@ fn virtual_rows_recover_after_variant_panics() {
     let rows = ListValue::from([1, 2]);
     let mut ui = TestUi::new(Virtual(rows.clone()), [300., 200.]);
     for n in 4..64 {
-        rows.set(0, 3);
+        rows.set_at(0, 3);
         caught(|| ui.settle());
-        rows.set(0, n);
+        rows.set_at(0, n);
         ui.settle();
         assert!(ui.texts().contains(&n.to_string()));
     }

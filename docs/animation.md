@@ -20,13 +20,11 @@ impl View for Panel {
             .hover_background(theme::CONTROL_HOVER)
             .transition(Spring::default())
             .show(|ui| {
-                ui.part(|this, ui| {
-                    if let Some(note) = this.note.get() {
-                        ui.label(note)
-                            .transition(Spring::default())
-                            .enter_from(Pose::FADED.with_offset([0., 8.]))
-                            .exit_to(Pose::FADED);
-                    }
+                ui.when_some(&self.note, |_, note, ui| {
+                    ui.label(note)
+                        .transition(Spring::default())
+                        .enter_from(Pose::FADED.with_offset([0., 8.]))
+                        .exit_to(Pose::FADED);
                 });
             });
     }

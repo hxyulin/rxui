@@ -103,7 +103,7 @@ impl Docking {
         let start = places.get();
         let page = Entity::new(page);
         page.update(|_, cx| {
-            cx.on_change(&places, move |this: &mut Self, now, _| {
+            cx.on_change(&places, move |this, now, _| {
                 this.look(&start, &now);
             });
         });
@@ -168,10 +168,9 @@ impl Docking {
 }
 impl View for Docking {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().gap(12.).show(|ui| {
+        ui.column().fill().gap(12.).show(|ui| {
             ui.stack()
-                .fill_width()
-                .fill_height()
+                .fill()
                 .border(1.)
                 .border_color(theme::DIVIDER)
                 .background(theme::BACKGROUND)

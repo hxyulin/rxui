@@ -119,10 +119,9 @@ impl Document {
         self.question.set(Some(request.clone()));
     }
     fn discard(&mut self) {
-        let Some(request) = self.question.get() else {
+        let Some(request) = self.question.take() else {
             return;
         };
-        self.question.set(None);
         self.is_given_up = true;
         self.record.line(DISCARDED);
         // Otherwise the application goes on with it after the red button.
@@ -148,8 +147,7 @@ impl Document {
         }
     }
     fn set_menus(&mut self, cx: &mut Cx<'_, Self>) {
-        let choose = cx.listener(|this: &mut Self, (), cx| this.choose_file(cx));
-        let open = MenuItem::command(&self.open).on_click(choose);
+        let open = MenuItem::command(&self.open).on_click(cx, |this, cx| this.choose_file(cx));
         cx.set_menus(MenuBar::standard().menu(Menu::new("File").item(open)));
     }
 }

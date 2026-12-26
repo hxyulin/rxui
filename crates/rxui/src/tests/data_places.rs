@@ -2,7 +2,8 @@
 use super::testing::{Log, page};
 use crate::controls::{Toast, TreeState, Width, menu, table, toasts, toolbar, tree};
 use crate::{
-    Align, Entity, Find, Key, ListValue, Menu, MenuItem, Role, Selection, TestUi, Ui, Value, View,
+    Align, Cx, Entity, Find, Key, ListValue, Menu, MenuItem, Role, Selection, TestUi, Ui, Value,
+    View,
 };
 
 struct Channel {
@@ -18,13 +19,13 @@ impl View for Channels {
                 ui.part(|_, c, ui| {
                     let log = |what: &str| {
                         let what = format!("{what} {}", c.name);
-                        ui.listener(move |this: &mut Self, (), _| this.1.add(&what))
+                        move |this: &mut Self, _: &mut Cx<'_, Self>| this.1.add(&what)
                     };
                     let more =
-                        Menu::new("More").item(MenuItem::new("Remove").on_click(log("remove")));
+                        Menu::new("More").item(MenuItem::new("Remove").on_click(ui, log("remove")));
                     ui.add(toolbar(|bar| {
-                        bar.item(MenuItem::new("Mute").on_click(log("mute")));
-                        bar.item(MenuItem::new("Solo").on_click(log("solo")));
+                        bar.item(MenuItem::new("Mute").on_click(ui, log("mute")));
+                        bar.item(MenuItem::new("Solo").on_click(ui, log("solo")));
                     }))
                     .width(160.);
                     let open = c.is_open.clone();
@@ -64,12 +65,13 @@ struct Form {
 impl View for Form {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.dialog(&self.open, |this, (), ui| {
-            let log =
-                |what: &'static str| ui.listener(move |this: &mut Self, (), _| this.log.add(what));
+            let log = |what: &'static str| {
+                move |this: &mut Self, _: &mut Cx<'_, Self>| this.log.add(what)
+            };
             let file = Menu::new("File")
-                .item(MenuItem::new("Save").on_click(log("save")))
+                .item(MenuItem::new("Save").on_click(ui, log("save")))
                 .submenu(Menu::new("Recent").item(MenuItem::new("Beta")));
-            let copy = MenuItem::new("Copy").on_click(log("copy"));
+            let copy = MenuItem::new("Copy").on_click(ui, log("copy"));
             ui.column().width(300.).show(|ui| {
                 ui.add(toolbar(|bar| {
                     bar.item(copy);
@@ -146,10 +148,10 @@ fn what_is_disabled_does_nothing_and_tab_leaves_it_out() {
         page(move |ui| {
             let copy = {
                 let log = log.clone();
-                ui.listener(move |_, (), _| log.add("copy"))
+                MenuItem::new("Copy").on_click(ui, move |_, _| log.add("copy"))
             };
             ui.add(toolbar(|bar| {
-                bar.item(MenuItem::new("Copy").on_click(copy.clone()));
+                bar.item(copy);
             }))
             .disabled(&locked);
             ui.add(
@@ -201,8 +203,7 @@ fn the_button_that_tab_reaches_follows_the_key() {
             let order = order.clone();
             ui.part(move |_, ui| {
                 for id in order.get() {
-                    let none = ui.listener(|_, (), _| {});
-                    let item = |n| MenuItem::new(format!("{id}{n}")).on_click(none.clone());
+                    let item = |n| MenuItem::new(format!("{id}{n}")).on_click(ui, |_, _| {});
                     ui.add_keyed(
                         id,
                         toolbar(|bar| {
@@ -237,8 +238,8 @@ fn a_menu_taller_than_the_window_scrolls() {
             let mut all = Menu::new("All");
             for i in 0..60 {
                 let log = log.clone();
-                let choose = ui.listener(move |_, (), _| log.add(i));
-                all = all.item(MenuItem::new(format!("item {i}")).on_click(choose));
+                all = all
+                    .item(MenuItem::new(format!("item {i}")).on_click(ui, move |_, _| log.add(i)));
             }
             let open = is_open.clone();
             ui.button("All")

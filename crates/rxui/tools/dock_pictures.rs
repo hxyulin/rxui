@@ -47,19 +47,17 @@ impl View for Page {
                 ui.add(callout(Tone::Neutral, "Open a file from the menu"));
             });
         });
-        let run = ui.listener(|_, (), _| {});
-        ui.column()
-            .fill_width()
-            .fill_height()
-            .background(theme::BACKGROUND)
-            .show(|ui| {
-                ui.add(dock(&self.dock).empty(empty).tab_actions(move |name| {
-                    match name.ends_with(".rs") {
-                        true => vec![MenuItem::new("Run").icon(Icon::PLAY).on_click(run.clone())],
-                        false => Vec::new(),
-                    }
-                }));
-            });
+        let run = MenuItem::new("Run")
+            .icon(Icon::PLAY)
+            .on_click(ui, |_, _| {});
+        ui.column().fill().background(theme::BACKGROUND).show(|ui| {
+            ui.add(dock(&self.dock).empty(empty).tab_actions(
+                move |name| match name.ends_with(".rs") {
+                    true => vec![run.clone()],
+                    false => Vec::new(),
+                },
+            ));
+        });
     }
 }
 fn page() -> Entity<Page> {

@@ -30,4 +30,4 @@ pub use rxui_core::*;
     any(target_os = "macos", target_os = "linux", windows),
     feature = "native"
 ))]
-pub use rxui_core::{App, AppError, AppIcon};
+pub use rxui_core::{App, AppError};

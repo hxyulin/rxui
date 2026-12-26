@@ -1,7 +1,7 @@
 //! Two panes with a bar between them.
 use crate::{
-    Align, Binding, Content, Control, Cursor, Key, Listener, PointerButton, Role, Text, Ui, Value,
-    theme,
+    Align, Binding, Content, Control, Cursor, Cx, Key, Listener, Listens, PointerButton, Role,
+    Text, Ui, Value, theme,
 };
 
 /// Where the bar of a split is.
@@ -79,13 +79,21 @@ impl Split {
         self
     }
     /// Gets each position of a drag instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<SplitPosition>) -> Self {
-        self.position = self.position.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, SplitPosition, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.position = self.position.on_propose(ui, f);
         self
     }
     /// Runs once at the end of a drag, and after a key.
-    pub fn on_commit(mut self, f: Listener<SplitPosition>) -> Self {
-        self.commit = Some(f);
+    pub fn on_commit<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, SplitPosition, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.commit = Some(ui.listener(f));
         self
     }
     fn first(&self, room: f32) -> f32 {
@@ -124,7 +132,7 @@ impl<V: 'static> Control<V> for Split {
                     true => ui.row(),
                     false => ui.column(),
                 };
-                container.fill_width().fill_height().clip().show(|ui| {
+                container.fill().clip().show(|ui| {
                     let first = ui.stack().clip();
                     let first = match is_row {
                         true => first
@@ -137,8 +145,7 @@ impl<V: 'static> Control<V> for Split {
                     first.show(|ui| ui.insert(&this.set.panes[0]));
                     bar(ui, &this.set, room);
                     ui.stack()
-                        .fill_width()
-                        .fill_height()
+                        .fill()
                         .clip()
                         .show(|ui| ui.insert(&this.set.panes[1]));
                 });

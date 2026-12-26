@@ -73,7 +73,7 @@ impl<V: 'static> Ui<'_, V> {
             backdrop: crate::theme::SCRIM,
             of_control,
             fill: Rc::new(move |rec| {
-                item.read(|item| {
+                item.with(|item| {
                     let Some(item) = item else { return };
                     start(rec, item);
                     entity.read(|view| f(view, item, &mut Ui::at(rec, &entity, place)));

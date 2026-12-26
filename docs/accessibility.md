@@ -21,7 +21,7 @@ impl View for Player {
         ui.icon_button(Icon::X, "Close");
         ui.row()
             .pressable()
-            .on_click(|this, _| this.is_muted.update(|is_muted| *is_muted = !*is_muted))
+            .on_click(|this, _| this.is_muted.toggle())
             .accessibility_role(Role::Switch)
             .bind_accessibility_checked(|this| this.is_muted.get())
             .show(|ui| {

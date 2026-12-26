@@ -21,7 +21,7 @@ impl View for Lamp {
             ui.label(&self.name); // the value itself
             ui.text(|this, out| write!(out, "{:.0} %", this.level.get() * 100.)); // a function
             ui.button("Switch").on_click(|this, _| {
-                this.is_on.update(|is_on| *is_on = !*is_on);
+                this.is_on.toggle();
             });
             ui.block()
                 .height(12.)
@@ -40,6 +40,8 @@ impl View for Lamp {
 | `with(\|x\| ..)` | Reads in place, without a clone |
 | `set(x)` | Replaces the content. An equal value changes nothing |
 | `update(\|x\| ..)` | Changes it in place. This always counts as a change |
+| `take()` | Returns the content and leaves the default one, such as `None` or an empty text |
+| `toggle()` | Of a `Value<bool>`: changes `true` to `false` and back |
 
 A clone of a `Value` is another handle for the same content. A value stays on the thread of the windows. See
 [Tasks and threads](tasks.md) for data from other threads.
@@ -75,6 +77,7 @@ that it reads.
 | Call | Shows |
 | --- | --- |
 | `ui.when(\|this\| .., \|this, ui\| ..)` | Content while the condition is true |
+| `ui.when_some(&value, \|this, item, ui\| ..)` | Content while an `Option` has something in it, such as an error |
 | `ui.switch(&value, \|this, item, ui\| ..)` | Content for the current item, such as the page of a tab |
 | `ui.switch_by(&value, \|item\| key, ..)` | The same. New content appears only if the key changes |
 | `ui.part(\|this, ui\| ..)` | Whatever the function creates. It runs again when something that it read changes |
@@ -105,10 +108,8 @@ impl View for Window {
                     ui.label("Settings");
                 }
             });
-            ui.part(|this, ui| {
-                if let Some(error) = this.error.get() {
-                    ui.label(error).color(theme::DANGER);
-                }
+            ui.when_some(&self.error, |_, error, ui| {
+                ui.label(error).color(theme::DANGER);
             });
         });
     }
@@ -117,6 +118,8 @@ impl View for Window {
 
 - New content of `switch` starts without the focus, the scroll offset and the text selection of the old one. So
   an edit cannot get into the wrong item.
+- The elements of `when_some` stay if one `Some` follows another, and only what differs changes. So the focus and the
+  caret stay. After `None`, all of it is new. If each item needs elements of its own, use `switch` or `switch_by`.
 - A `part` runs its whole function again, and then changes only the elements that differ. The others keep their focus,
   their scroll offset and a drag that is going on. Use values for what changes often, because they run no such function.
 - `ui.on_mount(|this, cx| ..)` runs when the content around it appears, and `ui.on_unmount(..)` when it goes.
@@ -184,7 +187,7 @@ struct Search {
 impl Search {
     fn new(cx: &mut Setup<Self>) -> Self {
         let query = Value::new(String::new());
-        cx.on_change(&query, |this: &mut Self, query, _cx| this.count.set(query.len()));
+        cx.on_change(&query, |this, query, _cx| this.count.set(query.len()));
         Self { query, count: Value::new(0) }
     }
 }

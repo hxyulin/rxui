@@ -76,7 +76,7 @@ pub fn key_code(code: &str) -> KeyCode {
         return KeyCode::Char(c.into());
     }
     if let Some(Ok(number)) = code.strip_prefix('F').map(str::parse) {
-        return KeyCode::Function(number);
+        return KeyCode::F(number);
     }
     match code {
         "Backquote" => KeyCode::Backquote,
@@ -194,7 +194,7 @@ mod tests {
         assert_eq!(key("ArrowLeft", "ArrowLeft", alt), Key::Left);
         assert_eq!(key_code("KeyW"), KeyCode::Char('W'));
         assert_eq!(key_code("Digit3"), KeyCode::Char('3'));
-        assert_eq!(key_code("F12"), KeyCode::Function(12));
+        assert_eq!(key_code("F12"), KeyCode::F(12));
         assert_eq!(key_code("ArrowUp"), KeyCode::Up);
         assert_eq!(key_code("Fn"), KeyCode::Other);
     }

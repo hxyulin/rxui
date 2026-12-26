@@ -339,13 +339,14 @@ impl State {
             };
         }
         if let Some(icon) = self.shell.icon.as_ref().filter(|_| self.display.is_none()) {
-            let [width, height] = icon.size;
-            match Icon::from_rgba(icon.pixels.clone(), width, height) {
+            let [width, height] = icon.size();
+            match Icon::from_rgba(icon.straight_pixels(), width, height) {
                 Ok(icon) => attributes = attributes.with_window_icon(Some(icon)),
                 Err(error) => log::warn!("the icon cannot be used: {error}"),
             }
         }
-        let native = (event_loop.create_window(attributes)).map_err(AppError::Window)?;
+        let native =
+            (event_loop.create_window(attributes)).map_err(|e| AppError::Window(e.into()))?;
         let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         let native = Arc::new(native);
         if let Some(router) = &mut self.router {

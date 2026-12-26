@@ -366,17 +366,17 @@ pub(super) fn press(
         }
         window.set_modifiers(wanted);
         for (_, code) in held() {
-            window.raw_key(RawKeyEvent::new(*code, true));
+            window.raw_key(RawKeyEvent::press(*code));
         }
-        if !window.raw_key(RawKeyEvent::new(press.code, true)) {
+        if !window.raw_key(RawKeyEvent::press(press.code)) {
             let used = window.key_pressed(event);
             if let Some(text) = press.text.as_deref().filter(|_| !used) {
                 window.text_committed(text);
             }
         }
-        window.raw_key(RawKeyEvent::new(press.code, false));
+        window.raw_key(RawKeyEvent::release(press.code));
         for (_, code) in held() {
-            window.raw_key(RawKeyEvent::new(*code, false));
+            window.raw_key(RawKeyEvent::release(*code));
         }
         window.set_modifiers(Modifiers::default());
     }

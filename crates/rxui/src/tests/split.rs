@@ -11,12 +11,11 @@ impl View for Panes {
                 ui.label(text);
             })
         });
-        let commit = ui.listener(|this, _, _| this.1.add("done"));
         ui.add(
             split_column(&self.0, above, below)
                 .min(50., 100.)
                 .label("Panes")
-                .on_commit(commit),
+                .on_commit(ui, |this, _, _| this.1.add("done")),
         );
     }
 }

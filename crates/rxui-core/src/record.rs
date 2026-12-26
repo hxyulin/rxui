@@ -481,6 +481,11 @@ pub struct Recorder {
     /// The variant of the last run.
     pub(crate) last_variant: Option<Variant>,
 }
+impl fmt::Debug for Recorder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Recorder").finish_non_exhaustive()
+    }
+}
 impl Recorder {
     pub(crate) fn new(
         #[cfg_attr(not(feature = "hot-reload"), allow(unused_mut))] mut states: Vec<State>,
@@ -693,6 +698,11 @@ impl Recorder {
 /// belong to the view that made them.
 #[derive(Clone)]
 pub struct Content(pub(crate) Fill);
+impl fmt::Debug for Content {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Content").finish_non_exhaustive()
+    }
+}
 
 /// A property that a control stores and passes on: `slider.width(impl Into<Prop<f32>>)`.
 ///

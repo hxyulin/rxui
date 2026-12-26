@@ -87,8 +87,7 @@ impl Document {
         }
     }
     fn decide(&mut self, saves: bool, cx: &mut Cx<'_, Self>) {
-        let request = self.question.get();
-        self.question.set(None);
+        let request = self.question.take();
         if saves {
             self.closing = request;
             self.save(cx);
@@ -161,8 +160,7 @@ impl Document {
 impl View for Document {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column()
-            .fill_width()
-            .fill_height()
+            .fill()
             .on_command(&self.commands.new, |this, cx| {
                 let document = Self::new(this.commands.clone(), None, String::new());
                 Self::open_window(&document, cx);
@@ -177,12 +175,12 @@ impl View for Document {
             .show(|ui| {
                 // macOS shows the menus at the top of the screen.
                 ui.add(menu_bar());
-                ui.part(|this, ui| {
-                    if let Some(mistake) = this.mistake.get() {
-                        let close = ui.listener(|this: &mut Self, (), _| this.mistake.set(None));
-                        ui.add(callout(Tone::Danger, mistake).on_dismiss(close))
-                            .margin(8.);
-                    }
+                ui.when_some(&self.mistake, |_, mistake, ui| {
+                    ui.add(
+                        callout(Tone::Danger, mistake)
+                            .on_dismiss(ui, |this, _| this.mistake.set(None)),
+                    )
+                    .margin(8.);
                 });
                 ui.text_area(&self.text)
                     .monospace()

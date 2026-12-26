@@ -44,7 +44,7 @@ fn old_handle_cannot_send_wishes_to_a_reused_queue() {
     t.switch_to(new);
     handle.set_fullscreen(true);
     t.settle();
-    assert!(!t.wishes().is_fullscreen);
+    assert!(!t.requested().is_fullscreen);
 }
 
 #[test]

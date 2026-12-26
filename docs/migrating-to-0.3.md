@@ -113,6 +113,7 @@ Each of them shows it with `ui.view(&entity)`.
 | `virtual_list(count, height, &scroll, cx, \|i\| ..)` | `ui.list(&rows, height, \|ui\| ..)` |
 | `text_input(text).on_change(..)` | `ui.text_input(&value)` |
 | `on_change` that checks the text | `on_propose` |
+| `cx.listener(\|this, event, cx\| ..)` for a control | `ui, \|this, event, cx\| ..`, such as `.on_commit(ui, \|this, size, cx\| ..)` |
 | `popover(anchor, content)` in an `if` | `ui.popup(&is_open, \|this, ui\| ..)`, right after its anchor |
 | `modal(..)` | `ui.dialog(&item, \|this, item, ui\| ..)` |
 | `text_input_client(true)`, `on_ime` | `on_text`, `text_context`. See [an editor of your own](editors.md) |
@@ -124,7 +125,9 @@ Each of them shows it with `ui.view(&entity)`.
 | `variable_list` | `ui.list` with `RowHeight::measured(40.)` |
 | `input.local_position`, `input.bounds` | `e.local`, `cx.element_rect()` |
 | `on_pointer_cancel` | `on_pointer_up`. It runs after a cancelled press too |
-| `KeyboardKey::ArrowLeft`, `KeyCode::F2` | `Key::Left`, `KeyCode::Function(2)` |
+| `WindowOptions::icon` | `App::icon(image)`, with an `Image` |
+| `Image::from_rgba8(width, height, pixels)` | `Image::from_rgba([width, height], pixels)` |
+| `KeyboardKey::ArrowLeft`, `KeyCode::F2` | `Key::Left`, `KeyCode::F(2)` |
 | `cx.set_keymap`, `Keymap` | `Command::new(..).with_shortcut(..)` |
 | `cx.request_animation_frame()` | An [animation](animation.md), or `cx.after` for a part that counts time |
 | `cx.request_wakeup_at(..)` | `cx.after(time, \|this, cx\| ..)`. Keep its `Task`, because dropping it cancels it |
@@ -190,6 +193,7 @@ impl View for Items {
 | `fill_width` on a container in a column | Delete it. The container takes the whole width |
 | `fill_width` in a row, `fill_height` in a column | Keep it. It takes the space that is left |
 | `flex_grow(1.)` | `fill_width()` in a row, `fill_height()` in a column |
+| `fill_width().fill_height()` | `fill()` |
 | `align_self` on a child that fills | Add `fill_width()` |
 | `justify_content(SPACE_BETWEEN)` | `justify(Justify::SpaceBetween)`, or `ui.spacer()` between the children |
 | `absolute().left(x).top(y)` | A child of `ui.stack()` with `offset([x, y])` |
@@ -198,7 +202,7 @@ impl View for Items {
 The compiler does not find these. Compare pictures of both versions, from `TestUi::render` and `TestUi::picture`.
 
 Popups and dialogs have no background any more. Call `raised()` on their outermost element, and
-`backdrop(theme::SCRIM)` on a dialog. `controls::dialog_buttons()` puts its buttons in the order of the system.
+`backdrop(theme::SCRIM)` on a dialog. `controls::dialog_buttons(ui)` puts its buttons in the order of the system.
 
 The theme of one window, `WindowOptions::theme(..)`, changes only its colors. `cx.set_themes(..)` changes the sizes
 too, for all windows.

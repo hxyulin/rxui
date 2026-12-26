@@ -27,9 +27,9 @@ impl States {
     pub fn new() -> Entity<Self> {
         let rows = ListValue::from_iter(NAMES);
         let (one, many) = (Selection::new(), MultiSelection::new());
-        one.select(&rows.get(1).unwrap());
+        one.select(&rows.get_at(1).unwrap());
         for at in [1, 2, 4] {
-            many.toggle(&rows.get(at).unwrap());
+            many.toggle(&rows.get_at(at).unwrap());
         }
         let dock = DockState::new(DockNode::row(
             SplitPosition::Fraction(0.4),

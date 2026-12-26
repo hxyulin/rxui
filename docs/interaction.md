@@ -74,7 +74,7 @@ struct Search {
 
 impl View for Search {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.on_mount(|this: &mut Self, cx| cx.focus(&this.input));
+        ui.on_mount(|this, cx| cx.focus(&this.input));
         ui.column()
             .on_shortcut(Key::Char('f').with_command(), |this, cx| cx.focus(&this.input))
             .on_key(|this, e, _| {
@@ -197,7 +197,7 @@ struct Files {
 impl View for Files {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.button("Delete").on_click(|this, _| {
-            this.question.set(this.files.get(0).map(|file| File::clone(&file)));
+            this.question.set(this.files.get_at(0).map(|file| File::clone(&file)));
         });
         ui.dialog(&self.question, |_, file, ui| {
             ui.column().raised().width(320.).padding(20.).gap(16.).show(|ui| {
@@ -206,9 +206,8 @@ impl View for Files {
                     ui.spacer();
                     ui.button("Cancel").on_click(|this, _| this.question.set(None));
                     ui.button("Delete").danger().default_button().on_click(|this, _| {
-                        let file = this.question.get();
+                        let file = this.question.take();
                         this.files.retain(|other| Some(other) != file.as_ref());
-                        this.question.set(None);
                     });
                 });
             });
@@ -218,7 +217,7 @@ impl View for Files {
 }
 ```
 
-- `controls::dialog_buttons()` puts "Save" and "Cancel" in the order of the system.
+- `controls::dialog_buttons(ui)` puts "Save" and "Cancel" in the order of the system.
 - The window behind a dialog gets no input. `backdrop` covers it with a color.
 - The first input gets the focus, Tab stays inside, and Enter presses the `default_button()`. After closing, the
   focus returns to where it was.

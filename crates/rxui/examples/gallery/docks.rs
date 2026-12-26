@@ -53,7 +53,7 @@ impl Docks {
 
 impl View for Docks {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().show(|ui| {
+        ui.column().fill().show(|ui| {
             ui.row().padding(8.).gap(8.).show(|ui| {
                 ui.button("Open all panels").on_click(|this, _| {
                     for name in ["files", "main", "menu", "terminal", "problems"] {
@@ -66,9 +66,7 @@ impl View for Docks {
             let empty = ui.content(|_, ui| {
                 ui.label("No panel is open").padding(12.);
             });
-            ui.add(dock(&self.dock).empty(empty))
-                .fill_width()
-                .fill_height();
+            ui.add(dock(&self.dock).empty(empty)).fill();
         });
     }
 }

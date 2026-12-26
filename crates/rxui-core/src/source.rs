@@ -110,6 +110,53 @@ impl<V: 'static> Ui<'_, V> {
         };
         self.switch_on(value, start, f)
     }
+    /// Shows content while a value is `Some`, with what is in it:
+    /// `ui.when_some(&self.error, |_, error, ui| _ = ui.label(error))`.
+    ///
+    /// The elements stay if one `Some` follows another, like those of a [`Self::part`]. The function
+    /// runs again and only changes what differs, so the focus, the caret, offsets and the kept state
+    /// stay. After `None`, all of it is new.
+    ///
+    /// If each item needs elements of its own, such as an editor for one contact of many, use
+    /// [`Self::switch`], or [`Self::switch_by`] with the ID of the item as the key.
+    ///
+    /// ```
+    /// # extern crate rxui_core as rxui;
+    /// use rxui::{TestUi, Ui, Value, View};
+    ///
+    /// struct Page {
+    ///     error: Value<Option<String>>,
+    /// }
+    /// impl View for Page {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.when_some(&self.error, |_, error, ui| {
+    ///             ui.label(error);
+    ///             ui.button("Close").on_click(|this, _| this.error.set(None));
+    ///         });
+    ///     }
+    /// }
+    /// let error = Value::new(Some("No access".to_owned()));
+    /// let mut t = TestUi::new(Page { error }, [200., 100.]);
+    /// t.find("No access");
+    /// t.click("Close");
+    /// assert!(!t.has("No access"));
+    /// ```
+    #[track_caller]
+    pub fn when_some<T: 'static>(
+        &mut self,
+        value: &impl Source<Item = Option<T>>,
+        f: impl Fn(&V, &T, &mut Ui<'_, V>) + 'static,
+    ) -> Element<'_, Self, kinds::Group> {
+        self.switch_on(
+            value,
+            |_, _| (),
+            move |view, item, ui| {
+                if let Some(item) = item {
+                    f(view, item, ui);
+                }
+            },
+        )
+    }
     #[track_caller]
     fn switch_on<T: 'static>(
         &mut self,
@@ -119,7 +166,7 @@ impl<V: 'static> Ui<'_, V> {
     ) -> Element<'_, Self, kinds::Group> {
         let (entity, place, value) = (self.entity().clone(), self.place(), value.clone());
         self.group(NodeContent::Part(Rc::new(move |rec| {
-            value.read(|item| {
+            value.with(|item| {
                 start(rec, item);
                 entity.read(|view| f(view, item, &mut Ui::at(rec, &entity, place)));
             });

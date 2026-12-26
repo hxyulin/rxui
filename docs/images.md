@@ -21,11 +21,11 @@ impl View for Photo {
 }
 
 let checker = [255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255];
-let image = Image::from_rgba8(2, 2, checker).expect("four bytes for each pixel");
+let image = Image::from_rgba([2, 2], checker).expect("four bytes for each pixel");
 let view = Entity::new(Photo { photo: Value::new(Some(image)) });
 ```
 
-- `Image::from_rgba8(width, height, pixels)` takes pixels. `Image::decode(&bytes)` reads a PNG or JPEG file, and
+- `Image::from_rgba([width, height], pixels)` takes pixels. `Image::decode(&bytes)` reads a PNG or JPEG file, and
   needs the feature `image-decoding`.
 - **Decode in a [task](tasks.md).** An `Image` can go to other threads.
 - An image is a handle, and its pixels never change. For a new picture, set a `Value` to another image.

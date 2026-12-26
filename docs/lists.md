@@ -61,12 +61,17 @@ A row reads like its data: `song.name`. For a clone of the data, write `Song::cl
 | --- | --- |
 | `push(x)`, `insert(i, x)`, `extend(..)` | Adds rows |
 | `update(id, \|x\| ..)` | Changes one row, whose type needs `Clone`. It returns `None` if the row is gone |
-| `take(id)`, `remove(i)`, `retain(..)`, `clear()` | Removes rows |
+| `remove(id)`, `remove_at(i)`, `retain(..)`, `clear()` | Removes rows |
+| `set_at(i, x)` | Replaces the content of the row at a place |
 | `insert_row(i, row)` | Puts a removed row back with its ID, for undo |
 | `replace(rows, \|x\| key)` | Replaces all rows. Rows with the same key keep their ID and their elements |
 
-`i` is a place, and `id` is a `RowId` from `Row::id(row)`. Use the ID in listeners, because a place is wrong after
-a sort.
+`get(id)` and `get_at(i)` give a row, and `position(id)` gives its place.
+
+**The rule:** a short name takes an ID, and a name with `_at` takes a place. `id` is a `RowId` from `Row::id(row)`, and
+`i` counts from 0. Only `insert`, `insert_row` and `move_row` always take places, as in `Vec`. Use the ID in listeners,
+because a place is wrong after a sort. With an ID, `get`, `remove` and `update` return `None` if the row is gone.
+`remove_at` and `set_at` panic at a wrong place, and `get_at` returns `None`.
 
 ## Searching and sorting
 
@@ -114,11 +119,11 @@ impl View for Files {
             .bind_disabled(|this| this.chosen.get().is_none())
             .on_click(|this, _| {
                 if let Some(id) = this.chosen.get() {
-                    this.files.take(id);
+                    this.files.remove(id);
                 }
             });
         ui.button("First").on_click(|this, cx| {
-            if let Some(file) = this.files.get(0) {
+            if let Some(file) = this.files.get_at(0) {
                 this.chosen.select(&file);
                 cx.reveal_row(&this.list, Row::id(&file));
             }

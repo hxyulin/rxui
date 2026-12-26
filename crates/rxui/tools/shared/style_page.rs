@@ -18,34 +18,29 @@ impl Page {
 }
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column()
-            .fill_width()
-            .fill_height()
-            .padding(20.)
-            .gap(14.)
-            .show(|ui| {
-                texts(ui);
-                ui.text(|_, out| rich(out))
-                    .wrap()
-                    .width(700.)
-                    .on_link(|_, _, _| {});
-                buttons(ui);
-                ui.row().gap(8.).align(Align::Center).show(|ui| {
-                    ui.text_input(&self.name).width(150.);
-                    ui.text_input(&self.empty).placeholder("Search").width(150.);
-                    ui.text_input(&self.empty)
-                        .placeholder("Disabled")
-                        .width(150.)
-                        .disabled(true);
-                });
-                icons(ui);
-                boxes(ui);
-                ui.row().gap(16.).show(|ui| {
-                    for is_busy in [false, true] {
-                        above_picture(ui, is_busy);
-                    }
-                });
+        ui.column().fill().padding(20.).gap(14.).show(|ui| {
+            texts(ui);
+            ui.text(|_, out| rich(out))
+                .wrap()
+                .width(700.)
+                .on_link(|_, _, _| {});
+            buttons(ui);
+            ui.row().gap(8.).align(Align::Center).show(|ui| {
+                ui.text_input(&self.name).width(150.);
+                ui.text_input(&self.empty).placeholder("Search").width(150.);
+                ui.text_input(&self.empty)
+                    .placeholder("Disabled")
+                    .width(150.)
+                    .disabled(true);
             });
+            icons(ui);
+            boxes(ui);
+            ui.row().gap(16.).show(|ui| {
+                for is_busy in [false, true] {
+                    above_picture(ui, is_busy);
+                }
+            });
+        });
     }
 }
 fn texts(ui: &mut Ui<'_, Page>) {
@@ -131,8 +126,7 @@ fn above_picture(ui: &mut Ui<'_, Page>, is_busy: bool) {
     let white = Color::rgba(255, 255, 255, 255);
     ui.stack().width(340.).height(90.).clip().show(|ui| {
         ui.canvas(move |_, c: &mut Canvas| picture(c, [340., 90.], is_busy))
-            .fill_width()
-            .fill_height();
+            .fill();
         ui.column().padding(10.).gap(4.).show(|ui| {
             ui.label("12 : 7")
                 .font_size(32.)
