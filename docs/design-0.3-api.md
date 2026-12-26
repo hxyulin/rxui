@@ -188,6 +188,7 @@ create one for a host or a test. All other enums, such as `Side` and `Align`, ar
 | `ui.text_input_with(\|this, out\| ..)` | One line of text that only proposes. Needs `on_propose` |
 | `ui.text_area(&value)` | Several lines. `min_lines(n)`, `max_lines(n)`, `submit_with_enter()` |
 | `ui.canvas(\|this, c\| ..)` | A picture that you draw. See [Drawing](#drawing) |
+| `ui.image(&image)` | A picture in full color: an `Image`, or a `Value` or `Derived` of one or of an `Option`. `.fit(ImageFit::Contain)`, `Cover` or `Fill`. `bind_image(\|this\| ..)`. See [Images](design-0.3-images.md) |
 | `ui.video(&stream)` | A live video |
 | `ui.view(&entity)` | Another view |
 | `ui.movable(&movable)` | A view that can move between places and windows and keeps its elements |
@@ -394,7 +395,7 @@ result in several places: `derive`.
 | `Row<T>`, `Row::id(&row)` | A row acts like its data. Its `RowId` stays the same when the list changes |
 
 **The template.** In `ui.each(&list, |ui| ..)` and `ui.list(..)`, `ui` is a `RowUi`. It has the containers, `label`,
-`button`, `scaled` and `video` of `Ui`. Functions get the row:
+`button`, `scaled`, `image` and `video` of `Ui`. Functions get the row:
 
 | Call | Shows |
 | --- | --- |
@@ -533,6 +534,7 @@ itself, then `on_key` of the elements around it. What is left does Tab, Escape a
 | `c.line(a, b, stroke)`, `c.polyline(points, stroke)`, `c.arc(center, radius, angles, stroke)` | Lines |
 | `c.rect(rect, radius, stroke)`, `c.circle(center, radius, stroke)`, `c.polygon(points, stroke)` | Outlines |
 | `c.fill_rect(rect, radius, color)`, `c.fill_circle(center, radius, color)`, `c.fill_polygon(points, color)` | Surfaces |
+| `c.image(&image, rect, radius)` | An `Image` that fills the rectangle |
 | `c.text(at, text, TextStyle::new(12., color))` | A short text. `TextStyle` has `align(x, y)`, `font_weight`, `tabular` |
 | `c.series(&series, &plot, stroke)` | A curve with many samples |
 | `c.transformed(transform, \|c\| ..)` | The content moved, turned or scaled |
