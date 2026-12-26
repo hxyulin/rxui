@@ -122,7 +122,7 @@ export const cases = (equal) => [
       'button "Closed"', 'button "Advanced" expanded:true',
       'separator "" = 130 valuemin:40 valuemax:342', 'combobox "Size" = Medium', 'combobox "City"',
       'textbox "Name" = Ada', 'textbox "User" = Ada (The name is taken) invalid:true',
-      'spinbutton "Font size" = 12.5 valuemin:6 valuemax:72', 'alert "" live:assertive',
+      'spinbutton "Font size" = 12.5 (In points) valuemin:6 valuemax:72', 'alert "" live:assertive',
       'button "Try again"', 'button "Dismiss"', 'status "" live:polite');
     // Pressed by a screen reader, and then by a key.
     await assist(t, "checkbox", "Trim", (e) => e.click());
@@ -146,7 +146,7 @@ export const cases = (equal) => [
     await until(t, "splitter", () =>
       Number(document.querySelector('[role="separator"]').ariaValueNow) > 130, true);
     await assist(t, "spinbutton", "Font size", key("ArrowUp"));
-    await reads(t, 'spinbutton "Font size" = 13 valuemin:6 valuemax:72');
+    await reads(t, 'spinbutton "Font size" = 13 (In points) valuemin:6 valuemax:72');
   }, CONTROLS],
   ["accessibility: a select and a combobox open", async (t) => {
     await assist(t, "combobox", "Size", (e) => { e.focus(); e.click(); });
