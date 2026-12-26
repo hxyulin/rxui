@@ -27,7 +27,7 @@ enum Column {
     Remove,
 }
 
-pub struct Data {
+pub(crate) struct Data {
     files: ListValue<File>,
     /// The files without the folders, in the order of the table.
     shown: DerivedList<File>,

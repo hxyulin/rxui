@@ -18,7 +18,7 @@ impl Message {
 }
 
 /// The content of the window.
-pub struct Chat {
+pub(crate) struct Chat {
     messages: ListValue<Message>,
     draft: Value<String>,
     is_answering: Value<bool>,

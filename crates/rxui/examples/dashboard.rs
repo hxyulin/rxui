@@ -88,7 +88,7 @@ impl Model {
 }
 
 /// The content of the window.
-pub struct Dashboard {
+pub(crate) struct Dashboard {
     model: Model,
     dock: DockState,
     pause: Command,

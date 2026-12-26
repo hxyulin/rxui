@@ -14,7 +14,7 @@ const GOOD: Color = Color::rgb(98, 214, 150);
 const BAD: Color = Color::rgb(255, 120, 105);
 
 /// The content of the window, above the video.
-pub struct Hud {
+pub(crate) struct Hud {
     /// From 0 to 1. The program that knows it sets it.
     pub battery: Value<f32>,
     speed: Value<i32>,
@@ -178,14 +178,15 @@ fn compass(this: &Hud, c: &mut Canvas) {
     c.fill_polygon(&mark, GOOD);
 }
 
-/// Sends 60 moving pictures a second until the window is gone. An application would get them from a
+/// Sends 60 moving pictures a second while the program runs. An application would get them from a
 /// camera or a decoder.
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 fn play(video: &video::VideoWriter, battery: &Writer<f32>) {
     use std::{thread, time::Duration};
     const WIDTH: usize = 640;
     const HEIGHT: usize = 360;
-    for count in 0_usize.. {
+    let mut count = 0;
+    loop {
         // Brightness for each pixel, and one color for each four.
         let light = |i: usize| {
             let [x, y] = [i % WIDTH, i / WIDTH];
@@ -197,6 +198,7 @@ fn play(video: &video::VideoWriter, battery: &Writer<f32>) {
             chroma: [140, 112].repeat(WIDTH * HEIGHT / 4),
         });
         battery.set(1. - count as f32 / 6000. % 1.);
+        count += 1;
         thread::sleep(Duration::from_millis(16));
     }
 }

@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 const SIZES: [f32; 5] = [12., 16., 24., 36., 48.];
 
 /// The content of the window.
-pub struct App {
+pub(crate) struct App {
     show: Command,
     light: Command,
     dark: Command,
@@ -87,7 +87,7 @@ fn shortcut<V: 'static>(ui: &mut Ui<'_, V>, command: &Command) {
 }
 
 /// An input with the commands that match its text.
-pub struct Palette {
+pub(crate) struct Palette {
     query: Value<String>,
     found: DerivedList<Command>,
     selected: Selection,

@@ -14,7 +14,7 @@ impl View for Panel {
     }
 }
 
-pub struct Docks {
+pub(crate) struct Docks {
     dock: DockState,
 }
 

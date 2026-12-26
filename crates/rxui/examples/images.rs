@@ -4,7 +4,7 @@ use rxui::{controls::*, *};
 const COUNT: usize = 24;
 
 /// The content of the window.
-pub struct Pictures {
+pub(crate) struct Pictures {
     pictures: ListValue<Image>,
     chosen: Value<Option<Image>>,
     fit: Value<ImageFit>,

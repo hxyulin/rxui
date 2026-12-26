@@ -15,7 +15,7 @@ enum Step {
     Publish,
 }
 
-pub struct Basic {
+pub(crate) struct Basic {
     clicks: Value<u32>,
     wraps: Value<bool>,
     is_online: Value<bool>,

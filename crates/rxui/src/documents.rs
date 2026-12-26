@@ -12,7 +12,6 @@ pages! {
     "docs/controls.md",
     "docs/docking.md",
     "docs/drawing.md",
-    "docs/images.md",
     "docs/interaction.md",
     "docs/layout.md",
     "docs/lists.md",
@@ -24,13 +23,14 @@ pages! {
     "docs/text.md",
 }
 
-// These programs open windows.
+// Windows and video streams.
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
 pages! {
     "README.md",
     "crates/rxui/README.md",
     "docs/application.md",
     "docs/guide.md",
+    "docs/images.md",
 }
 
 #[cfg(feature = "wgpu")]

@@ -17,7 +17,7 @@ enum Page {
 }
 
 /// The content of the window.
-pub struct Gallery {
+pub(crate) struct Gallery {
     page: Value<Page>,
     theme: Value<ThemeMode>,
     density: Value<Density>,
