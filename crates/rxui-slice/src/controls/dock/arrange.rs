@@ -91,8 +91,10 @@ fn limit(first: f32, [least, most]: [f32; 2]) -> f32 {
 /// Places in logical pixels.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Arrangement {
-    /// At least the size of the area. It scrolls if this is larger.
+    /// At least the size of the area.
     pub size: [f32; 2],
+    /// The area is smaller than that, and scrolls.
+    pub is_small: bool,
     pub groups: Vec<(u32, [f32; 4])>,
     pub bars: Vec<Bar>,
 }
@@ -106,6 +108,8 @@ impl Arrangement {
         if let Some(shown) = shown {
             let least = shown.least(group);
             new.size = [0, 1].map(|axis| area[axis].max(least[axis]));
+            // Before the first layout, nothing is known.
+            new.is_small = area != [0.; 2] && new.size != area;
             new.place(shown, [0., 0., new.size[0], new.size[1]], group);
         }
         new

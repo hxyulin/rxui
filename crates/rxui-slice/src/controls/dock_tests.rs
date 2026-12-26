@@ -27,7 +27,9 @@ struct Desk {
 }
 impl View for Desk {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let empty = ui.content(|_, ui| drop(ui.label("nothing is open")));
+        let empty = ui.content(|_, ui| {
+            ui.label("nothing is open");
+        });
         let commit = ui.listener(|this: &mut Self, layout: DockLayout, _| {
             this.log.add(layout.panels().concat());
         });
@@ -149,33 +151,39 @@ fn a_preview_shows_the_new_place_and_escape_ends_the_drag() {
     let (mut t, log) = desk(&state);
     let here = t.current();
     let before = state.layout();
-    let shown = |t: &TestUi<Desk>| {
+    let shown = |t: &mut TestUi<Desk>| {
         let all = t.find_all(Find::default());
         let room = all.iter().find(|e| e.background == theme::ACCENT_SUBTLE);
-        let lines = all
-            .iter()
-            .filter(|e| e.background == theme::ACCENT && e.rect[2] == 2.);
-        (
-            room.map(|e| e.rect),
-            lines.map(|e| e.rect[0]).collect::<Vec<_>>(),
-        )
+        let room = room.map(|e| e.rect);
+        let picture = t.picture(1.);
+        let accent = [crate::Theme::dark(), crate::Theme::light()].map(|theme| {
+            let color = theme.color(theme::ACCENT);
+            color.map(|part| (part * 255.).round() as u8)
+        });
+        // The CPU can round a color by one step.
+        let is_near = |a: &[u8; 4], b: &[u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) < 2);
+        let is_line = |x: &u32| {
+            accent
+                .iter()
+                .any(|color| is_near(color, &picture.pixel([*x, 14])))
+        };
+        let line = (300..600).find(is_line).filter(|_| room.is_none());
+        (room, line)
     };
     t.grab(tab("A"));
-    assert_eq!(shown(&t).0, None);
+    assert_eq!(shown(&mut t).0, None);
     t.drag_to((here, [590., 100.]));
-    assert_eq!(shown(&t), (Some([451., 0., 150., 200.]), vec![]));
+    assert_eq!(shown(&mut t), (Some([451., 0., 150., 200.]), None));
     t.drag_to((here, [450., 120.]));
-    assert_eq!(shown(&t), (Some([301., 0., 300., 200.]), vec![]));
+    assert_eq!(shown(&mut t), (Some([301., 0., 300., 200.]), None));
     // Between tabs, a line shows it.
     let [x, y, w, _] = t.find(tab("C")).rect;
     t.drag_to((here, [x + 3., y + 9.]));
-    let (room, lines) = shown(&t);
-    assert_eq!((room, lines.len()), (None, 1));
-    assert!(lines[0] - x < 4., "{lines:?}");
+    assert_eq!(shown(&mut t), (None, Some(x as u32)));
     t.drag_to((here, [x + w + 40., y + 9.]));
-    assert_eq!(shown(&t).1, [x + w]);
+    assert_eq!(shown(&mut t).1, Some((x + w) as u32 - 2));
     t.key(Key::Escape);
-    assert_eq!(shown(&t), (None, vec![]));
+    assert_eq!(shown(&mut t), (None, None));
     assert!(!t.release());
     assert_eq!(state.layout(), before);
     assert_eq!((log.take(), t.windows().len()), (String::new(), 1));
@@ -600,6 +608,7 @@ fn tabs_without_room_are_in_a_menu() {
     // With enough room, there is no menu.
     t.resize([1600., 400.]);
     assert!(!t.has((Role::Button, "All tabs")));
+    assert_eq!(t.warnings(), []);
 }
 #[test]
 fn a_bar_keeps_least_sizes() {

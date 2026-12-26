@@ -7,8 +7,8 @@ use super::{
 };
 use crate::{
     Align, Binding, Color, Content, Cursor, Cx, Derived, DragEvent, Entity, Key, KeyEvent,
-    Listener, Menu, MenuItem, PointerButton, Role, ScrollAxes, Sender, Side, Ui, Value, View,
-    WindowHandle, WindowOptions, derive, theme,
+    Listener, Menu, MenuItem, PointerButton, Role, ScrollAxes, ScrollBars, Sender, Side, Ui, Value,
+    View, WindowHandle, WindowOptions, derive, theme,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -147,17 +147,33 @@ impl AreaView {
         if self.is_main() {
             ui.on_unmount(|this, _| this.close_windows(|_| false));
         }
-        ui.scroll()
-            .axes(ScrollAxes::Both)
-            .scroll_handle(&self.area.view)
-            .fill_width()
-            .fill_height()
-            .show(|ui| {
-                ui.stack()
-                    .bind_width(|this| this.parts.places.with(|p| p.size[0]))
-                    .bind_height(|this| this.parts.places.with(|p| p.size[1]))
-                    .show(|ui| self.show_all(ui));
+        ui.stack().fill_width().fill_height().clip().show(|ui| {
+            // It only tells the size of the dock. The panels are not inside, because a scroll area
+            // prepares what is outside of its view.
+            ui.scroll()
+                .scroll_handle(&self.area.view)
+                .bars(ScrollBars::None)
+                .pointer_events(false)
+                .accessibility_hidden(true)
+                .fill_width()
+                .fill_height()
+                .show(|_| {});
+            let is_small = self.parts.places.derive(|places| places.is_small);
+            ui.part(move |this, ui| {
+                if is_small.get() {
+                    let scroll = ui.scroll().axes(ScrollAxes::Both);
+                    scroll.fill_width().fill_height().show(|ui| {
+                        ui.stack()
+                            .bind_width(|this| this.parts.places.with(|p| p.size[0]))
+                            .bind_height(|this| this.parts.places.with(|p| p.size[1]))
+                            .show(|ui| this.show_all(ui));
+                    });
+                } else {
+                    let all = ui.stack().fill_width().fill_height();
+                    all.show(|ui| this.show_all(ui));
+                }
             });
+        });
         ui.part(|this, ui| {
             if let Some(name) = this.parts.menu_for.get() {
                 let menu = this.tab_menu(&name, ui);
@@ -251,8 +267,8 @@ impl AreaView {
     }
 
     fn group(&self, group: &Rc<Group>, ui: &mut Ui<'_, Self>) {
-        let (keys, over, drop, shown) =
-            (group.clone(), group.clone(), group.clone(), group.clone());
+        let (keys, over, drop) = (group.clone(), group.clone(), group.clone());
+        let shown = group.clone();
         let title = derive({
             let (group, state) = (group.clone(), self.state.clone());
             move || (group.active.get()).map_or(String::new(), |name| state.title(&name))
@@ -294,8 +310,7 @@ impl AreaView {
                     .show(|ui| {
                         ui.part(move |this, ui| {
                             let name = shown.active.get();
-                            if let Some(panel) = name.and_then(|name| this.state.panel(&name).get())
-                            {
+                            if let Some(panel) = name.and_then(|name| this.state.panel(&name)) {
                                 ui.movable(&panel.content.get());
                             }
                         });
@@ -386,9 +401,9 @@ impl AreaView {
         }
         self.commit();
     }
-    pub fn select(&self, name: &str) {
+    pub fn select(&self, name: &Name) {
         if !self.state.is_visible(name) {
-            self.state.open(name);
+            self.state.uncover(name);
             self.commit();
         }
     }
@@ -443,7 +458,7 @@ impl AreaView {
         }
         let (at, count) = group
             .tabs
-            .with(|tabs| (tabs.iter().position(|t| *t == name), tabs.len()));
+            .with(|tabs| (tabs.iter().position(|t| t.name == name), tabs.len()));
         let at = at.unwrap_or(0);
         let next = if is_back {
             at.checked_sub(1)
@@ -766,7 +781,9 @@ fn wanted(state: &DockState) -> Vec<Rc<Area>> {
 pub(super) fn beside(group: &Group, is_back: bool, wraps: bool) -> Option<Name> {
     let now = group.active.get();
     group.tabs.with(|tabs| {
-        let at = tabs.iter().position(|tab| Some(tab) == now.as_ref())?;
+        let at = tabs
+            .iter()
+            .position(|tab| Some(&tab.name) == now.as_ref())?;
         let next = match is_back {
             true => at.checked_sub(1).or(wraps.then(|| tabs.len() - 1)),
             false => Some(at + 1)
@@ -774,6 +791,6 @@ pub(super) fn beside(group: &Group, is_back: bool, wraps: bool) -> Option<Name> 
                 .or(wraps.then_some(0)),
         };
         next.filter(|next| *next != at)
-            .map(|next| tabs[next].clone())
+            .map(|next| tabs[next].name.clone())
     })
 }

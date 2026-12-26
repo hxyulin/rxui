@@ -125,6 +125,12 @@ pub(super) enum To {
     Window([f32; 2], Option<[f32; 2]>),
 }
 
+/// A panel in a group. With another panel of this name, it is another tab.
+#[derive(Clone, PartialEq)]
+pub(super) struct Tab {
+    pub name: Name,
+    pub panel: Rc<DockPanel>,
+}
 /// Panels of which one shows.
 pub(super) struct Group {
     pub id: u32,
@@ -133,7 +139,7 @@ pub(super) struct Group {
     /// The one that the user or the layout chose.
     selected: Value<Option<Name>>,
     /// The ones with a tab.
-    pub tabs: Derived<Vec<Name>>,
+    pub tabs: Derived<Vec<Tab>>,
     /// The one that shows.
     pub active: Derived<Option<Name>>,
     pub strip: ElementRef,
@@ -159,8 +165,9 @@ impl Group {
             return;
         }
         let next = self.tabs.with(|tabs| {
-            let at = tabs.iter().position(|tab| **tab == *name)?;
-            tabs.get(at + 1).or(tabs[..at].last()).cloned()
+            let at = tabs.iter().position(|tab| *tab.name == *name)?;
+            let next = tabs.get(at + 1).or(tabs[..at].last());
+            next.map(|tab| tab.name.clone())
         });
         self.selected.set(next);
     }
@@ -168,11 +175,18 @@ impl Group {
         self.choose_other(name);
         self.panels.update(|all| all.retain(|p| **p != *name));
     }
-    /// Adds a panel at an index among the tabs.
-    fn put(&self, name: &Name, at: usize) {
-        let next = self.tabs.with(|tabs| tabs.get(at).cloned());
+    /// The tab before which a panel goes that should have this index afterwards. This comes before any
+    /// change, because reading it between two changes would compute everything twice.
+    fn tab_after(&self, name: &str, at: usize) -> Option<Name> {
+        self.tabs.with(|tabs| {
+            let mut others = tabs.iter().filter(|tab| *tab.name != *name);
+            others.nth(at).map(|tab| tab.name.clone())
+        })
+    }
+    /// Adds a panel before another one, or at the end.
+    fn put(&self, name: &Name, before: Option<Name>) {
         self.panels.update(|all| {
-            let at = all.iter().position(|p| Some(p) == next.as_ref());
+            let at = before.and_then(|before| all.iter().position(|p| *p == before));
             all.insert(at.unwrap_or(all.len()), name.clone());
         });
     }
@@ -215,6 +229,12 @@ impl Node {
         match self {
             Self::Group(group) => group.id,
             Self::Split(split) => split.id,
+        }
+    }
+    fn has(&self, id: u32) -> bool {
+        match self {
+            Self::Split(split) if split.id != id => split.panes.iter().any(|pane| pane.has(id)),
+            _ => self.id() == id,
         }
     }
     fn first(&self) -> &Rc<Group> {
@@ -411,7 +431,6 @@ impl DockState {
         {
             window.focus();
         }
-        self.note_hidden();
         true
     }
     /// Hides a panel. It keeps its state, and its place for [`Self::open`].
@@ -428,7 +447,11 @@ impl DockState {
     /// Whether the panel has a tab. What runs now follows it.
     pub fn is_open(&self, name: &str) -> bool {
         let group = self.find(name);
-        group.is_some_and(|(_, group)| group.tabs.with(|tabs| tabs.iter().any(|t| **t == *name)))
+        group.is_some_and(|(_, group)| {
+            group
+                .tabs
+                .with(|tabs| tabs.iter().any(|t| *t.name == *name))
+        })
     }
     /// Whether the panel is the visible one of its tabs, and no maximized one covers it. What runs
     /// now follows it.
@@ -532,12 +555,24 @@ impl DockState {
             }
             _ => {}
         }
-        let before = was_home.then(|| self.0.main.root.get().layout());
+        // Only a panel that leaves the main area has to find back.
+        let leaves = match &to {
+            To::Window(..) => true,
+            To::Home => false,
+            To::Tab(group, _) | To::Beside(group, _) => {
+                (self.0.windows).with(|all| all.iter().any(|w| w.root.get().has(group.id)))
+            }
+        };
+        let before = (was_home && leaves).then(|| self.0.main.root.get().layout());
+        let next = match &to {
+            To::Tab(group, at) => group.tab_after(&name, *at),
+            _ => None,
+        };
         if let Some((_, group)) = &from {
             group.take(&name);
         }
         match to {
-            To::Tab(group, at) => group.put(&name, at),
+            To::Tab(group, _) => group.put(&name, next),
             To::Home => self.send_home(&name),
             To::Beside(group, side) => {
                 let new = Node::Group(self.group(vec![name.clone()], None));
@@ -561,14 +596,11 @@ impl DockState {
         if let Some((area, group)) = from {
             self.drop_empty(&area, &group);
         }
-        let is_home = self.find(&name).is_some_and(|(area, _)| area.id == 0);
-        let mut homes = self.0.homes.borrow_mut();
         match before {
-            _ if is_home => drop(homes.remove(&name)),
-            Some(before) => drop(homes.insert(name.clone(), before)),
+            Some(before) => drop(self.0.homes.borrow_mut().insert(name.clone(), before)),
+            None if !leaves => drop(self.0.homes.borrow_mut().remove(&name)),
             None => {}
         }
-        drop(homes);
         self.0.maximized.set(None);
         self.uncover(&name);
         true
@@ -662,7 +694,7 @@ impl DockState {
         })
     }
     /// Opens a panel that has a place, and selects it.
-    fn uncover(&self, name: &Name) {
+    pub(super) fn uncover(&self, name: &Name) {
         if self.0.closed.with(|all| all.contains(name)) {
             self.0.closed.update(|all| all.retain(|p| p != name));
         }
@@ -709,7 +741,7 @@ impl DockState {
             .find_map(|from| self.place_like(from, name, &main));
         match new {
             Some(new) => self.0.main.root.set(new),
-            None => main.first().put(name, usize::MAX),
+            None => main.first().put(name, None),
         }
     }
     /// Puts a panel where it is in `from`: among the same tabs, or beside what was beside it.
@@ -748,7 +780,7 @@ impl DockState {
         let name = self.0.maximized.get()?;
         let root = self.0.main.root.get();
         let group = root.group_of(&name)?;
-        let is_open = group.tabs.with(|tabs| tabs.contains(&name));
+        let is_open = group.tabs.with(|tabs| tabs.iter().any(|t| t.name == name));
         is_open.then(|| group.clone())
     }
 
@@ -762,17 +794,15 @@ impl DockState {
     pub(super) fn windows(&self) -> &Value<Vec<Rc<Area>>> {
         &self.0.windows
     }
-    /// The panel with a name, for a tab that follows only this one.
-    pub(super) fn panel(&self, name: &Name) -> Derived<Option<Rc<DockPanel>>> {
-        let name = name.clone();
-        self.0.panels.derive(move |all| all.get(&name).cloned())
+    /// The panel with a name. What runs now follows all of them.
+    pub(super) fn panel(&self, name: &str) -> Option<Rc<DockPanel>> {
+        self.0.panels.with(|all| all.get(name).cloned())
     }
     pub(super) fn has(&self, name: &str, f: impl FnOnce(&DockPanel) -> &Prop<bool>) -> bool {
-        let panel = self.0.panels.with(|all| all.get(name).cloned());
-        panel.is_some_and(|panel| f(&panel).get())
+        self.panel(name).is_some_and(|panel| f(&panel).get())
     }
     pub(super) fn title(&self, name: &str) -> String {
-        let panel = self.0.panels.with(|all| all.get(name).cloned());
+        let panel = self.panel(name);
         panel.map_or(String::new(), |panel| panel.title.get())
     }
     /// What an area shows.
@@ -806,21 +836,24 @@ fn new_group(
     selected: Option<Name>,
 ) -> Rc<Group> {
     let (panels, selected) = (Value::new(panels), Value::new(selected));
-    let tabs = derive({
+    let tabs: Derived<Vec<Tab>> = derive({
         let (all, closed, panels) = (all.clone(), closed.clone(), panels.clone());
         move || {
-            let mut tabs = panels.get();
-            all.with(|all| tabs.retain(|p| all.contains_key(p)));
-            closed.with(|closed| tabs.retain(|p| !closed.contains(p)));
-            tabs
+            let tab = |name: &Name| {
+                let panel = all.with(|all| all.get(name).cloned())?;
+                let name = name.clone();
+                Some(Tab { name, panel })
+            };
+            let is_open = |name: &&Name| closed.with(|closed| !closed.contains(name));
+            panels.with(|panels| panels.iter().filter(is_open).filter_map(tab).collect())
         }
     });
     let active = derive({
         let (tabs, selected) = (tabs.clone(), selected.clone());
         move || {
             tabs.with(|tabs| {
-                let chosen = selected.with(|s| tabs.iter().find(|t| Some(*t) == s.as_ref()));
-                chosen.or(tabs.first()).cloned()
+                let chosen = selected.with(|s| tabs.iter().find(|t| Some(&t.name) == s.as_ref()));
+                chosen.or(tabs.first()).map(|tab| tab.name.clone())
             })
         }
     });

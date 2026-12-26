@@ -1585,7 +1585,7 @@ fn random_moves_leave_nothing_behind(seeds: std::ops::Range<u64>) {
                     }
                     5 | 6 => drop(dock.open(panel)),
                     15 => dock.close(panel),
-                    16 => dock.set_maximized(Some(panel).filter(|_| r.below(2) == 0)),
+                    16 => dock.set_maximized((r.below(2) == 0).then_some(panel)),
                     7 => number.set(r.below(5000)),
                     8 => open.update(|o| *o = !*o),
                     9 => {

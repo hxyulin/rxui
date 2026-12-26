@@ -2,7 +2,7 @@
 use super::{
     super::menu::menu,
     area::{AreaView, Dragged, Mark, beside},
-    state::{Group, Name, To},
+    state::{Group, Name, Tab, To},
 };
 use crate::{
     Align, Color, Control, Cx, Derived, DragEvent, ElementRef, Icon, Key, KeyEvent, Menu, MenuItem,
@@ -17,16 +17,22 @@ const MARK: f32 = 2.;
 struct Reveal(ElementRef);
 impl<V: 'static> Control<V> for Reveal {
     fn show(self, ui: &mut Ui<'_, V>) {
-        ui.control(self, |_, ui| ui.on_mount(|this, cx| cx.reveal(&this.0)));
+        ui.control(self, |_, ui| {
+            ui.stack().width(0.);
+            ui.on_mount(|this, cx| cx.reveal(&this.0));
+        });
     }
 }
 
 impl AreaView {
     pub(super) fn strip(&self, group: &Rc<Group>, title: Derived<String>, ui: &mut Ui<'_, Self>) {
         let (over, drop, outside) = (group.clone(), group.clone(), group.clone());
-        ui.stack()
+        ui.row()
             .fill_width()
             .height(theme::CONTROL_HEIGHT)
+            // The line below all tabs. The one of the chosen tab is above it.
+            .border_bottom(1.)
+            .border_color(theme::DIVIDER)
             .on_drag_over(move |this, e: &DragEvent<Dragged>, cx| {
                 this.over_tab(&over, usize::MAX, e, cx);
             })
@@ -36,8 +42,6 @@ impl AreaView {
             })
             .on_drop_outside(move |this, e: &DragEvent<Dragged>, _| this.detach(&outside, e))
             .show(|ui| {
-                line(ui);
-                ui.row().fill_width().show(|ui| {
                     ui.scroll()
                         .axes(ScrollAxes::Horizontal)
                         .bars(ScrollBars::None)
@@ -46,24 +50,18 @@ impl AreaView {
                         .height(theme::CONTROL_HEIGHT)
                         .show(|ui| self.tabs(group, title, ui));
                     self.more(group, ui);
-                    let chosen = group.clone();
-                    ui.part(move |this, ui| {
-                        if let Some(name) = chosen.active.get()
-                            && let Some(panel) = this.state.panel(&name).get()
-                        {
-                            ui.add_keyed(&name, Reveal(panel.tab.clone()));
-                        }
-                    });
-                    let group = group.clone();
-                    ui.part(move |this, ui| {
-                        let name = group.active.get();
-                        if let (Some(actions), Some(name)) = (&this.set.actions, name) {
-                            for item in actions(&name) {
-                                action(&item, ui);
+                    if self.set.actions.is_some() {
+                        let group = group.clone();
+                        ui.part(move |this, ui| {
+                            if let (Some(actions), Some(name)) =
+                                (&this.set.actions, group.active.get())
+                            {
+                                for item in actions(&name) {
+                                    action(&item, ui);
+                                }
                             }
-                        }
-                    });
-                });
+                        });
+                    }
             });
     }
     fn tabs(&self, group: &Rc<Group>, title: Derived<String>, ui: &mut Ui<'_, Self>) {
@@ -72,6 +70,10 @@ impl AreaView {
         ui.row()
             .focusable(true)
             .focus_border_color(Color::NONE)
+            // As wide as the tabs, so that the mark for a drop is after the last one.
+            .align_self(Align::Start, Align::Start)
+            .border_right(MARK)
+            .bind_border_color(move |this| this.mark_color(|mark| *mark == Mark::End(id)))
             .reference(&group.strip)
             // So the active tab in it counts for assistive technology.
             .accessibility_controls(&group.strip)
@@ -100,22 +102,22 @@ impl AreaView {
                 }
             })
             .show(|ui| {
-                ui.each_by(&group.tabs, Clone::clone, |ui| {
-                    ui.part(move |this, name, ui| this.tab(&of_tabs, name, ui));
-                });
-                mark(ui, move |mark| *mark == Mark::End(id));
+                ui.each_by(
+                    &group.tabs,
+                    |tab| tab.name.clone(),
+                    |ui| {
+                        ui.part(move |this, tab, ui| this.tab(&of_tabs, tab, ui));
+                    },
+                );
             });
     }
-    fn tab(&self, group: &Rc<Group>, name: &Name, ui: &mut Ui<'_, Self>) {
-        let panel = ui.keep("panel", || self.state.panel(name));
-        let Some(panel) = panel.get() else {
-            return;
-        };
+    fn tab(&self, group: &Rc<Group>, tab: &Tab, ui: &mut Ui<'_, Self>) {
+        let Tab { name, panel } = tab;
         let (at_over, at_drop) = (name.clone(), name.clone());
         let index = |group: &Group, name: &Name| {
             group
                 .tabs
-                .with(|tabs| tabs.iter().position(|t| t == name).unwrap_or(0))
+                .with(|tabs| tabs.iter().position(|t| t.name == *name).unwrap_or(0))
         };
         let (group_over, group_drop) = (group.clone(), group.clone());
         // Half of a tab counts for the place before it, and the other half for the one after it.
@@ -128,7 +130,7 @@ impl AreaView {
         };
         let [selected, active, color, below, border] = [(); 5].map(|()| is_active.clone());
         let focus = group.shows_focus.clone();
-        let [click, large, middle, menu, drag] = [(); 5].map(|()| name.clone());
+        let [click, large, middle, menu, drag, here] = [(); 6].map(|()| name.clone());
         let modified = panel.modified.clone();
         ui.stack()
             .height(theme::CONTROL_HEIGHT)
@@ -171,53 +173,48 @@ impl AreaView {
             .show(|ui| {
                 ui.row()
                     .height(theme::CONTROL_HEIGHT)
-                    .padding_x(theme::CONTROL_PADDING)
+                    .padding_right(theme::CONTROL_PADDING)
                     .gap(4.)
                     .align(Align::Center)
+                    .border_bottom(2.)
+                    .bind_border_color(move |_| match below() {
+                        true => theme::ACCENT,
+                        false => Color::NONE,
+                    })
                     .show(|ui| {
                         ui.label(&panel.title)
                             .leading_icon(&panel.icon)
+                            .padding_left(theme::CONTROL_PADDING)
                             .bind_color(move |_| match color() {
                                 true => theme::TEXT,
                                 false => theme::TEXT_MUTED,
+                            })
+                            // For a drop before this tab. It is no element, and a step of the drag
+                            // only changes a color.
+                            .border_left(MARK)
+                            .bind_border_color(move |this| {
+                                this.mark_color(|mark| matches!(mark, Mark::Tab(at) if *at == here))
                             });
-                        let modified = panel.modified.clone();
-                        ui.when(
-                            move |_| modified.get(),
-                            |_, ui| {
-                                ui.block()
-                                    .width(6.)
-                                    .height(6.)
-                                    .radius(3.)
-                                    .background(theme::TEXT_MUTED);
-                            },
-                        );
-                        let (closable, name) = (panel.closable.clone(), name.clone());
-                        ui.when(
-                            move |_| closable.get(),
-                            move |_, ui| {
-                                let name = name.clone();
-                                // The keys close it too, so it is no Tab stop.
-                                ui.icon_button(Icon::X, "Close")
-                                    .focusable(false)
-                                    .icon_size(12.)
-                                    .min_width(16.)
-                                    .height(16.)
-                                    .color(theme::TEXT_MUTED)
-                                    .on_click(move |this, _| this.close(&name));
-                            },
-                        );
+                        // These change seldom, so the tab runs again for them.
+                        if panel.modified.get() {
+                            ui.block()
+                                .width(6.)
+                                .height(6.)
+                                .radius(3.)
+                                .background(theme::TEXT_MUTED);
+                        }
+                        if panel.closable.get() {
+                            let name = name.clone();
+                            // The keys close it too, so it is no Tab stop.
+                            ui.icon_button(Icon::X, "Close")
+                                .focusable(false)
+                                .icon_size(12.)
+                                .min_width(16.)
+                                .height(16.)
+                                .color(theme::TEXT_MUTED)
+                                .on_click(move |this, _| this.close(&name));
+                        }
                     });
-                ui.block()
-                    .fill_width()
-                    .height(2.)
-                    .align_self(Align::Start, Align::End)
-                    .bind_background(move |_| match below() {
-                        true => theme::ACCENT,
-                        false => Color::NONE,
-                    });
-                let name = name.clone();
-                mark(ui, move |mark| matches!(mark, Mark::Tab(at) if *at == name));
             });
     }
     /// Lists all tabs of a strip that has not enough room for them. The button has its room always,
@@ -229,6 +226,11 @@ impl AreaView {
         });
         let group = group.clone();
         let content = move |this: &Self, ui: &mut Ui<'_, Self>| {
+            if let Some(name) = group.active.get()
+                && let Some(panel) = this.state.panel(&name)
+            {
+                ui.add_keyed(&name, Reveal(panel.tab.clone()));
+            }
             let is_open: Value<bool> = ui.keep("open", Value::default);
             ui.icon_button(Icon::CHEVRON_DOWN, "All tabs")
                 .bind_accessibility_expanded({
@@ -239,7 +241,7 @@ impl AreaView {
                     let is_open = is_open.clone();
                     move |_, _| is_open.update(|open| *open = !*open)
                 });
-            let all = group.tabs.get().into_iter().map(|name| {
+            let all = group.tabs.get().into_iter().map(|Tab { name, .. }| {
                 let title = this.state.title(&name);
                 let is_active = group.active.derive({
                     let name = name.clone();
@@ -251,13 +253,13 @@ impl AreaView {
             let all = all.fold(Menu::new("All tabs"), Menu::item);
             ui.add(menu(&is_open, &all));
         };
-        ui.stack()
-            .width(theme::CONTROL_HEIGHT)
-            .show(|ui| drop(ui.when(move |_| is_needed.get(), content)));
+        ui.stack().width(theme::CONTROL_HEIGHT).show(|ui| {
+            ui.when(move |_| is_needed.get(), content);
+        });
     }
 
     fn start_drag(&self, name: &Name, cx: &mut Cx<'_, Self>) {
-        let panel = self.state.panel(name).get();
+        let panel = self.state.panel(name);
         let Some(panel) = panel.filter(|panel| panel.movable.get()) else {
             return;
         };
@@ -277,13 +279,25 @@ impl AreaView {
                 .shadow(theme::POPOVER_SHADOW);
         });
     }
+    fn mark_color(&self, is_here: impl Fn(&Mark) -> bool) -> Color {
+        match self
+            .parts
+            .mark
+            .with(|mark| mark.as_ref().is_some_and(is_here))
+        {
+            true => theme::ACCENT,
+            false => Color::NONE,
+        }
+    }
     /// Shows where among the tabs a drop would put the panel.
     fn over_tab(&self, group: &Group, at: usize, e: &DragEvent<Dragged>, cx: &mut Cx<'_, Self>) {
         if !self.takes(&e.payload) {
             cx.prevent_default();
             return self.parts.mark.set(None);
         }
-        let next = group.tabs.with(|tabs| tabs.get(at).cloned());
+        let next = group
+            .tabs
+            .with(|tabs| tabs.get(at).map(|tab| tab.name.clone()));
         self.parts
             .mark
             .set(Some(next.map_or(Mark::End(group.id), Mark::Tab)));
@@ -295,8 +309,8 @@ impl AreaView {
         }
         let ends = |is_last: bool| {
             group.tabs.with(|tabs| match is_last {
-                true => tabs.last().cloned(),
-                false => tabs.first().cloned(),
+                true => tabs.last().map(|tab| tab.name.clone()),
+                false => tabs.first().map(|tab| tab.name.clone()),
             })
         };
         let next = match e.key {
@@ -326,19 +340,6 @@ impl AreaView {
         true
     }
 }
-/// A line where the panel goes that the user holds. It is always there, so a step of the drag only
-/// changes colors.
-fn mark(ui: &mut Ui<'_, AreaView>, is_here: impl Fn(&Mark) -> bool + 'static) {
-    ui.block()
-        .width(MARK)
-        .height(theme::CONTROL_HEIGHT)
-        .bind_background(move |this| {
-            match this.parts.mark.with(|m| m.as_ref().is_some_and(&is_here)) {
-                true => theme::ACCENT,
-                false => Color::NONE,
-            }
-        });
-}
 fn action(item: &MenuItem, ui: &mut Ui<'_, AreaView>) {
     let choose = item.clone();
     let button = match item.shown_icon() {
@@ -349,12 +350,4 @@ fn action(item: &MenuItem, ui: &mut Ui<'_, AreaView>) {
         .key(item.title())
         .disabled(!item.is_enabled())
         .on_click(move |_, cx| choose.choose(cx));
-}
-/// The line below all tabs.
-fn line(ui: &mut Ui<'_, AreaView>) {
-    ui.block()
-        .fill_width()
-        .height(1.)
-        .align_self(Align::Start, Align::End)
-        .background(theme::DIVIDER);
 }
