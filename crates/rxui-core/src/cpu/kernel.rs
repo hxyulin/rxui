@@ -1,6 +1,7 @@
 //! The loops over pixels that take most of the time.
 use super::{
-    light::{Ink, Light, ONE},
+    Format,
+    light::{Ink, Light, ONE, part},
     paint::glyph_share,
     simd,
 };
@@ -184,6 +185,130 @@ pub(super) fn ready_rows(
     done
 }
 
+/// Linear light of an image, premultiplied: red, green, blue and alpha.
+pub(super) type Texel = [u16; 4];
+/// The texel of a row that a pixel starts with, and the weights of this one and the next one, which
+/// are 256 together.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Column {
+    pub at: u32,
+    pub weights: [u16; 2],
+}
+/// The columns of [`narrow`].
+#[derive(Debug, Default)]
+pub(super) struct Columns {
+    all: Vec<Column>,
+    /// Holds for each column, so that no loop has to look.
+    texels: usize,
+}
+impl Columns {
+    pub fn replace(&mut self, columns: impl Iterator<Item = Column>) {
+        self.all.clear();
+        self.all.extend(columns);
+        let needed = self.all.iter().map(|column| column.at as usize + 2);
+        self.texels = needed.max().unwrap_or(0);
+    }
+    pub fn all(&self) -> &[Column] {
+        &self.all
+    }
+    /// The texels that a row needs to have: at least two from each column on.
+    pub fn texels(&self) -> usize {
+        self.texels
+    }
+}
+/// The weights of [`blend`] are so many together. No single one can have all.
+pub(super) const WEIGHT: u16 = 1 << 15;
+/// The mean of some texels, whose weights are `1 << SHIFT` together.
+#[inline(always)]
+fn mean<const N: usize, const SHIFT: u32>(texels: [&Texel; N], weights: [u16; N]) -> Texel {
+    let half = 1 << (SHIFT - 1);
+    std::array::from_fn(|i| {
+        let parts = texels.iter().zip(weights);
+        let sum: u32 = parts.map(|(t, w)| u32::from(t[i]) * u32::from(w)).sum();
+        ((sum + half) >> SHIFT) as u16
+    })
+}
+/// Brings texels to linear light.
+pub(super) fn decode(light: &Light, texels: &[[u8; 4]], out: &mut Vec<Texel>) {
+    out.resize(texels.len(), [0; 4]);
+    let done = simd::decode(light, texels, out);
+    decode_plain(light, &texels[done..], &mut out[done..]);
+}
+fn decode_plain(light: &Light, texels: &[[u8; 4]], out: &mut [Texel]) {
+    let of = |v: u8| light.decode[usize::from(v)];
+    for (out, &[r, g, b, a]) in out.iter_mut().zip(texels) {
+        *out = [of(r), of(g), of(b), u16::from(a) * 257];
+    }
+}
+/// Makes a pixel of each column.
+pub(super) fn narrow(texels: &[Texel], columns: &Columns, out: &mut Vec<Texel>) {
+    out.resize(columns.all.len(), [0; 4]);
+    let done = simd::narrow(texels, columns, out);
+    narrow_plain(texels, &columns.all[done..], &mut out[done..]);
+}
+fn narrow_plain(texels: &[Texel], columns: &[Column], out: &mut [Texel]) {
+    for (out, column) in out.iter_mut().zip(columns) {
+        let next = texels[column.at as usize..].first_chunk::<2>();
+        let next = next.expect("there is one more than needed");
+        *out = mean::<2, 8>(next.each_ref(), column.weights);
+    }
+}
+/// The mean of some rows, whose weights are [`WEIGHT`] together.
+pub(super) fn blend<const N: usize>(rows: [&[Texel]; N], weights: [u16; N], out: &mut Vec<Texel>) {
+    out.resize(rows[0].len(), [0; 4]);
+    let done = simd::blend(rows, weights, out);
+    blend_plain(rows.map(|row| &row[done..]), weights, &mut out[done..]);
+}
+fn blend_plain<const N: usize>(rows: [&[Texel]; N], weights: [u16; N], out: &mut [Texel]) {
+    for (i, out) in out.iter_mut().enumerate() {
+        *out = mean::<N, 15>(rows.map(|row| &row[i]), weights);
+    }
+}
+/// Replaces pixels by light without alpha.
+pub(super) fn encode(light: &Light, format: Format, texels: &[Texel], row: &mut [u32]) {
+    // So the loops do not choose the order for each pixel.
+    match format {
+        Format::Rgba => encode_as(light, Format::Rgba, texels, row),
+        Format::Bgra => encode_as(light, Format::Bgra, texels, row),
+    }
+}
+#[inline(always)]
+fn encode_as(light: &Light, format: Format, texels: &[Texel], row: &mut [u32]) {
+    // The loop itself would be a fifth of the work for one pixel.
+    let (fours, rest) = row.as_chunks_mut::<4>();
+    let (texel_fours, texel_rest) = texels.as_chunks::<4>();
+    for (pixels, texels) in fours.iter_mut().zip(texel_fours) {
+        *pixels = texels.each_ref().map(|texel| light.pixel(format, texel));
+    }
+    for (pixel, texel) in rest.iter_mut().zip(texel_rest) {
+        *pixel = light.pixel(format, texel);
+    }
+}
+
+/// Puts a share of light above each pixel.
+#[inline(always)]
+pub(super) fn add(
+    light: &Light,
+    format: Format,
+    texels: &[Texel],
+    shares: impl Iterator<Item = u32>,
+    row: &mut [u32],
+) {
+    for ((pixel, own), share) in row.iter_mut().zip(texels).zip(shares) {
+        if share == 0 || own[3] == 0 {
+            continue;
+        }
+        *pixel = if share < ONE {
+            let own = own.map(|v| part(u32::from(v), share));
+            light.add(*pixel, &format.ordered(own))
+        } else if own[3] < u16::MAX {
+            light.add(*pixel, &format.ordered(own.map(u32::from)))
+        } else {
+            light.pixel(format, own)
+        };
+    }
+}
+
 /// Factors of [`convert`], for numbers of a picture in 16 steps. The product with a number that
 /// was shifted has 32 steps per value of a color, after it lost its lower 16 bits.
 pub(super) mod factor {
@@ -231,6 +356,54 @@ mod tests {
     /// Numbers that look random, and are the same in each run.
     fn numbers(count: usize) -> impl Iterator<Item = u32> {
         (0..count as u32).map(|i| i.wrapping_mul(0x9e37_79b9).rotate_left(13).wrapping_mul(97))
+    }
+    #[test]
+    fn all_processors_scale_an_image_in_the_same_way() {
+        let texels = |start: usize, count: usize| -> Vec<Texel> {
+            let light = |n: u32| match n % 9 {
+                0 => 0,
+                1 => u16::MAX,
+                _ => n as u16,
+            };
+            let all: Vec<_> = numbers(start + count * 4).skip(start).map(light).collect();
+            all.as_chunks().0.to_vec()
+        };
+        let light = Light::new();
+        let row: Vec<_> = numbers(1001).map(u32::to_ne_bytes).collect();
+        let (mut fast, mut plain) = (Vec::new(), vec![[0; 4]; 1001]);
+        decode(&light, &row, &mut fast);
+        decode_plain(&light, &row, &mut plain);
+        assert_eq!(fast, plain);
+
+        let row = texels(0, 300);
+        let mut columns = Columns::default();
+        columns.replace(numbers(1001).map(|n| {
+            let weight = (n >> 13 & 255) as u16;
+            Column {
+                at: n % 299,
+                weights: [256 - weight, weight],
+            }
+        }));
+        narrow(&row, &columns, &mut fast);
+        narrow_plain(&row, columns.all(), &mut plain);
+        assert_eq!(fast, plain);
+
+        let rows = [1, 2, 3, 4].map(|start| texels(start, 1001));
+        let [a, b, c, d] = rows.each_ref().map(Vec::as_slice);
+        for n in numbers(300).chain([0, u32::MAX]) {
+            let parts = |all: u16, n: u32| {
+                let second = (u32::from(all) * (n & 255) / 256) as u16;
+                [all - second, second]
+            };
+            let two = parts(WEIGHT, n | 1);
+            blend([a, b], two, &mut fast);
+            blend_plain([a, b], two, &mut plain);
+            assert_eq!(fast, plain, "{two:?}");
+            let [[e, f], [g, h]] = [parts(two[0], n >> 8), parts(two[1], n >> 16)];
+            blend([a, b, c, d], [e, f, g, h], &mut fast);
+            blend_plain([a, b, c, d], [e, f, g, h], &mut plain);
+            assert_eq!(fast, plain, "{:?}", [e, f, g, h]);
+        }
     }
     #[test]
     fn all_processors_convert_a_picture_in_the_same_way() {

@@ -2,7 +2,7 @@
 use super::{
     CpuError,
     area::{Area, Damage},
-    image::Shown,
+    image::{Copies, Shown},
     light::{Ink, Light},
     shape::{Image, Place, Shape, kind, space},
     stroke,
@@ -93,6 +93,7 @@ pub struct CpuScene {
     pub(super) items: Vec<Item>,
     /// In the order of their instances.
     images: Vec<Shown>,
+    pub(super) copies: Copies,
     /// Counts the uploads of glyphs before the last frame.
     glyphs: u64,
     /// What has to be drawn, after pixels were moved.
@@ -151,6 +152,7 @@ impl CpuScene {
             self.change(frame, &order, &images, self.glyphs != glyphs, &old_rounds);
         }
         self.glyphs = glyphs;
+        (self.copies).follow(&self.images, &self.instances, &self.places, self.size);
         let mut damage = self.damage.clone();
         if let Some(shift) = &self.shift {
             damage.add(shift.area);

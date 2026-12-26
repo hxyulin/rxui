@@ -344,6 +344,7 @@ impl Painter {
             }
             Kind::Image => {
                 if let Some(image) = scene.image(index) {
+                    let image = (image, scene.copies.get(index));
                     (self.image).paint(image, instance, place, light, area, canvas);
                 }
             }

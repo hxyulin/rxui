@@ -57,6 +57,16 @@ hundreds of small ones. For images, own textures are better:
 The price is one more draw call for each image, and one for what follows it. If a GPU limits a texture to fewer
 pixels, it gets the largest copy that fits. The CPU backend reads the pixels of the image itself.
 
+**The CPU keeps the scaled pixels.** To scale an image costs far more than to copy its pixels. So from the second
+frame on, the CPU backend keeps the final pixels of an image that it scales.
+
+- It keeps them for opaque images at full opacity. All others are mixed with what is below them in each frame.
+- It only makes the rows that a frame needs.
+- They stay valid if the image moves by whole pixels. Another size or a move by a part of a pixel needs new ones.
+- They go when the window stops to show the image, or shows another one in its place.
+- Each window keeps at most 64 of them, with at most as many pixels as the window has. An image above these limits
+  is scaled again when it is drawn.
+
 **Without images** a window has one check of an empty map per frame.
 
 ## What it costs
@@ -66,14 +76,16 @@ drawn at another place in each frame.
 
 | Frame | CPU | Metal |
 | --- | --- | --- |
-| A new opaque image with 512 x 512 pixels, shown as it is | 1,100 | 1,700 |
-| A new one, shown with 200 x 200 pixels | 22,200 | 15,700 |
-| It moves, as it is | 1,100 | 280 |
-| It moves, with 200 x 200 pixels | 7,300 | 280 |
+| A new opaque image with 512 x 512 pixels, shown as it is | 1,000 | 1,700 |
+| A new one, shown with 200 x 200 pixels | 17,000 | 15,700 |
+| It moves, as it is | 1,000 | 280 |
+| It moves, with 200 x 200 pixels | 100 | 280 |
 | 64 images with 48 x 48 pixels move, as they are | 1,200 | 460 |
-| 64 images with 256 x 256 pixels move, shown with 48 x 48 | 29,000 | 460 |
+| 64 images with 256 x 256 pixels move, shown with 48 x 48 | 1,000 | 460 |
 
 - The small copies of a new image are most of the second line. In a task, they cost no frame time.
+- The CPU numbers of the moving images are those with kept pixels. The first frame that scales an image of
+  200 x 200 needs 2,100. The 64 images need 9,900.
 - In 1,100 new images of 512 x 512 that come and go on four backends, the memory of the process stays at 53 to
   57 MB.
 - A small program without images gets 83 kB larger, from 6.95 to 7.03 MB.

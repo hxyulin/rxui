@@ -2,6 +2,7 @@
 //!
 //! Linear light has 16 bits and coverage has 17, so all of it is whole numbers and gives the
 //! same pixels on each processor.
+use super::Format;
 use crate::scene::Color;
 
 /// Full coverage or alpha.
@@ -39,9 +40,15 @@ pub(super) struct Ink {
     pub alpha: u32,
 }
 
+/// The low and the high bytes of [`Light::decode`], for 64 values each. NEON looks up bytes.
+#[cfg(target_arch = "aarch64")]
+pub(super) type Planes = [[[u8; 64]; 2]; 4];
+
 /// The tables between sRGB and linear light.
 pub(super) struct Light {
     pub decode: [u16; 256],
+    #[cfg(target_arch = "aarch64")]
+    pub planes: Planes,
     /// For each amount of light, the nearest value. One step in the darkest colors is 20 of
     /// 65536, so a smaller table would not be exact.
     pub encode: Box<[u8; 65536]>,
@@ -61,8 +68,14 @@ impl Light {
             encode[start..end].fill(v);
             start = end;
         }
+        let decode: [u16; 256] = std::array::from_fn(|v| light(v as f64).round() as u16);
         Self {
-            decode: std::array::from_fn(|v| light(v as f64).round() as u16),
+            decode,
+            #[cfg(target_arch = "aarch64")]
+            planes: std::array::from_fn(|part| {
+                let byte = |of: usize, i: usize| decode[part * 64 + i].to_le_bytes()[of];
+                [0, 1].map(|of| std::array::from_fn(|i| byte(of, i)))
+            }),
             encode: encode.try_into().expect("has this length"),
         }
     }
@@ -101,6 +114,13 @@ impl Light {
     #[inline(always)]
     pub fn mix(&self, under: u32, light: &[u32; 4], share: u32) -> u32 {
         self.layers(under, [(light, share)])
+    }
+    /// The pixel of light that hides what is below it.
+    #[inline(always)]
+    pub fn pixel(&self, format: Format, [r, g, b, _]: &[u16; 4]) -> u32 {
+        // References, so that a texel is not loaded as a whole and then taken apart.
+        let of = |v: &u16| self.encode[usize::from(*v)];
+        u32::from_ne_bytes(format.ordered([of(r), of(g), of(b), 255]))
     }
     /// Adds light that is premultiplied with its alpha, which is the fourth number.
     pub fn add(&self, under: u32, light: &[u32; 4]) -> u32 {
