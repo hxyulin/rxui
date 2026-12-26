@@ -124,6 +124,7 @@ Each of them shows it with `ui.view(&entity)`.
 | `input.local_position`, `input.bounds` | `e.local`, `cx.element_rect()` |
 | `on_pointer_cancel` | `on_pointer_up`. It runs after a cancelled press too |
 | `WindowOptions::icon` | `App::icon(image)`, with an `Image` |
+| `Image::from_rgba8(width, height, pixels)` | `Image::from_rgba([width, height], pixels)` |
 | `KeyboardKey::ArrowLeft`, `KeyCode::F2` | `Key::Left`, `KeyCode::F(2)` |
 | `cx.set_keymap`, `Keymap` | `Command::new(..).with_shortcut(..)` |
 | `cx.request_animation_frame()` | An [animation](animation.md), or `cx.after` for a part that counts time |
