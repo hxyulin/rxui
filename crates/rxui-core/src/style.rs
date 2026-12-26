@@ -406,8 +406,12 @@ impl Look {
         self.disabled != 0 || self.focusable & Self::INERT != 0
     }
     /// What is disabled is paler.
-    pub fn shown_opacity(&self) -> f32 {
-        let part = if self.disabled != 0 { 0.4 } else { 1. };
+    pub fn shown_opacity(&self, theme: &theme::Theme) -> f32 {
+        let part = if self.disabled != 0 {
+            theme.disabled_opacity()
+        } else {
+            1.
+        };
         self.opacity.clamp(0., 1.) * part
     }
 }

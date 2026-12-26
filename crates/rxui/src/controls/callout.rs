@@ -121,7 +121,7 @@ impl<V: 'static> Control<V> for Callout {
                 .gap(8.)
                 .radius(theme::RADIUS)
                 .border(1.)
-                .border_color(tone.color())
+                .border_color(tone.color().with_alpha(0.28))
                 .background(tone.background())
                 .accessibility_role(match tone {
                     Tone::Warning | Tone::Danger => Role::Alert,
@@ -131,7 +131,7 @@ impl<V: 'static> Control<V> for Callout {
                     ui.icon(tone.icon()).color(tone.color());
                     ui.column().fill_width().gap(4.).show(|ui| {
                         if let Some(title) = &this.title {
-                            ui.label(title).font_weight(500).wrap();
+                            ui.label(title).font_weight(600).color(tone.color()).wrap();
                         }
                         ui.label(&this.text).wrap();
                         if !this.actions.is_empty() {

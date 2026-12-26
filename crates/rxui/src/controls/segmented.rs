@@ -75,10 +75,10 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Segmented<T> {
                 .height(theme::CONTROL_HEIGHT)
                 .padding(2.)
                 .radius(theme::RADIUS)
-                .background(theme::INPUT)
+                .background(theme::ROW_SELECTED_INACTIVE)
                 .border(1.)
-                .border_color(theme::INPUT_BORDER)
-                .focus_border_color(theme::INPUT_BORDER)
+                .border_color(theme::DIVIDER)
+                .focus_border_color(theme::DIVIDER)
                 .accessibility_role(Role::RadioGroup)
                 .show(|ui| {
                     for (at, entry) in this.all.iter().enumerate() {
@@ -87,16 +87,18 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Segmented<T> {
                             .fill()
                             .padding_x(theme::CONTROL_PADDING)
                             .radius(theme::RADIUS_SMALL)
+                            .hover_background(theme::CONTROL_HOVER)
+                            .pressed_background(theme::ROW_SELECTED)
                             .bind_border(move |this| {
                                 let shows_focus = this.border(at, Color::NONE) == theme::FOCUS;
                                 if shows_focus { 2. } else { 1. }
                             })
                             .bind_border_color(move |this| match this.is_chosen(at) {
-                                true => this.border(at, theme::BORDER),
+                                true => this.border(at, theme::FOCUS.with_alpha(0.34)),
                                 false => this.border(at, Color::NONE),
                             })
                             .bind_background(move |this| match this.is_chosen(at) {
-                                true => theme::CONTROL,
+                                true => theme::SURFACE,
                                 false => Color::NONE,
                             })
                             .disabled(entry.is_disabled)
@@ -108,7 +110,7 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Segmented<T> {
                                 ui.label(&entry.label)
                                     .align_self(Align::Center, Align::Center)
                                     .bind_color(move |this| match this.is_chosen(at) {
-                                        true => theme::TEXT,
+                                        true => theme::FOCUS,
                                         false => theme::TEXT_MUTED,
                                     });
                             });

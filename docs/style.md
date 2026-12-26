@@ -38,6 +38,8 @@ important:
 | --- | --- |
 | `BACKGROUND`, `SURFACE`, `RAISED` | The window, a panel, and a popup |
 | `TEXT`, `TEXT_MUTED` | Text |
+| `FOCUS` | Keyboard focus, links, selected tabs and the sorted column heading |
+| `ROW_HOVER`, `ROW_SELECTED`, `ROW_SELECTED_INACTIVE` | Rows under the pointer, selected rows and selections in unfocused lists |
 | `BORDER`, `DIVIDER` | Borders of controls, and lines between areas |
 | `ACCENT`, `ACCENT_TEXT` | The most important thing, and text on it |
 | `DANGER`, `WARNING`, `SUCCESS` | Text and icons. `DANGER_SUBTLE` and others are for backgrounds |

@@ -3,7 +3,7 @@ use crate::{Align, Binding, Control, Cx, Listens, Role, Text, Ui, theme};
 
 /// Width and height of the track, and the size of the knob.
 const TRACK: [f32; 2] = [28., 16.];
-const KNOB: f32 = 10.;
+const KNOB: f32 = 12.;
 /// Room between the knob and the edge.
 const EDGE: f32 = (TRACK[1] - KNOB) / 2.;
 
@@ -61,6 +61,8 @@ impl<V: 'static> Control<V> for Switch {
                 // In a column, it is not wider than its text.
                 .align_self(Align::Start, Align::Center)
                 .radius(theme::RADIUS_SMALL)
+                .hover_background(theme::ROW_HOVER)
+                .pressed_background(theme::ACCENT_SUBTLE)
                 .pressable()
                 .on_click(|this, _| this.on.propose(!this.on.get()))
                 .accessibility_role(Role::Switch)

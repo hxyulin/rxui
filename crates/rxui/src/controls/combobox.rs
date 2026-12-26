@@ -309,7 +309,7 @@ fn row<T: 'static>(ui: &mut RowUi<'_, Scope<T>, T>, this: &Scope<T>) {
         .align(Align::Center)
         .radius(theme::RADIUS_SMALL)
         .bind_background(|this, row| match this.is_lit(row) {
-            true => theme::ROW_HOVER,
+            true => theme::ROW_SELECTED,
             false => Color::NONE,
         })
         .bind_accessibility_active(|this, row| this.is_lit(row))

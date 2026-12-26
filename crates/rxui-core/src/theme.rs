@@ -123,7 +123,7 @@ colors! {
     TEXT_SHADOW_COLOR;
 }
 /// What is disabled shows these instead of [`ACCENT`] and [`ACCENT_TEXT`]. An application does not see
-/// them. See [`Theme::with_disabled_accent`].
+/// them. See [`Theme::with_disabled_style`].
 pub(crate) const DISABLED_ACCENT: Color = Color::theme(RESERVED - 1);
 pub(crate) const DISABLED_ACCENT_TEXT: Color = Color::theme(RESERVED - 2);
 
@@ -290,6 +290,7 @@ struct Data {
     sizes: [f32; COUNT],
     /// Sizes that differ from those of the density.
     own_sizes: Vec<(u32, f32)>,
+    disabled_opacity: f32,
 }
 /// Sources for the names of colors and sizes. A clone is cheap, and changes make a new theme.
 ///
@@ -350,6 +351,7 @@ impl Theme {
             colors: all,
             sizes: BALANCED,
             own_sizes: Vec::new(),
+            disabled_opacity: 1.,
         }))
         .with_linear(colors)
     }
@@ -359,23 +361,31 @@ impl Theme {
             let at = name.theme_index().expect("the name of a color");
             colors[at as usize] = [encode(*r), encode(*g), encode(*b), *a];
         }
-        self.with_disabled_accent()
+        self.with_disabled_style()
     }
     fn linear(&self, color: Color) -> Linear {
         let [r, g, b, a] = self.color(color);
         [decode(r), decode(g), decode(b), a]
     }
-    /// Sets the two colors that [`ACCENT`] and [`ACCENT_TEXT`] have in what is disabled. Dark text on
-    /// an accent that fades to a dark background nearly disappears, so a faint accent with bright
-    /// text replaces both there.
-    fn with_disabled_accent(mut self) -> Self {
+    /// How much of each disabled element shows. Linear light needs a stronger
+    /// foreground on white than on black to leave the label readable.
+    pub(crate) fn disabled_opacity(&self) -> f32 {
+        self.0.disabled_opacity
+    }
+    /// When text and the surface have the same lightness, fading an accent into
+    /// the surface hides its label. Use a faint tint and contrasting ink there.
+    fn with_disabled_style(mut self) -> Self {
         let light = |name| luminance(self.linear(name));
-        let new = match self.is_dark() && light(ACCENT_TEXT) < light(ACCENT) {
-            true => [ACCENT_SUBTLE, FOCUS],
-            false => [ACCENT, ACCENT_TEXT],
+        let dark = self.is_dark();
+        let new = match (dark, light(ACCENT_TEXT) < light(ACCENT)) {
+            (true, true) => [ACCENT_SUBTLE, FOCUS],
+            (false, false) => [ACCENT_SUBTLE, TEXT],
+            _ => [ACCENT, ACCENT_TEXT],
         };
         let new = new.map(|name| self.color(name));
-        let colors = &mut Arc::make_mut(&mut self.0).colors;
+        let data = Arc::make_mut(&mut self.0);
+        data.disabled_opacity = if dark { 0.4 } else { 0.72 };
+        let colors = &mut data.colors;
         for (name, color) in [DISABLED_ACCENT, DISABLED_ACCENT_TEXT].into_iter().zip(new) {
             colors[name.theme_index().expect("it is a name") as usize] = color;
         }
@@ -393,7 +403,7 @@ impl Theme {
         let colors = &mut Arc::make_mut(&mut self.0).colors;
         colors.resize(colors.len().max(at + 1), MAGENTA);
         colors[at] = color;
-        self.with_disabled_accent()
+        self.with_disabled_style()
     }
     /// Gives values to the colors of the application, from [`own_color(0)`](own_color) on.
     #[must_use]

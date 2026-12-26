@@ -24,6 +24,11 @@ fn check_contrast(theme: &Theme, what: &str) {
         }
         assert!(on(theme, TEXT, ROW_HOVER, under) >= 7., "{what}");
         assert!(on(theme, TEXT_MUTED, under, under) >= 4.49, "{what}");
+        // A muted shortcut or a matching part of a suggestion can be under the pointer.
+        for text in [TEXT_MUTED, FOCUS] {
+            let got = on(theme, text, ROW_HOVER, under);
+            assert!(got >= 4.49, "{what}: {text:?} on a hovered row is {got}");
+        }
     }
     for (text, fill) in [
         (ACCENT_TEXT, ACCENT),
@@ -32,6 +37,13 @@ fn check_contrast(theme: &Theme, what: &str) {
         (SELECTION_TEXT, SELECTION),
         (TEXT, ROW_SELECTED),
         (TEXT, ROW_SELECTED_INACTIVE),
+        (TEXT_MUTED, ROW_SELECTED),
+        (TEXT_MUTED, ROW_SELECTED_INACTIVE),
+        (TEXT_MUTED, CONTROL_HOVER),
+        (TEXT_MUTED, CONTROL_PRESSED),
+        (FOCUS, ROW_SELECTED),
+        (FOCUS, CONTROL_HOVER),
+        (DANGER, CONTROL),
         (TEXT, CONTROL),
         (TEXT, INPUT),
     ] {
@@ -90,7 +102,7 @@ fn a_theme_can_change_sizes_and_shadows() {
     let compact = theme.in_density(Density::Compact);
     assert_eq!((compact.size(BODY), compact.size(3.)), (12., 3.));
     assert_eq!(compact.color(POPOVER_SHADOW_COLOR), [1.; 4]);
-    // The themes of RXUI have the same sizes, so a switch changes only colors.
+    // The themes of RXUI have the same sizes, so a switch leaves layout alone.
     let sizes = [Theme::light(), Theme::dark(), Theme::high_contrast()].map(|t| t.0.sizes);
     assert!(sizes.iter().all(|s| *s == sizes[0]));
 }
@@ -163,26 +175,59 @@ fn the_mode_and_the_system_choose_the_theme() {
     assert_eq!(version(), before + 1);
 }
 #[test]
-fn a_disabled_primary_button_stays_readable_on_black() {
+fn a_disabled_primary_button_stays_readable() {
     let faded = |theme: &Theme, [fill, text]: [Color; 2]| {
         let of = |name, opacity| {
             let [r, g, b, a] = theme.color(name);
             [decode(r), decode(g), decode(b), a * opacity]
         };
         // Each is drawn with the opacity of what is disabled.
-        let fill = over(of(fill, 0.4), of(SURFACE, 1.));
-        contrast(over(of(text, 0.4), fill), fill)
+        let opacity = theme.disabled_opacity();
+        let fill = over(of(fill, opacity), of(SURFACE, 1.));
+        contrast(over(of(text, opacity), fill), fill)
     };
     let yellow = ThemeSeed::new(ColorScheme::Dark, Color::hex(0xffc600));
-    for theme in [Theme::high_contrast(), Theme::generate(yellow)] {
+    for theme in [
+        Theme::light(),
+        Theme::generate(ThemeSeed::new(ColorScheme::Light, Color::hex(0x205FD8))),
+        Theme::high_contrast(),
+        Theme::generate(yellow),
+    ] {
         let old = faded(&theme, [ACCENT, ACCENT_TEXT]);
         let new = faded(&theme, [DISABLED_ACCENT, DISABLED_ACCENT_TEXT]);
         assert!(new > 3. && new > old, "{old} became {new}");
     }
-    // White text on the usual accent only fades. A changed accent counts too.
+    // In a dark theme, white text on the accent only fades. A changed accent counts too.
     let theme = Theme::dark();
     assert_eq!(theme.color(DISABLED_ACCENT), theme.color(ACCENT));
     let theme = theme.with_color(ACCENT, Color::hex(0x10a37f));
     assert_eq!(theme.color(DISABLED_ACCENT), theme.color(ACCENT));
     assert_eq!(theme.color(DISABLED_ACCENT_TEXT), theme.color(ACCENT_TEXT));
+}
+
+#[test]
+fn disabled_ink_follows_the_window_even_without_layout() {
+    // A rectangle of solid ink avoids depending on the host font or its antialiasing.
+    struct Ink;
+    impl crate::View for Ink {
+        fn build(&self, ui: &mut crate::Ui<'_, Self>) {
+            ui.column().fill().background(SURFACE).show(|ui| {
+                ui.row().fill().disabled(true).show(|ui| {
+                    ui.block().fill().background(TEXT);
+                });
+            });
+        }
+    }
+    let mut t = crate::TestUi::new(Ink, [12., 12.]);
+    for theme in [Theme::light(), Theme::dark(), Theme::light()] {
+        t.window().set_theme(theme.clone());
+        let counts = t.frame();
+        assert_eq!((counts.laid_out, counts.instances, counts.texts), (0, 0, 0));
+        let [r, g, b, _] = t.picture(1.).pixel([6, 6]);
+        let ink = linear(Color::rgb(r, g, b));
+        let panel = theme.linear(SURFACE);
+        let got = contrast(ink, panel);
+        assert!(got >= 3., "disabled text against its panel is {got}");
+        assert!(got < contrast(theme.linear(TEXT_MUTED), panel));
+    }
 }

@@ -4,6 +4,29 @@ use crate::{Checked, Find, Key, Role, SystemState, TestUi, Value};
 use std::time::Duration;
 
 #[test]
+fn only_enabled_controls_light_up_under_the_pointer() {
+    let mut t = page(|ui| {
+        ui.column().padding(12.).gap(8.).show(|ui| {
+            let on = Value::new(false);
+            ui.add(checkbox(&on, "Wrap"));
+            ui.add(switch(&on, "Sync"));
+            ui.add(checkbox(&on, "Locked")).disabled(true);
+        });
+    });
+    let rest = t.picture(1.);
+    for name in ["Wrap", "Sync", "Locked"] {
+        let item = t.find(name);
+        t.window().pointer_moved(item.center());
+        t.settle();
+        assert_eq!(
+            t.picture(1.).pixels == rest.pixels,
+            name == "Locked",
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn a_press_on_a_mixed_box_turns_it_on() {
     let some = Value::new(Checked::Mixed);
     let mut t = page({

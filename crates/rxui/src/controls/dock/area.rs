@@ -602,6 +602,7 @@ impl AreaView {
             })
             .bind_width(move |this| rect(this)[2])
             .bind_height(move |this| rect(this)[3])
+            .hover_background(theme::ACCENT_SUBTLE)
             .cursor(match axis {
                 0 => Cursor::ColumnResize,
                 _ => Cursor::RowResize,

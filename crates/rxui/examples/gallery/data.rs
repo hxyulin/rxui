@@ -36,6 +36,7 @@ pub(crate) struct Data {
     row: MultiSelection,
     sort: Value<Option<Sort<Column>>>,
     width: Value<f32>,
+    columns: Value<Vec<Column>>,
     split: Value<SplitPosition>,
     menu_at: Value<Option<[f32; 2]>>,
 }
@@ -92,6 +93,7 @@ impl Data {
             row: MultiSelection::new(),
             sort,
             width: Value::new(180.),
+            columns: Value::default(),
             split: Value::new(SplitPosition::Pixels(260.)),
             menu_at: Value::new(None),
         }
@@ -108,8 +110,8 @@ impl Data {
             this.tree.replace_open(folders);
         });
         toolbar(|bar| {
-            bar.item(open.icon(Icon::FOLDER_OPEN));
-            bar.item(self.close_all(ui).icon(Icon::FOLDER));
+            bar.labeled_item(open.icon(Icon::FOLDER_OPEN));
+            bar.labeled_item(self.close_all(ui).icon(Icon::FOLDER));
             bar.separator();
             let sizes = [("Name", Column::Name), ("Size", Column::Size)];
             let order = sizes.map(|(title, column)| {
@@ -121,6 +123,14 @@ impl Data {
                 })
             });
             bar.menu(Menu::new("Sort by").items(order));
+            bar.labeled_item(
+                MenuItem::new("Reset columns")
+                    .icon(Icon::ROTATE_CCW)
+                    .on_click(ui, |this, _| {
+                        this.columns.set(Vec::new());
+                        this.width.set(180.);
+                    }),
+            );
         })
     }
     fn nodes(&self) -> impl Control<Self> + use<> {
@@ -135,7 +145,7 @@ impl Data {
         .selection(&self.node)
         .search_by(|file| file.name().to_owned())
     }
-    fn table(&self) -> impl Control<Self> + use<> {
+    fn table(&self, ui: &Ui<'_, Self>) -> impl Control<Self> + use<> {
         table(&self.shown, theme::ROW_HEIGHT)
             .column(
                 Column::Name,
@@ -154,16 +164,18 @@ impl Data {
                 },
             )
             .column(Column::Size, "Size", Width::fixed(90.), |_, file, out| {
-                write!(out, "{}", file.size)
+                write!(out, "{:.1} kB", f64::from(file.size) / 1000.)
             })
             .align(Align::End)
-            .column_with(Column::Remove, "", Width::fixed(40.), move |ui| {
+            .column_with(Column::Remove, "Actions", Width::fixed(80.), move |ui| {
                 ui.icon_button(Icon::TRASH, "Remove")
                     .height(theme::ROW_HEIGHT)
                     .on_click(|this: &mut Self, file, _| drop(this.files.remove(Row::id(file))));
             })
             .align(Align::Center)
             .unsorted()
+            .column_order(&self.columns.get())
+            .on_reorder(ui, |this, columns, _| this.columns.set(columns))
             .sort(&self.sort)
             .selection(&self.row)
             .search_by(|file| file.name().to_owned())
@@ -172,18 +184,37 @@ impl Data {
 
 impl View for Data {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill().show(|ui| {
-            ui.add(self.tools(ui)).fill_width();
+        ui.column().fill().background(theme::SURFACE).show(|ui| {
+            ui.add(self.tools(ui))
+                .fill_width()
+                .accessibility_label("Files");
+            ui.divider();
             let nodes = ui.content(|this, ui| {
-                ui.add(this.nodes())
-                    .fill()
-                    .accessibility_label("Files")
-                    .on_context_menu(|this, e, _| this.menu_at.set(Some(e.position)));
-                let menu = Menu::new("Files").item(this.close_all(ui));
-                ui.add(context_menu(&this.menu_at, &menu));
+                ui.column().fill().show(|ui| {
+                    ui.row()
+                        .height(theme::CONTROL_HEIGHT)
+                        .padding_x(theme::ROW_PADDING)
+                        .align(Align::Center)
+                        .background(theme::BACKGROUND)
+                        .border_bottom(1.)
+                        .border_color(theme::DIVIDER)
+                        .show(|ui| {
+                            ui.label("Project")
+                                .font_weight(600)
+                                .color(theme::TEXT_MUTED);
+                        });
+                    ui.add(this.nodes())
+                        .fill()
+                        .accessibility_label("Files")
+                        .on_context_menu(|this, e, _| this.menu_at.set(Some(e.position)));
+                    let menu = Menu::new("Files").item(this.close_all(ui));
+                    ui.add(context_menu(&this.menu_at, &menu));
+                });
             });
-            let rows = ui.content(|this, ui| {
-                ui.add(this.table()).fill().accessibility_label("Sizes");
+            let rows = ui.content(|_, ui| {
+                ui.part(|this, ui| {
+                    ui.add(this.table(ui)).fill().accessibility_label("Sizes");
+                });
             });
             ui.add(
                 split_row(&self.split, nodes, rows)

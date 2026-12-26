@@ -103,6 +103,8 @@ fn tab<T: Clone + PartialEq + 'static>(ui: &mut Ui<'_, Options<T>>, this: &Optio
         ui.stack()
             .height(theme::CONTROL_HEIGHT)
             .radius(theme::RADIUS_SMALL)
+            .hover_background(theme::ROW_HOVER)
+            .pressed_background(theme::ACCENT_SUBTLE)
             .border(2.)
             .bind_border_color(move |this| this.border(at, Color::NONE))
             .disabled(entry.is_disabled)
@@ -119,7 +121,7 @@ fn tab<T: Clone + PartialEq + 'static>(ui: &mut Ui<'_, Options<T>>, this: &Optio
                     .show(|ui| {
                         ui.label(&entry.label)
                             .bind_color(move |this| match this.is_chosen(at) {
-                                true => theme::TEXT,
+                                true => theme::FOCUS,
                                 false => theme::TEXT_MUTED,
                             });
                         if this.close.is_some() {

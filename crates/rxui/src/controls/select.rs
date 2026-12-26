@@ -189,6 +189,7 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Select<T> {
                 .align(Align::Center)
                 .background(theme::CONTROL)
                 .hover_background(theme::CONTROL_HOVER)
+                .pressed_background(theme::CONTROL_PRESSED)
                 .border(1.)
                 .border_color(theme::BORDER)
                 .radius(theme::RADIUS)
@@ -266,7 +267,7 @@ fn option<T: Clone + PartialEq>(ui: &mut Ui<'_, Scope<T>>, this: &Scope<T>, at: 
         .radius(theme::RADIUS_SMALL)
         .disabled(option.is_disabled)
         .bind_background(move |this| match this.state.lit.get() == Some(at) {
-            true => theme::ROW_HOVER,
+            true => theme::ROW_SELECTED,
             false => Color::NONE,
         })
         .on_hover(move |this, inside, _| {
@@ -282,7 +283,7 @@ fn option<T: Clone + PartialEq>(ui: &mut Ui<'_, Scope<T>>, this: &Scope<T>, at: 
         .show(|ui| {
             ui.icon(Icon::CHECK).size(12.).bind_color(move |this| {
                 match this.chosen() == Some(at) {
-                    true => theme::TEXT,
+                    true => theme::FOCUS,
                     false => Color::NONE,
                 }
             });

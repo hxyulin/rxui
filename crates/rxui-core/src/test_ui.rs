@@ -1110,7 +1110,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let mut clipped = Vec::new();
         let mut pending = vec![tree.layer, tree.root];
         while let Some(e) = pending.pop() {
-            if tree.has_left(e) || tree.style(e).look.shown_opacity() <= 0. {
+            if tree.has_left(e) || tree.style(e).look.shown_opacity(&tree.theme) <= 0. {
                 continue;
             }
             let mut child = tree.first_child(e);
@@ -1482,7 +1482,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let tree = &self.shown().tree;
         let kind = tree.heads[e as usize].kind;
         let look = &tree.style(e).look;
-        let opacity = opacity * look.shown_opacity();
+        let opacity = opacity * look.shown_opacity(&tree.theme);
         if opacity <= 0. || tree.has_left(e) {
             return;
         }
@@ -1599,11 +1599,11 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let rect = tree.window_rect(e);
         let [w, h] = tree.scene.size;
         let mut visible = overlap(rect, [0., 0., w, h]);
-        let mut opacity = style.look.shown_opacity();
+        let mut opacity = style.look.shown_opacity(&tree.theme);
         let mut at = tree.links[e as usize].parent;
         while at != NONE {
             let look = &tree.style(at).look;
-            opacity *= look.shown_opacity();
+            opacity *= look.shown_opacity(&tree.theme);
             if look.clip != 0 || tree.heads[at as usize].kind.has_space() {
                 visible = overlap(visible, tree.window_rect(at));
             }

@@ -559,6 +559,9 @@ impl<V: 'static, T: 'static, K: Hash + Eq + Clone + 'static> Control<V> for Tree
                                 let (row, acts) = (row.clone(), by_mark.clone());
                                 ui.stack()
                                     .fill()
+                                    .radius(theme::RADIUS_SMALL)
+                                    .hover_background(theme::ROW_HOVER)
+                                    .pressed_background(theme::ACCENT_SUBTLE)
                                     .accessibility_hidden(true)
                                     .on_click(move |_, _| acts.toggle(id))
                                     // The row does not open too.

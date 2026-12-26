@@ -41,8 +41,11 @@ fn main() {
         save(&name("dialog"), shot(&mut t));
         t.key(Key::Escape);
         t.click((Role::Tab, "Data"));
+        t.resize([1120., 384.]);
+        t.click(Find::from(Role::TableRow).nth(3));
         save(&name("data"), shot(&mut t));
         t.click((Role::Tab, "Dock"));
+        t.resize([1120., 480.]);
         save(&name("dock"), shot(&mut t));
     }
 

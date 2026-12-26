@@ -433,7 +433,7 @@ fn row(ui: &mut Ui<'_, Level>, this: &Level, at: usize, entry: &MenuEntry, colum
         .align(Align::Center)
         .radius(theme::RADIUS_SMALL)
         .bind_background(move |this| match this.here.lit.get() == Some(at) {
-            true => theme::ROW_HOVER,
+            true => theme::ROW_SELECTED,
             false => Color::NONE,
         })
         .on_pointer_move(move |this, e, cx| {
@@ -474,7 +474,7 @@ fn row(ui: &mut Ui<'_, Level>, this: &Level, at: usize, entry: &MenuEntry, colum
             let item = item.cloned();
             ui.icon(Icon::CHECK).bind_color(move |_| {
                 match item.as_ref().and_then(MenuItem::is_checked) {
-                    Some(true) => theme::TEXT,
+                    Some(true) => theme::FOCUS,
                     _ => Color::NONE,
                 }
             });

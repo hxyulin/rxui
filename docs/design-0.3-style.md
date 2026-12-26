@@ -10,8 +10,8 @@ and compact, the two pictures differ by at most 3 of 255.
 
 - **One idea carries most of the page:** a style can hold a number or a name of the theme, for colors and
   for sizes. A new theme changes the table behind the names. It runs no view code.
-- **The data comes from 0.2:** its 36 colors, its sizes, its icons, its presets and `Theme::generate`. The colors
-  of scroll bars are new.
+- The presets use cool grays and blue accents. They keep the sizes, icons and color names of 0.2.
+  The colors of scroll bars are new.
 - **New concepts:** `Size`, `Theme`, `Icon`, `FontFamily`, `Shadow`, `Gradient` and `TextRole`.
 - **One new kind of box** for the backends: the gradient. Icons and shadows of text are glyphs for them.
 - **Buttons, inputs, tooltips, chosen rows and scroll bars** have the look of the theme without any code.
@@ -40,7 +40,7 @@ Some names say where RXUI itself uses them:
 | --- | --- |
 | `CONTROL`, `CONTROL_HOVER`, `CONTROL_PRESSED`, `BORDER` | Buttons |
 | `INPUT`, `INPUT_BORDER`, `CARET`, `PREEDIT`, `TEXT_MUTED` | Inputs, and their placeholder |
-| `FOCUS` | The border of what has the keyboard focus, and links |
+| `FOCUS` | Keyboard focus, links, selected tabs and segments, and the sorted column heading |
 | `SELECTION`, `SELECTION_TEXT` | Selected text in inputs and labels |
 | `ROW_SELECTED`, `ROW_SELECTED_INACTIVE` | Chosen rows of a list with the focus, and without it |
 | `SCROLL_BAR`, `SCROLL_BAR_HELD` | The thumb of a scroll bar |
@@ -72,7 +72,8 @@ take the same one. It takes a `Color` as an argument.
 `theme::ACCENT.with_alpha(0.3)` is a paler color that still follows the theme. The number is a share of the alpha that
 the theme gives, and has 128 steps. What is disabled replaces only `theme::ACCENT` itself, and not a paler one.
 
-**Cost:** 16 bytes for each color and window. A new theme writes this table and nothing else.
+The table takes 16 bytes for each color and window. Switching between light and dark also updates
+the opacity of disabled groups.
 
 ## Sizes and density
 
@@ -207,8 +208,8 @@ system. On Wayland, a desktop that draws title bars itself, such as KDE, chooses
 
 Code that needs a value reads `ui.theme()`: `ui.theme().is_dark()`, `ui.theme().color(theme::TEXT)`,
 `ui.theme().size(theme::ROW_HEIGHT)`. A part or a canvas that reads it runs again with a new theme.
-Calculations such as "two rows high" need this too, because a name cannot be multiplied. A theme with the same
-sizes writes only the table of colors.
+Calculations such as "two rows high" need this too, because a name cannot be multiplied.
+A color change leaves layout alone when the sizes stay the same.
 
 ### Text roles
 
@@ -233,11 +234,11 @@ A button has the look of the theme by default, with colors for the pointer, a pr
 one. `primary` is for the most important button, `quiet` has no box, and `danger` is for what destroys something.
 An application that sets a color replaces only that color.
 
-Something disabled gets an opacity of 0.4, in all themes. In the light theme it is paler than in 0.2. That is
-hard to read on a disabled `primary` button if a dark theme has dark text on its accent color, as in high
-contrast. There, the button has the colors `ACCENT_SUBTLE` and `FOCUS`: bright text on a dark box. The same happens to
-every background in `ACCENT` and to texts and backgrounds in `ACCENT_TEXT`, so marks of controls stay visible. A
-border in `ACCENT` only fades.
+A disabled element multiplies its opacity by 0.72 in a light theme or 0.4 in a dark theme.
+RXUI blends in linear light, so dark text on white needs more opacity to stay legible.
+When a light theme uses light text on its accent, a disabled `primary` button shows `TEXT`
+on `ACCENT_SUBTLE`. A dark theme with dark text on its accent uses `FOCUS` on `ACCENT_SUBTLE`.
+The same colors keep check marks and switch knobs visible. A border in `ACCENT` only fades.
 
 ## Icons
 

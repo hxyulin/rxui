@@ -381,6 +381,9 @@ impl Window {
                 self.colors = theme.table().to_vec();
                 self.send_colors = true;
             }
+            if self.tree.theme.disabled_opacity() != theme.disabled_opacity() {
+                self.tree.queue_disabled_groups();
+            }
             self.tree.theme = theme.clone();
             for queue in self.tree.homes.shown(self.id) {
                 self.tree.homes.list[&queue].around.theme.set(theme.clone());

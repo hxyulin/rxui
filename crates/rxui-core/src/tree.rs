@@ -1136,7 +1136,9 @@ impl Tree {
             if a.grouped != b.grouped || a.clip != b.clip {
                 self.loosen_spaces(e);
                 self.update_spaces_of(e);
-            } else if (a.shown_opacity(), a.translate) != (b.shown_opacity(), b.translate) {
+            } else if (a.shown_opacity(&self.theme), a.translate)
+                != (b.shown_opacity(&self.theme), b.translate)
+            {
                 self.queue_spaces(e);
                 let same = crate::style::Look {
                     opacity: a.opacity,

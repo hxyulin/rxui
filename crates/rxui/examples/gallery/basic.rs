@@ -18,6 +18,7 @@ enum Step {
 pub(crate) struct Basic {
     clicks: Value<u32>,
     wraps: Value<bool>,
+    all: Value<Checked>,
     is_online: Value<bool>,
     unit: Value<Unit>,
     step: Value<Step>,
@@ -43,6 +44,7 @@ impl Basic {
         Self {
             clicks: Value::new(0),
             wraps: Value::new(true),
+            all: Value::new(Checked::Mixed),
             is_online: Value::new(true),
             unit: Value::new(Unit::Degrees),
             step: Value::new(Step::Build),
@@ -62,26 +64,33 @@ impl Basic {
         }
     }
     fn buttons(&self, ui: &mut Ui<'_, Self>) {
+        let count = |this: &mut Self, _: &mut Cx<'_, Self>| this.clicks.update(|n| *n += 1);
         ui.wrap().gap(8.).show(|ui| {
-            let count = |this: &mut Self, _: &mut Cx<'_, Self>| this.clicks.update(|n| *n += 1);
-            ui.button("Save").primary().on_click(count);
+            ui.button("Save")
+                .leading_icon(Icon::SAVE)
+                .primary()
+                .on_click(count);
             ui.button("Open").on_click(count);
             ui.button("Cancel").quiet().on_click(count);
             ui.button("Delete").danger().on_click(count);
             ui.button("Disabled").disabled(true);
+        });
+        ui.row().gap(8.).align(Align::Center).show(|ui| {
             ui.button("Download")
                 .leading_icon(Icon::DOWNLOAD)
                 .on_click(count);
             ui.icon_button(Icon::REFRESH_CW, "Refresh")
                 .tooltip("Refresh")
                 .on_click(count);
+            ui.text(|this, out| write!(out, "{} clicks", this.clicks.get()))
+                .tabular()
+                .color(theme::TEXT_MUTED);
         });
-        ui.text(|this, out| write!(out, "{} clicks", this.clicks.get()))
-            .color(theme::TEXT_MUTED);
     }
     fn choices(&self, ui: &mut Ui<'_, Self>) {
         ui.row().gap(20.).show(|ui| {
             ui.add(checkbox(&self.wraps, "Wrap lines"));
+            ui.add(checkbox(&self.all, "All files"));
             ui.add(switch(&self.is_online, "Online"));
             ui.add(switch(&self.is_online, "Disabled")).disabled(true);
         });
@@ -127,7 +136,7 @@ impl Basic {
         field("Password").show(ui, |ui| {
             ui.text_input(&self.secret).password();
         });
-        ui.row().gap(12.).show(|ui| {
+        ui.grid(2).gap(12.).show(|ui| {
             field("Unit")
                 .show(ui, |ui| {
                     let unit = select(&self.unit)
@@ -156,7 +165,7 @@ impl Basic {
         ui.add(failed);
         ui.add(callout(Tone::Warning, "Two files are large"));
         ui.add(callout(Tone::Success, "All tests passed"));
-        ui.add(callout(Tone::Accent, "A new version is there"));
+        ui.add(callout(Tone::Accent, "An update is available"));
     }
     fn popups(&self, ui: &mut Ui<'_, Self>) {
         ui.wrap().gap(8.).show(|ui| {
@@ -216,16 +225,21 @@ impl Basic {
                 .gap(12.)
                 .show(|ui| {
                     ui.label("Empty the list?").text_role(TextRole::Heading);
-                    ui.label("The names cannot come back.");
-                    ui.row().gap(8.).justify(Justify::End).show(|ui| {
-                        ui.button("Cancel")
-                            .on_click(|this, _| this.question.set(None));
-                        ui.button("Empty").danger().on_click(|this, _| {
-                            this.question.set(None);
-                            let done = Toast::new("The list is empty").tone(Tone::Success);
-                            this.messages.push(done);
-                        });
-                    });
+                    ui.label("This removes every name from the list.").wrap();
+                    ui.add(
+                        dialog_buttons(ui)
+                            .cancel(|ui| {
+                                ui.button("Cancel")
+                                    .on_click(|this, _| this.question.set(None));
+                            })
+                            .affirmative(|ui| {
+                                ui.button("Empty").danger().on_click(|this, _| {
+                                    this.question.set(None);
+                                    let done = Toast::new("The list is empty").tone(Tone::Success);
+                                    this.messages.push(done);
+                                });
+                            }),
+                    );
                 });
         })
         .backdrop(theme::SCRIM);
@@ -243,29 +257,50 @@ fn section<V: 'static>(ui: &mut Ui<'_, V>, title: &str, show: impl FnOnce(&mut U
 
 impl View for Basic {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.scroll().fill().show(|ui| {
-            ui.row().padding(24.).gap(40.).show(|ui| {
-                ui.column().fill_width().gap(28.).show(|ui| {
-                    section(ui, "Buttons", |ui| self.buttons(ui));
-                    section(ui, "Choices", |ui| self.choices(ui));
-                    section(ui, "Numbers", |ui| self.numbers(ui));
-                    section(ui, "Above the page", |ui| self.popups(ui));
-                    ui.column().gap(8.).show(|ui| {
-                        ui.add(disclosure(&self.is_open, "Advanced"));
-                        ui.when(
-                            |this| this.is_open.get(),
-                            |_, ui| {
-                                ui.label("A disclosure hides what few people need.")
-                                    .margin_left(24.);
-                            },
-                        );
+        ui.sized(|this, [width, _], ui| {
+            let columns = if width < 960. { 1 } else { 2 };
+            ui.scroll().fill().show(|ui| {
+                ui.grid(columns).padding(20.).gap(20.).show(|ui| {
+                    panel(ui, |ui| {
+                        section(ui, "Buttons", |ui| this.buttons(ui));
+                        ui.divider();
+                        section(ui, "Choices", |ui| this.choices(ui));
+                        ui.divider();
+                        section(ui, "Numbers", |ui| this.numbers(ui));
+                        ui.divider();
+                        section(ui, "Menus and dialogs", |ui| this.popups(ui));
+                        ui.column().gap(8.).show(|ui| {
+                            ui.add(disclosure(&this.is_open, "Background activity"));
+                            ui.when(
+                                |this| this.is_open.get(),
+                                |_, ui| {
+                                    ui.add(indeterminate_progress())
+                                        .fill_width()
+                                        .margin_left(24.)
+                                        .accessibility_label("Loading");
+                                },
+                            );
+                        });
                     });
-                });
-                ui.column().fill_width().gap(28.).show(|ui| {
-                    section(ui, "Fields", |ui| self.fields(ui));
-                    section(ui, "Messages", |ui| self.messages(ui));
+                    panel(ui, |ui| {
+                        section(ui, "Fields", |ui| this.fields(ui));
+                        ui.divider();
+                        section(ui, "Messages", |ui| this.messages(ui));
+                    });
                 });
             });
         });
     }
+}
+
+fn panel(ui: &mut Ui<'_, Basic>, show: impl FnOnce(&mut Ui<'_, Basic>)) {
+    ui.column()
+        .fill_width()
+        .gap(16.)
+        .padding(20.)
+        .background(theme::SURFACE)
+        .radius(theme::RADIUS_LARGE)
+        .border(1.)
+        .border_color(theme::DIVIDER)
+        .show(show);
 }

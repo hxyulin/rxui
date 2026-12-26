@@ -67,6 +67,8 @@ where
                 // In a column, it is not wider than its text.
                 .align_self(Align::Start, Align::Center)
                 .radius(theme::RADIUS_SMALL)
+                .hover_background(theme::ROW_HOVER)
+                .pressed_background(theme::ACCENT_SUBTLE)
                 .pressable()
                 .on_click(|this, _| this.on.propose((this.state() != Checked::Yes).into()))
                 .accessibility_role(Role::CheckBox)

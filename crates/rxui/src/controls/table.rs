@@ -572,6 +572,7 @@ impl<V: 'static, K: Clone + PartialEq + 'static> Control<V> for Header<K> {
             ui.row()
                 .fill_width()
                 .height(theme::CONTROL_HEIGHT)
+                .background(theme::BACKGROUND)
                 .border_bottom(1.)
                 .border_color(theme::DIVIDER)
                 .show(|ui| {
@@ -618,7 +619,14 @@ fn show_head<K: Clone + PartialEq + 'static>(
                 };
                 let title = head.title.clone();
                 cx.start_drag(payload, move |_, ui| {
-                    ui.label(&title).padding(4.).background(theme::SURFACE);
+                    ui.label(&title)
+                        .padding_x(theme::ROW_PADDING)
+                        .padding_y(4.)
+                        .font_weight(600)
+                        .background(theme::RAISED)
+                        .radius(theme::RADIUS_SMALL)
+                        .border(1.)
+                        .border_color(theme::FOCUS);
                 });
             })
             .on_drag_over(|this, event: &DragEvent<Moving<K>>, cx| {
@@ -641,6 +649,7 @@ fn show_head<K: Clone + PartialEq + 'static>(
         cell = cell
             .pressable()
             .hover_background(theme::ROW_HOVER)
+            .pressed_background(theme::ACCENT_SUBTLE)
             .on_click(move |this, _| this.sort(at));
     }
     cell.show(|ui| {
@@ -656,7 +665,11 @@ fn show_head<K: Clone + PartialEq + 'static>(
             .align_self(Align::Start, Align::Center)
             .padding_x(theme::ROW_PADDING)
             .text_align(head.align)
-            .color(theme::TEXT_MUTED);
+            .font_weight(600)
+            .bind_color(move |this| match this.order(at) {
+                Some(_) => theme::FOCUS,
+                None => theme::TEXT_MUTED,
+            });
         if head.width.binding().is_some() {
             show_edge(ui, this, at, is_left);
         }
@@ -675,6 +688,7 @@ fn show_edge<K: Clone + PartialEq + 'static>(
         .fill_height()
         .align_self(side, Align::Start)
         .cursor(Cursor::ColumnResize)
+        .hover_background(theme::ACCENT_SUBTLE)
         .accessibility_role(Role::Splitter)
         .accessibility_label(&this.heads[at].title)
         .bind_accessibility_number(move |this| this.width(at), [MIN, 10_000.], KEY_STEP)

@@ -379,7 +379,7 @@ fn entries(this: &Scope, ui: &mut Ui<'_, Scope>) {
     for &at in &shown.entries {
         let entry = &this.set.entries[at];
         if let Entry::Separator = entry {
-            let line = ui.block().key(at).background(theme::DIVIDER);
+            let line = ui.divider().key(at);
             let margin = (LINE - 1.) / 2.;
             if this.set.vertical {
                 line.width(16.).height(1.).margin_y(margin);
@@ -514,11 +514,16 @@ fn item_button<'u, 'a>(
     if !item.has_check_mark() {
         return button;
     }
-    let (look, state) = (item.clone(), item.clone());
+    let (look, ink, state) = (item.clone(), item.clone(), item.clone());
     button
+        .pressed_background(theme::ROW_SELECTED)
         .bind_background(move |_| match look.is_checked() {
             Some(true) => theme::ROW_SELECTED,
             _ => crate::Color::NONE,
+        })
+        .bind_color(move |_| match ink.is_checked() {
+            Some(true) => theme::FOCUS,
+            _ => theme::TEXT_MUTED,
         })
         .bind_accessibility_checked(move |_| state.is_checked() == Some(true))
 }
@@ -534,8 +539,12 @@ fn menu_button(
         Place::Entry(_) | Place::Content(_) => ui.button(entry.title()).quiet().trailing_icon(icon),
         Place::More => ui.icon_button(icon, entry.title()).tooltip(entry.title()),
     };
-    let (by_click, by_key) = (is_open.clone(), is_open.clone());
+    let (by_click, by_key, open) = (is_open.clone(), is_open.clone(), is_open.clone());
     focus_stop(button, &slot.element, place)
+        .bind_background(move |_| match open.get() {
+            true => theme::ROW_SELECTED,
+            false => crate::Color::NONE,
+        })
         .on_click(move |_, _| by_click.toggle())
         .on_key(move |this, e, cx| {
             let open = if this.set.vertical {

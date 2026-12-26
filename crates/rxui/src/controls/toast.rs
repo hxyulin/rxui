@@ -237,7 +237,7 @@ impl<V: 'static> Control<V> for Card {
                         ui.icon(toast.tone.icon()).color(toast.tone.color());
                     }
                     ui.column().fill_width().gap(4.).show(|ui| {
-                        ui.label(&toast.title).font_weight(500).fill_width().wrap();
+                        ui.label(&toast.title).font_weight(600).fill_width().wrap();
                         if !toast.description.is_empty() {
                             ui.label(&toast.description)
                                 .color(theme::TEXT_MUTED)

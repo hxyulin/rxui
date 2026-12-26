@@ -30,6 +30,7 @@ impl AreaView {
         ui.row()
             .fill_width()
             .height(theme::CONTROL_HEIGHT)
+            .background(theme::BACKGROUND)
             // The line below all tabs. The one of the chosen tab is above it.
             .border_bottom(1.)
             .border_color(theme::DIVIDER)
@@ -135,6 +136,8 @@ impl AreaView {
         ui.stack()
             .height(theme::CONTROL_HEIGHT)
             .radius(theme::RADIUS_SMALL)
+            .hover_background(theme::ROW_HOVER)
+            .pressed_background(theme::ACCENT_SUBTLE)
             .border(2.)
             .bind_border_color(move |_| match focus.get() && border() {
                 true => theme::FOCUS,
@@ -187,7 +190,7 @@ impl AreaView {
                             .leading_icon(&panel.icon)
                             .padding_left(theme::CONTROL_PADDING)
                             .bind_color(move |_| match color() {
-                                true => theme::TEXT,
+                                true => theme::FOCUS,
                                 false => theme::TEXT_MUTED,
                             })
                             // For a drop before this tab. It is no element, and a step of the drag
@@ -202,7 +205,7 @@ impl AreaView {
                                 .width(6.)
                                 .height(6.)
                                 .radius(3.)
-                                .background(theme::TEXT_MUTED);
+                                .background(theme::FOCUS);
                         }
                         if panel.closable.get() {
                             let name = name.clone();

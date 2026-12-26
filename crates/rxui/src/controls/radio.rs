@@ -113,6 +113,8 @@ fn option<T: Clone + PartialEq + 'static>(
         // In a column, an option is not wider than its text.
         .align_self(Align::Start, Align::Start)
         .radius(theme::RADIUS_SMALL)
+        .hover_background(theme::ROW_HOVER)
+        .pressed_background(theme::ACCENT_SUBTLE)
         .border(2.)
         .bind_border_color(move |this| this.border(at, Color::NONE))
         .disabled(this.all[at].is_disabled)
@@ -124,7 +126,7 @@ fn option<T: Clone + PartialEq + 'static>(
             ui.stack()
                 .width(theme::ICON_SIZE)
                 .height(theme::ICON_SIZE)
-                .radius(8.)
+                .radius(theme::ICON_SIZE)
                 .border(1.)
                 .bind_border_color(move |this| match this.is_chosen(at) {
                     true => theme::ACCENT,
@@ -136,9 +138,9 @@ fn option<T: Clone + PartialEq + 'static>(
                 })
                 .show(|ui| {
                     ui.block()
-                        .width(6.)
-                        .height(6.)
-                        .radius(3.)
+                        .width(8.)
+                        .height(8.)
+                        .radius(4.)
                         .align_self(Align::Center, Align::Center)
                         .bind_background(move |this| match this.is_chosen(at) {
                             true => theme::ACCENT_TEXT,

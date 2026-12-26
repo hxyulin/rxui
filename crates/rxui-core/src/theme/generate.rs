@@ -72,6 +72,7 @@ impl Theme {
         let background = n(pick(0.18, 0.975));
         let surface = n(pick(0.205, 1.));
         let control = n(pick(0.255, 1.));
+        let control_hover = n(pick(0.285, 0.965));
         let input = n(pick(0.155, 1.));
         let raised = n(pick(0.235, 1.));
         let text = t(pick(0.93, 0.22));
@@ -80,7 +81,8 @@ impl Theme {
             background,
             surface,
             raised,
-            others: [control, input],
+            others: [control, control_hover, input],
+            hover: css_alpha(if dark { WHITE } else { BLACK }, surface, pick(0.075, 0.06)),
         };
         // Status tints at fixed OKLCH lightness, chroma and hue per scheme.
         let status = |dark: [f32; 3], light: [f32; 3]| {
@@ -90,7 +92,7 @@ impl Theme {
                 light
             };
             let tint = on.subtle(from_oklch(lch[0], lch[1], lch[2]));
-            (on.readable(lch, tint), tint)
+            (on.readable(lch, tint, &[]), tint)
         };
         let (danger, danger_subtle) = status([0.64, 0.2, 23.], [0.58, 0.2, 25.]);
         let (warning, warning_subtle) = status([0.79, 0.16, 72.], [0.64, 0.14, 70.]);
@@ -106,11 +108,11 @@ impl Theme {
             (theme::SURFACE, surface),
             (theme::RAISED, raised),
             (theme::CONTROL, control),
-            (theme::CONTROL_HOVER, n(pick(0.285, 0.965))),
+            (theme::CONTROL_HOVER, control_hover),
             (theme::CONTROL_PRESSED, n(pick(0.31, 0.94))),
             (theme::CONTROL_DISABLED, n(pick(0.22, 0.975))),
             (theme::TEXT, text),
-            (theme::TEXT_MUTED, t(pick(0.72, 0.51))),
+            (theme::TEXT_MUTED, t(pick(0.76, 0.47))),
             (theme::TEXT_DISABLED, t(pick(0.5, 0.74))),
             (theme::BORDER, n(pick(0.33, 0.875))),
             (theme::BORDER_DISABLED, n(pick(0.27, 0.925))),
@@ -122,14 +124,7 @@ impl Theme {
             (theme::SELECTION_TEXT, text),
             (theme::CARET, text),
             (theme::PREEDIT, text),
-            (
-                theme::ROW_HOVER,
-                css_alpha(
-                    if dark { WHITE } else { BLACK },
-                    surface,
-                    pick(12., 10.) / 255.,
-                ),
-            ),
+            (theme::ROW_HOVER, on.hover),
             (theme::ROW_SELECTED_INACTIVE, n(pick(0.27, 0.945))),
             (theme::DANGER, danger),
             (theme::WARNING, warning),
@@ -159,7 +154,12 @@ impl Theme {
             background: of(theme::BACKGROUND),
             surface: of(theme::SURFACE),
             raised: of(theme::RAISED),
-            others: [of(theme::CONTROL), of(theme::INPUT)],
+            others: [
+                of(theme::CONTROL),
+                of(theme::CONTROL_HOVER),
+                of(theme::INPUT),
+            ],
+            hover: of(theme::ROW_HOVER),
         };
         let accents = on.accents(self.linear(accent));
         self.with_linear(&accents)
@@ -172,7 +172,8 @@ struct Surfaces {
     background: Linear,
     surface: Linear,
     raised: Linear,
-    others: [Linear; 2],
+    others: [Linear; 3],
+    hover: Linear,
 }
 impl Surfaces {
     /// Tints and row hover are CSS alphas over the surface, stored as the linear alphas that look the
@@ -183,11 +184,11 @@ impl Surfaces {
     }
     /// Text in a tone's color reads at 4.5:1 on the window surfaces and on its tint over them: from
     /// the tint's lightness it moves away from the surfaces (lighter when dark) until it gets there.
-    fn readable(&self, [l, c, h]: [f32; 3], tint: Linear) -> Linear {
+    fn readable(&self, [l, c, h]: [f32; 3], tint: Linear, also: &[Linear]) -> Linear {
         let away = if self.dark { 0.01 } else { -0.01 };
         let own = [self.background, self.surface, self.raised];
         let tinted = own.map(|under| over(tint, under));
-        let against = [&own[..], &self.others, &tinted].concat();
+        let against = [&own[..], &self.others, &tinted, also].concat();
         from_oklch(reach(l, c, h, away, &against, 4.5), c, h)
     }
     /// All colors that come from the accent.
@@ -196,21 +197,23 @@ impl Surfaces {
         let [l, c, h] = oklch(accent);
         let fill = AccentFill::new([l, c, h], WHITE);
         let subtle = self.subtle(fill.step(0.));
+        // Highlighted matches and links can appear on a hovered or selected row.
+        let selected = from_oklch(pick(0.32, 0.94), c.min(pick(0.07, 0.04)), h);
+        let [background, surface, raised] =
+            [self.background, self.surface, self.raised].map(|under| over(self.hover, under));
+        let focus = self.readable([l, c, h], subtle, &[background, surface, raised, selected]);
         [
             (theme::ACCENT, fill.step(0.)),
             (theme::ACCENT_HOVER, fill.step(HOVER_STEP)),
             (theme::ACCENT_PRESSED, fill.step(PRESSED_STEP)),
             (theme::ACCENT_TEXT, fill.text),
             (theme::ACCENT_SUBTLE, subtle),
-            (theme::FOCUS, self.readable([l, c, h], subtle)),
+            (theme::FOCUS, focus),
             (
                 theme::SELECTION,
                 from_oklch(pick(0.42, 0.88), c.min(pick(0.12, 0.07)), h),
             ),
-            (
-                theme::ROW_SELECTED,
-                from_oklch(pick(0.32, 0.94), c.min(pick(0.07, 0.04)), h),
-            ),
+            (theme::ROW_SELECTED, selected),
         ]
     }
 }

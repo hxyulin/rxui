@@ -168,6 +168,7 @@ fn bar(ui: &mut Ui<'_, Scope>, set: &Split, room: f32) {
         bar = bar.accessibility_label(label);
     }
     bar.focusable(true)
+        .hover_background(theme::ACCENT_SUBTLE)
         .accessibility_role(Role::Splitter)
         .bind_accessibility_number(
             move |this| this.set.first(room),

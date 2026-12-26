@@ -1628,9 +1628,9 @@ impl<U: AnyUi> Element<'_, U, kinds::Button> {
     pub fn danger(self) -> Self {
         let colors = [
             theme::CONTROL,
+            theme::DANGER.with_alpha(0.44),
             theme::DANGER,
-            theme::DANGER,
-            theme::DANGER_SUBTLE,
+            theme::DANGER_SUBTLE.with_alpha(0.55),
             theme::DANGER_SUBTLE,
         ];
         self.kind_of_button(colors, 500)

@@ -11,6 +11,7 @@ use crate::{
     settings,
     spaces::space_flag,
     style::Look,
+    theme::Theme,
     timer,
     tree::{Kind, NONE, Own, Scope, Tree, What, flag},
     value::{Value, WeakValue},
@@ -426,9 +427,9 @@ pub(crate) const TEXT: usize = 2;
 fn paints(look: &Look) -> [Color; 3] {
     [look.background, look.border_color, look.color]
 }
-fn pose_of(look: &Look) -> [f32; 4] {
+fn pose_of(look: &Look, theme: &Theme) -> [f32; 4] {
     [
-        look.shown_opacity(),
+        look.shown_opacity(theme),
         look.translate[0],
         look.translate[1],
         0.,
@@ -450,11 +451,11 @@ fn paint_of([r, g, b, a]: [f32; 4]) -> Color {
 }
 
 impl Running {
-    fn new(birth: u32, look: &Look) -> Self {
+    fn new(birth: u32, shown: [f32; 4]) -> Self {
         Self {
             birth,
             pose: None,
-            shown: pose_of(look),
+            shown,
             colors: [None; 3],
             left: None,
         }
@@ -477,7 +478,7 @@ impl Tree {
             return (opacity.clamp(0., 1.), [x, y], is_free);
         }
         (
-            look.shown_opacity(),
+            look.shown_opacity(&self.theme),
             look.translate,
             look.translate != [0.; 2],
         )
@@ -515,7 +516,7 @@ impl Tree {
         let Some(spring) = self.motions.get(&e).and_then(|m| m.transition) else {
             return;
         };
-        let (from, to) = (pose_of(before), pose_of(after));
+        let (from, to) = (pose_of(before, &self.theme), pose_of(after, &self.theme));
         let colors = [paints(before), paints(after)];
         // What nobody sees does not move.
         if is_reduced()
@@ -526,7 +527,7 @@ impl Tree {
             return;
         }
         let birth = self.heads[e as usize].birth;
-        let running = (self.running.entry(e)).or_insert_with(|| Running::new(birth, before));
+        let running = (self.running.entry(e)).or_insert_with(|| Running::new(birth, from));
         if from != to {
             match &mut running.pose {
                 Some(movement) => movement.turn_to(to, spring),
@@ -562,7 +563,7 @@ impl Tree {
         }
         let head = &self.heads[e as usize];
         let look = &self.styles.get(head.style).look;
-        let mut running = Running::new(head.birth, look);
+        let mut running = Running::new(head.birth, pose_of(look, &self.theme));
         let [opacity, x, y, _] = running.shown;
         let [dx, dy] = pose.translate;
         let from = [opacity * pose.opacity, x + dx, y + dy, 0.];
@@ -597,11 +598,10 @@ impl Tree {
         let mut style = *self.style(copy);
         style.look.focusable |= Look::NO_POINTER;
         self.set_style(copy, &style);
-        let mut running = Running::new(self.heads[copy as usize].birth, &style.look);
         let [dx, dy] = pose.translate;
         let from = [opacity, x, y, 0.];
         let to = [opacity * pose.opacity, x + dx, y + dy, 0.];
-        running.shown = from;
+        let mut running = Running::new(self.heads[copy as usize].birth, from);
         running.pose = Some(Movement::new(from, to, spring));
         running.left = Some(Left { around, at });
         self.running.insert(copy, running);

@@ -48,6 +48,7 @@ impl<V: 'static> Control<V> for Disclosure {
                 .align(Align::Center)
                 .radius(theme::RADIUS)
                 .hover_background(theme::ROW_HOVER)
+                .pressed_background(theme::ACCENT_SUBTLE)
                 .pressable()
                 .on_click(|this, _| this.open.propose(!this.open.get()))
                 .bind_accessibility_expanded(|this| this.open.get())

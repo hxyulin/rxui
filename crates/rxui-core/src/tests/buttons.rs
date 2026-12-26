@@ -41,7 +41,11 @@ fn each_kind_reacts_to_the_pointer_with_its_colors() {
         ),
         (
             "danger",
-            [theme::CONTROL, theme::DANGER_SUBTLE, theme::DANGER_SUBTLE],
+            [
+                theme::CONTROL,
+                theme::DANGER_SUBTLE.with_alpha(0.55),
+                theme::DANGER_SUBTLE,
+            ],
         ),
         (
             "own",

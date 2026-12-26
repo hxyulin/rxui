@@ -292,6 +292,16 @@ impl Tree {
     pub fn may_have_spaces(&self, e: u32) -> bool {
         self.heads[e as usize].spaces & space_flag::INSIDE != 0
     }
+    /// A scheme change can affect the opacity of disabled groups. Only a group
+    /// has a space for that opacity, so a window with many labels stays cheap.
+    pub(crate) fn queue_disabled_groups(&mut self) {
+        for at in 1..self.scene.table.entries.len() {
+            let e = self.scene.table.entries[at].owner;
+            if e != NONE && self.style(e).look.disabled != 0 {
+                self.queue_spaces(e);
+            }
+        }
+    }
     /// The next update computes the entries of an element, or those inside it.
     #[inline(never)]
     pub fn queue_spaces(&mut self, e: u32) {

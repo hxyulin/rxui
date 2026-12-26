@@ -180,7 +180,7 @@ impl<V: 'static, T: Number> Control<V> for Slider<T> {
                             .height(THUMB)
                             .radius(THUMB / 2.)
                             .background(theme::ACCENT_TEXT)
-                            .border(2.)
+                            .bind_border(|this| if this.held.get().is_some() { 4. } else { 2. })
                             .border_color(theme::ACCENT);
                     });
             });
