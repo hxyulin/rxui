@@ -578,6 +578,17 @@ pub trait StoredList<T>: Sealed {
     #[doc(hidden)]
     fn list(&self, _: Core) -> ListValue<T>;
 }
+impl<T> From<&ListValue<T>> for DerivedList<T> {
+    /// The same rows, in a list that nobody can change through this.
+    fn from(list: &ListValue<T>) -> Self {
+        Self(list.clone())
+    }
+}
+impl<T> From<&DerivedList<T>> for DerivedList<T> {
+    fn from(list: &DerivedList<T>) -> Self {
+        list.clone()
+    }
+}
 impl<T> StoredList<T> for &ListValue<T> {
     fn list(&self, _: Core) -> ListValue<T> {
         (*self).clone()

@@ -85,9 +85,9 @@ const CONTROLS: [(&str, Fill); 24] = [
         ui.add(context_menu(&this.point, &this.menu));
     }),
     ("field", |ui, this| {
-        ui.add(field("Name", |ui| {
+        field("Name").show(ui, |ui| {
             ui.text_input(&this.text);
-        }));
+        });
     }),
     ("menu", |ui, this| {
         ui.button("open").on_click(|this, _| this.on.set(true));

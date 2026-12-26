@@ -4,6 +4,7 @@ use crate::{
     Cx, DerivedList, Element, ElementRef, Key, KeyEvent, LazyList, ListValue, Listener, Modifiers,
     MultiSelection, Row, RowHeight, RowId, RowSource, RowUi, Selection, Ui, kinds,
 };
+use std::rc::Rc;
 
 /// The rows of a [`table`](super::table): a [`ListValue`], a [`DerivedList`] or a [`LazyList`].
 pub trait TableRows: Clone + 'static {
@@ -102,12 +103,15 @@ impl RowSelection {
 
 /// The text by which typing finds a row.
 pub(super) type RowText<T> = Box<dyn Fn(&T) -> String>;
+/// Whether the user can choose a row.
+pub(super) type RowRule<T> = Rc<dyn Fn(&T) -> bool>;
 /// The keys of rows that the list itself does not know: Enter and letters.
 pub(super) struct RowKeys<R: TableRows> {
     pub rows: R,
     pub selection: Option<RowSelection>,
     pub open: Option<Listener<RowId>>,
     pub text: Option<RowText<R::Item>>,
+    pub rule: Option<RowRule<R::Item>>,
     pub typed: Typed,
     pub list: ElementRef,
 }
@@ -132,8 +136,14 @@ impl<R: TableRows> RowKeys<R> {
                 let active = selection.active();
                 let found = self.rows.with(|rows| {
                     let from = rows.iter().position(|row| Some(Row::id(row)) == active);
-                    let fits =
-                        |at: usize, typed: &str| text(&rows[at]).to_lowercase().starts_with(typed);
+                    let can_choose = |row: &Row<R::Item>| match &self.rule {
+                        Some(rule) => rule(row),
+                        None => true,
+                    };
+                    let fits = |at: usize, typed: &str| {
+                        let row = &rows[at];
+                        can_choose(row) && text(row).to_lowercase().starts_with(typed)
+                    };
                     let found = self.typed.find(letter, from, rows.len(), fits, cx)?;
                     Some(rows[found].clone())
                 });

@@ -651,7 +651,7 @@ impl Window {
             return true;
         }
         let KeyEvent { key, modifiers, .. } = event;
-        match key {
+        let is_used = match key {
             Key::Up | Key::Down => self.input_key(event, true) || self.area_key(event),
             Key::Escape => self.close_popup(),
             Key::Tab if !modifiers.command() && !modifiers.alt => self.move_focus(modifiers.shift),
@@ -669,7 +669,12 @@ impl Window {
                 self.open_context_menu(&path, None)
             }
             _ => self.shortcut_pressed(event) || self.area_key(event),
+        };
+        #[cfg(debug_assertions)]
+        if !is_used {
+            self.check_command_key(event);
         }
+        is_used
     }
     /// Uses a key that no element wanted.
     fn shortcut_pressed(&mut self, event: KeyEvent) -> bool {

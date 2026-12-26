@@ -1639,3 +1639,51 @@ fn a_new_title_reaches_the_root() {
     assert_eq!(reader.state().root().label().as_deref(), Some("two"));
     assert!(window.accessibility_update().is_none());
 }
+
+struct Folders {
+    state: crate::controls::TreeState<u32, u32>,
+    chosen: Selection,
+}
+impl View for Folders {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let rows = crate::controls::tree(&self.state, |ui| {
+            ui.text(|_, n, out| write!(out, "node {}", **n));
+        });
+        ui.add(rows.selection(&self.chosen).selectable_by(|n| *n != 2));
+    }
+}
+#[test]
+fn assistive_technology_opens_and_closes_a_node() {
+    let nodes = ListValue::from([0, 1, 2]);
+    let state = crate::controls::TreeState::new(&nodes, |n| *n, |n| (*n == 1).then_some(0));
+    let chosen = Selection::new();
+    let view = Folders {
+        state: state.clone(),
+        chosen: chosen.clone(),
+    };
+    let mut t = Test::new(view);
+    t.start();
+    let node = |t: &Test<Folders>, name| {
+        let node = t.reader().named(name);
+        let can = |action| node.data().supports_action(action);
+        (
+            id(node),
+            can(Action::Expand),
+            can(Action::Collapse),
+            can(Action::Click),
+        )
+    };
+    let (parent, opens, closes, _) = node(&t, "node 0");
+    assert_eq!((opens, closes), (true, false));
+    assert!(!t.act(parent, Action::Collapse, None));
+    assert!(t.act(parent, Action::Expand, None));
+    assert!(state.is_open(&0));
+    // It opens without being chosen.
+    assert_eq!(chosen.get(), None);
+    let (_, opens, closes, clicks) = node(&t, "node 1");
+    assert_eq!((opens, closes, clicks), (false, false, true));
+    // Nobody can choose this one, so there is nothing to press.
+    assert!(!node(&t, "node 2").3);
+    assert!(t.act(parent, Action::Collapse, None));
+    assert!(!state.is_open(&0));
+}

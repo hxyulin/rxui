@@ -29,20 +29,43 @@ pub enum Density {
 /// The themes of an application. By default they are those of RXUI.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Themes {
-    /// For a light system.
-    pub light: Theme,
-    /// For a dark system, or one that does not tell.
-    pub dark: Theme,
-    /// For [`ThemeMode::HighContrast`], and for [`ThemeMode::System`] if the user wants more contrast.
-    pub high_contrast: Theme,
+    light: Theme,
+    dark: Theme,
+    high_contrast: Theme,
 }
 impl Default for Themes {
     fn default() -> Self {
+        Self::new(Theme::light(), Theme::dark())
+    }
+}
+impl Themes {
+    /// The themes for a light system, and for a dark one or one that does not tell. The one with
+    /// high contrast is that of RXUI.
+    pub fn new(light: Theme, dark: Theme) -> Self {
         Self {
-            light: Theme::light(),
-            dark: Theme::dark(),
+            light,
+            dark,
             high_contrast: Theme::high_contrast(),
         }
+    }
+    /// Replaces the theme for [`ThemeMode::HighContrast`], and for [`ThemeMode::System`] if the user
+    /// wants more contrast.
+    #[must_use]
+    pub fn with_high_contrast(mut self, theme: Theme) -> Self {
+        self.high_contrast = theme;
+        self
+    }
+    /// The one for a light system.
+    pub fn light(&self) -> &Theme {
+        &self.light
+    }
+    /// The one for a dark system.
+    pub fn dark(&self) -> &Theme {
+        &self.dark
+    }
+    /// The one with high contrast.
+    pub fn high_contrast(&self) -> &Theme {
+        &self.high_contrast
     }
 }
 

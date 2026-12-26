@@ -159,11 +159,40 @@ pub(crate) struct Call {
     runs: bool,
     /// What the closest element that knows the command said.
     is_enabled: Cell<Option<bool>>,
+    /// Asks about the commands with this shortcut instead.
+    #[cfg(debug_assertions)]
+    key: Option<KeyEvent>,
+    /// Where the element got the command.
+    #[cfg(debug_assertions)]
+    site: Cell<Option<Site>>,
+}
+impl Call {
+    fn new(id: u32, runs: bool) -> Self {
+        Self {
+            id,
+            runs,
+            is_enabled: Cell::new(None),
+            #[cfg(debug_assertions)]
+            key: None,
+            #[cfg(debug_assertions)]
+            site: Cell::new(None),
+        }
+    }
+    /// Whether this is about a command.
+    fn means(&self, command: &Command) -> bool {
+        #[cfg(debug_assertions)]
+        if let Some(key) = self.key {
+            return command.is_key(key);
+        }
+        self.id == command.id()
+    }
 }
 
 impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
-    /// Runs `f` for a command while the focus is in this element. Without a focus, this has to be
-    /// the outermost element of the view.
+    /// Runs `f` for a command while the focus is in this element. Without a focus, only the
+    /// outermost element of the view gets commands. So a command that always works belongs there.
+    /// One for a part of the window needs something in it that can have the focus. Debug builds
+    /// warn if a command does nothing because nothing has the focus.
     ///
     /// The element closest to the focus gets the command, whether it comes from its shortcut or
     /// from [`Cx::run_command`]. A shortcut comes at the place of [`Element::on_key`]: an input with
@@ -220,7 +249,9 @@ impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
             is_enabled
         });
         let (by_key, known) = (run.clone(), command.clone());
-        let id = command.id();
+        let own = command.clone();
+        #[cfg(debug_assertions)]
+        let site = Site::here();
         self.listen(
             On::Key,
             false,
@@ -235,7 +266,9 @@ impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
             false,
             Rc::new(move |event| {
                 let call = event.command();
-                if call.id == id {
+                if call.means(&own) {
+                    #[cfg(debug_assertions)]
+                    call.site.set(Some(site));
                     call.is_enabled.set(Some(run(event, call.runs)));
                 }
             }),
@@ -276,12 +309,9 @@ impl Window {
     }
     /// Asks the elements around the focus about a command, or lets the closest one run it.
     pub(crate) fn call_command(&mut self, id: u32, runs: bool) -> Option<bool> {
-        let event = EventState::new(Data::Command(Call {
-            id,
-            runs,
-            is_enabled: Cell::new(None),
-        }));
-        for e in self.command_path() {
+        let event = EventState::new(Data::Command(Call::new(id, runs)));
+        let (path, _had_focus) = self.command_path();
+        for e in path {
             if self.tree.is_live(e.0, e.1) && !self.tree.is_disabled(e.0) {
                 self.dispatch_to(e, On::Command, &event);
                 if event.stopped.get() {
@@ -289,16 +319,56 @@ impl Window {
                 }
             }
         }
-        event.command().is_enabled.get()
+        let is_enabled = event.command().is_enabled.get();
+        #[cfg(debug_assertions)]
+        if runs && is_enabled.is_none() && !_had_focus {
+            self.check_command(Call::new(id, false));
+        }
+        is_enabled
+    }
+    /// A key did nothing. Reports the command that it would have run with a focus.
+    #[cfg(debug_assertions)]
+    pub(crate) fn check_command_key(&mut self, key: KeyEvent) {
+        if !self.command_path().1 {
+            self.check_command(Call {
+                key: Some(key),
+                ..Call::new(0, false)
+            });
+        }
+    }
+    /// Reports an element that would have got a command with the focus in it.
+    #[cfg(debug_assertions)]
+    fn check_command(&mut self, call: Call) {
+        let event = EventState::new(Data::Command(call));
+        for e in self.tree.listening(On::Command) {
+            if self.tree.is_here(e.0) && !self.tree.is_disabled(e.0) {
+                self.dispatch_to(e, On::Command, &event);
+                if event.stopped.get() {
+                    break;
+                }
+            }
+        }
+        let call = event.command();
+        if let (Some(true), Some(site)) = (call.is_enabled.get(), call.site.get()) {
+            crate::record::report(
+                site,
+                "the user ran this command, but nothing has the focus, so it did nothing. Put it \
+                 on the outermost element of the view, or give the focus to something in this \
+                 element with `cx.focus`",
+            );
+        }
     }
     /// The elements that can handle a command. From a popup, this goes on with those that had the
-    /// focus before it opened, and then with those around the place where it was written.
-    fn command_path(&mut self) -> Vec<Named> {
+    /// focus before it opened, and then with those around the place where it was written. Also
+    /// returns whether something had the focus.
+    fn command_path(&mut self) -> (Vec<Named>, bool) {
         let mut all = Vec::new();
         let mut path = self.key_path();
         let mut around = Vec::new();
         while let Some(popup) = path.first().map(|p| self.tree.popup_around(p.0)) {
             let popup = popup.and_then(|e| self.tree.popups.iter().find(|p| p.element == e));
+            // Two popups can have got the focus from each other.
+            let popup = popup.filter(|popup| !around.contains(&popup.holder));
             let Some(popup) = popup else { break };
             let end = path.iter().position(|p| p.0 == popup.element);
             all.extend(path.drain(..end.map_or(path.len(), |at| at + 1)));
@@ -306,6 +376,7 @@ impl Window {
             path.clone_from(&popup.before);
             path.retain(|p| self.tree.is_live(p.0, p.1));
         }
+        let had_focus = !self.focus.is_empty() && !path.is_empty();
         all.extend(path);
         for holder in around {
             let parent = self.tree.links[holder as usize].parent;
@@ -313,7 +384,7 @@ impl Window {
                 all.extend(self.tree.path(parent));
             }
         }
-        all
+        (all, had_focus)
     }
     /// This window got an event of the user, so its focus decides about commands from now on.
     pub(crate) fn make_active(&mut self) {

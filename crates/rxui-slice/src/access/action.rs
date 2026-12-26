@@ -119,8 +119,18 @@ impl Window {
                     .as_ref()
                     .and_then(|t| t.node(request.target_node));
                 let is_open = node.and_then(|n| n.is_expanded());
-                // It has the wanted state already.
-                is_open == Some(request.action == Action::Collapse) && self.click(e)
+                let opens = request.action == Action::Expand;
+                if is_open != Some(!opens) {
+                    // It has the wanted state already.
+                    return false;
+                }
+                if !self.hears(e, On::Expand) {
+                    return self.click(e);
+                }
+                let named = (e, self.tree.heads[e as usize].birth);
+                self.dispatch_to(named, On::Expand, &EventState::new(Data::Inside(opens)));
+                self.run_requests();
+                true
             }
             (Action::SetValue, Some(ActionData::Value(text))) if is_enabled => {
                 self.replace_text(e, text)

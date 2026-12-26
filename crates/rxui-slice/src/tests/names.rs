@@ -108,9 +108,15 @@ fn colors_are_written_in_three_ways() {
     assert_eq!(orange.with_alpha(1.), orange);
 }
 #[test]
-#[should_panic(expected = "theme")]
-fn a_color_of_the_theme_has_no_other_alpha() {
-    let _ = crate::theme::ACCENT.with_alpha(0.5);
+fn a_color_of_the_theme_can_have_a_share_of_its_alpha() {
+    use crate::{Theme, theme};
+    let theme = Theme::light().with_own_colors([Color::rgba(10, 20, 30, 128)]);
+    let own = theme.color(theme::own_color(0));
+    let half = theme.color(theme::own_color(0).with_alpha(0.5));
+    assert_eq!(own[..3], half[..3]);
+    assert!((half[3] - own[3] / 2.).abs() < 0.01, "{own:?} {half:?}");
+    let accent = theme::ACCENT.with_alpha(0.3).with_alpha(1.);
+    assert_eq!(accent, theme::ACCENT);
 }
 #[test]
 fn an_outline_leaves_its_middle_free() {

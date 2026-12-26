@@ -185,17 +185,20 @@ impl Window {
         is_list.then_some(list)
     }
     pub(super) fn hears_click(&self, e: u32) -> bool {
+        self.hears(e, On::Click)
+    }
+    pub(super) fn hears(&self, e: u32, on: On) -> bool {
         let extra = self.tree.extra(e);
-        extra.is_some_and(|x| x.listeners.iter().any(|l| l.on == On::Click))
+        extra.is_some_and(|x| x.listeners.iter().any(|l| l.on == on))
             || self.tree.row_of(e).is_some_and(|(list, record, part)| {
                 let each = self.tree.each(list);
                 let mut listeners =
                     (each.into_iter()).flat_map(|each| &each.template_of(record).listeners);
-                listeners.any(|l| l.0 == part && l.1.on == On::Click)
+                listeners.any(|l| l.0 == part && l.1.on == on)
             })
     }
     pub(crate) fn can_click(&self, e: u32) -> bool {
-        let is_row = || self.list_around(e).is_some() && self.choice_of(e).is_some();
+        let is_row = || self.list_around(e).is_some() && self.can_choose(e);
         self.hears_click(e) || self.tree.heads[e as usize].kind == Kind::Button || is_row()
     }
     /// Whether an element is more than decoration.

@@ -8,6 +8,7 @@ use crate::{
     edit::unit_around,
     input::{Named, On},
     lines::bars_of_line,
+    rich::simplify,
     scene::{Instance, Kind as Shape},
     style::{Align, LayoutStyle, Length, Look},
     text::{CaretLine, Fit, RichText, TextEngine},
@@ -107,10 +108,11 @@ impl Tree {
         let (room, fit, aligned) = Self::text_fit(layout, width);
         let share = Align::share(layout.align);
         let mut lines = Vec::new();
+        let (spans, style, _) = simplify(words.as_str(), words.spans(), layout.text());
         let rich = RichText {
             text: words.as_str(),
-            spans: words.spans(),
-            style: layout.text(),
+            spans,
+            style,
             fit: if aligned { Fit::Wrap(room) } else { fit },
             share: aligned.then_some(share),
         };

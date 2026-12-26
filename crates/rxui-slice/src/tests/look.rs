@@ -13,11 +13,7 @@ fn themes() -> Themes {
         .with_size(theme::BODY, 15.)
         .with_size(theme::ROW_HEIGHT, 31.)
         .with_own_colors([Color::hex(0x112233)]);
-    Themes {
-        light,
-        dark: Theme::dark().with_own_colors([theme::ACCENT]),
-        ..Themes::default()
-    }
+    Themes::new(light, Theme::dark().with_own_colors([theme::ACCENT]))
 }
 
 struct Inner(Value<String>);

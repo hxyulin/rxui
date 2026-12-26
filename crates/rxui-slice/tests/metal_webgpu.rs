@@ -490,6 +490,13 @@ fn mixed(engine: &mut Engine, scale: f32) -> Scene {
         gradient([60., 0., 30., 30.], 4., 1., 1),
         // The table has no such color.
         boxed([210., 110., 20., 20.], 0., Color::theme(9), 0),
+        // A share of a color that has an alpha itself.
+        boxed(
+            [240., 110., 20., 20.],
+            0.,
+            Color::theme(1).with_alpha(0.4),
+            0,
+        ),
     ];
     scene.text(engine, "Boxes, 12.5 V", &style(14.), [30., 30.]);
     let mut glyphs = Vec::new();

@@ -1,6 +1,6 @@
 //! A control with a label above it, and what is wrong with it below.
-use crate::{Binding, Control, ElementRef, Icon, Live, Out, Text, Ui, theme};
-use std::{fmt, marker::PhantomData, rc::Rc};
+use crate::{Binding, Control, Element, ElementRef, Icon, Live, Out, Text, Ui, kinds, theme};
+use std::{fmt, rc::Rc};
 
 /// Room between a label and the control beside it.
 const GAP: f32 = 12.;
@@ -8,13 +8,12 @@ const GAP: f32 = 12.;
 type Mistake = Rc<dyn Fn(&mut Out) -> Result<bool, fmt::Error>>;
 
 /// A control with a label, from [`field`].
-pub struct Field<V, F> {
+#[must_use = "`show` gives it its control"]
+pub struct Field {
     label: Text,
-    content: F,
     help: Option<Text>,
     error: Option<Mistake>,
     label_width: Option<f32>,
-    view: PhantomData<fn(&V)>,
 }
 /// Shows a label above a control, and help or a mistake below it. The label names the control for
 /// assistive technology, and the text below describes it.
@@ -24,28 +23,24 @@ pub struct Field<V, F> {
 /// # struct Form { name: Value<String>, size: Value<f32>, mistake: Value<Option<String>> }
 /// # impl View for Form {
 /// #     fn build(&self, ui: &mut Ui<'_, Self>) {
-/// ui.add(field("Name", |ui| { ui.text_input(&self.name); }).error(&self.mistake));
-/// ui.add(field("Size", |ui| { ui.add(number_field(&self.size)); }).help("In points"));
+/// field("Name").error(&self.mistake).show(ui, |ui| {
+///     ui.text_input(&self.name);
+/// });
+/// field("Size").help("In points").show(ui, |ui| {
+///     ui.add(number_field(&self.size));
+/// });
 /// #     }
 /// # }
 /// ```
-///
-/// The content is one control or input. Rust does not know the type of the view in it, so make
-/// listeners that use the view before the field.
-pub fn field<V: 'static, F: FnOnce(&mut Ui<'_, V>)>(
-    label: impl Into<Text>,
-    content: F,
-) -> Field<V, F> {
+pub fn field(label: impl Into<Text>) -> Field {
     Field {
         label: label.into(),
-        content,
         help: None,
         error: None,
         label_width: None,
-        view: PhantomData,
     }
 }
-impl<V, F> Field<V, F> {
+impl Field {
     /// A text below the control, while there is no mistake.
     pub fn help(mut self, text: impl Into<Text>) -> Self {
         self.help = Some(text.into());
@@ -71,6 +66,16 @@ impl<V, F> Field<V, F> {
         self.label_width = Some(label_width);
         self
     }
+    /// Shows it, with one control or input that `content` writes. As [`Ui::add`], this gives the
+    /// builder of the whole.
+    #[track_caller]
+    pub fn show<'u, 'a, V: 'static>(
+        self,
+        ui: &'u mut Ui<'a, V>,
+        content: impl FnOnce(&mut Ui<'_, V>),
+    ) -> Element<'u, Ui<'a, V>, kinds::Control> {
+        ui.add(Filled(self, content))
+    }
 }
 /// Whether there is a mistake.
 fn is_wrong(error: &Mistake) -> bool {
@@ -84,10 +89,13 @@ impl<V: 'static, F: FnOnce(&mut Ui<'_, V>)> Control<V> for Shown<F> {
         (self.0)(ui);
     }
 }
-impl<V: 'static, F: FnOnce(&mut Ui<'_, V>)> Control<V> for Field<V, F> {
+/// A field with its control.
+struct Filled<F>(Field, F);
+impl<V: 'static, F: FnOnce(&mut Ui<'_, V>)> Control<V> for Filled<F> {
     fn show(self, ui: &mut Ui<'_, V>) {
-        let (label, name) = (self.label, ElementRef::new());
-        let (content, help, error) = (self.content, self.help, self.error);
+        let Self(field, content) = self;
+        let (label, name) = (field.label, ElementRef::new());
+        let (help, error) = (field.help, field.error);
         // The control is directly after the label. So this also names an input that is the first one
         // in the control, as in a number field.
         let (describing, wrong) = (help.clone(), error.clone());
@@ -107,7 +115,7 @@ impl<V: 'static, F: FnOnce(&mut Ui<'_, V>)> Control<V> for Field<V, F> {
             }
         };
         ui.column().gap(4.).show(|ui| {
-            match self.label_width {
+            match field.label_width {
                 Some(width) => ui.row().gap(GAP).show(|ui| {
                     ui.label(label)
                         .reference(&name)
@@ -124,7 +132,7 @@ impl<V: 'static, F: FnOnce(&mut Ui<'_, V>)> Control<V> for Field<V, F> {
             if help.is_none() && error.is_none() {
                 return;
             }
-            let left = self.label_width.map_or(0., |width| width + GAP);
+            let left = field.label_width.map_or(0., |width| width + GAP);
             ui.part(move |_, ui| {
                 let text = match (&error, &help) {
                     (Some(error), _) if is_wrong(error) => {

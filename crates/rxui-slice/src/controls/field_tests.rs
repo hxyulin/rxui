@@ -9,19 +9,16 @@ fn a_field_names_and_describes_its_control() {
     let mut t = page({
         let (name, wrong, size) = (name.clone(), wrong.clone(), size.clone());
         move |ui| {
-            let input = field("Name", |ui| {
+            let input = field("Name").help("As on the door").error(&wrong);
+            input.show(ui, |ui| {
                 ui.text_input(&name);
             });
-            ui.add(input.help("As on the door").error(&wrong));
-            ui.add(field("Size", |ui| {
+            field("Size").show(ui, |ui| {
                 ui.add(select(&size).option(1, "one"));
-            }));
-            ui.add(
-                field("Count", |ui| {
-                    ui.add(number_field(&size));
-                })
-                .beside(80.),
-            );
+            });
+            field("Count").beside(80.).show(ui, |ui| {
+                ui.add(number_field(&size));
+            });
         }
     });
     let input = t.find((Role::TextInput, "Name"));

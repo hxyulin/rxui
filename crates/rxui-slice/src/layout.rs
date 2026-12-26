@@ -1,6 +1,7 @@
 //! One pass goes down with limits and comes back with sizes.
 use crate::{
     heights::Heights,
+    rich::simplify,
     scene::Color,
     spaces::space_flag,
     style::{Align, Justify, LayoutStyle, Length},
@@ -443,6 +444,13 @@ impl Tree {
             let text_style = style.text();
             let words = &self.texts[e as usize];
             let (words, spans) = (words.as_str(), words.spans());
+            let (spans, text_style) = match spans.is_empty() {
+                true => (spans, text_style),
+                false => {
+                    let (spans, style, _) = simplify(words, spans, text_style);
+                    (spans, style)
+                }
+            };
             content = match spans.is_empty() {
                 true => text.measure(words, &text_style, fit),
                 false => text.measure_rich(&RichText {

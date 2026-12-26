@@ -770,6 +770,25 @@ impl<V: 'static, T: 'static> RowUi<'_, V, T> {
         variants.push(std::mem::take(&mut self.rec.nodes));
     }
 
+    /// Names the rows that [`Element::selection`](crate::Element::selection) can choose, such as
+    /// all but the headings of groups. The pointer, the keys, ranges and "select all" skip the
+    /// others. Those also get no background under the pointer, and assistive technology hears
+    /// nothing about choosing them.
+    ///
+    /// The condition gets only the data of the row, and it does not follow values. It does not
+    /// limit what the application selects. A range in a [`LazyList`](crate::LazyList) makes the
+    /// data of all its rows for this. In [`Ui::each`], it does nothing.
+    ///
+    /// # Panics
+    /// If it is in a [`Self::variant`].
+    pub fn selectable_by(&mut self, condition: impl Fn(&T) -> bool + 'static) {
+        assert!(
+            self.variants.is_some(),
+            "`ui.selectable_by` is for all rows, so it is outside of the variants"
+        );
+        self.fns.can_choose = Some(Box::new(condition));
+    }
+
     /// A text that `f` writes for each row.
     #[track_caller]
     pub fn text(
@@ -1498,6 +1517,11 @@ macro_rules! listeners {
             /// A click ends at the control that used it: at a button, at an element with
             /// [`Element::pressable`], and at each listener that a control wrote. Other elements let
             /// it go on to the elements around them.
+            ///
+            /// A listener gets `&mut V`, so the name of a method fits only if that takes
+            /// `&mut self`: `.on_click(Self::save)`. For one with `&self`, the compiler says "type
+            /// mismatch in function arguments". Write `.on_click(|this, cx| this.save(cx))` then.
+            /// This is the same for all listeners.
             #[track_caller]
             pub fn on_click(self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Self {
                 self.listen_plain(On::Click, false, f)
@@ -1552,6 +1576,13 @@ macro_rules! listeners {
             #[track_caller]
             pub fn on_focus(self, f: impl Fn(&mut V, bool, &mut Cx<'_, V>) + 'static) -> Self {
                 self.listen_flag(On::Focus, f)
+            }
+            /// Assistive technology opens (`true`) or closes the element. Only an element with
+            /// [`Self::accessibility_expanded`] gets it, and only if this is a change. Without a
+            /// listener, the element gets a click instead.
+            #[track_caller]
+            pub fn on_accessibility_expand(self, f: impl Fn(&mut V, bool, &mut Cx<'_, V>) + 'static) -> Self {
+                self.listen_flag(On::Expand, f)
             }
             $($(#[$doc])+
             #[track_caller]
@@ -1644,6 +1675,13 @@ macro_rules! listeners {
             #[track_caller]
             pub fn on_focus(self, f: impl Fn(&mut V, &Row<T>, bool, &mut Cx<'_, V>) + 'static) -> Self {
                 self.listen_flag(On::Focus, f)
+            }
+            /// Assistive technology opens (`true`) or closes the row. Only a row with
+            /// [`Self::bind_accessibility_expanded`] gets it, and only if this is a change. Without
+            /// a listener, the row gets a click instead.
+            #[track_caller]
+            pub fn on_accessibility_expand(self, f: impl Fn(&mut V, &Row<T>, bool, &mut Cx<'_, V>) + 'static) -> Self {
+                self.listen_flag(On::Expand, f)
             }
             $($(#[$doc])+
             #[track_caller]

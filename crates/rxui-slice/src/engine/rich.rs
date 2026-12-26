@@ -5,14 +5,12 @@ use super::{
     images::{Face, Pen},
     shaped,
 };
-use crate::text::{CaretLine, Fit, FontFamily, FontStyle, RichText, Span, TextPart};
+use crate::text::{CaretLine, Fit, FontStyle, RichText, Span, TextPart};
 use rustc_hash::FxBuildHasher;
 use std::{borrow::Cow, hash::BuildHasher, ops::Range};
 
 /// Texts to keep. When there are more, all go.
 const MAX_TEXTS: usize = 512;
-/// The weight of bold letters in a text that is lighter.
-const BOLD: u16 = 700;
 
 #[derive(Debug)]
 pub(super) struct Shaped {
@@ -23,21 +21,6 @@ pub(super) struct Shaped {
     lines: Vec<cosmic::ShapeLine>,
 }
 
-/// The style of the letters of a span.
-fn style_of(style: &FontStyle, span: &Span) -> FontStyle {
-    FontStyle {
-        weight: match span.is_bold() {
-            true => style.weight.max(BOLD),
-            false => style.weight,
-        },
-        family: match span.is_monospace() {
-            true => FontFamily::MONOSPACE,
-            false => style.family,
-        },
-        italic: style.italic || span.is_italic(),
-        ..*style
-    }
-}
 /// A text without line breaks, which become spaces, and its spans.
 fn in_one_line<'a>(text: &'a str, spans: &'a [Span]) -> (Cow<'a, str>, Cow<'a, [Span]>) {
     if !text.contains(|c| blank_line_break(c) != c) {
@@ -79,7 +62,7 @@ impl Engine {
             for (n, span) in spans.iter().enumerate() {
                 let range = start.max(first)..span.end().min(last);
                 start = span.end();
-                let style = style_of(style, span);
+                let style = span.style_in(style);
                 // The face only matters if the paragraph has a part of the span.
                 faces.push(match range.is_empty() {
                     true => (Set::Few, None),
@@ -235,10 +218,8 @@ impl Engine {
         if glyphs.iter().map(|g| g.1).sum::<f32>() <= width {
             return None;
         }
-        let weight = match spans.iter().any(Span::is_bold) {
-            true => style.weight.max(BOLD),
-            false => style.weight,
-        };
+        let bold = spans.iter().find(|span| span.is_bold());
+        let weight = bold.map_or(style.weight, |span| span.style_in(style).weight);
         let room = width - self.natural_width("…", &FontStyle { weight, ..*style });
         if room < 0. {
             return Some(Default::default());

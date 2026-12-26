@@ -50,8 +50,9 @@ fn paint_color(paint: u32) -> vec4f {
     // A color that the table lacks is easy to see.
     var color = vec4f(1.0, 0.0, 1.0, 1.0);
     if (paint >> 31u) != 0u {
-        let index = paint & 0x7fffffffu;
+        let index = paint & 0xffffffu;
         if index < frame.colors { color = color_at(index); }
+        color.a *= 1.0 - f32((paint >> 24u) & 127u) / 127.0;
     } else {
         let bytes = vec3u(paint, paint >> 8u, paint >> 16u) & vec3u(255u);
         color = vec4f(vec3f(bytes) / 255.0, f32(paint >> 24u) / 127.0);

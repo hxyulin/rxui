@@ -667,8 +667,8 @@ mod tests {
         for (n, (_, size)) in theme::SIZES.iter().enumerate() {
             let word = size.0.to_bits();
             assert_eq!(size.number(), Some(n as u32));
-            // It would be a color of a theme with two billion colors.
-            assert!(Color(word).theme_index().unwrap() > 1 << 30);
+            // It would be an invisible color of a theme with four million colors.
+            assert!(Color(word).theme_index().unwrap() >= 1 << 22);
         }
         let zero = std::hint::black_box(0f32);
         for nan in [
