@@ -60,6 +60,7 @@ open. An application that opens no window waits for one.
 | `always_on_top(true)` | Above other windows. Wayland does not allow it |
 | `position([x, y])` | The place at the start, in logical pixels from the top left corner of the main screen. A place outside of all screens moves into the closest one. Wayland does not allow it |
 | `saved_as(name)` | Opens the window where the last one with this name closed. A saved place counts more than `position` |
+| `commands_from(&element)` | A [command](design-0.3-interaction.md) that nothing in this window handles goes to this element of another window, and to those around it. A dialog there covers it |
 | `theme` | A window with colors of its own |
 | `background` | Replaces the background of the theme |
 

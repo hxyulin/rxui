@@ -73,7 +73,8 @@ pub struct Dock(Settings);
 ///
 /// The dock opens the windows of its panels when it appears, and closes them when it goes. So an
 /// application whose main window closes can end. If the user closes the window of a panel, the panel
-/// comes home. The views of the main window do not get the keys of those windows.
+/// comes home. A [command](crate::Command) that nothing in such a window handles
+/// goes to the elements around the dock, unless a dialog covers them. Other keys stay in their window.
 ///
 /// - On Wayland, the application does not know where its windows are. A new one opens where the
 ///   compositor wants, and a stored layout brings back only its size.

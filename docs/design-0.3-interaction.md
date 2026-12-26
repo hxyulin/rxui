@@ -311,7 +311,9 @@ way.
 
 A release outside of all windows runs `on_drop_outside` at the source, before `on_drag_end`. On Wayland with several
 windows, the desktop has the drag and does not say why it ended. Escape while the pointer is outside then looks
-like a release.
+like a release. The protocol has the event `dnd_drop_performed`, but only KWin sends it for each release. Mutter, wlroots
+and Weston send it only if something accepts the drop, so without it a release and Escape are the same there. With
+wlroots, Escape does not end a drag at all.
 
 **Files from the system** are a payload too:
 
