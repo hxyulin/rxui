@@ -59,7 +59,7 @@ are rounded, first the dashboard and then the HUD.
 | State and views | 2,160 | 1,150 / 120 | Built | Nothing |
 | Elements, layout, style | 9,920 | 7,700 / 490 | Built, without `grid` | Nothing |
 | Text and fonts | 1,470 | 850 / 130 | Built | Type definitions |
-| Text editing | 1,250 | 380 / 0 | Built, without editors of an application that take an input method | Editing and undo |
+| Text editing | 1,250 | 380 / 0 | Built, also for [editors of an application](editors.md) | Editing and undo |
 | Pointer, keys, focus | 2,220 | 1,550 / 410 | Built, without pinch | Nothing |
 | Drag and drop | 630 | 40 / 0 | Built. Files not on Wayland | Nothing |
 | Scrolling and lists | 1,770 | 240 / 0 | Built | Table of row heights |

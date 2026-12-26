@@ -411,8 +411,8 @@ suits notes up to about 1 MB.
 
 **Limit.** An area without `max_lines` writes all its text into the scene. Give a long text a limit.
 
-**Left out:** styles inside of an input, a button that shows the password, and editors of an application that
-take an input method. The last one needs a page of its own, because editors for code will ask for it.
+**Left out:** styles inside of an input, and a button that shows the password. For code and formatted text, an
+application writes [an editor of its own](editors.md).
 
 ## Tasks
 
