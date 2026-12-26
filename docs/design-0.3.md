@@ -1,6 +1,6 @@
 # RXUI 0.3 design
 
-Status: agreed and built in `crates/rxui-core` and `crates/rxui`. The tools of 0.2 have not moved yet. See
+Status: agreed and built in `crates/rxui-core` and `crates/rxui`. See
 [what is open](design-0.3-open.md). For using RXUI, read the [guide](guide.md).
 
 These parts have a page of their own. "Built" means that it works and has tests.
