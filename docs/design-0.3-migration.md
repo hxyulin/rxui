@@ -91,8 +91,8 @@ are rounded, first the dashboard and then the HUD.
 `draglet` with 2,400 lines moves unchanged. `rxui-draw` does not move: the scene and the backends of
 0.3 replace it.
 
-The 962 tests of `rxui` describe the behavior that has to stay. About 790 are in files that build elements
-of 0.2. So most of them have to be translated like an application, with the same rules.
+The 962 tests of `rxui` describe the behavior that has to stay. They are not translated. They were
+[compared by topic](design-0.3-open.md#behavior) with the tests of 0.3.
 
 ## What is missing
 
@@ -370,9 +370,8 @@ The layout of a page needs a look at a picture of both versions. In 0.2 such a p
 
 **`rxui` keeps its name.** The version already says that the API differs, and Cargo can use both.
 
-**`rxui-draw` keeps its name but is no longer a library for applications.** Its 0.2 is a painter for wgpu, and
-0.3 is a scene with backends. `rxui::drawing` goes away, and canvas types are in `rxui`. A program that wants
-the painter stays on `rxui-draw` 0.2. The README has to say this.
+**`rxui-draw` ends with 0.2.** It is a painter for wgpu. In 0.3, the scene and the backends are in `rxui-core`.
+`rxui::drawing` goes away, and canvas types are in `rxui`. A program that wants the painter stays on `rxui-draw` 0.2.
 
 **winit and Taffy are no longer visible.** `rxui::host`, `rxui::taffy` and `device_event` show their types
 today. The HUD needs them only for raw keys and motion, which get types of their own. `rxui::wgpu` exists only

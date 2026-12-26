@@ -382,7 +382,7 @@ The controls, the examples and one large dashboard application use these parts o
 | `width_percent`, `height_percent` | 16 | `width_fraction`, `height_fraction` |
 | Minimum and maximum sizes | 204 | The same |
 | `min_width(0.)` to permit shrinking | some of these | Not needed |
-| Alignment, `SPACE_BETWEEN`, baselines | about 150 | The same, with our own types |
+| Alignment, `SPACE_BETWEEN` | about 150 | The same, with our own types. Baselines are [open](design-0.3-open.md#behavior) |
 | Automatic margins | 15 | `spacer()`, or alignment of the child |
 | `absolute` with insets | 43 | A child of `stack` with an alignment and an offset |
 | `wrap` | 15 | `ui.wrap()` |
