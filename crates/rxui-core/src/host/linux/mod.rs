@@ -345,7 +345,8 @@ impl State {
                 Err(error) => log::warn!("the icon cannot be used: {error}"),
             }
         }
-        let native = (event_loop.create_window(attributes)).map_err(AppError::Window)?;
+        let native =
+            (event_loop.create_window(attributes)).map_err(|e| AppError::Window(e.into()))?;
         let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         let native = Arc::new(native);
         if let Some(router) = &mut self.router {
