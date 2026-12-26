@@ -997,10 +997,13 @@ impl State {
             }
             #[cfg(feature = "wgpu")]
             Output::Gpu => {
-                let gpu = renderer.gpu().expect("it draws this canvas");
-                let (image, view) = gpu.image(size).map_err(GraphicsError::from)?;
-                // The browser shows an image only if something was drawn to it.
-                if renderer.draw(canvas, window, size, scale, &view)?.is_some() {
+                let mut image = None;
+                renderer.draw_into(canvas, window, size, scale, |renderer| {
+                    let gpu = renderer.gpu().expect("it draws this canvas");
+                    let (_, view) = image.insert(gpu.image(size)?);
+                    Ok((&*view).into())
+                })?;
+                if let Some((image, _)) = image {
                     renderer.gpu().expect("as above").present(image);
                 }
             }
