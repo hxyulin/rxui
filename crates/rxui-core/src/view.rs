@@ -983,6 +983,35 @@ impl<'u, U: AnyUi, K> Element<'u, U, K> {
         set(self.ui, self.at, width, Setting::Border, Target::Border);
         self
     }
+    /// The look of what lies above a page: background, border, corners and shadow. A
+    /// [popup](Ui::popup) and a [dialog](Ui::dialog) have no look of their own, so give this to the
+    /// outermost element of their content. Later calls change parts of it.
+    ///
+    /// ```
+    /// # extern crate rxui_core as rxui;
+    /// # use rxui::{Ui, Value, View};
+    /// struct Page {
+    ///     is_open: Value<bool>,
+    /// }
+    /// impl View for Page {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.button("Help").on_click(|this, _| this.is_open.set(true));
+    ///         ui.popup(&self.is_open, |_, ui| {
+    ///             ui.column().raised().padding(12.).show(|ui| {
+    ///                 ui.label("Press a button to start");
+    ///             });
+    ///         });
+    ///     }
+    /// }
+    /// ```
+    #[track_caller]
+    pub fn raised(self) -> Self {
+        self.background(theme::RAISED)
+            .border(1.)
+            .border_color(theme::RAISED_BORDER)
+            .radius(theme::RADIUS_LARGE)
+            .shadow(theme::POPOVER_SHADOW)
+    }
     /// Fill color, or a [`Gradient`].
     #[track_caller]
     pub fn background(mut self, fill: impl Into<Background>) -> Self {

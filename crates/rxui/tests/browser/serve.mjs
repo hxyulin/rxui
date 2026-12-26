@@ -2,6 +2,6 @@
 import { build, serve } from "./build.mjs";
 
 const { origin } = await serve(build({ release: true }), Number(process.argv[2] ?? 0));
-for (const page of ["web_dashboard.html", "web_dashboard.html?controls", "web_hud.html"]) {
+for (const page of ["web_dashboard.html", "web_dashboard.html?gpu", "web_hud.html"]) {
   console.log(`${origin}/${page}`);
 }

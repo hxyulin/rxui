@@ -212,11 +212,7 @@ impl<V: 'static> Control<V> for Card {
                 .fill_width()
                 .padding(12.)
                 .gap(8.)
-                .background(theme::RAISED)
-                .border(1.)
-                .border_color(theme::RAISED_BORDER)
-                .radius(theme::RADIUS_LARGE)
-                .shadow(theme::POPOVER_SHADOW)
+                .raised()
                 .accessibility_role(Role::Group)
                 .accessibility_label(&toast.title)
                 .on_hover(|this, inside, cx| {

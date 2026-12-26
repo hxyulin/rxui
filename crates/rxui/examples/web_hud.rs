@@ -5,7 +5,7 @@
 //! ```
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code, unused_imports))]
 
-#[path = "shared/hud.rs"]
+#[path = "hud.rs"]
 mod hud;
 
 #[cfg(target_arch = "wasm32")]
@@ -17,12 +17,11 @@ fn main() {
     use wasm_bindgen::{JsCast, closure::Closure};
     log_panics();
     let hud = hud::Hud::new();
-    let health = hud.health.clone();
-    // Any code of the page can set values. The host sees it.
-    let mut count = 0;
+    let battery = hud.battery.clone();
+    // Any code of the page can set values. The canvas follows them.
     let change = Closure::<dyn FnMut()>::new(move || {
-        count += 1;
-        health[count % health.len()].set(format!("HP {}", 100 + count % 300));
+        let left = battery.get() - 0.001;
+        battery.set(if left > 0. { left } else { 1. });
     });
     if let Some(page) = web_sys::window() {
         let run = change.as_ref().unchecked_ref();

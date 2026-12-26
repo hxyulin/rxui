@@ -47,6 +47,10 @@ wasm-bindgen = "0.2.129"
 wasm-bindgen-futures = "0.4.79"
 web-sys = { version = "0.3.106", features = ["Location"] }
 
+# The window of the example `embed`, which is a program of its own.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
+winit.workspace = true
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2 = "0.6.5"
 # Makes events of keys.
@@ -70,7 +74,62 @@ undocumented_unsafe_blocks = "warn"
 
 # Programs for users. Their tests run with those of the crate.
 [[example]]
+name = "animation"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "chat"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "command_palette"
+required-features = ["native"]
+test = true
+
+[[example]]
 name = "contacts"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "counter"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "dashboard"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "editor"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "embed"
+required-features = ["native", "wgpu"]
+test = true
+
+[[example]]
+name = "gallery"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "hud"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "images"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "lists"
 required-features = ["native"]
 test = true
 
@@ -149,6 +208,11 @@ path = "tools/dock_pictures.rs"
 [[example]]
 name = "docking_cost"
 path = "tools/docking_cost.rs"
+
+[[example]]
+name = "example_pictures"
+path = "tools/example_pictures.rs"
+required-features = ["native"]
 
 [[example]]
 name = "first_window"

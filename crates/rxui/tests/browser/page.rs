@@ -21,6 +21,10 @@ mod controls_states;
 #[allow(dead_code, reason = "another example uses the rest")]
 mod data_page;
 
+#[path = "../../tools/shared/dashboard.rs"]
+#[allow(dead_code, reason = "another example uses the rest")]
+mod dashboard;
+
 /// Two inputs, a button and a list.
 struct Form {
     first: Value<String>,
@@ -183,7 +187,7 @@ impl View for Native {
 
 #[cfg(target_arch = "wasm32")]
 mod page {
-    use super::{Form, Grid, Native, Rows, Shapes, access, controls_states, data_page};
+    use super::{Form, Grid, Native, Rows, Shapes, access, controls_states, dashboard, data_page};
     use rxui::{
         ElementRef, Entity, ListValue, Rendering, Sender, Series, Value,
         web::{WebApp, WebCanvas, WebError, log_panics},
@@ -246,6 +250,10 @@ mod page {
                 canvas.mount(|| Entity::new(page)).await
             }
             "data" => canvas.mount(data_page::Page::new).await,
+            "dashboard" => {
+                let page = dashboard::Dashboard::new(40);
+                canvas.mount(|| Entity::new(page)).await
+            }
             "dock" => canvas.mount(|| Entity::new(access::Docks::new())).await,
             "list" => canvas.mount(|| Entity::new(Rows(rows()))).await,
             "shapes" => {

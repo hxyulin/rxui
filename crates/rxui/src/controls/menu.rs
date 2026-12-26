@@ -302,14 +302,7 @@ impl<V: 'static> Control<V> for Level {
                 }
             });
             // The border is around the area with the focus, so the focus does not change it.
-            let around = ui
-                .column()
-                .max_width(400.)
-                .background(theme::RAISED)
-                .border(1.)
-                .border_color(theme::RAISED_BORDER)
-                .shadow(theme::POPOVER_SHADOW)
-                .radius(theme::RADIUS_LARGE);
+            let around = ui.column().max_width(400.).raised();
             around.show(|ui| level(ui, this));
         });
     }

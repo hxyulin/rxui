@@ -382,3 +382,44 @@ fn a_command_that_needs_a_focus_says_so() {
     assert!(!t.window().run_command(&run));
     assert_eq!(t.warnings().len(), 2);
 }
+
+/// The dialog is beside the outermost element, as most views write it.
+struct Beside {
+    save: Command,
+    question: Value<Option<()>>,
+    saves: u32,
+}
+impl View for Beside {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column()
+            .on_command(&self.save, |this, _| this.saves += 1)
+            .show(|ui| {
+                ui.label("Page");
+            });
+        ui.dialog(&self.question, |this, (), ui| {
+            ui.button("Save").command(&this.save);
+            let save = this.save.clone();
+            ui.button("Save and close").on_click(move |this, cx| {
+                this.question.set(None);
+                cx.run_command(&save);
+            });
+        });
+    }
+}
+#[test]
+fn a_command_of_a_dialog_reaches_the_outermost_element() {
+    let mut t = TestUi::new(
+        Beside {
+            save: Command::new("Save"),
+            question: Value::new(Some(())),
+            saves: 0,
+        },
+        [300., 200.],
+    );
+    // Nothing had the focus before the dialog.
+    t.click("Save");
+    assert_eq!(t.read(|this| this.saves), 1);
+    t.click("Save and close");
+    assert_eq!(t.read(|this| this.saves), 2);
+    assert_eq!(t.warnings(), []);
+}

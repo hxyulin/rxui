@@ -207,11 +207,7 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Select<T> {
                 ui.scroll()
                     .max_height(260.)
                     .padding(4.)
-                    .background(theme::RAISED)
-                    .border(1.)
-                    .border_color(theme::RAISED_BORDER)
-                    .shadow(theme::POPOVER_SHADOW)
-                    .radius(theme::RADIUS_LARGE)
+                    .raised()
                     .show(|ui| {
                         for at in 0..this.set.options.len() {
                             option(ui, this, at);

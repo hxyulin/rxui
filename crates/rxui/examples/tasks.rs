@@ -91,19 +91,25 @@ impl View for Tasks {
             ui.text(|this, out| write!(out, "{} open", this.open.get()));
         });
         ui.dialog(&self.draft, |_, draft, ui| {
-            ui.column().width(320.).padding(16.).gap(8.).show(|ui| {
-                draft.read(|draft| {
-                    ui.text_input(&draft.name).placeholder("Name");
+            ui.column()
+                .raised()
+                .width(320.)
+                .padding(16.)
+                .gap(8.)
+                .show(|ui| {
+                    draft.read(|draft| {
+                        ui.text_input(&draft.name).placeholder("Name");
+                    });
+                    ui.row().gap(8.).show(|ui| {
+                        ui.spacer();
+                        ui.button("Cancel").on_click(|this, _| this.draft.set(None));
+                        ui.button("Add")
+                            .default_button()
+                            .on_click(|this, _| this.add());
+                    });
                 });
-                ui.row().gap(8.).show(|ui| {
-                    ui.spacer();
-                    ui.button("Cancel").on_click(|this, _| this.draft.set(None));
-                    ui.button("Add")
-                        .default_button()
-                        .on_click(|this, _| this.add());
-                });
-            });
-        });
+        })
+        .backdrop(theme::SCRIM);
     }
 }
 

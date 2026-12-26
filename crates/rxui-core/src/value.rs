@@ -520,8 +520,8 @@ pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
 pub(crate) fn wake() {
     INBOX.with(|inbox| inbox.wake());
 }
-/// Runs `f`, whose changes need no frame.
-#[cfg(target_arch = "wasm32")]
+/// Runs `f`, whose changes need no frame. Only checks of debug builds need it.
+#[cfg(all(target_arch = "wasm32", debug_assertions))]
 pub(crate) fn without_wake<R>(f: impl FnOnce() -> R) -> R {
     let was_woken = INBOX.with(|inbox| inbox.woken.swap(true, Ordering::SeqCst));
     let result = f();
