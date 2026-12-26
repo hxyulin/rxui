@@ -1,11 +1,13 @@
 // Measures pages in headless Chromium on the GPU of this computer.
 //
-//   node measure.mjs [--start] [--frames] [--scale 2] <name>=<folder>:<backend>[,<backend>] ...
+//   node measure.mjs [--start] [--frames] [--access] [--scale 2] <name>=<folder>:<backend>[,<backend>] ...
 //
 // A folder comes from `build` in build.mjs. A backend is cpu, webgl2 or webgpu. Start is the time
 // from the request of the page to the end of the first frame. Frames are measured with 60 changes
 // per second: `script` is the time in the program per frame, and `all` the CPU time of all
-// processes of the browser, with its GPU process.
+// processes of the browser, with its GPU process. Access changes labels of 1,000 without the
+// invisible elements, with them, and with a browser that gives its tree to a screen reader. `most`
+// is then the longest script of a frame.
 import { readFileSync } from "node:fs";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { join } from "node:path";
@@ -21,7 +23,7 @@ const value = (name, other) => {
   const at = args.indexOf(name);
   return at < 0 ? other : args.splice(at, 2)[1];
 };
-const wants = { start: flag("--start"), frames: flag("--frames") };
+const wants = { start: flag("--start"), frames: flag("--frames"), access: flag("--access") };
 const scale = Number(value("--scale", 2));
 const WARM = 60, FRAMES = 180, STARTS = 9;
 const LOADS = [
@@ -31,8 +33,13 @@ const LOADS = [
   ["large list", "list", "1920x1080", 0],
 ];
 
+const ACCESS = ["silent", "elements", "read"].flatMap((access) => [
+  [`${access}: 1 of 1,000`, "many", "1100x620", 1, access],
+  [`${access}: 1,000 of 1,000`, "many", "1100x620", 1000, access],
+]);
+
 function instrument({ adapter }) {
-  const seen = { first: 0, work: 0, ends: 0 };
+  const seen = { first: 0, work: 0, most: 0, ends: 0 };
   window.seen = seen;
   const wrap = (type, name, make) => {
     if (type) type.prototype[name] = make(type.prototype[name]);
@@ -52,7 +59,9 @@ function instrument({ adapter }) {
   window.requestAnimationFrame = (run) => request.call(window, (time) => {
     const start = performance.now();
     run(time);
-    seen.work += performance.now() - start;
+    const took = performance.now() - start;
+    seen.work += took;
+    seen.most = Math.max(seen.most, took);
     seen.ends++;
   });
 }
@@ -75,7 +84,7 @@ for (const arg of args) {
     };
     for (const backend of backends.split(",")) {
       // A new context has no cached code.
-      const open = async (view, size) => {
+      const open = async (view, size, access) => {
         const [width, height] = size.split("x").map(Number);
         const context = await browser.newContext(
           { viewport: { width: width + 40, height: height + 80 }, deviceScaleFactor: scale });
@@ -83,8 +92,14 @@ for (const arg of args) {
         page.on("pageerror", (error) => console.log(String(error)));
         await page.addInitScript(instrument, { adapter: backend === "webgpu" });
         const gpu = backend === "cpu" ? "" : "&gpu";
-        await page.goto(`${origin}/?view=${view}&size=${size}${gpu}`);
+        await page.goto(`${origin}/?view=${view}&size=${size}${gpu}`
+          + (access === "silent" ? "&silent" : ""));
         await page.waitForFunction(() => window.page && seen.first, null, { timeout: 20_000 });
+        if (access === "read") {
+          const reader = await context.newCDPSession(page);
+          await reader.send("Accessibility.enable");
+          await reader.send("Accessibility.getFullAXTree");
+        }
         return page;
       };
       const row = [];
@@ -98,19 +113,20 @@ for (const arg of args) {
         }
         row.push(`start ${median(starts).toFixed(0)} ms`);
       }
-      for (const [title, view, size, count] of wants.frames ? LOADS : []) {
-        const page = await open(view, size);
+      const loads = [...wants.frames ? LOADS : [], ...wants.access ? ACCESS : []];
+      for (const [title, view, size, count, access] of loads) {
+        const page = await open(view, size, access);
         // One change in each frame. The host draws it in the next one.
         const run = (from, frames) => page.evaluate(([count, from, frames]) =>
           new Promise((done) => {
             const canvas = document.getElementById("rxui");
             const box = canvas.getBoundingClientRect();
             let t = from;
-            Object.assign(seen, { work: 0, ends: 0 });
+            Object.assign(seen, { work: 0, most: 0, ends: 0 });
             const start = performance.now();
             const step = () => {
               if (t === from + frames) {
-                return done([seen.work / frames, (performance.now() - start) / frames]);
+                return done([seen.work / frames, (performance.now() - start) / frames, seen.most]);
               }
               t++;
               if (count) {
@@ -125,9 +141,10 @@ for (const arg of args) {
           }), [count, from, frames]);
         await run(0, WARM);
         const before = await cpu();
-        const [work, interval] = await run(WARM, FRAMES);
+        const [work, interval, most] = await run(WARM, FRAMES);
         const all = (await cpu() - before) / FRAMES;
         row.push(`${title} ${work.toFixed(2)} + ${all.toFixed(2)}`
+          + (access ? `, most ${most.toFixed(1)}` : "")
           + (interval > 17.5 ? ` (${interval.toFixed(1)} ms apart)` : ""));
         await page.context().close();
       }
