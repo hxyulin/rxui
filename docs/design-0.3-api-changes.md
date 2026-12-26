@@ -44,9 +44,9 @@ places is still one from `ui.listener(..)`, which both functions `call`.
 
 | Not chosen | Why |
 | --- | --- |
-| `let ask = ui.listener(|this, wants: bool, cx| ..)` before the control, and `.on_propose(ask)` | It stood away from its control, needed a name, and often the type of the event |
-| A control with the type of its view, `Switch<V>` | Rust still asks for `|this: &mut Self, ..|` in each listener |
-| `ui.add(switch(..)).on_propose(|this, wants, cx| ..)` | Each control would take 40 bytes more. It cannot serve tabs, callouts, menus and tables, whose look depends on having a listener |
+| `let ask = ui.listener(\|this, wants: bool, cx\| ..)` before the control, and `.on_propose(ask)` | It stood away from its control, needed a name, and often the type of the event |
+| A control with the type of its view, `Switch<V>` | Rust still asks for `\|this: &mut Self, ..\|` in each listener |
+| `ui.add(switch(..)).on_propose(\|this, wants, cx\| ..)` | Each control would take 40 bytes more. It cannot serve tabs, callouts, menus and tables, whose look depends on having a listener |
 
 ### Handles compare by identity
 
