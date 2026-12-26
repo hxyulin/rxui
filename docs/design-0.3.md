@@ -20,8 +20,8 @@ These parts have a page of their own. "Built" means that it works in the slice a
 | [Canvas](design-0.3-canvas.md) | Own drawing and charts | Built |
 | [Video](design-0.3-video.md) | Pictures of hardware decoders without a copy | Built |
 | [Host input](design-0.3-host-input.md) | Pointer lock, raw keys, fullscreen | Built |
-| [Docking](design-0.3-docking.md) | Live panels that move between windows | Built, on macOS not tried in a visible window. The ready-made control for it is being built |
-| Images | Pictures from a file or from memory, as an element and in a canvas | Being built |
+| [Docking](design-0.3-docking.md) | Live panels that move between windows, and the ready-made dock | Built, on macOS not tried in a visible window |
+| [Images](design-0.3-images.md) | Pictures from a file or from memory, as an element and in a canvas | Built |
 | [Backends](design-0.3-backends.md) | CPU, Metal and wgpu, and windows on macOS and Linux | Built |
 | [Web](design-0.3-web.md) | Browsers | Built, without accessibility |
 | [Migration](design-0.3-migration.md) | Moving an application from 0.2 | Proposal |
@@ -439,6 +439,9 @@ The scene is what the GPU draws. It stays between frames.
   12 thousand instructions, with 100 entries and with 10,000.
 - **Draw list:** one draw covers all instances until something else has to be drawn, such as an
   image, a blur, a compositing group or a custom element.
+- **Corners:** the edge of a box is one pixel wide on every backend. The shader for wgpu uses
+  `fwidthFine`, because `fwidth` may give four pixels one result, which makes corners paler on some GPUs. Metal
+  and WebGL2 have only `fwidth`.
 
 The CPU decides what elements are and where they are. The GPU buffers hold how they look. The CPU
 does not keep a second copy of the instances and never reads them back. A scene for Metal belongs to the backend that
@@ -562,8 +565,8 @@ mouse and keyboard with little delay. The core has these things for it:
   inside, and `on_close_request` can refuse to close.
 - **All windows share one storage of elements,** which belongs to the engine and not to a window. A
   `Movable` is a part of it with a handle. `ui.movable(&editor)` shows it, in any window. Focus, caret,
-  scroll offsets and open dialogs move with it, and a hidden one runs nothing. Docking uses this. In
-  a browser, each canvas is an engine of its own.
+  scroll offsets and open dialogs move with it, and a hidden one runs nothing. The ready-made
+  [dock](design-0.3-docking.md) uses this. In a browser, each canvas is an engine of its own.
 
 ### Custom elements
 

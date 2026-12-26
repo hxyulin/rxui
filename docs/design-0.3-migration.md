@@ -57,7 +57,7 @@ are rounded, first the dashboard and then the HUD.
 | Part | Lines | Uses | State | Moves |
 | --- | ---: | ---: | --- | --- |
 | State and views | 2,160 | 1,150 / 120 | Built | Nothing |
-| Elements, layout, style | 9,920 | 7,700 / 490 | Built, without `wrap` and `grid` | Nothing |
+| Elements, layout, style | 9,920 | 7,700 / 490 | Built, without `grid` | Nothing |
 | Text and fonts | 1,470 | 850 / 130 | Built | Type definitions |
 | Text editing | 1,250 | 380 / 0 | Built, without editors of an application that take an input method | Editing and undo |
 | Pointer, keys, focus | 2,220 | 1,550 / 410 | Built, without pinch | Nothing |
@@ -81,7 +81,7 @@ are rounded, first the dashboard and then the HUD.
 | Custom drawing | 290 and `rxui-draw` | 640 / 180 | Built as `ui.canvas` | Nothing |
 | Tasks | 1,080 | 150 / 0 | Built | Almost all |
 | Windows and application | 4,680 | 90 / 60 | Built for macOS, Linux and browsers. Windows is missing | Geometry, window buttons, pointer |
-| File dialogs, opening files | 740 | 120 / 0 | Dialogs built. Opening and showing files is missing | Almost all |
+| File dialogs, opening files | 740 | 120 / 0 | Built | Almost all |
 | Accessibility | 1,530 | 630 / 10 | Built for macOS and Linux, missing in browsers | Mapping of roles, in part |
 | Web | 3,540 | not counted | Built, except for accessibility | Text field, roles, services |
 | Tests | 250 | 2,660 / 40 | Built | Nothing |
@@ -98,8 +98,7 @@ of 0.2. So most of them have to be translated like an application, with the same
 
 | Part | Needed by | State |
 | --- | --- | --- |
-| Opening and showing files with other programs | Dashboard | Move the module |
-| `ui.wrap()` and `ui.grid()` | Dashboard, 15 uses | Named |
+| `ui.grid()` | Neither application | Named |
 | Inspector and hot reload | Development | [Designed](design-0.3-tools.md) |
 
 Neither application needs pinch, an own editor that takes an input method, or a host for Windows.
@@ -190,7 +189,7 @@ the same speed, and its result does not have to be thrown away.
 2. **The HUD can move.** It uses the canvas, the input of the host, `cx.sender`, video, own fonts and `App`. A text
    above video has `theme::TEXT_SHADOW`, which somebody has to judge with a real video.
 3. **The HUD can run fully.** Images are built.
-4. Opening files with other programs and `ui.wrap()`. **The dashboard can run fully.** Its pages can start before.
+4. **The dashboard can run fully.** Opening files, `ui.wrap()` and the dock are built.
 5. Inspector and `rxui dev`.
 6. What neither application uses. It can come after 0.3.0.
 
