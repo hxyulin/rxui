@@ -772,7 +772,7 @@ where
 {
     fn update(&self, list: &Inner<T>) {
         let next = self.slot.track(|| {
-            self.source.read(|new| {
+            self.source.with(|new| {
                 let mut next = {
                     let current = list.rows.borrow();
                     if current.rows.len() == new.len()

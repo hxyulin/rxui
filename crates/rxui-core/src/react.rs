@@ -40,7 +40,7 @@ where
     fn run(&self) {
         if let Some(entity) = self.entity.upgrade() {
             // A copy, so that the function can set the same value.
-            let new = self.source.read(ToOwned::to_owned);
+            let new = self.source.with(ToOwned::to_owned);
             entity.update(|view, cx| hot::call(|| (self.f)(view, new, cx)));
         }
     }
@@ -154,7 +154,7 @@ where
         is_reported: Cell::new(false),
     });
     HANDLERS.with_borrow_mut(|h| h.insert(key, node));
-    follow::run(me, Follower::NOBODY, Track::Fresh, || source.read(|_| ()));
+    follow::run(me, Follower::NOBODY, Track::Fresh, || source.with(|_| ()));
     let reaction = Reaction {
         key,
         thread: PhantomData,

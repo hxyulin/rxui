@@ -118,7 +118,7 @@ impl<S: RowSource> LazyList<S> {
 }
 impl<S: RowSource> Source for LazyList<S> {
     type Item = S;
-    fn read<R>(&self, f: impl FnOnce(&S) -> R) -> R {
+    fn with<R>(&self, f: impl FnOnce(&S) -> R) -> R {
         self.with(f)
     }
 }

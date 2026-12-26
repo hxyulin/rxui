@@ -273,41 +273,41 @@ pub trait Source: Sealed + Clone + 'static {
     /// What a function gets to read.
     type Item: ?Sized;
     /// Reads it in place. What runs now follows it.
-    fn read<R>(&self, f: impl FnOnce(&Self::Item) -> R) -> R;
+    fn with<R>(&self, f: impl FnOnce(&Self::Item) -> R) -> R;
 }
 impl<T: 'static> Source for Value<T> {
     type Item = T;
-    fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+    fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         self.with(f)
     }
 }
 impl<T: 'static> Source for Derived<T> {
     type Item = T;
-    fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+    fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         self.with(f)
     }
 }
 impl<T: 'static> Source for ListValue<T> {
     type Item = [Row<T>];
-    fn read<R>(&self, f: impl FnOnce(&[Row<T>]) -> R) -> R {
+    fn with<R>(&self, f: impl FnOnce(&[Row<T>]) -> R) -> R {
         self.with(f)
     }
 }
 impl<T: 'static> Source for DerivedList<T> {
     type Item = [Row<T>];
-    fn read<R>(&self, f: impl FnOnce(&[Row<T>]) -> R) -> R {
+    fn with<R>(&self, f: impl FnOnce(&[Row<T>]) -> R) -> R {
         self.with(f)
     }
 }
 impl Source for Selection {
     type Item = Option<RowId>;
-    fn read<R>(&self, f: impl FnOnce(&Option<RowId>) -> R) -> R {
+    fn with<R>(&self, f: impl FnOnce(&Option<RowId>) -> R) -> R {
         f(&self.get())
     }
 }
 impl Source for MultiSelection {
     type Item = [RowId];
-    fn read<R>(&self, f: impl FnOnce(&[RowId]) -> R) -> R {
+    fn with<R>(&self, f: impl FnOnce(&[RowId]) -> R) -> R {
         f(&self.get())
     }
 }
@@ -338,7 +338,7 @@ macro_rules! sources {
     };
     (@read [] $f:ident $($name:ident)*) => { $f($($name),*) };
     (@read [$first:ident $($rest:ident)*] $f:ident $($name:ident)*) => {
-        $first.read(|$first| sources!(@read [$($rest)*] $f $($name)*))
+        $first.with(|$first| sources!(@read [$($rest)*] $f $($name)*))
     };
 }
 sources!(A a, B b);
