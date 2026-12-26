@@ -506,10 +506,9 @@ fn with_system(font: Option<&'static [u8]>) -> Engine {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn assert_as_with_all_fonts(engine: &mut Engine, text: &str, style: &FontStyle) {
     let glyphs = |line: cosmic::ShapeLine| -> Vec<_> {
-        let words = line.spans.into_iter().flat_map(|span| span.words);
-        let glyphs = words.flat_map(|word| word.glyphs);
-        glyphs
-            .map(|g| (g.font_id, g.glyph_id, g.x_advance))
+        let font = |g: &cosmic::ShapeGlyph| line.faces()[g.face as usize].font_id;
+        (line.glyphs().iter())
+            .map(|g| (font(g), g.glyph_id, g.x_advance))
             .collect()
     };
     let faces = [engine.fonts.face(style)];

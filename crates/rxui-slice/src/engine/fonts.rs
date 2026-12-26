@@ -256,10 +256,10 @@ impl Fonts {
         let shape = |fonts: &mut _| cosmic::ShapeLine::new(fonts, text, attrs, 8);
         if faces.iter().all(|(set, _)| *set == Set::Few) {
             let line = shape(&mut self.few);
-            let words = line.spans.iter().flat_map(|span| &span.words);
-            let is_complete = words.flat_map(|word| &word.glyphs).all(|glyph| {
-                let face = faces.get(glyph.metadata).and_then(|face| face.1);
-                glyph.glyph_id != 0 && face == Some(glyph.font_id)
+            let is_complete = line.glyphs().iter().all(|glyph| {
+                let used = line.faces()[glyph.face as usize];
+                let face = faces.get(used.metadata).and_then(|face| face.1);
+                glyph.glyph_id != 0 && face == Some(used.font_id)
             });
             if is_complete || !self.has_system {
                 return line;

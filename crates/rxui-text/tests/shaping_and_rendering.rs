@@ -86,7 +86,7 @@ fn test_ligature_segmentation() {
     // ++ ligature.
     for (text, words) in [("|>", 1), ("->", 1), ("!=", 1), ("++", 2)] {
         let line = ShapeLine::new(&mut font_system, text, &attrs, 8);
-        assert_eq!(line.spans[0].words.len(), words, "{text}");
+        assert_eq!(line.word_count(), words, "{text}");
     }
 }
 
@@ -101,7 +101,7 @@ fn a_number_at_the_start_of_a_line_from_right_to_left_stays() {
         "2024 שלום (עולם) abc",
     ] {
         let line = ShapeLine::new(&mut fonts, text, &attrs, 8).with_ellipsis(&mut fonts, &attrs);
-        assert!(line.rtl && !line.spans[0].level.is_rtl());
+        assert!(line.rtl);
         let all = common::lay_out(&line, 14., None, Ellipsize::None);
         assert_eq!(all.len(), 1);
         assert!(all[0].glyphs.iter().any(|glyph| glyph.start == 0), "{text}");

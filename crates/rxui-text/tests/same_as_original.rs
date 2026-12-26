@@ -11,7 +11,7 @@ mod common;
 type Part = (u16, bool, bool, usize);
 
 /// Whether the text starts against the direction of its paragraph.
-fn starts_against(line: &ShapeLine) -> bool {
+fn starts_against(line: &original::ShapeLine) -> bool {
     let first = line.spans.first();
     first.is_some_and(|span| span.level.is_rtl() != line.rtl)
 }
@@ -88,7 +88,7 @@ fn compare(db: Database, family: &str, texts: &[&str]) {
                         }
                         // It loses the first word there, or its width.
                         let is_one = !wrap || ellipsis > 0 && lines == 1;
-                        if is_one && starts_against(&own_line) {
+                        if is_one && starts_against(&other_line) {
                             continue;
                         }
                         own_line.layout_to_buffer(

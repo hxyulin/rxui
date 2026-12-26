@@ -54,6 +54,7 @@ impl fmt::Debug for LayoutBuffer {
 fn shape_fallback(
     scratch: &mut ShapeBuffer,
     glyphs: &mut Vec<ShapeGlyph>,
+    faces: &mut Vec<ShapeFace>,
     font: &Font,
     line: &str,
     attrs_list: &AttrsList,
@@ -153,20 +154,23 @@ fn shape_fallback(
         let x_offset = pos.x_offset as f32 / font_scale;
         let y_offset = pos.y_offset as f32 / font_scale;
 
+        let face = ShapeFace {
+            font_id: font.id(),
+            font_weight: attrs.weight,
+            metadata: attrs.metadata,
+            fake_italic: is_fake_italic(font, attrs),
+            ascent,
+            descent,
+        };
         glyphs.push(ShapeGlyph {
-            start: start_glyph,
-            end: end_run, // Set later
+            start: start_glyph as u32,
+            end: end_run as u32, // Set later
             x_advance,
             y_advance,
             x_offset,
             y_offset,
-            ascent,
-            descent,
-            font_id: font.id(),
-            font_weight: attrs.weight,
             glyph_id: info.glyph_id.try_into().expect("failed to cast glyph ID"),
-            metadata: attrs.metadata,
-            fake_italic: is_fake_italic(font, attrs),
+            face: index_of(faces, face),
         });
     }
 
@@ -201,8 +205,19 @@ fn shape_fallback(
     missing
 }
 
+/// The place of a face in a list, which gets it if it is not one of the last.
+fn index_of(faces: &mut Vec<ShapeFace>, face: ShapeFace) -> u32 {
+    let recent = faces.iter().rev().take(8).position(|known| *known == face);
+    let back = recent.unwrap_or_else(|| {
+        faces.push(face);
+        0
+    });
+    (faces.len() - 1 - back) as u32
+}
+
 fn shape_run(
     glyphs: &mut Vec<ShapeGlyph>,
+    faces: &mut Vec<ShapeFace>,
     font_system: &mut FontSystem,
     line: &str,
     attrs_list: &AttrsList,
@@ -242,7 +257,7 @@ fn shape_run(
     let mut missing = {
         let scratch = font_iter.shape_caches();
         shape_fallback(
-            scratch, glyphs, &font, line, attrs_list, start_run, end_run, span_rtl,
+            scratch, glyphs, faces, &font, line, attrs_list, start_run, end_run, span_rtl,
         )
     };
 
@@ -261,6 +276,7 @@ fn shape_run(
         let fb_missing = shape_fallback(
             scratch,
             &mut fb_glyphs,
+            faces,
             &font,
             line,
             attrs_list,
@@ -276,14 +292,14 @@ fn shape_run(
             let end = fb_glyphs[fb_i].end;
 
             // Skip clusters that are not missing, or where the fallback font is missing
-            if !missing.contains(&start) || fb_missing.contains(&start) {
+            if !missing.contains(&(start as usize)) || fb_missing.contains(&(start as usize)) {
                 fb_i += 1;
                 continue;
             }
 
             let mut missing_i = 0;
             while missing_i < missing.len() {
-                if missing[missing_i] >= start && missing[missing_i] < end {
+                if (start as usize..end as usize).contains(&missing[missing_i]) {
                     missing.remove(missing_i);
                 } else {
                     missing_i += 1;
@@ -336,9 +352,9 @@ fn is_fake_italic(font: &Font, attrs: &AttrsOwned) -> bool {
 #[derive(Clone, Debug)]
 pub struct ShapeGlyph {
     /// The first byte in the paragraph of the characters that it stands for.
-    pub start: usize,
+    pub start: u32,
     /// The byte after them.
-    pub end: usize,
+    pub end: u32,
     /// How far the next glyph is to the right.
     pub x_advance: f32,
     /// How far the next glyph is below.
@@ -347,174 +363,198 @@ pub struct ShapeGlyph {
     pub x_offset: f32,
     /// Where it is drawn, above its place.
     pub y_offset: f32,
-    /// How high the font is above the baseline.
-    pub ascent: f32,
-    /// How deep the font is below the baseline.
-    pub descent: f32,
-    /// The font.
-    pub font_id: fontdb::ID,
-    /// The weight, which sets the axis of a variable font.
-    pub font_weight: fontdb::Weight,
     /// The number of the glyph in the font.
     pub glyph_id: u16,
-    /// The number of its span; see [`Attrs::metadata`](crate::Attrs::metadata).
-    pub metadata: usize,
-    /// Whether it has to be slanted, because the font has no italic face.
-    pub fake_italic: bool,
+    /// The place of its face in [`ShapeLine::faces`].
+    pub face: u32,
 }
 
 impl ShapeGlyph {
-    const fn layout(
-        &self,
-        font_size: f32,
-        x: f32,
-        y: f32,
-        w: f32,
-        level: unicode_bidi::Level,
-    ) -> LayoutGlyph {
-        LayoutGlyph {
-            start: self.start,
-            end: self.end,
-            font_size,
-            font_id: self.font_id,
-            font_weight: self.font_weight,
-            glyph_id: self.glyph_id,
-            x,
-            y,
-            w,
-            level,
-            x_offset: self.x_offset,
-            y_offset: self.y_offset,
-            metadata: self.metadata,
-            fake_italic: self.fake_italic,
-        }
-    }
-
     /// Get the width of the [`ShapeGlyph`] in pixels.
     pub fn width(&self, font_size: f32) -> f32 {
         font_size * self.x_advance
     }
 }
 
-/// A shaped word (for word wrapping)
-#[derive(Clone, Debug)]
-pub struct ShapeWord {
-    /// Whether it is a white space, which may exceed the end of a line.
-    pub blank: bool,
-    /// The glyphs in the order of the text, or against it in a line from right to left.
-    pub glyphs: Vec<ShapeGlyph>,
+/// What many glyphs have in common. Distances are in EM units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShapeFace {
+    /// The font.
+    pub font_id: fontdb::ID,
+    /// The weight, which sets the axis of a variable font.
+    pub font_weight: fontdb::Weight,
+    /// The number of the span; see [`Attrs::metadata`](crate::Attrs::metadata).
+    pub metadata: usize,
+    /// Whether the glyphs have to be slanted, because the font has no italic face.
+    pub fake_italic: bool,
+    /// How high the font is above the baseline.
+    pub ascent: f32,
+    /// How deep the font is below the baseline.
+    pub descent: f32,
 }
 
-impl ShapeWord {
-    /// Shape a word into a set of glyphs.
-    pub fn new(
-        font_system: &mut FontSystem,
-        line: &str,
-        attrs_list: &AttrsList,
-        word_range: Range<usize>,
-        level: unicode_bidi::Level,
-        blank: bool,
-    ) -> Self {
-        let word = &line[word_range.clone()];
+/// Shapes a word, whose glyphs go to the end of `glyphs`, and their faces to `faces`.
+pub fn shape_word(
+    font_system: &mut FontSystem,
+    line: &str,
+    attrs_list: &AttrsList,
+    word_range: Range<usize>,
+    level: unicode_bidi::Level,
+    glyphs: &mut Vec<ShapeGlyph>,
+    faces: &mut Vec<ShapeFace>,
+) {
+    let word = &line[word_range.clone()];
 
-        log::trace!(
-            "      Word{}: '{}'",
-            if blank { " BLANK" } else { "" },
-            word
+    log::trace!("      Word: '{word}'");
+
+    let span_rtl = level.is_rtl();
+
+    // Fast path optimization: For simple ASCII words, skip expensive grapheme iteration
+    let is_simple_ascii =
+        word.is_ascii() && !word.chars().any(|c| c.is_ascii_control() && c != '\t');
+
+    if is_simple_ascii && !word.is_empty() && {
+        let attrs_start = attrs_list.get_span(word_range.start);
+        attrs_list.spans_iter().all(|(other_range, other_attrs)| {
+            word_range.end <= other_range.start
+                || other_range.end <= word_range.start
+                || attrs_start.compatible(other_attrs)
+        })
+    } {
+        shape_run(
+            glyphs,
+            faces,
+            font_system,
+            line,
+            attrs_list,
+            word_range.start,
+            word_range.end,
+            span_rtl,
         );
-
-        let mut glyphs = Vec::new();
-
-        let span_rtl = level.is_rtl();
-
-        // Fast path optimization: For simple ASCII words, skip expensive grapheme iteration
-        let is_simple_ascii =
-            word.is_ascii() && !word.chars().any(|c| c.is_ascii_control() && c != '\t');
-
-        if is_simple_ascii && !word.is_empty() && {
-            let attrs_start = attrs_list.get_span(word_range.start);
-            attrs_list.spans_iter().all(|(other_range, other_attrs)| {
-                word_range.end <= other_range.start
-                    || other_range.end <= word_range.start
-                    || attrs_start.compatible(other_attrs)
-            })
-        } {
-            shape_run(
-                &mut glyphs,
-                font_system,
-                line,
-                attrs_list,
-                word_range.start,
-                word_range.end,
-                span_rtl,
-            );
-        } else {
-            // Complex text path: Full grapheme iteration and attribute processing
-            let mut start_run = word_range.start;
-            let mut attrs = attrs_list.defaults();
-            for (egc_i, _egc) in word.grapheme_indices(true) {
-                let start_egc = word_range.start + egc_i;
-                let attrs_egc = attrs_list.get_span(start_egc);
-                if !attrs.compatible(attrs_egc) {
-                    shape_run(
-                        &mut glyphs,
-                        font_system,
-                        line,
-                        attrs_list,
-                        start_run,
-                        start_egc,
-                        span_rtl,
-                    );
-
-                    start_run = start_egc;
-                    attrs = attrs_egc;
-                }
-            }
-            if start_run < word_range.end {
+    } else {
+        // Complex text path: Full grapheme iteration and attribute processing
+        let mut start_run = word_range.start;
+        let mut attrs = attrs_list.defaults();
+        for (egc_i, _egc) in word.grapheme_indices(true) {
+            let start_egc = word_range.start + egc_i;
+            let attrs_egc = attrs_list.get_span(start_egc);
+            if !attrs.compatible(attrs_egc) {
                 shape_run(
-                    &mut glyphs,
+                    glyphs,
+                    faces,
                     font_system,
                     line,
                     attrs_list,
                     start_run,
-                    word_range.end,
+                    start_egc,
                     span_rtl,
                 );
+
+                start_run = start_egc;
+                attrs = attrs_egc;
             }
         }
-
-        Self { blank, glyphs }
-    }
-
-    /// Get the width of the [`ShapeWord`] in pixels, using the [`ShapeGlyph::width`] function.
-    pub fn width(&self, font_size: f32) -> f32 {
-        let mut width = 0.0;
-        for glyph in &self.glyphs {
-            width += glyph.width(font_size);
+        if start_run < word_range.end {
+            shape_run(
+                glyphs,
+                faces,
+                font_system,
+                line,
+                attrs_list,
+                start_run,
+                word_range.end,
+                span_rtl,
+            );
         }
-        width
     }
 }
 
-/// A shaped span (for bidirectional processing)
-#[derive(Clone, Debug)]
-pub struct ShapeSpan {
-    /// The direction of the text, and how deep it lies in text of the other one.
-    pub level: unicode_bidi::Level,
-    /// The words in the direction of the line.
-    pub words: Vec<ShapeWord>,
+/// The end of a word in the glyphs of its line, and whether it is a white space, which may exceed
+/// the end of a line. The word before ends where this one starts.
+#[derive(Clone, Copy, Debug)]
+struct WordEnd(u32);
+impl WordEnd {
+    fn new(end: usize, blank: bool) -> Self {
+        Self((end as u32) << 1 | u32::from(blank))
+    }
+    fn glyph(self) -> usize {
+        self.0 as usize >> 1
+    }
+    fn blank(self) -> bool {
+        self.0 & 1 != 0
+    }
 }
 
-impl ShapeSpan {
+/// A word of a [`ShapeLine`].
+#[derive(Clone, Copy)]
+struct Word<'a> {
+    blank: bool,
+    /// In the order of the text, or against it in a line from right to left.
+    glyphs: &'a [ShapeGlyph],
+}
+impl Word<'_> {
+    fn width(&self, font_size: f32) -> f32 {
+        let widths = self.glyphs.iter().map(|glyph| glyph.width(font_size));
+        widths.fold(0., |sum, width| sum + width)
+    }
+}
+
+/// A part of a line in one direction.
+#[derive(Clone, Debug)]
+struct Span {
+    /// The direction of the text, and how deep it lies in text of the other one.
+    level: unicode_bidi::Level,
+    /// The place of its words, which are in the direction of the line.
+    words: Range<u32>,
+}
+impl Span {
+    fn len(&self) -> usize {
+        self.words.len()
+    }
+}
+
+/// A shaped line (or paragraph)
+#[derive(Clone, Debug)]
+pub struct ShapeLine {
+    /// Whether the paragraph goes from right to left.
+    pub rtl: bool,
+    /// Its parts that go in one direction, in the order of the text.
+    spans: Box<[Span]>,
+    /// The ends of the words, after a zero.
+    words: Vec<WordEnd>,
+    glyphs: Vec<ShapeGlyph>,
+    faces: Vec<ShapeFace>,
+    ellipsis_span: Option<Span>,
+}
+
+/// The parts of a [`ShapeLine`] while it is made.
+struct Builder<'a> {
+    font_system: &'a mut FontSystem,
+    line: &'a str,
+    attrs_list: &'a AttrsList,
+    rtl: bool,
+    spans: Vec<Span>,
+    words: Vec<WordEnd>,
+    glyphs: Vec<ShapeGlyph>,
+    faces: Vec<ShapeFace>,
+}
+
+impl Builder<'_> {
+    fn push_word(&mut self, range: Range<usize>, level: unicode_bidi::Level, blank: bool) {
+        shape_word(
+            self.font_system,
+            self.line,
+            self.attrs_list,
+            range,
+            level,
+            &mut self.glyphs,
+            &mut self.faces,
+        );
+        self.words.push(WordEnd::new(self.glyphs.len(), blank));
+    }
     /// Shape a span into a set of words.
-    pub fn new(
-        font_system: &mut FontSystem,
-        line: &str,
-        attrs_list: &AttrsList,
-        span_range: Range<usize>,
-        line_rtl: bool,
-        level: unicode_bidi::Level,
-    ) -> Self {
+    fn push_span(&mut self, span_range: Range<usize>, level: unicode_bidi::Level) {
+        let (line, attrs_list) = (self.line, self.attrs_list);
         let span = &line[span_range.start..span_range.end];
 
         log::trace!(
@@ -523,7 +563,8 @@ impl ShapeSpan {
             span
         );
 
-        let mut words = Vec::new();
+        let first_word = self.words.len();
+        let first_glyph = self.glyphs.len();
         let mut start_word = 0;
         for (end_lb, _) in unicode_linebreak::linebreaks(span) {
             // Check if this break opportunity splits a likely ligature (e.g. "|>" or "!=")
@@ -537,18 +578,24 @@ impl ShapeSpan {
                     if c1.is_ascii_punctuation() && c2.is_ascii_punctuation() {
                         let probe_text = format!("{}{}", c1, c2);
                         let attrs = attrs_list.get_span(start_idx + end_lb);
-                        let fonts = font_system.get_font_matches(attrs);
+                        let fonts = self.font_system.get_font_matches(attrs);
                         let family = attrs.family();
 
-                        let mut font_iter =
-                            FontFallbackIter::new(font_system, &fonts, &family, &[], attrs.weight);
+                        let mut font_iter = FontFallbackIter::new(
+                            self.font_system,
+                            &fonts,
+                            &family,
+                            &[],
+                            attrs.weight,
+                        );
 
                         if let Some(font) = font_iter.next() {
-                            let mut glyphs = Vec::new();
+                            let (mut glyphs, mut faces) = (Vec::new(), Vec::new());
                             let scratch = font_iter.shape_caches();
                             shape_fallback(
                                 scratch,
                                 &mut glyphs,
+                                &mut faces,
                                 &font,
                                 &probe_text,
                                 attrs_list,
@@ -599,56 +646,54 @@ impl ShapeSpan {
                 }
             }
             if start_word < start_lb {
-                words.push(ShapeWord::new(
-                    font_system,
-                    line,
-                    attrs_list,
+                self.push_word(
                     (span_range.start + start_word)..(span_range.start + start_lb),
                     level,
                     false,
-                ));
+                );
             }
             if start_lb < end_lb {
                 for (i, c) in span[start_lb..end_lb].char_indices() {
                     // assert!(c.is_whitespace());
-                    words.push(ShapeWord::new(
-                        font_system,
-                        line,
-                        attrs_list,
+                    self.push_word(
                         (span_range.start + start_lb + i)
                             ..(span_range.start + start_lb + i + c.len_utf8()),
                         level,
                         true,
-                    ));
+                    );
                 }
             }
             start_word = end_lb;
         }
 
-        // Reverse glyphs in RTL lines
-        if line_rtl {
-            for word in &mut words {
-                word.glyphs.reverse();
+        // Put the glyphs of each word in the direction of the line, and the words as well.
+        let against = self.rtl != level.is_rtl();
+        if against {
+            self.glyphs[first_glyph..].reverse();
+            // Each word ends now where it started, as seen from the other end.
+            let (first, last) = (first_glyph, self.glyphs.len());
+            let blanks: Vec<bool> = self.words[first_word..].iter().map(|w| w.blank()).collect();
+            let mut ends: Vec<usize> = self.words[first_word - 1..]
+                .iter()
+                .map(|w| w.glyph())
+                .collect();
+            ends.pop();
+            let mirrored = ends.into_iter().zip(blanks).rev();
+            for (word, (start, blank)) in self.words[first_word..].iter_mut().zip(mirrored) {
+                *word = WordEnd::new(first + last - start, blank);
             }
         }
-
-        // Reverse words in spans that do not match line direction
-        if line_rtl != level.is_rtl() {
-            words.reverse();
+        // The first step turned the glyphs around as well.
+        if self.rtl != against {
+            for ends in self.words[first_word - 1..].windows(2) {
+                self.glyphs[ends[0].glyph()..ends[1].glyph()].reverse();
+            }
         }
-
-        Self { level, words }
+        self.spans.push(Span {
+            level,
+            words: first_word as u32 - 1..self.words.len() as u32 - 1,
+        });
     }
-}
-
-/// A shaped line (or paragraph)
-#[derive(Clone, Debug)]
-pub struct ShapeLine {
-    /// Whether the paragraph goes from right to left.
-    pub rtl: bool,
-    /// Its parts that go in one direction, in the order of the text.
-    pub spans: Vec<ShapeSpan>,
-    ellipsis_span: Option<ShapeSpan>,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -746,7 +791,6 @@ impl ShapeLine {
         attrs_list: &AttrsList,
         tab_width: u16,
     ) -> Self {
-        let mut spans = Vec::new();
         let bidi = unicode_bidi::BidiInfo::new(line, None);
         let rtl = if bidi.paragraphs.is_empty() {
             false
@@ -755,6 +799,17 @@ impl ShapeLine {
         };
 
         log::trace!("Line {}: '{}'", if rtl { "RTL" } else { "LTR" }, line);
+
+        let mut out = Builder {
+            font_system,
+            line,
+            attrs_list,
+            rtl,
+            spans: Vec::new(),
+            words: vec![WordEnd::new(0, false)],
+            glyphs: Vec::with_capacity(line.len()),
+            faces: Vec::new(),
+        };
 
         for para_info in &bidi.paragraphs {
             let line_rtl = para_info.level.is_rtl();
@@ -776,48 +831,62 @@ impl ShapeLine {
             {
                 if new_level != run_level {
                     // End of the previous run, start of a new one.
-                    spans.push(ShapeSpan::new(
-                        font_system,
-                        line,
-                        attrs_list,
-                        start..i,
-                        line_rtl,
-                        run_level,
-                    ));
+                    out.push_span(start..i, run_level);
                     start = i;
                     run_level = new_level;
                 }
             }
-            spans.push(ShapeSpan::new(
-                font_system,
-                line,
-                attrs_list,
-                start..line_range.end,
-                line_rtl,
-                run_level,
-            ));
+            out.push_span(start..line_range.end, run_level);
         }
 
         // Adjust for tabs
-        let mut x = 0.0;
-        for span in &mut spans {
-            for word in &mut span.words {
-                for glyph in &mut word.glyphs {
-                    if line.get(glyph.start..glyph.end) == Some("\t") {
-                        // Tabs are shaped as spaces, so they will always have the x_advance of a space.
-                        let tab_x_advance = f32::from(tab_width) * glyph.x_advance;
-                        let tab_stop = ((x / tab_x_advance).floor() + 1.0) * tab_x_advance;
-                        glyph.x_advance = tab_stop - x;
-                    }
-                    x += glyph.x_advance;
+        if line.contains('\t') {
+            let mut x = 0.0;
+            for glyph in &mut out.glyphs {
+                if line.get(glyph.start as usize..glyph.end as usize) == Some("\t") {
+                    // Tabs are shaped as spaces, so they will always have the x_advance of a space.
+                    let tab_x_advance = f32::from(tab_width) * glyph.x_advance;
+                    let tab_stop = ((x / tab_x_advance).floor() + 1.0) * tab_x_advance;
+                    glyph.x_advance = tab_stop - x;
                 }
+                x += glyph.x_advance;
             }
         }
 
+        // Lines are kept for long.
+        out.words.shrink_to_fit();
+        out.glyphs.shrink_to_fit();
+        out.faces.shrink_to_fit();
         Self {
             rtl,
-            spans,
+            spans: out.spans.into(),
+            words: out.words,
+            glyphs: out.glyphs,
+            faces: out.faces,
             ellipsis_span: None,
+        }
+    }
+
+    /// All glyphs, without those of the ellipsis. A line from right to left has them in this order.
+    pub fn glyphs(&self) -> &[ShapeGlyph] {
+        let words = self.spans.last().map_or(0, |span| span.words.end);
+        &self.glyphs[..self.words[words as usize].glyph()]
+    }
+    /// The faces of the glyphs, and perhaps others.
+    pub fn faces(&self) -> &[ShapeFace] {
+        &self.faces
+    }
+    /// The number of parts between which the line can break, with each white space for itself.
+    pub fn word_count(&self) -> usize {
+        self.spans.iter().map(Span::len).sum()
+    }
+    /// A word of a span.
+    fn word(&self, span: &Span, i: usize) -> Word<'_> {
+        let i = span.words.start as usize + i;
+        let (start, end) = (self.words[i], self.words[i + 1]);
+        Word {
+            blank: end.blank(),
+            glyphs: &self.glyphs[start.glyph()..end.glyph()],
         }
     }
 
@@ -953,17 +1022,28 @@ impl ShapeLine {
         vl.w += width;
     }
 
-    /// Returns the words for a given span index, handling the ellipsis sentinel.
-    fn get_span_words(&self, span_index: usize) -> &[ShapeWord] {
+    /// Returns the span for a given span index, handling the ellipsis sentinel.
+    fn span(&self, span_index: usize) -> &Span {
         if span_index == ELLIPSIS_SPAN {
-            &self
-                .ellipsis_span
-                .as_ref()
-                .expect("ellipsis_span not set")
-                .words
+            self.ellipsis_span.as_ref().expect("ellipsis_span not set")
         } else {
-            &self.spans[span_index].words
+            &self.spans[span_index]
         }
+    }
+    /// The words of a range, with those glyphs that belong to it.
+    fn words_of<'a>(&'a self, range: &VlRange) -> impl Iterator<Item = &'a [ShapeGlyph]> + use<'a> {
+        let (span, start, end) = (self.span(range.span), range.start, range.end);
+        // If ending_glyph is not 0 we need to include glyphs from the ending_word
+        (start.word..end.word + usize::from(end.glyph != 0)).map(move |i| {
+            let glyphs = self.word(span, i).glyphs;
+            let last = if i == end.word {
+                end.glyph
+            } else {
+                glyphs.len()
+            };
+            let first = if i == start.word { start.glyph } else { 0 };
+            &glyphs[first..last]
+        })
     }
 
     /// Breaks the paragraph into lines, which replace those in `layout_lines`.
@@ -1037,8 +1117,9 @@ impl ShapeLine {
                     // Create the word ranges that fits in a visual line
                     if self.rtl != span.level.is_rtl() {
                         // incongruent directions
-                        let mut fitting_start = WordGlyphPos::new(span.words.len(), 0);
-                        for (i, word) in span.words.iter().enumerate().rev() {
+                        let mut fitting_start = WordGlyphPos::new(span.len(), 0);
+                        for i in (0..span.len()).rev() {
+                            let word = self.word(span, i);
                             let word_width = word.width(font_size);
                             // Addition in the same order used to compute the final width, so that
                             // relayouts with that width as the `line_width` will produce the same
@@ -1059,10 +1140,8 @@ impl ShapeLine {
                                 if word_range_width > 0. {
                                     // Current word causing a wrap is not whitespace, so we ignore the
                                     // previous word if it's a whitespace
-                                    let trailing_blank = span
-                                        .words
-                                        .get(i + 1)
-                                        .is_some_and(|previous_word| previous_word.blank);
+                                    let trailing_blank =
+                                        i + 1 < span.len() && self.word(span, i + 1).blank;
 
                                     if trailing_blank {
                                         self.add_to_visual_line(
@@ -1122,7 +1201,8 @@ impl ShapeLine {
                     } else {
                         // congruent direction
                         let mut fitting_start = WordGlyphPos::ZERO;
-                        for (i, word) in span.words.iter().enumerate() {
+                        for i in 0..span.len() {
+                            let word = self.word(span, i);
                             let word_width = word.width(font_size);
                             if current_visual_line.w + (word_range_width + word_width) <= max_width
                                 // Include one blank word over the width limit since it won't be
@@ -1137,7 +1217,7 @@ impl ShapeLine {
                                 word_range_width += word_width;
                             } else {
                                 // If we had a previous range, commit that line before the next word.
-                                let trailing_blank = i > 0 && span.words[i - 1].blank;
+                                let trailing_blank = i > 0 && self.word(span, i - 1).blank;
                                 if word_range_width > 0. {
                                     // Current word causing a wrap is not whitespace, so we ignore the
                                     // previous word if it's a whitespace.
@@ -1191,7 +1271,7 @@ impl ShapeLine {
                             &mut current_visual_line,
                             span_index,
                             fitting_start,
-                            WordGlyphPos::new(span.words.len(), 0),
+                            WordGlyphPos::new(span.len(), 0),
                             word_range_width,
                         );
                     }
@@ -1229,25 +1309,30 @@ impl ShapeLine {
             let mut process_range = |range: Range<usize>| {
                 for r in &visual_line.ranges[range] {
                     let is_ellipsis = r.span == ELLIPSIS_SPAN;
-                    let span_words = self.get_span_words(r.span);
-                    // If ending_glyph is not 0 we need to include glyphs from the ending_word
-                    let end = r.end.word + usize::from(r.end.glyph != 0);
-                    for (i, word) in span_words.iter().enumerate().take(end).skip(r.start.word) {
-                        let included_glyphs = match (i == r.start.word, i == r.end.word) {
-                            (false, false) => &word.glyphs[..],
-                            (true, false) => &word.glyphs[r.start.glyph..],
-                            (false, true) => &word.glyphs[..r.end.glyph],
-                            (true, true) => &word.glyphs[r.start.glyph..r.end.glyph],
-                        };
-
-                        for glyph in included_glyphs {
+                    for word in self.words_of(r) {
+                        for glyph in word {
+                            let face = &self.faces[glyph.face as usize];
                             let x_advance = glyph.width(font_size);
                             if self.rtl {
                                 x -= x_advance;
                             }
                             let y_advance = font_size * glyph.y_advance;
-                            let mut layout_glyph =
-                                glyph.layout(font_size, x, y, x_advance, r.level);
+                            let mut layout_glyph = LayoutGlyph {
+                                start: glyph.start as usize,
+                                end: glyph.end as usize,
+                                font_size,
+                                font_id: face.font_id,
+                                font_weight: face.font_weight,
+                                glyph_id: glyph.glyph_id,
+                                x,
+                                y,
+                                w: x_advance,
+                                level: r.level,
+                                x_offset: glyph.x_offset,
+                                y_offset: glyph.y_offset,
+                                metadata: face.metadata,
+                                fake_italic: face.fake_italic,
+                            };
                             // Fix ellipsis glyph indices: point both start and
                             // end to the elision boundary so that hit-detection
                             // places the cursor at the seam between visible and
@@ -1274,8 +1359,8 @@ impl ShapeLine {
                                 x += x_advance;
                             }
                             y += y_advance;
-                            max_ascent = max_ascent.max(font_size * glyph.ascent);
-                            max_descent = max_descent.max(font_size * glyph.descent);
+                            max_ascent = max_ascent.max(font_size * face.ascent);
+                            max_descent = max_descent.max(font_size * face.descent);
                         }
                     }
                 }

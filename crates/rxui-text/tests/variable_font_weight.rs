@@ -22,10 +22,15 @@ fn variable_font_all_weights_match() {
             .family(Family::Name("Inter Variable"))
             .weight(Weight(w));
         let line = ShapeLine::new(&mut font_system, "Hello", &AttrsList::new(&attrs), 8);
-        let glyphs = &line.spans[0].words[0].glyphs;
+        let glyphs = line.glyphs();
         assert_eq!(glyphs.len(), 5, "Weight {w}");
         for glyph in glyphs {
-            let family = &font_system.db().face(glyph.font_id).unwrap().families[0].0;
+            let family = &font_system
+                .db()
+                .face(line.faces()[glyph.face as usize].font_id)
+                .unwrap()
+                .families[0]
+                .0;
             assert_eq!(family, "Inter Variable", "Weight {w}");
         }
         advances.push(glyphs[0].x_advance);

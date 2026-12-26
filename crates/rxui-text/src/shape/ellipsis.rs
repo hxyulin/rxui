@@ -2,7 +2,9 @@
 // From cosmic-text 0.19.0, src/shape.rs. Copyright (c) 2022 System76. Changed; see CHANGES.md.
 
 //! Lines that show an ellipsis in place of what does not fit.
-use super::{ShapeLine, ShapeSpan, ShapeWord, SpanWordGlyphPos, VisualLine, VlRange, WordGlyphPos};
+use super::{
+    ShapeLine, Span, SpanWordGlyphPos, VisualLine, VlRange, Word, WordEnd, WordGlyphPos, shape_word,
+};
 use crate::{AttrsList, Ellipsize, FontSystem};
 use std::ops::Range;
 
@@ -28,21 +30,26 @@ impl ShapeLine {
         // The level here is a placeholder; the actual level used for BiDi reordering
         // is set on the VlRange when the ellipsis is inserted during layout.
         let level = self.level();
-        let mut shape = |text: &str| {
-            ShapeWord::new(font_system, text, &attrs_list, 0..text.len(), level, false)
-        };
+        let start = self.glyphs.len();
         // TODO: maybe do CJK ellipsis
-        let mut word = shape("\u{2026}");
-        // did we fail to shape it?
-        if word.glyphs.iter().all(|g| g.glyph_id == 0) {
-            word = shape("...");
+        for text in ["\u{2026}", "..."] {
+            // did we fail to shape it?
+            if self.glyphs[start..].iter().any(|g| g.glyph_id != 0) {
+                break;
+            }
+            self.glyphs.truncate(start);
+            let range = 0..text.len();
+            let (glyphs, faces) = (&mut self.glyphs, &mut self.faces);
+            shape_word(font_system, text, &attrs_list, range, level, glyphs, faces);
         }
         if self.rtl {
-            word.glyphs.reverse();
+            self.glyphs[start..].reverse();
         }
-        self.ellipsis_span = Some(ShapeSpan {
+        self.words.push(WordEnd::new(self.glyphs.len(), false));
+        let words = self.words.len() as u32;
+        self.ellipsis_span = Some(Span {
             level,
-            words: vec![word],
+            words: words - 2..words - 1,
         });
         self
     }
@@ -73,7 +80,6 @@ impl ShapeLine {
             self.layout_middle(
                 current_visual_line,
                 font_size,
-                &self.spans,
                 start_opt,
                 self.rtl,
                 width,
@@ -83,7 +89,6 @@ impl ShapeLine {
             self.layout_spans(
                 current_visual_line,
                 font_size,
-                &self.spans,
                 start_opt,
                 self.rtl,
                 width,
@@ -115,7 +120,7 @@ impl ShapeLine {
     }
 
     fn get_glyph_start_end(
-        word: &ShapeWord,
+        word: Word<'_>,
         start: SpanWordGlyphPos,
         span_index: usize,
         word_idx: usize,
@@ -133,7 +138,7 @@ impl ShapeLine {
     }
 
     fn fit_glyphs(
-        word: &ShapeWord,
+        word: Word<'_>,
         font_size: f32,
         start: SpanWordGlyphPos,
         span_index: usize,
@@ -183,22 +188,22 @@ impl ShapeLine {
         &self,
         current_visual_line: &mut VisualLine,
         font_size: f32,
-        spans: &[ShapeSpan],
         start_opt: Option<SpanWordGlyphPos>,
         rtl: bool,
         max_width: f32,
         ellipsis_w: f32,
         direction: LayoutDirection,
     ) {
+        let spans = &self.spans;
         let span_count = spans.len();
 
         let mut total_w: f32 = 0.0;
 
         // Against the direction of the line, the first word is the last one of its span.
-        let start = start_opt.unwrap_or_else(|| match spans.first() {
+        let start = start_opt.unwrap_or_else(|| match self.spans.first() {
             Some(span) if rtl != span.level.is_rtl() => SpanWordGlyphPos {
                 span: 0,
-                word: span.words.len(),
+                word: span.len(),
                 glyph: 0,
             },
             _ => SpanWordGlyphPos::ZERO,
@@ -214,7 +219,7 @@ impl ShapeLine {
             let mut word_range_width = 0.;
 
             let span = &spans[span_index];
-            let word_count = span.words.len();
+            let word_count = span.len();
 
             let starting_word_index = if span_index == start.span {
                 start.word
@@ -240,7 +245,7 @@ impl ShapeLine {
                 (LayoutDirection::Backward, false) => (0..word_count).collect(),
             };
             for word_idx in word_indices {
-                let word = &span.words[word_idx];
+                let word = self.word(span, word_idx);
                 let word_width = if span_index == start.span && word_idx == start.word {
                     let (start_glyph_pos, end_glyph_pos) =
                         Self::get_glyph_start_end(word, start, span_index, word_idx, congruent);
@@ -257,8 +262,7 @@ impl ShapeLine {
                         && (
                             // if this  word doesn't fit, then we have an overflow
                             (total_w + word_range_width + word_width > max_width)
-                                || (Self::remaining_content_exceeds(
-                                    spans,
+                                || (self.remaining_content_exceeds(
                                     font_size,
                                     span_index,
                                     word_idx,
@@ -310,11 +314,11 @@ impl ShapeLine {
                         // words beyond start.word that belong to a previous line.
                         // For the backward direction (congruent span), the word
                         // indices are (start.word..word_count).rev() and
-                        // span.words.len() is the correct end.
+                        // span.len() is the correct end.
                         let range_end = if span_index == start.span && !congruent {
                             start.word_glyph_pos()
                         } else {
-                            WordGlyphPos::new(span.words.len(), 0)
+                            WordGlyphPos::new(span.len(), 0)
                         };
                         (WordGlyphPos::new(word_idx, glyph_end), range_end)
                     };
@@ -341,10 +345,7 @@ impl ShapeLine {
                     let (start_pos, end_pos) = if word_forward {
                         (WordGlyphPos::ZERO, start.word_glyph_pos())
                     } else {
-                        (
-                            start.word_glyph_pos(),
-                            WordGlyphPos::new(span.words.len(), 0),
-                        )
+                        (start.word_glyph_pos(), WordGlyphPos::new(span.len(), 0))
                     };
 
                     self.add_to_visual_line(
@@ -364,17 +365,14 @@ impl ShapeLine {
             total_w += word_range_width;
             let (start_pos, end_pos) = if congruent {
                 if span_index == start.span {
-                    (
-                        start.word_glyph_pos(),
-                        WordGlyphPos::new(span.words.len(), 0),
-                    )
+                    (start.word_glyph_pos(), WordGlyphPos::new(span.len(), 0))
                 } else {
-                    (WordGlyphPos::ZERO, WordGlyphPos::new(span.words.len(), 0))
+                    (WordGlyphPos::ZERO, WordGlyphPos::new(span.len(), 0))
                 }
             } else if span_index == start.span {
                 (WordGlyphPos::ZERO, start.word_glyph_pos())
             } else {
-                (WordGlyphPos::ZERO, WordGlyphPos::new(span.words.len(), 0))
+                (WordGlyphPos::ZERO, WordGlyphPos::new(span.len(), 0))
             };
 
             self.add_to_visual_line(
@@ -392,7 +390,7 @@ impl ShapeLine {
     }
 
     fn remaining_content_exceeds(
-        spans: &[ShapeSpan],
+        &self,
         font_size: f32,
         span_index: usize,
         word_idx: usize,
@@ -414,7 +412,7 @@ impl ShapeLine {
             (LayoutDirection::Backward, false) => word_idx + 1..word_count,
         };
         for wi in word_range {
-            acc += spans[span_index].words[wi].width(font_size);
+            acc += self.word(&self.spans[span_index], wi).width(font_size);
             if acc > threshold {
                 return true;
             }
@@ -426,8 +424,9 @@ impl ShapeLine {
             LayoutDirection::Backward => start_span..span_index,
         };
         for si in span_range {
-            for w in &spans[si].words {
-                acc += w.width(font_size);
+            let span = &self.spans[si];
+            for wi in 0..span.len() {
+                acc += self.word(span, wi).width(font_size);
                 if acc > threshold {
                     return true;
                 }
@@ -441,7 +440,6 @@ impl ShapeLine {
         &self,
         current_visual_line: &mut VisualLine,
         font_size: f32,
-        spans: &[ShapeSpan],
         start_opt: Option<SpanWordGlyphPos>,
         rtl: bool,
         width: f32,
@@ -453,7 +451,6 @@ impl ShapeLine {
             self.layout_spans(
                 &mut test_line,
                 font_size,
-                spans,
                 start_opt,
                 rtl,
                 width,
@@ -470,7 +467,6 @@ impl ShapeLine {
         self.layout_spans(
             &mut starting_line,
             font_size,
-            spans,
             start_opt,
             rtl,
             width / 2.0,
@@ -500,7 +496,6 @@ impl ShapeLine {
                 self.layout_spans(
                     &mut ending_line,
                     font_size,
-                    spans,
                     Some(start),
                     rtl,
                     (width - starting_line.w - ellipsis_w).max(0.0),
@@ -545,21 +540,11 @@ impl ShapeLine {
 
     fn byte_range_of_vlrange(&self, r: &VlRange) -> Option<(usize, usize)> {
         debug_assert_ne!(r.span, ELLIPSIS_SPAN);
-        let words = self.get_span_words(r.span);
         let mut min_byte = usize::MAX;
         let mut max_byte = 0usize;
-        let end_word = r.end.word + usize::from(r.end.glyph != 0);
-        for (i, word) in words.iter().enumerate().take(end_word).skip(r.start.word) {
-            let included_glyphs = match (i == r.start.word, i == r.end.word) {
-                (false, false) => &word.glyphs[..],
-                (true, false) => &word.glyphs[r.start.glyph..],
-                (false, true) => &word.glyphs[..r.end.glyph],
-                (true, true) => &word.glyphs[r.start.glyph..r.end.glyph],
-            };
-            for glyph in included_glyphs {
-                min_byte = min_byte.min(glyph.start);
-                max_byte = max_byte.max(glyph.end);
-            }
+        for glyph in self.words_of(r).flatten() {
+            min_byte = min_byte.min(glyph.start as usize);
+            max_byte = max_byte.max(glyph.end as usize);
         }
         if min_byte <= max_byte {
             Some((min_byte, max_byte))
@@ -601,20 +586,14 @@ impl ShapeLine {
     /// Returns the maximum byte offset across all glyphs in all non-ellipsis spans.
     /// This effectively gives the byte length of the original shaped text.
     fn max_byte_offset(&self) -> usize {
-        self.spans
-            .iter()
-            .flat_map(|span| span.words.iter())
-            .flat_map(|word| word.glyphs.iter())
-            .map(|g| g.end)
-            .max()
-            .unwrap_or(0)
+        let ends = self.glyphs().iter().map(|g| g.end as usize);
+        ends.max().unwrap_or(0)
     }
 
     /// Returns the width of the ellipsis in the given font size.
     fn ellipsis_w(&self, font_size: f32) -> f32 {
-        self.ellipsis_span
-            .as_ref()
-            .map_or(0.0, |s| s.words.iter().map(|w| w.width(font_size)).sum())
+        let span = self.ellipsis_span.as_ref();
+        span.map_or(0., |span| self.word(span, 0).width(font_size))
     }
 
     /// Creates a `VlRange` for the ellipsis with the give`BiDi`Di level.

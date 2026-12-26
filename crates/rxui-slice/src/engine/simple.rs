@@ -161,19 +161,18 @@ impl Learned {
         let attrs = cosmic::AttrsList::new(&fonts.attrs(style));
         let fonts = fonts.set(set);
         let line = cosmic::ShapeLine::new(fonts, " ", &attrs, 8);
-        let span = line.spans.into_iter().next()?;
-        let glyph = span.words.first()?.glyphs.first()?.clone();
-        let font = fonts.get_font(glyph.font_id, glyph.font_weight)?;
-        let index = fonts.db().face(glyph.font_id)?.index;
+        let face = line.faces()[line.glyphs().first()?.face as usize];
+        let font = fonts.get_font(face.font_id, face.font_weight)?;
+        let index = fonts.db().face(face.font_id)?.index;
         let features: &[_] = if style.tabular { &[(*b"tnum", 1)] } else { &[] };
         Some(Self {
             set,
-            font: glyph.font_id,
-            weight: glyph.font_weight.0,
-            italic: glyph.fake_italic,
+            font: face.font_id,
+            weight: face.font_weight.0,
+            italic: face.fake_italic,
             units_per_em: f32::from(font.metrics().units_per_em),
-            ascent: glyph.ascent,
-            descent: glyph.descent,
+            ascent: face.ascent,
+            descent: face.descent,
             attrs,
             rules: FontRules::new(&font, index, features),
             tables: Default::default(),
@@ -267,18 +266,19 @@ impl Learned {
         glyphs: &mut Vec<Glyph>,
     ) -> Option<()> {
         let word = &chars[range.clone()];
-        let shaped = cosmic::ShapeWord::new(
+        let (mut shaped, mut faces) = (Vec::new(), Vec::new());
+        cosmic::shape_word(
             fonts.set(self.set),
             text,
             &self.attrs,
             word[0].start as usize..chars[range.end].start as usize,
             cosmic::Level::ltr(),
-            false,
-        )
-        .glyphs;
+            &mut shaped,
+            &mut faces,
+        );
         // Another font can have another height, and vertical offsets are rare.
         if shaped.iter().any(|glyph| {
-            glyph.font_id != self.font
+            faces[glyph.face as usize].font_id != self.font
                 || glyph.glyph_id == 0
                 || glyph.y_offset != 0.
                 || glyph.y_advance != 0.
@@ -295,7 +295,7 @@ impl Learned {
             && !word.iter().any(|c| rules.blocks(c.index))
             && !word.windows(2).any(|c| rules.joins(c[0].index, c[1].index))
             && word.iter().zip(&shaped).all(|(char, glyph)| {
-                glyph.start == char.start as usize && rules.has_glyph(char.index, glyph.glyph_id)
+                glyph.start == u32::from(char.start) && rules.has_glyph(char.index, glyph.glyph_id)
             })
             && shaped[0].x_offset == 0.;
         if !simple {
