@@ -350,8 +350,7 @@ fn image_color(in: Fragment) -> vec4f {
 @fragment fn instance_fragment(in: Fragment) -> @location(0) vec4f {
     if in.kind >= LINE && in.kind < GRADIENT { return canvas_color(in); }
     if in.kind == GLYPH {
-        // Each pixel is in the middle of a texel. A filter has to round there, and a GPU does not
-        // round in the same way each time.
+        // Each pixel is in the middle of a texel, so a filter could only add an error.
         if in.border == 1.0 {
             return premultiplied(in.color, textureLoad(first, vec2i(in.local), 0).r);
         }

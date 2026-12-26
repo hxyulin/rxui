@@ -223,9 +223,14 @@ odd number of pixels. The CPU backend can therefore move the pixels of such boxe
 they start between two pixels, as the bars of a chart do.
 
 **Glyphs without a filter.** A glyph with one texel per pixel is on whole pixels, so each pixel is in the middle of
-a texel. A linear filter has to round exactly there. An Intel GPU did not always round in the same way: about one
-picture in several thousand had one glyph pixel that was one step darker or lighter, with the same input. So the
-shaders read the texel without a filter. Only scaled glyphs need one.
+a texel. The shaders read this texel without a filter, which could only add an error. Scaled glyphs need the filter.
+
+**Rare wrong pixels on an Intel GPU.** With the same input, about one picture in ten thousand had one pixel with
+another color. The cause is not known. Two cases were in letters, and the one with known values was one step
+of a color away. A third was a pixel of the background that became darker, which no glyph in a light color can do.
+Data that is missing or old would change more than one pixel, so a mistake of RXUI is unlikely but not
+excluded. Reading glyphs without a filter is not proven to help: in the same time, the shaders with the filter had
+one case in 19,934 pictures and those without it none in 19,479.
 
 **Dark shadows.** An Intel GPU also rounds a little differently when it blends dark shadows. One test therefore
 allows a few pixels more that are two steps away, on all systems but macOS.

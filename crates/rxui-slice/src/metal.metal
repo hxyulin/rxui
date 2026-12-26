@@ -364,8 +364,7 @@ fragment float4 instance_fragment(Fragment in [[stage_in]],
     if (in.kind >= LINE && in.kind < GRADIENT) return canvas_color(in, numbers);
     constexpr sampler linear_sampler(filter::linear, address::clamp_to_edge);
     if (in.kind == GLYPH) {
-        // Each pixel is in the middle of a texel. A filter has to round there, and a GPU does not
-        // round in the same way each time.
+        // Each pixel is in the middle of a texel, so a filter could only add an error.
         if (in.border == 1.0) return premultiplied(in.color, mask.read(uint2(in.local)).r);
         return premultiplied(in.color, mask.sample(linear_sampler, in.local, level(0)).r);
     }
