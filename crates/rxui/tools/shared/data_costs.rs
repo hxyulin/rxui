@@ -271,7 +271,7 @@ pub fn run() {
     });
 
     let mut menu = Run::new("menu, closed, 10 items", bar, |d, ui| {
-        let all = items(&d.on).fold(Menu::new("File"), Menu::item);
+        let all = Menu::new("File").items(items(&d.on));
         ui.add(menu(&d.is_open, &all));
     });
     menu.cost("open or close", |d, _, _| d.is_open.toggle());

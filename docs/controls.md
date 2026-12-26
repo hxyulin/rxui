@@ -51,10 +51,10 @@ margin, `disabled`, a tooltip and other properties.
 | Button | `ui.button("Save")`, with `primary()`, `quiet()` or `danger()`. `ui.icon_button(Icon::X, "Close")` |
 | Input | `ui.text_input(&name)`, `ui.text_area(&text)`, see [Text](text.md#inputs) |
 | Checkbox, switch | `checkbox(&is_on, "Wrap")`, `switch(&is_on, "Wi-Fi")`. With a `Value<Checked>`, a checkbox can be mixed |
-| Choice of a few | `radio(&unit).option(..)`, `segmented(&unit).option(..)` |
+| Choice of a few | `radio(&unit).option(..)`, `segmented(&unit).option(..)`. For options from data, `.options(all)`, also of a `select` |
 | Choice of many | `select(&size).option(..)`, `combobox(&items, \|item\| item.name.clone()).on_choose(..)` |
 | Number | `slider(&gain).range(0., 1.)`, `number_field(&size).range(6., 72.)` |
-| Tabs | `tabs(&page).tab(Page::Log, "Log")`. The content is `ui.switch(&page, ..)` below it |
+| Tabs | `tabs(&page).tab(Page::Log, "Log")`, or `.tabs(all)`. The content is `ui.switch(&page, ..)` below it |
 | Disclosure | `disclosure(&is_open, "Advanced")`. The content is `ui.when(..)` below it |
 | Split | `split_row(&position, ui.content(..), ui.content(..)).min(120., 240.)`, `split_column(..)` |
 | Field | `field("Name").help("..").error(&mistake).show(ui, \|ui\| ..)` |

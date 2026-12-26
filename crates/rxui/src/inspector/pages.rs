@@ -78,10 +78,8 @@ impl Panel {
                     if windows.len() < 2 {
                         return;
                     }
-                    let all = windows.into_iter().map(|window| (window.id, window.title));
-                    let choice = all.fold(select(&this.window), |select, (id, title)| {
-                        select.option(Some(id), title)
-                    });
+                    let all = windows.into_iter();
+                    let choice = select(&this.window).options(all.map(|w| (Some(w.id), w.title)));
                     ui.add(choice).max_width(200.).accessibility_label("Window");
                 });
             });

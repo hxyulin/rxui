@@ -123,7 +123,7 @@ impl Data {
                 });
                 MenuItem::new(title).on_click(sort)
             });
-            bar.menu(order.into_iter().fold(Menu::new("Sort by"), Menu::item));
+            bar.menu(Menu::new("Sort by").items(order));
         })
     }
     fn nodes(&self) -> impl Control<Self> + use<> {

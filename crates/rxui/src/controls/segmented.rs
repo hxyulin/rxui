@@ -46,6 +46,11 @@ impl<T: Clone + PartialEq + 'static> Segmented<T> {
         self.0.add(value, label.into());
         self
     }
+    /// Adds options from data: `.options(units.iter().map(|unit| (*unit, unit.name())))`.
+    pub fn options<L: Into<Text>>(self, all: impl IntoIterator<Item = (T, L)>) -> Self {
+        all.into_iter()
+            .fold(self, |all, (value, label)| all.option(value, label))
+    }
     /// The user cannot choose the option with this value, which is one of those before.
     pub fn disable(mut self, value: T) -> Self {
         self.0.disable(&value);

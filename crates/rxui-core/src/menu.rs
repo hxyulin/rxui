@@ -277,6 +277,10 @@ impl Menu {
     pub fn item(self, item: MenuItem) -> Self {
         self.entry(MenuEntry::Item(item))
     }
+    /// Adds items from data.
+    pub fn items(self, items: impl IntoIterator<Item = MenuItem>) -> Self {
+        items.into_iter().fold(self, Self::item)
+    }
     /// Adds an item that macOS or a text field knows.
     pub fn role(self, role: MenuRole) -> Self {
         self.entry(MenuEntry::Role(role))

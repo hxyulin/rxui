@@ -63,6 +63,11 @@ impl<T: Clone + PartialEq + 'static> Select<T> {
         });
         self
     }
+    /// Adds options from data: `.options(units.iter().map(|unit| (*unit, unit.name())))`.
+    pub fn options<L: Into<String>>(self, all: impl IntoIterator<Item = (T, L)>) -> Self {
+        all.into_iter()
+            .fold(self, |all, (value, label)| all.option(value, label))
+    }
     /// The user cannot choose the option with this value, which is one of those before.
     pub fn disable(mut self, value: T) -> Self {
         for option in self.options.iter_mut().filter(|o| o.value == value) {

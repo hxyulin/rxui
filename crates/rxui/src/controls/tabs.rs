@@ -47,6 +47,11 @@ impl<T: Clone + PartialEq + 'static> Tabs<T> {
         self.0.add(page, label.into());
         self
     }
+    /// Adds tabs from data: `.tabs(files.iter().map(|file| (file.id, &file.name)))`.
+    pub fn tabs<L: Into<Text>>(self, all: impl IntoIterator<Item = (T, L)>) -> Self {
+        all.into_iter()
+            .fold(self, |all, (page, label)| all.tab(page, label))
+    }
     /// The user cannot choose the tab of this page, which is one of those before.
     pub fn disable(mut self, page: T) -> Self {
         self.0.disable(&page);
