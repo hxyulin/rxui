@@ -418,6 +418,13 @@ fn difference(a: &[u8], b: &[u8]) -> (u8, usize) {
     }
     (largest, pixels)
 }
+/// How many pixels differ by more than `limit`.
+fn far_pixels(a: &[u8], b: &[u8], limit: u8) -> usize {
+    let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
+    let is_far =
+        |(a, b): &(&[u8; 4], &[u8; 4])| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > limit);
+    a.iter().zip(b).filter(is_far).count()
+}
 /// A GPU is up to 1.6 steps away from the exact value in dark colors, and the CPU backend at most
 /// 0.52. So one of 1000 pixels of the CPU may differ by two more from those of a GPU.
 fn assert_close(name: &str, a: &[u8], other: &str, b: &[u8], tolerance: u8) {
@@ -431,12 +438,9 @@ fn assert_near(name: &str, a: &[u8], other: &str, b: &[u8], tolerance: u8, few: 
         limit = tolerance.max(1);
         rare = limit + 2;
     }
-    let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
-    let is_far =
-        |(a, b): &(&[u8; 4], &[u8; 4])| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > limit);
-    let far = a.iter().zip(b).filter(is_far).count();
+    let far = far_pixels(a, b, limit);
     assert!(
-        largest <= rare && far <= a.len() / few,
+        largest <= rare && far <= a.len() / 4 / few,
         "{name} and {other} differ by {largest} in one of {pixels} pixels, {far} are too far"
     );
 }
@@ -1398,7 +1402,18 @@ fn boxes_and_shadows_look_as_in_0_2() {
         for (name, picture) in scene.render_near(few) {
             save(&format!("boxes-{name}-{scale}"), &picture, scene.size);
             println!("{name} at {scale}: {:?}", difference(&picture, &expected));
-            assert_close(name, &picture, "0.2", &expected, 2 + ROUNDING);
+            if ROUNDING == 0 {
+                assert_close(name, &picture, "0.2", &expected, 2);
+                continue;
+            }
+            // The released 0.2 asks for `fwidth`, which such a GPU may answer once for four pixels.
+            // So a few pixels at its round corners are wrong.
+            let far = far_pixels(&picture, &expected, 2 + ROUNDING);
+            let all = expected.len() / 4;
+            assert!(
+                far <= all / 1000,
+                "{name} and 0.2: {far} of {all} are too far"
+            );
         }
     }
 }
