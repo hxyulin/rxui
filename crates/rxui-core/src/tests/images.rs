@@ -257,3 +257,100 @@ fn files_become_images() {
         "{error}"
     );
 }
+/// A PNG file of one color. It takes few bytes for each row.
+#[cfg(feature = "image-decoding")]
+fn gray_png(width: u32, height: u32, texts: &[usize]) -> Vec<u8> {
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, width, height);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::One);
+    for length in texts {
+        encoder
+            .add_ztxt_chunk("Comment".into(), " ".repeat(*length))
+            .unwrap();
+    }
+    let mut writer = encoder.write_header().unwrap();
+    let row = (width as usize).div_ceil(8);
+    writer
+        .write_image_data(&vec![0; row * height as usize])
+        .unwrap();
+    writer.finish().unwrap();
+    file
+}
+#[cfg(feature = "image-decoding")]
+#[test]
+fn a_file_with_too_many_pixels_is_refused_before_it_is_read() {
+    // The rows of this file would take 8 MB, and the image 268 MB.
+    let bomb = gray_png(8192, 8193, &[]);
+    assert!(bomb.len() < 100_000, "{}", bomb.len());
+    let error = Image::decode(&bomb).unwrap_err();
+    assert!(
+        matches!(error, ImageError::TooLarge { size: [8192, 8193] }),
+        "{error}"
+    );
+    assert!(std::error::Error::source(&error).is_none());
+    // The largest sizes that the header can state, with nothing behind it.
+    let mut header = gray_png(1, 1, &[]);
+    header.truncate(8 + 25);
+    header[16..24].copy_from_slice(&[0x7f, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff]);
+    let crc = crc32(&header[12..29]);
+    header[29..33].copy_from_slice(&crc.to_be_bytes());
+    header.extend([0, 0, 0, 0]);
+    header.extend(b"IDAT");
+    header.extend(crc32(b"IDAT").to_be_bytes());
+    // The library itself refuses it, because one row is above what it may take beside the pixels.
+    let error = Image::decode(&header).unwrap_err();
+    assert!(matches!(error, ImageError::Decode(_)), "{error}");
+    // A JPEG file states up to 65,535 on each side. This is its header with one gray component.
+    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0xff, 0xff, 0xff, 0xff];
+    jpeg.extend([1, 1, 0x11, 0]);
+    jpeg.extend([0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]);
+    let error = Image::decode(&jpeg).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ImageError::TooLarge {
+                size: [65535, 65535]
+            }
+        ),
+        "{error}"
+    );
+}
+#[cfg(feature = "image-decoding")]
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(!0, |crc, byte| {
+        (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+            (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg())
+        })
+    })
+}
+#[cfg(feature = "image-decoding")]
+#[test]
+fn long_images_and_texts_beside_the_pixels_are_no_error() {
+    // Longer than a texture of any GPU, but with few pixels.
+    let long = Image::decode(&gray_png(40_000, 2, &[1000])).unwrap();
+    assert_eq!(long.size(), [40_000, 2]);
+    assert_eq!(long.level(0).1[..4], [0, 0, 0, 255]);
+}
+#[cfg(feature = "image-decoding")]
+#[test]
+fn texts_in_a_file_have_a_limit() {
+    // 65 MB of spaces in a small file. The decoder skips the text or refuses the file.
+    let file = gray_png(8, 8, &[65 << 20]);
+    assert!(file.len() < 1 << 20, "{}", file.len());
+    match Image::decode(&file) {
+        Ok(image) => assert_eq!(image.size(), [8, 8]),
+        Err(error) => assert!(matches!(error, ImageError::Decode(_)), "{error}"),
+    }
+}
+#[cfg(feature = "image-decoding")]
+#[test]
+fn a_file_that_ends_early_is_an_error() {
+    let whole = gray_png(64, 64, &[]);
+    for length in 0..whole.len() - 16 {
+        assert!(
+            matches!(Image::decode(&whole[..length]), Err(ImageError::Decode(_))),
+            "{length}"
+        );
+    }
+}
