@@ -6,7 +6,7 @@
 //! [`FontRules`] tells which pairs need the shaper every time.
 use crate::{self as cosmic, AttrsList, AttrsOwned, FontSystem, ShapeFace, ShapeGlyph};
 use font_rules::{CHARS, FontRules, char_index};
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 mod font_rules;
 
@@ -47,7 +47,8 @@ pub(crate) struct Table {
     weight: fontdb::Weight,
     features: cosmic::FontFeatures,
     units_per_em: f32,
-    rules: FontRules,
+    /// The same for all weights.
+    rules: Arc<FontRules>,
     /// For words without and with Latin letters: a font can have separate rules for them.
     pairs: [Pairs; 2],
 }
@@ -55,7 +56,7 @@ pub(crate) struct Table {
 /// The tables of a [`FontSystem`]. They stay right if other fonts come.
 #[derive(Default)]
 pub(crate) struct Tables {
-    all: Vec<Box<Table>>,
+    all: Vec<Table>,
     /// The face and the table of each style.
     styles: Vec<(AttrsOwned, Option<(usize, ShapeFace)>)>,
 }
@@ -108,17 +109,23 @@ impl FontSystem {
         }
         let opened = self.get_font(font, weight)?;
         let index = self.db().face(font)?.index;
-        let tags: Vec<_> = (features.features.iter())
-            .map(|f| (*f.tag.as_bytes(), f.value))
-            .collect();
-        self.tables.all.push(Box::new(Table {
+        let mut same = self.tables.all.iter();
+        let rules = match same.find(|table| table.font == font && table.features == *features) {
+            Some(table) => table.rules.clone(),
+            None => {
+                let tags = features.features.iter();
+                let tags: Vec<_> = tags.map(|f| (*f.tag.as_bytes(), f.value)).collect();
+                Arc::new(FontRules::new(&opened, index, &tags))
+            }
+        };
+        self.tables.all.push(Table {
             font,
             weight,
             features: features.clone(),
             units_per_em: f32::from(opened.metrics().units_per_em),
-            rules: FontRules::new(&opened, index, &tags),
+            rules,
             pairs: Default::default(),
-        }));
+        });
         Some((self.tables.all.len() - 1, face))
     }
 }
