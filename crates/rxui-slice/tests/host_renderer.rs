@@ -13,7 +13,7 @@ use rxui_slice::{
 };
 use std::rc::Rc;
 
-const FONT: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/SourceSans3-Regular.otf");
+const FONT: &[u8] = include_bytes!("fonts/SourceSans3-Regular.otf");
 const SIZE: [u32; 2] = [200, 100];
 
 struct Hud {

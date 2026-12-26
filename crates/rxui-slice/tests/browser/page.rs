@@ -201,7 +201,7 @@ mod page {
         let rendering = if gpu { Rendering::Gpu } else { Rendering::Auto };
         let mut canvas = WebCanvas::new("rxui")
             .font(include_bytes!(
-                "../../../rxui/tests/fonts/SourceSans3-Regular.otf"
+                "../fonts/SourceSans3-Regular.otf"
             ))
             .theme_mode(rxui_slice::ThemeMode::Dark)
             .background(rxui_slice::Color::rgb(23, 26, 33))

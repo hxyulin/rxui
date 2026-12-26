@@ -7,7 +7,7 @@
 )]
 #![cfg(feature = "wgpu")]
 
-use rxui_draw::{
+use rxui_draw_02::{
     BoxShadow, CornerRadii, FramebufferOptions, GraphicsContext, Painter, Rect, ShapeDraw, Stroke,
     TextBuffer, TextDraw, TextRasterOptions, TextSystem, Transform2D,
 };
@@ -30,9 +30,9 @@ mod canvas;
 #[path = "metal_webgpu_window/mod.rs"]
 mod window;
 
-const SOURCE_SANS: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/SourceSans3-Regular.otf");
-const ARABIC: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/NotoSansArabic.ttf");
-const COLOR: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/TestColor.ttf");
+const SOURCE_SANS: &[u8] = include_bytes!("fonts/SourceSans3-Regular.otf");
+const ARABIC: &[u8] = include_bytes!("fonts/NotoSansArabic.ttf");
+const COLOR: &[u8] = include_bytes!("fonts/TestColor.ttf");
 
 const FAMILY: &str = "Source Sans 3";
 
@@ -1275,7 +1275,7 @@ impl Old {
         &mut self,
         scene: &Scene,
         shapes: &[ShapeDraw],
-        texts: &[(&str, rxui_draw::TextStyle, [f32; 2])],
+        texts: &[(&str, rxui_draw_02::TextStyle, [f32; 2])],
     ) -> Vec<u8> {
         let scale = scene.scale;
         let [width, height] = scene.size;
@@ -1435,7 +1435,7 @@ fn compare_text(name: &str, fonts: &[&[u8]], family: &str, lines: &[Line], toler
                 ..FontStyle::default()
             };
             scene.text(&mut engine, text, &style, [x, y]);
-            let mut style = rxui_draw::TextStyle::new()
+            let mut style = rxui_draw_02::TextStyle::new()
                 .family(family)
                 .font_size(size)
                 .weight(weight)
