@@ -100,6 +100,11 @@ pub trait AnyUi: Sealed {
 }
 /// Hides the private type in [`AnyUi`].
 pub struct SiteOf(Site);
+impl fmt::Debug for SiteOf {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SiteOf").finish_non_exhaustive()
+    }
+}
 
 /// Creates the elements of a view or a part of it.
 pub struct Ui<'a, V: 'static> {
