@@ -2,7 +2,7 @@
 //! tell the scripts their state. `check.mjs` builds, serves and drives it.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 use rxui_slice::{
-    Canvas, Color, ElementRef, Gradient, KeyCode, ListValue, Plot, Series, Stroke, Ui, Value, View,
+    Canvas, Color, ElementRef, Gradient, Image, KeyCode, ListValue, Plot, Series, Stroke, Ui, Value, View,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -83,6 +83,15 @@ impl View for Shapes {
                 .width(10.)
                 .height(10.)
                 .background(Gradient::down(red, blue));
+            // Four pixels, each shown as five by five: red, green, blue and white.
+            let pixels = [
+                [255, 0, 0, 255],
+                [0, 255, 0, 255],
+                [0, 0, 255, 255],
+                [255; 4],
+            ];
+            let image = Image::from_rgba8(2, 2, pixels.concat()).expect("it has four pixels");
+            ui.image(image).width(10.).height(10.);
         });
         ui.canvas(|this, c: &mut Canvas| {
             let color = Color::rgba(255, 0, 0, 255);
