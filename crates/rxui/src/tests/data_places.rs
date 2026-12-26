@@ -1,6 +1,6 @@
 //! The controls for data in the rows of a list and in a dialog, disabled, and with a key.
 use super::testing::{Log, page};
-use super::{Toast, TreeState, Width, menu, table, toasts, toolbar, tree};
+use crate::controls::{Toast, TreeState, Width, menu, table, toasts, toolbar, tree};
 use crate::{
     Align, Entity, Find, Key, ListValue, Menu, MenuItem, Role, Selection, TestUi, Ui, Value, View,
 };

@@ -155,7 +155,7 @@ the control sets. `t.click`, `t.key` and `t.drag(what, by)` then work for ready-
 
 ## Three controls
 
-These are in `src/controls`. `src/tests/library.rs` tests them with pointer and keys, refusing, disabled,
+These are in `src/controls`. `src/tests/library.rs` of `rxui-core` tests them with pointer and keys, refusing, disabled,
 rows, dialogs, small windows and a move between two windows.
 
 **A switch** is the simple case. Its struct has a `Binding<bool>` and a label. This is it without its look:

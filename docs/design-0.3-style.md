@@ -1,6 +1,6 @@
 # RXUI 0.3 style
 
-Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui`.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-core`.
 
 This page covers the theme, density, icons, fonts, text with several styles, shadows, gradients and
 borders. `examples/style_pictures.rs` draws all of it with the CPU and with Metal. In light, dark, high contrast

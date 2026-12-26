@@ -1,5 +1,5 @@
 //! A tree with pointer and keys.
-use super::{RowSelection, TreeState, tree};
+use crate::controls::{RowSelection, TreeState, tree};
 use crate::{
     ElementRef, Key, ListValue, MultiSelection, Role, RowUi, Selection, TestUi, Ui, Value, View,
 };

@@ -1,6 +1,6 @@
 //! The controls in the rows of a list and in a dialog.
 use super::testing::Log;
-use super::{checkbox, combobox, number_field, radio, segmented, select, slider, switch};
+use crate::controls::{checkbox, combobox, number_field, radio, segmented, select, slider, switch};
 use crate::{Find, Key, KeyEvent, ListValue, Role, Row, TestUi, Ui, Value, View};
 
 struct Channel {

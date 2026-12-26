@@ -1,5 +1,5 @@
 //! A table with pointer and keys, and what a change costs.
-use super::{RowSelection, Sort, Width, table};
+use crate::controls::{RowSelection, Sort, Width, table};
 use crate::{
     Align, Binding, Find, Key, LazyList, ListValue, MultiSelection, Role, Row, RowSource,
     Selection, TestUi, Ui, Value, View,
@@ -146,7 +146,8 @@ fn cells_stand_below_their_headers() {
     }
     assert_eq!(t.find(head("Size")).rect, [120., 0., 200., 28.]);
     assert_eq!(t.find(Role::Table).name, "Files");
-    assert_eq!(cells[0].rect[1], 28.);
+    // A line of 18 in the middle of a row of 20.
+    assert_eq!(cells[0].rect[1], 28. + 1.);
 }
 #[test]
 fn an_edge_moves_with_the_pointer_and_with_keys() {
@@ -267,7 +268,7 @@ fn a_narrow_window_scrolls_headers_and_rows_together() {
     t.scroll("beta", [0., 40.]);
     assert_eq!(
         [t.find(head("Name")).rect[1], t.find("gamma").rect[1]],
-        [0., 28.]
+        [0., 28. + 1.]
     );
 }
 #[test]

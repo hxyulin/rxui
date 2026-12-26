@@ -1,6 +1,6 @@
-//! What `src/tests/library.rs` does not test.
+//! What `src/tests/library.rs` of `rxui-core` does not test.
 use super::testing::Log;
-use super::{SplitPosition, split_column};
+use crate::controls::{SplitPosition, split_column};
 use crate::{Key, Role, TestUi, Ui, Value, View};
 
 struct Panes(Value<SplitPosition>, Log);

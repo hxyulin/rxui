@@ -72,10 +72,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check -p rxui --all-features --target x86_64-pc-windows-msvc --locked
+      - run: cargo check -p rxui -p rxui-core --all-features --target x86_64-pc-windows-msvc --locked
         env:
           RUSTFLAGS: -D warnings
-      - run: cargo check -p rxui --lib --tests --no-default-features --features wgpu,accessibility,image-decoding --target x86_64-pc-windows-msvc --locked
+      - run: cargo check -p rxui -p rxui-core --lib --tests --no-default-features --features wgpu,accessibility,image-decoding --target x86_64-pc-windows-msvc --locked
       - run: cargo test -p draglet -p rxui-cli --all-features --locked --no-fail-fast
 
   web:
@@ -89,8 +89,8 @@ jobs:
         with:
           key: wasm32
       # The host in rxui::web is compiled only for wasm32, so the native jobs skip it.
-      - run: cargo clippy -p rxui --no-default-features --features web --lib --example web_dashboard --example web_hud --target wasm32-unknown-unknown --locked -- -D warnings
-      - run: cargo clippy -p rxui --no-default-features --features web,webgl --lib --example web_dashboard --example web_hud --example web_check --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: cargo clippy -p rxui -p rxui-core --no-default-features --features web --lib --example web_dashboard --example web_hud --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: cargo clippy -p rxui -p rxui-core --no-default-features --features web,webgl --lib --example web_dashboard --example web_hud --example web_check --target wasm32-unknown-unknown --locked -- -D warnings
       - run: cargo build -p rxui --no-default-features --features web --example web_dashboard --target wasm32-unknown-unknown --release --locked
       # 5.9 MB when this limit was set. Raise it when a change is worth its size.
       - name: Browser build size
@@ -140,8 +140,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: rxui-${{ matrix.features }}
-      - run: cargo test -p rxui --no-default-features --features ${{ matrix.features }} --locked
-      - run: cargo check -p rxui --all-targets --no-default-features --features ${{ matrix.features }} --locked
+      - run: cargo test -p rxui -p rxui-core --no-default-features --features ${{ matrix.features }} --locked
+      - run: cargo check -p rxui -p rxui-core --all-targets --no-default-features --features ${{ matrix.features }} --locked
 
   msrv:
     timeout-minutes: 30

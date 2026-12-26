@@ -53,6 +53,7 @@ impl<T> Followed for Inner<T> {
 /// `Rc` differs here. To compare the content, write `a.get() == b.get()`.
 ///
 /// ```
+/// # extern crate rxui_core as rxui;
 /// use rxui::Value;
 /// let (a, b) = (Value::new(1), Value::new(1));
 /// assert!(a == a.clone() && a != b);

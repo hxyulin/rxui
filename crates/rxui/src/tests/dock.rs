@@ -1,5 +1,6 @@
 //! Tests of [`dock`].
-use super::{testing::Log, *};
+use super::testing::Log;
+use crate::controls::*;
 use crate::{
     Command, Entity, Find, Icon, Key, KeyEvent, MenuItem, Modifiers, PointerButton, Role, Side,
     TestUi, Ui, Value, View, WindowId, theme,
@@ -446,7 +447,7 @@ fn a_panel_can_refuse() {
     let window = t.windows()[1];
     assert!(!drag(&mut t, "C", (window, [50., 100.])));
     // A panel of another dock is none of this one.
-    let other = super::dock_tests::state();
+    let other = self::state();
     let second = t.open(
         &Entity::new(Desk {
             state: other,

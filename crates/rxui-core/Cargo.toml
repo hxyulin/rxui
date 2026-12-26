@@ -1,6 +1,6 @@
 [package]
-name = "rxui"
-description = "User interfaces for desktop applications and browsers, drawn with the CPU or the GPU"
+name = "rxui-core"
+description = "State, elements, layout, text, drawing and windows of RXUI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,14 +10,11 @@ repository.workspace = true
 readme = "README.md"
 # The script for the icons is a tool for maintainers. The icons and their license are in the package.
 exclude = ["tools/"]
-keywords = ["gui", "ui", "desktop", "wgpu", "native"]
-categories = ["gui", "graphics"]
 
 [package.metadata.docs.rs]
 all-features = true
 
 [features]
-default = ["native"]
 # The GPU on Linux, WebGPU, and views in programs that draw with wgpu. macOS has Metal without it.
 wgpu = ["dep:ash", "dep:wgpu"]
 # The tree for assistive technology. Without it, elements still take what it would show.
@@ -232,18 +229,11 @@ web-sys = { version = "0.3.106", optional = true, features = [
     "console",
 ] }
 
-# For the pages of the examples and of the browser check.
-[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-wasm-bindgen = "0.2.129"
-web-sys = { version = "0.3.106", features = ["Location"] }
-
 [dev-dependencies]
 # Reads the tree as the adapters of the platforms do.
 accesskit_consumer = "0.39.1"
 png = "0.18"
 pollster = "1.0.1"
-# The tests compare text and boxes with 0.2.
-rxui-draw-02 = { package = "rxui-draw", version = "=0.2.0" }
 # A second opinion for layouts that both can express.
 taffy = { workspace = true, features = ["taffy_tree"] }
 
@@ -259,10 +249,6 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "objc2-core-video",
 ] }
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-# Gets the pictures of a decoder in another program.
-rustix = { version = "1.1.7", default-features = false, features = ["net", "time"] }
-
 # Only the Metal backend, some loops of the CPU backend, the layers, surfaces and notices of a window, and the menus and the question to quit on macOS may allow unsafe code, in their own modules.
 [lints.rust]
 missing_docs = "warn"
@@ -272,79 +258,6 @@ unsafe_op_in_unsafe_fn = "deny"
 [lints.clippy]
 all = "warn"
 undocumented_unsafe_blocks = "warn"
-
-[[example]]
-name = "app_window"
-required-features = ["native"]
-
-[[example]]
-name = "hud_window"
-required-features = ["native"]
-
-[[example]]
-name = "two_windows"
-required-features = ["native"]
-
-[[example]]
-name = "capture_window"
-required-features = ["native"]
-
-[[example]]
-name = "controls_window"
-required-features = ["native"]
-
-[[example]]
-name = "first_window"
-required-features = ["native"]
-
-# These programs have tests, which run with those of the crate.
-[[example]]
-name = "hands"
-test = true
-
-[[example]]
-name = "tasks"
-required-features = ["native"]
-test = true
-
-[[example]]
-name = "sign_up"
-required-features = ["native"]
-test = true
-
-[[example]]
-name = "contacts"
-required-features = ["native"]
-test = true
-
-[[example]]
-name = "settings"
-required-features = ["native"]
-test = true
-
-[[example]]
-name = "monitor"
-required-features = ["native"]
-test = true
-
-[[example]]
-name = "web_dashboard"
-required-features = ["web"]
-
-[[example]]
-name = "web_hud"
-required-features = ["web"]
-
-# The page of the browser check. It is an example, because Cargo builds those for wasm32 without
-# running them.
-[[example]]
-name = "web_check"
-path = "tests/browser/page.rs"
-required-features = ["web"]
-
-[[test]]
-name = "linux_hardware_video"
-harness = false
 
 [[test]]
 name = "macos_accessibility"

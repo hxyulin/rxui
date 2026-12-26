@@ -115,6 +115,7 @@ impl fmt::Debug for Size {
 /// The shadow of a box or of a text.
 ///
 /// ```
+/// # extern crate rxui_core as rxui;
 /// use rxui::{Color, Shadow};
 /// const LIFTED: Shadow = Shadow::new(Color::rgba(0, 0, 0, 120)).offset([0., 3.]).blur(8.);
 /// ```
@@ -162,6 +163,7 @@ impl Shadow {
 /// Two colors that change into each other, for [`background`](crate::Element::background).
 ///
 /// ```
+/// # extern crate rxui_core as rxui;
 /// use rxui::{Gradient, theme};
 /// const PANEL: Gradient = Gradient::down(theme::RAISED, theme::SURFACE);
 /// ```

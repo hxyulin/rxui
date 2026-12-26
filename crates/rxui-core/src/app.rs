@@ -465,6 +465,7 @@ impl<V: 'static> Cx<'_, V> {
     /// All windows share their elements, so a [`Movable`](crate::Movable) can go to the new one.
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// use rxui::{Entity, TestUi, Ui, View, WindowOptions};
     ///
     /// struct Log;

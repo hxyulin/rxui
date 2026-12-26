@@ -1,6 +1,6 @@
 # RXUI 0.3 templates and the `ui!` macro
 
-Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui`, without the macro.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-core`, without the macro.
 
 A template is the part of a row that is the same each time: kinds, parents, styles, fixed text,
 listeners and the functions that compute what differs. RXUI records it once for each list. A row

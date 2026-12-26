@@ -351,6 +351,7 @@ macro_rules! elements {
         /// [`height`]: Element::height
         ///
         /// ```
+        /// # extern crate rxui_core as rxui;
         /// use rxui::{Image, ImageFit, Ui, Value, View};
         ///
         /// struct Person {
@@ -1311,6 +1312,7 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Label> {
     /// [`Out::link`] got. The elements around the label get no click then.
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// # use rxui::{Ui, Value, View};
     /// struct Saved {
     ///     path: Value<String>,

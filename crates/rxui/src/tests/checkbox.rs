@@ -1,5 +1,5 @@
 use super::testing::{Log, page};
-use super::{checkbox, disclosure, progress, spinner, switch};
+use crate::controls::{checkbox, disclosure, progress, spinner, switch};
 use crate::{Checked, Find, Key, Role, Value};
 use std::time::Duration;
 

@@ -4,6 +4,10 @@
 //! assistive technology does. This needs the main thread and a window server, so it only runs with
 //! `RXUI_TEST_NATIVE_WINDOW=1`. The window stays hidden and the program never becomes active.
 //! `--print` also prints what is there.
+// The pages of the examples name the crate as an application does.
+#[cfg(all(target_os = "macos", feature = "native"))]
+extern crate rxui_core as rxui;
+
 #[cfg(not(all(target_os = "macos", feature = "native")))]
 fn main() {}
 
@@ -18,17 +22,17 @@ fn main() {
 }
 
 #[cfg(all(target_os = "macos", feature = "native"))]
-#[path = "../examples/shared/controls.rs"]
+#[path = "../../rxui/examples/shared/controls.rs"]
 mod controls;
 #[cfg(all(target_os = "macos", feature = "native"))]
-#[path = "../examples/shared/dashboard.rs"]
+#[path = "../../rxui/examples/shared/dashboard.rs"]
 #[allow(dead_code)]
 mod dashboard;
 #[cfg(all(target_os = "macos", feature = "native"))]
-#[path = "../examples/shared/controls_page.rs"]
+#[path = "../../rxui/examples/shared/controls_page.rs"]
 mod page;
 #[cfg(all(target_os = "macos", feature = "native"))]
-#[path = "../examples/shared/usage.rs"]
+#[path = "../../rxui/examples/shared/usage.rs"]
 mod usage;
 // The host uses it, and a test cannot run the host without showing a window.
 #[cfg(all(target_os = "macos", feature = "native"))]

@@ -1,6 +1,6 @@
-//! What `src/tests/library.rs` does not test.
-use super::select;
+//! What `src/tests/library.rs` of `rxui-core` does not test.
 use super::testing::page;
+use crate::controls::select;
 use crate::{Key, Role, Value};
 
 #[test]

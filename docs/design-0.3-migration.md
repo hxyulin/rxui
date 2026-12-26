@@ -89,7 +89,7 @@ are rounded, first the dashboard and then the HUD.
 | Embedding in an own wgpu program | 2,010 | 70 / 10 | Built | Nothing |
 
 `draglet` with 2,400 lines moves unchanged. `rxui-draw` does not move: the scene and the backends of
-the slice replace it.
+0.3 replace it.
 
 The 962 tests of `rxui` describe the behavior that has to stay. About 790 are in files that build elements
 of 0.2. So most of them have to be translated like an application, with the same rules.
@@ -185,7 +185,7 @@ the same speed, and its result does not have to be thrown away.
 
 ## Order
 
-1. The slice becomes `rxui`. This is a decision of the owner.
+1. The trial becomes `rxui`. Done.
 2. **The HUD can move.** It uses the canvas, the input of the host, `cx.sender`, video, own fonts and `App`. A text
    above video has `theme::TEXT_SHADOW`, which somebody has to judge with a real video.
 3. **The HUD can run fully.** Images are built.

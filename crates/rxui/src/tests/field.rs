@@ -1,5 +1,5 @@
 use super::testing::page;
-use super::{field, number_field, select};
+use crate::controls::{field, number_field, select};
 use crate::{Role, Value};
 
 #[test]

@@ -13,6 +13,7 @@ use crate::scene::Color;
 /// What [`Theme::generate`] starts with.
 ///
 /// ```
+/// # extern crate rxui_core as rxui;
 /// use rxui::{Color, ColorScheme, Theme, ThemeSeed, theme};
 /// let seed = ThemeSeed::new(ColorScheme::Dark, Color::hex(0x10a37f)).neutral(250., 0.012);
 /// assert!(Theme::generate(seed).is_dark());

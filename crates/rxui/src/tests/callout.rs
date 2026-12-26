@@ -1,5 +1,5 @@
 use super::testing::{Log, page};
-use super::{Tone, callout};
+use crate::controls::{Tone, callout};
 use crate::{Find, Role};
 
 #[test]

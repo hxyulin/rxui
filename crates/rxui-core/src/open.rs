@@ -41,6 +41,7 @@ impl<V: 'static> Cx<'_, V> {
     /// [`Embedded`](crate::embed::Embedded) view opens nothing.
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// use rxui::{Opened, TestUi, Ui, View};
     ///
     /// struct About;

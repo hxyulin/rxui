@@ -30,6 +30,7 @@ impl<V: 'static> Ui<'_, V> {
     /// this above a dialog.
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// use rxui::{Align, TestUi, Ui, View};
     ///
     /// struct Page;

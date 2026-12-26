@@ -1,5 +1,5 @@
 //! A toolbar with pointer and keys, and with too little room.
-use super::toolbar;
+use crate::controls::toolbar;
 use crate::{Checked, Command, Icon, Key, Menu, MenuItem, Role, TestUi, Ui, Value, View};
 
 struct Page {

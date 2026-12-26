@@ -1,6 +1,6 @@
 # RXUI 0.3 reactions
 
-Part of the [0.3 design](design-0.3.md). Status: built and tested in `crates/rxui`.
+Part of the [0.3 design](design-0.3.md). Status: built and tested in `crates/rxui-core`.
 
 An application gets data from other threads and has to act on it. It also shows properties that
 depend on several values. This page describes both.

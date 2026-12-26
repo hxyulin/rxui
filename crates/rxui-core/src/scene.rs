@@ -100,6 +100,7 @@ pub const GAP: f32 = 1e30;
 /// A color of your own, or one of the [`theme`](crate::theme) by its name.
 ///
 /// ```
+/// # extern crate rxui_core as rxui;
 /// use rxui::{Color, theme};
 /// const ORANGE: Color = Color::hex(0xff8800);
 /// assert_eq!(ORANGE, Color::rgb(255, 136, 0));
@@ -127,6 +128,7 @@ impl Color {
     /// there, this is a share of that. The result still follows the theme:
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// use rxui::{Theme, theme};
     /// let pale = theme::ACCENT.with_alpha(0.);
     /// assert_eq!(Theme::dark().color(pale)[3], 0.);

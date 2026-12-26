@@ -34,6 +34,7 @@ struct Inner {
 /// and keys only name the command, and the focus decides which element gets it.
 ///
 /// ```
+/// # extern crate rxui_core as rxui;
 /// use rxui::{Command, Key, TestUi, Ui, Value, View};
 ///
 /// struct Editor {

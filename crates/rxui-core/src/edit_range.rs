@@ -91,6 +91,7 @@ macro_rules! range_methods {
             /// - In [`Self::on_propose`], it is still the range from before the edit.
             ///
             /// ```
+            /// # extern crate rxui_core as rxui;
             /// use rxui::{ElementRef, Key, TestUi, Ui, Value, View};
             /// use std::ops::Range;
             ///

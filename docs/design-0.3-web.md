@@ -1,6 +1,6 @@
 # RXUI 0.3 in a browser
 
-Status: built in `crates/rxui`. `src/host/web` shows a view in a canvas, `examples/web_dashboard` and
+Status: built in `crates/rxui-core`. `src/host/web` shows a view in a canvas, `examples/web_dashboard` and
 `examples/web_hud` are pages with it, and `tests/browser` checks and measures it. The measurements
 are from before the canvas, the dialogs, senders and reactions were merged.
 

@@ -1,6 +1,6 @@
 //! Radio buttons, segments and tabs, which share their keys.
 use super::testing::{Log, page};
-use super::{radio, segmented, tabs};
+use crate::controls::{radio, segmented, tabs};
 use crate::{Checked, Key, Role, TestUi, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq)]

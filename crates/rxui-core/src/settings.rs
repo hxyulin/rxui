@@ -126,6 +126,7 @@ impl<V: 'static> Ui<'_, V> {
     /// What the user set in the system.
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// use rxui::{ColorScheme, SystemState, TestUi, Ui, View};
     ///
     /// struct Page;

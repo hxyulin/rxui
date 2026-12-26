@@ -41,6 +41,7 @@ impl Default for FontStyle {
 /// A font family, whose font [`Engine::font_family`](crate::engine::Engine::font_family) selects.
 ///
 /// ```
+/// # extern crate rxui_core as rxui;
 /// use rxui::FontFamily;
 ///
 /// const BRAND: FontFamily = FontFamily::own(0);
