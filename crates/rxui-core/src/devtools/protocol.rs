@@ -710,6 +710,7 @@ impl From<&Record> for Update {
         }
     }
 }
+
 /// A number as text. Many come from an `f32`, and are not longer than it.
 pub(super) fn shortest(number: f64) -> String {
     match number as f32 {
