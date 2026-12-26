@@ -176,5 +176,5 @@ Read the offset of the handle in `draw`, and draw only the visible lines.
 - An input method has one caret. An editor with several of them inserts the text at each one, if the range is the
   selection.
 - After `cx.add_font`, lay out all lines again.
-- On macOS, nobody has tried press and hold, the emoji picker and dictation in a visible window. The tests call the
-  view as the system does.
+- On macOS, nobody has tried press and hold and dictation in a visible window, and the emoji picker only with a text
+  area. The tests call the view as the system does.
