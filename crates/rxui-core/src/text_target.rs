@@ -619,7 +619,10 @@ impl Window {
     }
     /// Where an input method shows its window. A caret that no line has is out of view, or its line
     /// comes with the next frame, so the place before counts. A target without any is at its corner.
-    #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+    #[cfg(all(
+        any(target_os = "macos", target_os = "linux", windows),
+        feature = "native"
+    ))]
     pub(crate) fn caret_place(&self, before: Option<[f32; 4]>) -> [f32; 4] {
         let corner = || {
             let e = self.focused().unwrap_or_default();

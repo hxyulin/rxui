@@ -10,7 +10,7 @@ use crate::{
     list::RowId,
     native::WindowHandle,
     react::{self, Reaction},
-    refs::{ElementRef, Request, request, request_blur},
+    refs::{ElementRef, Request, request, request_blur, request_here},
     seal::Sealed,
     send::{self, Sender},
     tasks::{self, TaskResult},
@@ -556,6 +556,17 @@ impl<V: 'static> Cx<'_, V> {
     /// window, as in a message or a timer, this does nothing and logs a warning.
     pub fn blur(&mut self) {
         request_blur();
+    }
+    /// Gives the keyboard focus to an element for now, as a menu bar needs it. [`Self::return_focus`]
+    /// gives it back to what had it before. A popup that opens while this element has the focus gives
+    /// it back too, and its commands go to the elements around the former focus.
+    pub fn borrow_focus(&mut self, element: &ElementRef) {
+        request(element, Request::Borrow);
+    }
+    /// Gives the focus back after [`Self::borrow_focus`]. It does nothing if another element has the
+    /// focus by now.
+    pub fn return_focus(&mut self) {
+        request_here(Request::Return);
     }
     /// Scrolls until an element is visible.
     pub fn reveal(&mut self, element: &ElementRef) {

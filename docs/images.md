@@ -73,7 +73,7 @@ let camera = Entity::new(Camera { stream });
 - `video::stream()` needs the feature `native`.
 
 **From a hardware decoder,** a picture can reach the screen without a copy. `writer.import(..)` takes a
-`CVPixelBuffer` on macOS and a dmabuf on Linux, and `writer.show(..)` shows it. `import` returns an error if the
+`CVPixelBuffer` on macOS and a dmabuf on Linux, but nothing on Windows yet, and `writer.show(..)` shows it. `import` returns an error if the
 system cannot show the format. Then copy the picture with `send`.
 
 **With the CPU on macOS and Wayland,** a window shows only one stream at a time. Use `Rendering::Gpu` for several.

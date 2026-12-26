@@ -60,7 +60,7 @@ margin, `disabled`, a tooltip and other properties.
 | Field | `field("Name").help("..").error(&mistake).show(ui, \|ui\| ..)` |
 | Message | `callout(Tone::Danger, "..").action("Retry", ui, \|this, cx\| ..)`, `toasts(&list)` |
 | Progress | `progress(&part)` from 0 to 1, `indeterminate_progress()` without a number, `spinner()` |
-| Menu, toolbar | `menu(&is_open, &file)`, `context_menu(&at, &file)`, `toolbar(\|bar\| ..)` |
+| Menu, toolbar | `menu_bar()`, `menu(&is_open, &file)`, `context_menu(&at, &file)`, `toolbar(\|bar\| ..)` |
 | Table, tree | See [Lists](lists.md#tables) |
 | Dock | See [Docking](docking.md) |
 
@@ -132,7 +132,7 @@ with `accessibility_label`.
 
 ## Menus and toolbars
 
-One `Menu` works in the menu bar of macOS, in the window and at the pointer. Its items name a
+One `Menu` works in the menu bar, below a button and at the pointer. Its items name a
 [command](interaction.md#commands), or have a listener.
 
 ```rust
@@ -171,6 +171,27 @@ impl View for Page {
 - What does not fit into a toolbar goes into the menu "More".
 - An item with an icon shows only the icon in a toolbar, and its title as a tooltip. `bar.labeled_item(..)` shows
   both.
+
+### The menu bar
+
+`cx.set_menus(..)` sets the [menus of the application](application.md#menus). macOS shows them at the top of the
+screen. On other systems, `ui.add(menu_bar())` shows them in the window, and on macOS it shows nothing. So every view
+can have it at its top.
+
+| Key | Meaning |
+| --- | --- |
+| Alt alone, or F10 | Goes to the bar, and back |
+| Alt and a letter | Opens the menu whose title has this letter. The bar underlines the letters while Alt is held |
+| Left, Right | The menu beside it |
+| Down, Enter, Space | Opens a menu |
+| Escape | Closes the menu, and the focus goes back |
+
+- Each menu gets the first letter of its title that no menu before it has. A shortcut of the application with the same
+  key comes first.
+- A command from the bar goes to the element that had the focus before.
+- Items of `MenuBar::app_item`, such as "Settings…", are at the end of the first menu.
+- "Minimize" and "Zoom" are only in the menus of macOS.
+- A browser needs Alt and F10 itself. In a page, Tab goes to the bar.
 
 ## Toasts
 

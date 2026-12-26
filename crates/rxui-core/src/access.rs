@@ -88,6 +88,8 @@ pub enum Role {
     Tab,
     TabPanel,
     Toolbar,
+    /// A row with the titles of menus.
+    MenuBar,
     Menu,
     MenuItem,
     /// Content next to an element, above everything else.

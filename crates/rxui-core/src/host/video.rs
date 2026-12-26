@@ -141,7 +141,8 @@ impl VideoWriter {
     /// Makes a buffer of a decoder known to the window system or the GPU, so that
     /// [`Self::show`] can show it without a copy. Do this once for each buffer.
     ///
-    /// On Linux, the source is a `Dmabuf`. On macOS, it is a `CVPixelBuffer`.
+    /// On Linux, the source is a `Dmabuf`. On macOS, it is a `CVPixelBuffer`. Windows has none yet, so
+    /// there a stream only shows copies.
     /// Import that for each picture, because its pool gets it back only when nobody keeps it.
     ///
     /// This can wait for the window system for some milliseconds, so it belongs to the thread of
@@ -229,7 +230,7 @@ impl VideoStream {
         Self::with(id, None, None, Box::new(wake))
     }
     /// Makes a stream for the content, for a backend that takes buffers of a decoder.
-    #[cfg(any(target_os = "macos", feature = "wgpu"))]
+    #[cfg(any(target_os = "macos", all(feature = "wgpu", not(windows))))]
     pub(super) fn for_content(
         id: VideoId,
         importer: Importer,
@@ -238,6 +239,7 @@ impl VideoStream {
         Self::with(id, None, Some(importer), Box::new(wake))
     }
     /// Makes a stream for layers below the content.
+    #[cfg_attr(windows, allow(dead_code, reason = "videos are in the content there"))]
     pub(super) fn for_layers(
         id: VideoId,
         create: Create,
@@ -393,6 +395,7 @@ impl Follower {
     pub fn fills(&self) -> bool {
         self.spot == Spot::Fill
     }
+    #[cfg_attr(windows, allow(dead_code, reason = "videos are in the content there"))]
     pub fn spot(&self) -> Spot {
         self.spot
     }
@@ -417,6 +420,7 @@ impl Follower {
         self.version != self.stream.version() || self.stream.is_waiting()
     }
     /// The newest picture, if the layer does not have it.
+    #[cfg_attr(windows, allow(dead_code, reason = "videos are in the content there"))]
     pub fn take(&mut self) -> Option<(Image, Arrival)> {
         // One that arrived after the frame can need another hole. It waits for the next frame.
         if !self.needs_hole() {

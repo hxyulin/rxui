@@ -9,21 +9,21 @@
 //! argument chooses the lines that contain it, and `RXUI_FRAMES` the number of
 //! frames. The chart has four lines of 2,000 samples in a window of 1100 by 520.
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[path = "shared/canvas.rs"]
 mod canvas;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[path = "shared/gpu.rs"]
 mod gpu;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[path = "shared/usage.rs"]
 mod usage;
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn main() {
     println!("this example needs macOS or Linux");
 }
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn main() {
     use canvas::{Chart, Charts, Hud};
     use rxui::{Entity, View, embed::Window};

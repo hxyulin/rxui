@@ -13,11 +13,17 @@
 //! depends on the way to draw.
 #[cfg(any(
     test,
-    all(any(target_os = "macos", target_os = "linux"), feature = "native")
+    all(
+        any(target_os = "macos", target_os = "linux", windows),
+        feature = "native"
+    )
 ))]
 mod tour;
 
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", windows),
+    feature = "native"
+))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use rxui::{App, Rendering, WindowOptions, embed::Report};
     use std::rc::Rc;
@@ -79,7 +85,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     })?;
     Ok(())
 }
-#[cfg(not(all(any(target_os = "macos", target_os = "linux"), feature = "native")))]
+#[cfg(not(all(
+    any(target_os = "macos", target_os = "linux", windows),
+    feature = "native"
+)))]
 fn main() {
     println!("this example needs macOS or Linux and the feature `window`");
 }

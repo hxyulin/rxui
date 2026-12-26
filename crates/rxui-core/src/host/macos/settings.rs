@@ -24,6 +24,7 @@ pub(super) fn read() -> SystemState {
             let [r, g, b] = [c.redComponent(), c.greenComponent(), c.blueComponent()].map(byte);
             Color::rgba(r, g, b, 255)
         }),
+        text_percent: 100,
     }
 }
 /// That of the application, which follows the system.

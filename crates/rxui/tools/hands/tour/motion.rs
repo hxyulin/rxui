@@ -1,5 +1,5 @@
 //! Things that move until the system asks for less motion.
-use super::{Check, Checks, open_settings};
+use super::{Check, Checks, here, open_settings};
 use rxui::{Cx, Entity, Icon, Pose, Spring, Ui, Value, View, theme};
 use std::time::Duration;
 
@@ -27,9 +27,15 @@ impl Motion {
             ),
             less: checks.seen(
                 "less",
-                "Press “Settings”, open “Motion”, and turn on “Reduce motion”. Now everything jumps to its new place.",
+                here(
+                    "Press “Settings”, open “Motion”, and turn on “Reduce motion”. Now everything jumps to its new place.",
+                    "Press “Settings”, and turn off “Animation effects”. Now everything jumps to its new place.",
+                ),
             ),
-            more: checks.seen("more", "Turn it off again. Everything moves as before."),
+            more: checks.seen("more", here(
+                    "Turn it off again. Everything moves as before.",
+                    "Turn it on again. Everything moves as before.",
+                )),
         });
         page.update(|_, cx| {
             let reduces = cx.system().reduce_motion;
@@ -62,7 +68,9 @@ impl View for Motion {
         ui.column().fill().gap(28.).show(|ui| {
             ui.button("Settings")
                 .leading_icon(Icon::SETTINGS)
-                .on_click(|_, _| open_settings("Accessibility"));
+                .on_click(|_, _| {
+                    open_settings(here("Accessibility", "easeofaccess-visualeffects"))
+                });
             ui.block()
                 .width(BALL)
                 .height(BALL)

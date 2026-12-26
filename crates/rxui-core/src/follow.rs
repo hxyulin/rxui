@@ -626,7 +626,12 @@ pub(crate) fn open_queue() -> u16 {
 }
 pub(crate) fn close_queue(window: u16) {
     // A window that never opened can end together with the thread, after the queues.
-    let _ = QUEUES.try_with(|q| q.borrow_mut()[window as usize] = None);
+    // While the thread ends, some systems make an empty table.
+    let _ = QUEUES.try_with(|q| {
+        if let Some(queue) = q.borrow_mut().get_mut(window as usize) {
+            *queue = None;
+        }
+    });
 }
 /// Whether a queue is not empty, without the changes that derived values can cause.
 pub(crate) fn has_changes(queue: u16) -> bool {
@@ -752,11 +757,12 @@ struct DeriveEntry {
 pub(crate) struct DeriveSlot(u32);
 impl Drop for DeriveSlot {
     fn drop(&mut self) {
-        // The table is gone while the thread ends.
+        // The table is gone while the thread ends. Some systems then make an empty one.
         let _ = DERIVES.try_with(|d| {
-            let entry = &mut d.borrow_mut()[self.0 as usize];
-            entry.node = None;
-            entry.birth = 0;
+            if let Some(entry) = d.borrow_mut().get_mut(self.0 as usize) {
+                entry.node = None;
+                entry.birth = 0;
+            }
         });
         let _ = FREE_DERIVES.try_with(|f| f.borrow_mut().push(self.0));
     }

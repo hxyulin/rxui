@@ -343,16 +343,62 @@ fn installed_files() -> Vec<PathBuf> {
     for folder in folders {
         add(Path::new(folder), 8, &mut out);
     }
-    if let Some(home) = std::env::var_os("HOME") {
+    if cfg!(windows) {
+        let system = std::env::var_os("SYSTEMROOT").unwrap_or(r"C:\Windows".into());
+        add(&Path::new(&system).join("Fonts"), 8, &mut out);
+        // Those that the user installed without the rights of an administrator.
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            for part in ["Local", "Roaming"] {
+                let folder = format!(r"AppData\{part}\Microsoft\Windows\Fonts");
+                add(&Path::new(&home).join(folder), 8, &mut out);
+            }
+        }
+    } else if let Some(home) = std::env::var_os("HOME") {
         for folder in own {
             add(&Path::new(&home).join(folder), 8, &mut out);
         }
     }
     out
 }
+/// Files of Windows whose names are too short for their family, without the end `.ttf`.
+#[cfg(any(windows, test))]
+const SHORT: &[(&str, &[&str])] = &[
+    ("Segoe UI Variable", &["SegUIVar"]),
+    (
+        "Segoe UI",
+        &[
+            "segoeui",
+            "segoeuib",
+            "segoeuii",
+            "segoeuiz",
+            "segoeuil",
+            "seguili",
+            "segoeuisl",
+            "seguisli",
+            "seguisb",
+            "seguisbi",
+            "seguibl",
+            "seguibli",
+        ],
+    ),
+    ("Consolas", &["consola", "consolab", "consolai", "consolaz"]),
+];
+#[cfg(any(windows, test))]
+fn is_short_name_of(file: &Path, family: &str) -> bool {
+    let name = file.file_name().and_then(|name| name.to_str());
+    let Some(name) = name.map(str::to_ascii_lowercase) else {
+        return false;
+    };
+    let is_it = |short: &&str| name.strip_suffix(".ttf") == Some(&short.to_ascii_lowercase());
+    (SHORT.iter()).any(|(of, files)| *of == family && files.iter().any(is_it))
+}
 /// Whether the name of a file is that of a family, perhaps with a style after it. A face with
 /// another name is not found, and then text of its style uses all fonts.
 fn is_file_of(file: &Path, family: &str) -> bool {
+    #[cfg(windows)]
+    if is_short_name_of(file, family) {
+        return true;
+    }
     let is_font = file.extension().is_some_and(|end| {
         let known = ["ttf", "otf", "ttc", "otc"];
         known.iter().any(|known| end.eq_ignore_ascii_case(known))
@@ -383,6 +429,16 @@ fn is_file_of(file: &Path, family: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn files_of_windows_have_short_names() {
+        let is_it = |file, family| is_short_name_of(Path::new(file), family);
+        assert!(is_it("SegUIVar.ttf", "Segoe UI Variable"));
+        assert!(is_it("SEGUISB.TTF", "Segoe UI"));
+        assert!(is_it("consolaz.ttf", "Consolas"));
+        // The one with symbols, and a file of somebody else.
+        assert!(!is_it("seguisym.ttf", "Segoe UI"));
+        assert!(!is_it("consola.txt", "Consolas"));
+    }
     #[test]
     fn file_names_tell_the_family() {
         for (file, family) in [

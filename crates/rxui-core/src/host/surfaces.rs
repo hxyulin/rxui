@@ -99,6 +99,12 @@ impl Surfaces {
     pub fn share(&self, at: usize) -> Arc<Surface> {
         self.held[at].surface.clone()
     }
+    /// The surface with the last frame, for a window that lost it.
+    #[cfg(windows)]
+    pub fn newest(&self) -> Option<&Surface> {
+        let is_newest = |held: &&Held| held.frame == Some(self.frames);
+        self.held.iter().find(is_newest).map(|held| &*held.surface)
+    }
     /// Frees what no layer shows.
     #[cfg(target_os = "macos")]
     pub fn free_unused(&mut self) {

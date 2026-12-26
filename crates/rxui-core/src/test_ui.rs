@@ -858,6 +858,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             return;
         }
         let window = self.on(id);
+        window.forget_alt();
         while let Some((code, _)) = window.raw_held.last() {
             window.raw_key(RawKeyEvent {
                 code: *code,

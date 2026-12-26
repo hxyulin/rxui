@@ -479,6 +479,28 @@ impl Theme {
         }
         self
     }
+    /// The same theme with text of another size, in percent, and with room for it. This comes after
+    /// [`Self::in_density`].
+    fn in_text_size(mut self, percent: u16) -> Self {
+        if percent != 100 {
+            let sizes = &mut Arc::make_mut(&mut self.0).sizes;
+            for name in [
+                BODY,
+                CAPTION,
+                SUBHEADING,
+                HEADING,
+                TITLE,
+                CONTROL_HEIGHT,
+                ROW_HEIGHT,
+                ICON_SIZE,
+            ] {
+                let size = &mut sizes[name.number().expect("it is a name") as usize];
+                // Half a pixel is as fine as text needs it.
+                *size = (*size * f32::from(percent) / 50.).round() / 2.;
+            }
+        }
+        self
+    }
     /// The same colors with the sizes of another theme.
     pub(crate) fn sized_like(mut self, other: &Self) -> Self {
         if self.0.sizes != other.0.sizes {

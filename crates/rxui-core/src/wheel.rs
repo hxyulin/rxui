@@ -40,6 +40,7 @@ impl Window {
     /// As [`Self::wheel`], for a host that knows the phase of the gesture. A step that only begins or
     /// ends one has a delta of zero. Listeners get it too.
     pub fn wheel_in(&mut self, phase: WheelPhase, delta: [f32; 2]) -> bool {
+        self.alt.is_used();
         if phase == WheelPhase::Began {
             self.end_wheel();
             self.wheel_held(true);

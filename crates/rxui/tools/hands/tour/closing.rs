@@ -1,8 +1,8 @@
 //! Every way to quit asks because of changes that nobody saved.
-use super::{Check, Checks, Record};
+use super::{Check, Checks, Record, here};
 use rxui::{
     CloseRequest, Command, Cx, Entity, FileDialog, Key, Menu, MenuBar, MenuItem, TextRole, Ui,
-    Value, View, WindowHandle, WindowOptions, theme,
+    Value, View, WindowHandle, WindowOptions, controls::menu_bar, theme,
 };
 use std::rc::Rc;
 
@@ -13,10 +13,13 @@ pub const DISCARDED: &str = "ended with Discard";
 struct Panel;
 impl View for Panel {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.label("Move this window above the other one, and press Cmd+Q.")
-            .margin(20.)
-            .wrap()
-            .fill_width();
+        ui.label(here(
+            "Move this window above the other one, and press Cmd+Q.",
+            "Move this window above the other one, and press Ctrl+Q.",
+        ))
+        .margin(20.)
+        .wrap()
+        .fill_width();
     }
 }
 
@@ -48,11 +51,17 @@ impl Document {
             record: checks.record.clone(),
             menu: checks.seen(
                 "menu",
-                "Choose “Open…” in the menu “File”, and any file.",
+                here(
+                    "Choose “Open…” in the menu “File”, and any file.",
+                    "Press Alt alone. Go to “Open…” in the menu “File” with the arrow keys, press Enter, and choose any file.",
+                ),
             ),
             key: checks.seen(
                 "key",
-                "Press “Open a panel”, and do what the panel says. This window comes to the front and asks. Press “Cancel” here and below.",
+                here(
+                    "Press “Open a panel”, and do what the panel says. This window comes to the front and asks. Press “Cancel” here and below.",
+                    "Press “Open a panel”, and do what the panel says. This window comes to the front and asks. Press “Cancel”.",
+                ),
             ),
             menu_quit: checks.seen(
                 "menu-quit",
@@ -62,10 +71,16 @@ impl Document {
                 "dock-quit",
                 "Click the icon in the Dock with the second button, and choose “Quit”.",
             ),
-            button: checks.seen("button", "Press the red button of this window."),
+            button: checks.seen("button", here(
+                    "Press the red button of this window.",
+                    "Press the X of this window, and then “Cancel”.",
+                )),
             again: checks.seen(
                 "again",
-                "Press Cmd+Q and then “Discard”. The program ends. It starts again here, with the window at the same place.",
+                here(
+                    "Press Cmd+Q and then “Discard”. The program ends. It starts again here, with the window at the same place.",
+                    "Press Ctrl+Q and then “Discard”. The program ends. It starts again here, with the window at the same place.",
+                ),
             ),
         };
         if document.record.find(DISCARDED).is_some() {
@@ -75,23 +90,19 @@ impl Document {
             cx.on_close_request(|this: &mut Self, request, cx| {
                 if !this.is_given_up {
                     cx.prevent_default();
-                    this.asked(request, cx.modifiers().meta);
+                    this.asked(request, cx.modifiers().command());
                 }
             });
             document
         })
     }
     pub fn checks(&self) -> Vec<Check> {
-        [
-            &self.menu,
-            &self.key,
-            &self.menu_quit,
-            &self.dock_quit,
-            &self.button,
-            &self.again,
-        ]
-        .map(Check::clone)
-        .to_vec()
+        // Only a Mac has these two ways.
+        let on_mac = [&self.menu_quit, &self.dock_quit];
+        let on_mac = on_mac.into_iter().filter(|_| !cfg!(windows));
+        let first = [&self.menu, &self.key].into_iter().chain(on_mac);
+        let all = first.chain([&self.button, &self.again]);
+        all.cloned().collect()
     }
     fn asked(&mut self, request: &CloseRequest, has_command: bool) {
         // RXUI does not tell who asks to quit, so the order of the steps decides.
@@ -150,6 +161,7 @@ impl View for Document {
             }
         });
         ui.column().fill_width().gap(12.).show(|ui| {
+            ui.add(menu_bar());
             ui.text_input(&self.text)
                 .accessibility_label("Document")
                 .fill_width();

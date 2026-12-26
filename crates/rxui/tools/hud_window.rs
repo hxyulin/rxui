@@ -253,9 +253,9 @@ fn offscreen(rendering: rxui::Rendering) -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 fn offscreen(_: rxui::Rendering) -> Result<(), Box<dyn std::error::Error>> {
-    Err("the example whole_frame measures this on Linux".into())
+    Err("the example whole_frame measures this elsewhere".into())
 }
 
 /// Sends 60 moving pictures a second, and changes a value for every sixth.

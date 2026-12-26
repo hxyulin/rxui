@@ -772,7 +772,10 @@ impl Window {
     }
     /// Whether an input has the focus that takes unfinished text. The one for a password does not.
     #[cfg(any(
-        all(any(target_os = "macos", target_os = "linux"), feature = "native"),
+        all(
+            any(target_os = "macos", target_os = "linux", windows),
+            feature = "native"
+        ),
         feature = "devtools"
     ))]
     pub(crate) fn takes_composition(&self) -> bool {
@@ -780,7 +783,10 @@ impl Window {
         input.is_some_and(|input| !input.spec.is_password) || self.focused_target().is_some()
     }
     /// Whether the input with the focus shows unfinished text.
-    #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+    #[cfg(all(
+        any(target_os = "macos", target_os = "linux", windows),
+        feature = "native"
+    ))]
     pub(crate) fn is_composing(&self) -> bool {
         let input = self.focused().and_then(|e| self.tree.input(e));
         input.is_some_and(Input::is_composing) || self.target_composes()

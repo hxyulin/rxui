@@ -131,15 +131,103 @@ mod system {
         [sum(&main, |name| name == "Pss"), clients.values().sum()]
     }
 }
+#[cfg(windows)]
+mod system {
+    use std::ffi::c_void;
+    /// `PROCESS_MEMORY_COUNTERS_EX`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Memory {
+        size: u32,
+        faults: u32,
+        sizes: [usize; 9],
+    }
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn GetCurrentThread() -> *mut c_void;
+        fn QueryProcessCycleTime(process: *mut c_void, cycles: *mut u64) -> i32;
+        fn QueryThreadCycleTime(thread: *mut c_void, cycles: *mut u64) -> i32;
+        fn GetProcessTimes(
+            process: *mut c_void,
+            times: *mut u64,
+            end: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+        fn GetThreadTimes(
+            thread: *mut c_void,
+            times: *mut u64,
+            end: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+        fn K32GetProcessMemoryInfo(process: *mut c_void, memory: *mut Memory, size: u32) -> i32;
+    }
+    pub const COUNTED: &str = "cycles and not instructions, which Windows does not count";
+    pub fn start() {}
+    /// Cycles of all threads.
+    pub fn instructions() -> u64 {
+        let mut cycles = 0;
+        // SAFETY: The handle is always valid, and the call writes one number.
+        let result = unsafe { QueryProcessCycleTime(GetCurrentProcess(), &mut cycles) };
+        assert_ne!(result, 0, "cannot read the cycles of this process");
+        cycles
+    }
+    /// Microseconds of CPU time on all threads and in the kernel, in steps of about 16000.
+    pub fn cpu_time() -> f64 {
+        let (mut start, mut end, mut kernel, mut user) = (0, 0, 0, 0);
+        // SAFETY: The handle is always valid, and the call writes four numbers.
+        let result = unsafe {
+            GetProcessTimes(
+                GetCurrentProcess(),
+                &mut start,
+                &mut end,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        assert_ne!(result, 0, "cannot read the time of this process");
+        (kernel + user) as f64 / 10.
+    }
+    /// Cycles of this thread, and its CPU time in seconds.
+    pub fn thread_usage() -> (u64, f64) {
+        let mut cycles = 0;
+        let (mut start, mut end, mut kernel, mut user) = (0, 0, 0, 0);
+        // SAFETY: The handle is always valid, and the calls write one and four numbers.
+        let result = unsafe {
+            let thread = GetCurrentThread();
+            QueryThreadCycleTime(thread, &mut cycles) != 0
+                && GetThreadTimes(thread, &mut start, &mut end, &mut kernel, &mut user) != 0
+        };
+        assert!(result, "cannot read the time of this thread");
+        (cycles, (kernel + user) as f64 / 1e7)
+    }
+    /// Private memory, which the task manager calls "commit size". It has no memory of the GPU.
+    pub fn memory() -> [u64; 2] {
+        let mut memory = Memory {
+            size: size_of::<Memory>() as u32,
+            ..Memory::default()
+        };
+        let size = memory.size;
+        // SAFETY: The handle is always valid, and `memory` has the size that it says.
+        let result = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut memory, size) };
+        assert_ne!(result, 0, "cannot read the memory of this process");
+        [memory.sizes[8] as u64, 0]
+    }
+}
 pub use system::{COUNTED, instructions, memory, start};
 #[cfg(target_os = "linux")]
 pub use system::{counters, read};
+#[cfg(windows)]
+pub use system::{cpu_time, thread_usage};
 
 /// Microseconds of CPU time on all threads and in the kernel.
+#[cfg(not(windows))]
 pub fn cpu_time() -> f64 {
     clock(system::CPU_CLOCK)
 }
 /// Microseconds on a clock of the system.
+#[cfg(not(windows))]
 pub fn clock(number: i32) -> f64 {
     unsafe extern "C" {
         fn clock_gettime(clock: i32, time: *mut [i64; 2]) -> i32;
@@ -175,8 +263,9 @@ pub fn font() -> (String, String) {
             "Noto Sans",
         ),
         ("/usr/share/fonts/noto/NotoSans-Regular.ttf", "Noto Sans"),
+        (r"C:\Windows\Fonts\segoeui.ttf", "Segoe UI"),
     ];
-    let mut fonts = (chosen.iter().filter_map(|font| font.split_once(':'))).chain(known);
+    let mut fonts = (chosen.iter().filter_map(|font| font.rsplit_once(':'))).chain(known);
     let (font, family) = fonts
         .find(|(path, _)| std::path::Path::new(path).exists())
         .expect("no known font, set RXUI_FONT to `path:family`");

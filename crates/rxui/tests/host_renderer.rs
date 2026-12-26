@@ -1,5 +1,8 @@
 //! Frames of the host without a window.
-#![cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+#![cfg(all(
+    any(target_os = "macos", target_os = "linux", windows),
+    feature = "native"
+))]
 #[cfg(target_os = "macos")]
 use rxui::render::metal::{MetalError, OffscreenTexture};
 use rxui::{

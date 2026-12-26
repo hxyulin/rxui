@@ -4,20 +4,20 @@
 //! paragraphs of about 50 words. Glyph images are drawn before the frames that are measured, except
 //! for the first text. `shared/usage.rs` tells which font it uses.
 #![allow(unsafe_code, reason = "counts the memory of this program")]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[path = "shared/usage.rs"]
 mod usage;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn main() {
     measure::main();
 }
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn main() {
     println!("this example needs macOS or Linux");
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod measure {
     use super::usage::{self, instructions};
     use rxui::{

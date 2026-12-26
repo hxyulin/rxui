@@ -56,6 +56,9 @@ Version 0.3 has another way to describe a view, so an application has to change 
 - `Embedded` draws a view into a texture of a wgpu program, or into memory.
 - The feature `webgl`, for browsers without WebGPU, and names and states for screen readers in browsers.
 - `TestUi::picture` draws a window without a GPU.
+- Windows on Microsoft Windows, drawn with the CPU or Direct3D 12. They have not run on a real machine yet.
+- `controls::menu_bar` shows the menus of `cx.set_menus` in the window, on systems without a menu bar of their own. Alt,
+  F10 and letters reach it.
 - `ui.when_some` shows elements for the content of an `Option`, and keeps them from one item to the next.
 - `controls::dialog_buttons` puts the buttons of a dialog in the order of the system.
 - `select`, `radio`, `segmented`, `tabs` and `Menu` take their choices from a list, with `options`, `tabs` and `items`.

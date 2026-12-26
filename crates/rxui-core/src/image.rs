@@ -85,7 +85,7 @@ impl Image {
         })))
     }
     /// The pixels without the alpha in their colors, as [`Self::from_rgba`] takes them.
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(all(any(target_os = "linux", windows), feature = "native"))]
     pub(crate) fn straight_pixels(&self) -> Vec<u8> {
         let mut pixels = self.0.pixels.clone();
         pixels::unmultiply(&mut pixels);

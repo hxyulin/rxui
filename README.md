@@ -74,9 +74,9 @@ RXUI contains:
 | macOS 14 or newer | Works |
 | Linux with Wayland or X11 | Works |
 | Browsers | A view in a canvas. Tested in Chromium only |
-| Microsoft Windows | **No windows yet.** `App` does not exist there, and the rest of the crate compiles |
+| Microsoft Windows 10 and 11 | **Not tried yet**, only [under Wine](docs/design-0.3-windows.md) |
 
-The CPU draws by default. The GPU is a choice, with Metal on macOS and wgpu on Linux.
+The CPU draws by default. The GPU is a choice, with Metal on macOS and wgpu on Linux and Windows.
 [The CPU and the GPU](docs/performance/cpu-and-gpu-0.3.md) compares them.
 
 ## What does not work yet
@@ -91,8 +91,8 @@ The pages list more limits of each part. The API can change with each minor vers
 
 | Feature | Adds |
 | --- | --- |
-| `native` (default) | `App`, with windows on macOS and Linux. It includes `accessibility` |
-| `wgpu` | The GPU on Linux, WebGPU in browsers, and views in a program that draws with wgpu |
+| `native` (default) | `App`, with windows on macOS, Linux and Windows. It includes `accessibility` |
+| `wgpu` | The GPU on Linux and Windows, WebGPU in browsers, and views in a program that draws with wgpu |
 | `accessibility` | The tree for screen readers, without a window |
 | `image-decoding` | PNG and JPEG files as images |
 | `devtools` | The [inspector](docs/inspector.md), and what the [`rxui` command](docs/devtools-cli.md) connects to. Only for development |

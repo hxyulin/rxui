@@ -1,6 +1,9 @@
 //! What all windows share: fonts, glyph textures, videos and the backend. No window system is
 //! here, so tests can draw the same frames to a texture or to memory.
-#[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
+#[cfg(all(
+    any(target_os = "linux", windows, target_arch = "wasm32"),
+    feature = "wgpu"
+))]
 use super::system::gpu::Gpu;
 use super::{
     graphics::{AnyBackend, AnyScene, GraphicsError, Target},
@@ -199,7 +202,10 @@ impl Renderer {
         }
     }
     /// The device of wgpu, if that is the backend.
-    #[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
+    #[cfg(all(
+        any(target_os = "linux", windows, target_arch = "wasm32"),
+        feature = "wgpu"
+    ))]
     pub(super) fn gpu(&mut self) -> Option<&mut Gpu> {
         match &mut self.backend {
             AnyBackend::Wgpu(gpu) => Some(gpu),
@@ -449,6 +455,6 @@ impl Renderer {
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
 #[path = "renderer_tests.rs"]
 mod tests;

@@ -15,6 +15,7 @@ use crate::{
     input::{Cursor, EventState, On, PointerEvent, WheelEvent},
     key::KeyId,
     list::{Row, StoredList, derive_rows},
+    menu_keys::MenuKey,
     movable::Movable,
     native::{MotionEvent, WindowEvent},
     record::{
@@ -1937,6 +1938,14 @@ listeners! {
     /// The focus, the pointer lock or fullscreen of the window changed. Each element that listens
     /// gets this, wherever the focus is.
     on_window WindowEvent, Window false window;
+    /// A key for a menu bar in the window: F10, Alt alone, or Alt with a letter. Each element that
+    /// listens gets this, wherever the focus is, until one calls `cx.prevent_default()`. The keys
+    /// come only if nothing else used them, and not in a browser. An open dialog keeps F10 and the
+    /// letters.
+    ///
+    /// The control `menu_bar` of `rxui` does all of this. This is for a bar of your own, together
+    /// with [`Cx::borrow_focus`].
+    on_menu_key MenuKey, MenuKey false menu_key;
 }
 /// Bindings whose functions can give another type, such as a number for a size.
 macro_rules! converted_bindings {
