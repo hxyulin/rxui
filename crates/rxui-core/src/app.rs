@@ -3,7 +3,10 @@
 //! A call only leaves a request. Whatever shows the windows serves the requests in their order after
 //! the current listener: a host, or [`TestUi`](crate::TestUi). So a request cannot meet a window
 //! that is in use.
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", windows),
+    feature = "native"
+))]
 use crate::video::VideoStream;
 use crate::{
     close,
@@ -53,7 +56,10 @@ pub(crate) fn rendering() -> Rendering {
 }
 /// The host has its backend.
 #[cfg(any(
-    all(any(target_os = "macos", target_os = "linux"), feature = "native"),
+    all(
+        any(target_os = "macos", target_os = "linux", windows),
+        feature = "native"
+    ),
     all(target_arch = "wasm32", feature = "web")
 ))]
 pub(crate) fn set_rendering(rendering: Rendering) {
@@ -105,14 +111,20 @@ pub struct WindowOptions {
     pub(crate) has_frame: bool,
     pub(crate) is_on_top: bool,
     #[cfg_attr(
-        not(all(any(target_os = "macos", target_os = "linux"), feature = "native")),
+        not(all(
+            any(target_os = "macos", target_os = "linux", windows),
+            feature = "native"
+        )),
         allow(dead_code, reason = "only windows of a system have a place")
     )]
     pub(crate) saved_as: Option<String>,
     pub(crate) commands_from: Option<ElementRef>,
     pub(crate) background: Option<Color>,
     pub(crate) theme: Option<Theme>,
-    #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+    #[cfg(all(
+        any(target_os = "macos", target_os = "linux", windows),
+        feature = "native"
+    ))]
     pub(crate) video: Option<Rc<VideoStream>>,
 }
 impl WindowOptions {
@@ -133,7 +145,10 @@ impl WindowOptions {
             commands_from: None,
             background: None,
             theme: None,
-            #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+            #[cfg(all(
+                any(target_os = "macos", target_os = "linux", windows),
+                feature = "native"
+            ))]
             video: None,
         }
     }
@@ -222,7 +237,10 @@ impl WindowOptions {
         self
     }
     /// A video that fills the window below the elements.
-    #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+    #[cfg(all(
+        any(target_os = "macos", target_os = "linux", windows),
+        feature = "native"
+    ))]
     pub fn video(mut self, video: Rc<VideoStream>) -> Self {
         self.video = Some(video);
         self

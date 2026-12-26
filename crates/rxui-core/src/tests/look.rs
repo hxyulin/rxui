@@ -254,6 +254,25 @@ fn a_missing_color_is_reported_once() {
     assert_eq!(logged(), [text]);
 }
 #[test]
+fn text_follows_the_size_that_the_user_wants() {
+    theme::set_theme_mode(ThemeMode::System);
+    let size = |name: Size| theme::sizes(|all, _| name.resolve(all));
+    let names = [theme::BODY, theme::CONTROL_HEIGHT, theme::RADIUS];
+    let usual = names.map(size);
+    let tell = |text_percent| {
+        settings::set_system(SystemState {
+            text_percent,
+            ..SystemState::default()
+        });
+        // This is what the windows see in their next frame.
+        theme::set_system(&settings::value().now());
+    };
+    tell(150);
+    assert_eq!(names.map(size), [19.5, 42., usual[2]]);
+    tell(100);
+    assert_eq!(names.map(size), usual);
+}
+#[test]
 fn any_order_of_changes_looks_like_a_new_window() {
     for seed in 0..80 {
         let r = &mut Random(seed * 13 + 3);
@@ -276,6 +295,7 @@ fn any_order_of_changes_looks_like_a_new_window() {
                         cx.set_theme_mode(ThemeMode::System);
                         settings::set_system(SystemState {
                             high_contrast: r.below(2) == 0,
+                            text_percent: [100, 150][r.below(2) as usize],
                             ..SystemState::default()
                         });
                     }

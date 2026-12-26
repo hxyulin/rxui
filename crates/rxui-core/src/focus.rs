@@ -383,7 +383,10 @@ impl Window {
     }
     /// The input or the target that gets text. It is another one after the input was replaced.
     #[cfg(any(
-        all(any(target_os = "macos", target_os = "linux"), feature = "native"),
+        all(
+            any(target_os = "macos", target_os = "linux", windows),
+            feature = "native"
+        ),
         all(target_arch = "wasm32", feature = "web"),
         feature = "devtools"
     ))]

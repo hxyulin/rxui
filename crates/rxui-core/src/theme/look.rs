@@ -60,7 +60,7 @@ impl Themes {
     /// Uses the accent color that the user chose in the system, as [`Theme::with_accent`] does, and
     /// follows its changes. The theme with high contrast keeps its own accent.
     ///
-    /// While the system tells no color, both themes have their own. macOS always tells one. Linux does
+    /// While the system tells no color, both themes have their own. macOS and Windows always tell one. Linux does
     /// if the desktop has the setting, and a browser never does.
     #[must_use]
     pub fn with_system_accent(mut self) -> Self {
@@ -90,6 +90,8 @@ struct Choice {
     scheme: Option<ColorScheme>,
     has_high_contrast: bool,
     accent: Option<Color>,
+    /// The size of text in percent, or zero if the system did not tell it.
+    text: u16,
 }
 impl Choice {
     fn theme(&self) -> Theme {
@@ -105,7 +107,11 @@ impl Choice {
             Some(accent) => theme.clone().with_accent(accent),
             None => theme.clone(),
         };
-        theme.in_density(self.density)
+        let theme = theme.in_density(self.density);
+        match self.text {
+            0 => theme,
+            text => theme.in_text_size(text),
+        }
     }
 }
 /// The look of the application now.
@@ -179,20 +185,23 @@ pub(crate) fn set_theme_mode(mode: ThemeMode) {
 pub(crate) fn set_density(density: Density) {
     change(|c| c.density = density);
 }
-/// Tells what the system is set to, for [`ThemeMode::System`] and the accent. Without a scheme, the
+/// Tells what the system is set to, for [`ThemeMode::System`], the accent and the size of text. Without a scheme, the
 /// theme is the dark one.
 pub(crate) fn set_system(system: &SystemState) {
     change(|c| {
         (c.scheme, c.has_high_contrast) = (system.color_scheme, system.high_contrast);
         c.accent = system.accent_color;
+        c.text = system.text_percent;
     });
 }
 /// Follows the settings of the system from now on. If the application chose a theme with an accent of
 /// its own, this never asks the system. Each new window calls it, because another host can have come.
 pub(crate) fn follow_system() {
     thread_local!(static IS_DONE: Cell<bool> = const { Cell::new(false) });
-    let choice =
-        |s: &State| s.choice.mode == ThemeMode::System || s.choice.themes.has_system_accent;
+    // Windows also tells the size of text, which counts for all themes.
+    let choice = |s: &State| {
+        s.choice.mode == ThemeMode::System || s.choice.themes.has_system_accent || cfg!(windows)
+    };
     if !STATE.with_borrow(choice) {
         return;
     }

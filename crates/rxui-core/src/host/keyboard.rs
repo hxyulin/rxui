@@ -211,7 +211,9 @@ impl Keyboard {
             return;
         }
         let used = window.key_pressed(event);
-        if used || self.held.control || self.held.meta {
+        // On Windows, a letter with Alt belongs to a menu. winit takes the Alt of AltGr away.
+        let is_menu = cfg!(windows) && self.held.alt;
+        if used || self.held.control || self.held.meta || is_menu {
             return;
         }
         if let Some(text) = &press.text

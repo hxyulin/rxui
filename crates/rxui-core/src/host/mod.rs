@@ -1,4 +1,4 @@
-//! Windows on macOS and Linux, drawn with the GPU or the CPU, see [`Rendering`].
+//! Windows on macOS, Linux and Windows, drawn with the GPU or the CPU, see [`Rendering`].
 //!
 //! All windows, events and frames belong to the main thread. It never waits for the GPU or the
 //! screen: a frame starts when there is a free image and the backend has a free buffer. Otherwise
@@ -19,7 +19,7 @@ mod drag;
 mod files;
 mod graphics;
 mod hardware;
-#[cfg(feature = "hot-reload")]
+#[cfg(all(feature = "hot-reload", unix))]
 mod hot_reload;
 mod input;
 mod keyboard;
@@ -33,8 +33,15 @@ mod system;
 #[cfg(target_os = "macos")]
 #[path = "macos/mod.rs"]
 mod system;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod system;
 mod unseen;
 pub mod video;
+#[cfg(any(windows, test))]
+#[path = "windows/rules.rs"]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only tests use it"))]
+mod windows_rules;
 
 use crate::{
     Cx, Entity, FrameCounts, Rendering, Window, WindowId as ContentId, Windows, app::Life,
@@ -66,7 +73,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 pub struct Refresh {
     /// When the UI thread got the call.
     pub call: f64,
-    /// Until when the system wants the frame. On Linux, this is one refresh after the call.
+    /// Until when the system wants the frame. On Linux and Windows, this is one refresh after the
+    /// call.
     pub target: f64,
 }
 
@@ -74,7 +82,7 @@ pub struct Refresh {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum AppError {
-    /// RXUI needs macOS 14, or Linux with Wayland or X11. On macOS, it also needs the main
+    /// RXUI needs macOS 14, Windows 10, or Linux with Wayland or X11. On macOS, it also needs the main
     /// thread.
     Unsupported,
     /// The event loop failed.
@@ -143,7 +151,7 @@ pub enum Report {
     /// frames waited behind each other.
     LeftOut,
     /// A frame was on the screen. This comes when the thread wakes for another reason. On
-    /// macOS with [`Rendering::Cpu`] and on X11 it never comes, because the system does not tell
+    /// macOS with [`Rendering::Cpu`], on X11 and on Windows it never comes, because the system does not tell
     /// the time.
     Presented {
         /// The number of the frame.
@@ -165,8 +173,14 @@ enum Message {
     Input(usize, TestInput, f64),
     Accessibility(accesskit_winit::Event),
     /// From `rxui dev`.
-    #[cfg(feature = "hot-reload")]
+    #[cfg(all(feature = "hot-reload", unix))]
     HotReload(hot_reload::Change),
+    /// A refresh of the display that a window waited for, with its time.
+    #[cfg(windows)]
+    Refresh(f64),
+    /// The user logs out or shuts down.
+    #[cfg(windows)]
+    EndOfSession,
 }
 /// Ends the host from any thread.
 #[derive(Clone, Debug)]
@@ -217,7 +231,7 @@ struct Shell {
     /// The connection for the `rxui` command.
     #[cfg(feature = "devtools")]
     devtools: Option<Box<crate::devtools::Devtools>>,
-    #[cfg(feature = "hot-reload")]
+    #[cfg(all(feature = "hot-reload", unix))]
     patches: hot_reload::Patches,
 }
 impl Shell {
@@ -299,7 +313,7 @@ impl Host {
             proxy: event_loop.create_proxy(),
             #[cfg(feature = "devtools")]
             devtools: None,
-            #[cfg(feature = "hot-reload")]
+            #[cfg(all(feature = "hot-reload", unix))]
             patches: hot_reload::Patches::default(),
         };
         #[cfg(feature = "devtools")]
@@ -334,7 +348,7 @@ impl Host {
     fn run_boxed(self, start: Start) -> Result<(), AppError> {
         let mut state = self.state;
         state.shell.start = Some(start);
-        #[cfg(feature = "hot-reload")]
+        #[cfg(all(feature = "hot-reload", unix))]
         hot_reload::connect(self.event_loop.create_proxy());
         let result = self.event_loop.run_app(&mut state);
         state.take_presented();

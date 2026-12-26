@@ -71,7 +71,10 @@ pub(crate) enum FileKind {
 pub(crate) struct FileRequest {
     pub dialog: FileDialog,
     #[cfg_attr(
-        not(all(any(target_os = "macos", target_os = "linux"), feature = "native")),
+        not(all(
+            any(target_os = "macos", target_os = "linux", windows),
+            feature = "native"
+        )),
         allow(dead_code, reason = "a test answers all kinds in the same way")
     )]
     pub kind: FileKind,

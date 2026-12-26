@@ -16,9 +16,9 @@ all-features = true
 
 [features]
 default = ["native"]
-# `App`, with windows on macOS and Linux. On Linux, the GPU needs `wgpu`. Other systems have no windows yet.
+# `App`, with windows on macOS, Linux and Windows. On Linux and Windows, the GPU needs `wgpu`.
 native = ["accessibility", "rxui-core/native"]
-# The GPU on Linux, WebGPU, and views in programs that draw with wgpu. macOS has Metal without it.
+# The GPU on Linux and Windows, WebGPU, and views in programs that draw with wgpu. macOS has Metal without it.
 wgpu = ["rxui-core/wgpu"]
 # The tree for assistive technology. Without it, elements still take what it would show.
 accessibility = ["rxui-core/accessibility"]
@@ -54,7 +54,7 @@ wasm-bindgen-futures = "0.4.79"
 web-sys = { version = "0.3.106", features = ["Location"] }
 
 # The window of the example `embed`, which is a program of its own.
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dev-dependencies]
 winit.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

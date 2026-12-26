@@ -10,6 +10,9 @@ mod system;
 #[cfg(target_os = "macos")]
 #[path = "meter_macos.rs"]
 mod system;
+#[cfg(windows)]
+#[path = "meter_windows.rs"]
+mod system;
 
 use rxui::{
     embed::{Host, Report, TestInput, now},
@@ -40,7 +43,7 @@ pub struct Process {
     pub footprint: u64,
     /// Bytes on the GPU that the first number does not have, or zero if that is unknown.
     pub gpu: u64,
-    /// When it started, or its `main` on Linux, on the clock of [`now`].
+    /// When it started, or its `main` on Linux and Windows, on the clock of [`now`].
     pub start: f64,
 }
 

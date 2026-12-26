@@ -493,7 +493,7 @@ fn the_fonts_of_the_system_are_found_and_use_tables() {
     assert!(wide > engine.measure("iiii", &style(14.), Fit::Line)[0]);
 }
 /// An engine with a font of the application and the installed ones.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn with_system(font: Option<&'static [u8]>) -> Engine {
     let mut engine = Engine::new();
     engine.load_system_fonts();
@@ -504,7 +504,7 @@ fn with_system(font: Option<&'static [u8]>) -> Engine {
     engine
 }
 /// The fonts and glyphs of a text, from the engine and from `rxui-text` with all fonts.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn assert_as_with_all_fonts(engine: &mut Engine, text: &str, style: &FontStyle) {
     let glyphs = |line: rxui_text::ShapeLine| -> Vec<_> {
         let font = |g: &rxui_text::ShapeGlyph| line.faces()[g.face as usize].font_id;
@@ -570,7 +570,7 @@ fn usual_text_does_not_read_all_fonts() {
     assert!(!own.fonts.has_all());
 }
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn text_looks_as_if_all_fonts_had_been_there() {
     let texts = [
         "Hello, 12 V",
@@ -586,6 +586,7 @@ fn text_looks_as_if_all_fonts_had_been_there() {
     let names = match cfg!(target_os = "macos") {
         // The file of the last one has a name in Japanese.
         true => ["Avenir Next", "Menlo", "Hiragino Sans"],
+        false if cfg!(windows) => ["Segoe UI", "Consolas", "Georgia"],
         false => ["DejaVu Serif", "Liberation Mono", "Nimbus Sans"],
     };
     for font in [None, Some(SOURCE_SANS)] {

@@ -46,7 +46,10 @@
 //! panel.pointer_released(PointerButton::Primary);
 //! assert_eq!(count.get(), 1);
 //! ```
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", windows),
+    feature = "native"
+))]
 pub use crate::host::{
     GraphicsError, Host, Refresh, Renderer, Report, Stopper, Target, TestInput, Tester,
     WindowCanvas, now,

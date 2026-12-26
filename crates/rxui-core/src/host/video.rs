@@ -229,7 +229,7 @@ impl VideoStream {
         Self::with(id, None, None, Box::new(wake))
     }
     /// Makes a stream for the content, for a backend that takes buffers of a decoder.
-    #[cfg(any(target_os = "macos", feature = "wgpu"))]
+    #[cfg(any(target_os = "macos", all(feature = "wgpu", not(windows))))]
     pub(super) fn for_content(
         id: VideoId,
         importer: Importer,
@@ -238,6 +238,7 @@ impl VideoStream {
         Self::with(id, None, Some(importer), Box::new(wake))
     }
     /// Makes a stream for layers below the content.
+    #[cfg_attr(windows, allow(dead_code, reason = "videos are in the content there"))]
     pub(super) fn for_layers(
         id: VideoId,
         create: Create,
@@ -393,6 +394,7 @@ impl Follower {
     pub fn fills(&self) -> bool {
         self.spot == Spot::Fill
     }
+    #[cfg_attr(windows, allow(dead_code, reason = "videos are in the content there"))]
     pub fn spot(&self) -> Spot {
         self.spot
     }
@@ -417,6 +419,7 @@ impl Follower {
         self.version != self.stream.version() || self.stream.is_waiting()
     }
     /// The newest picture, if the layer does not have it.
+    #[cfg_attr(windows, allow(dead_code, reason = "videos are in the content there"))]
     pub fn take(&mut self) -> Option<(Image, Arrival)> {
         // One that arrived after the frame can need another hole. It waits for the next frame.
         if !self.needs_hole() {

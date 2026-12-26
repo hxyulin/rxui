@@ -15,7 +15,7 @@ pub enum ColorScheme {
     Dark,
 }
 /// The settings of a system at one time, for [`TestUi::set_system`](crate::TestUi::set_system).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemState {
     /// See [`SystemSettings::color_scheme`].
     pub color_scheme: Option<ColorScheme>,
@@ -27,6 +27,21 @@ pub struct SystemState {
     pub reduce_transparency: bool,
     /// See [`SystemSettings::accent_color`].
     pub accent_color: Option<Color>,
+    /// See [`SystemSettings::text_percent`].
+    pub text_percent: u16,
+}
+impl Default for SystemState {
+    /// What counts for a system that tells nothing.
+    fn default() -> Self {
+        Self {
+            color_scheme: None,
+            high_contrast: false,
+            reduce_motion: false,
+            reduce_transparency: false,
+            accent_color: None,
+            text_percent: 100,
+        }
+    }
 }
 /// What the user set in the system, from [`Cx::system`] or [`Ui::system`].
 ///
@@ -48,6 +63,10 @@ pub struct SystemSettings {
     pub reduce_transparency: Derived<bool>,
     /// The color that the user chose for highlights.
     pub accent_color: Derived<Option<Color>>,
+    /// The size of text that the user wants, in percent of the usual one. Only Windows tells
+    /// another number than 100, up to 225. The sizes of the theme follow it by themselves, see
+    /// [`theme::BODY`](crate::theme::BODY).
+    pub text_percent: Derived<u16>,
 }
 struct Store {
     state: Value<SystemState>,
@@ -62,6 +81,7 @@ impl Store {
             reduce_motion: state.derive(|s| s.reduce_motion),
             reduce_transparency: state.derive(|s| s.reduce_transparency),
             accent_color: state.derive(|s| s.accent_color),
+            text_percent: state.derive(|s| s.text_percent),
         };
         Self { state, settings }
     }
@@ -76,7 +96,10 @@ thread_local! {
 /// does not need them pays nothing.
 #[cfg_attr(
     not(any(
-        all(any(target_os = "macos", target_os = "linux"), feature = "native"),
+        all(
+            any(target_os = "macos", target_os = "linux", windows),
+            feature = "native"
+        ),
         all(target_arch = "wasm32", feature = "web")
     )),
     allow(dead_code, reason = "only hosts know the system")

@@ -18,7 +18,7 @@ use winit::{
 const FRAME: [f64; 2] = [32., 64.];
 
 /// A window that is not maximized. Positions are in the units of the desktop: logical pixels on
-/// macOS, where each screen has a scale of its own, and physical ones on X11.
+/// macOS, where each screen has a scale of its own, and physical ones elsewhere.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Place {
     /// Of the content, in logical pixels.
@@ -206,6 +206,12 @@ fn file(id: &str) -> Option<PathBuf> {
     let home = || env::home_dir().filter(|home| home.is_absolute());
     let base = if cfg!(target_os = "macos") {
         home()?.join("Library/Application Support")
+    } else if cfg!(windows) {
+        let local = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        match local.filter(|path| path.is_absolute()) {
+            Some(local) => local,
+            None => home()?.join(r"AppData\Local"),
+        }
     } else {
         let state = env::var_os("XDG_STATE_HOME").map(PathBuf::from);
         match state.filter(|path| path.is_absolute()) {

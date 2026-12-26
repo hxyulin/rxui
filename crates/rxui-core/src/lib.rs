@@ -46,7 +46,10 @@ mod focus;
 mod follow;
 mod heights;
 mod history;
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", windows),
+    feature = "native"
+))]
 mod host;
 mod hot;
 mod hover;
@@ -132,7 +135,10 @@ pub use entity::{Cx, Entity, Listener, Setup, WeakEntity};
 pub use files::FileDialog;
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
 pub use heights::RowHeight;
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", windows),
+    feature = "native"
+))]
 pub use host::{App, AppError, AppIcon};
 pub use icon::{Icon, IconError};
 pub use image::{Image, ImageError, ImageFit};

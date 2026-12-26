@@ -21,8 +21,8 @@ pub(super) enum Lock {
     Off,
     /// The system has the request, and answers later.
     #[cfg_attr(
-        target_os = "macos",
-        allow(dead_code, reason = "macOS answers at once")
+        any(target_os = "macos", windows),
+        allow(dead_code, reason = "these answer at once")
     )]
     Waiting,
     #[cfg_attr(
