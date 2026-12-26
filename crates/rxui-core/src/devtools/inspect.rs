@@ -52,7 +52,7 @@ pub struct Inspected {
     /// Where the parent is in the inspection, or [`NONE`].
     parent_at: u32,
     /// Where it is in the tree of the window.
-    e: u32,
+    pub(super) e: u32,
     /// How many elements are around it.
     pub depth: usize,
     /// The key that the application gave it.

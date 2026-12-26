@@ -123,12 +123,11 @@ pub(super) fn settle(access: &mut dyn Access, window: WindowId) -> Result<bool, 
 /// `element` with the state that assistive technology gets.
 fn listed(window: &Window, element: &Inspected, focus: Option<u32>, values: bool) -> Element {
     let mut listed = Element::new(element, focus);
-    if let Some(e) = window.place_of(element.id) {
-        let input = window.tree.input(e);
-        let text = window.tree.texts[e as usize].as_str();
-        let input = input.map(|input| (text, input.spec.is_password));
-        listed.describe(&window.facts_now(e), input, values);
-    }
+    let e = element.e;
+    let input = window.tree.input(e);
+    let text = window.tree.texts[e as usize].as_str();
+    let input = input.map(|input| (text, input.spec.is_password));
+    listed.describe(&window.facts_now(e), input, values);
     listed
 }
 pub(super) fn tree(
