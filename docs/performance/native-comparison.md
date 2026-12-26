@@ -54,57 +54,54 @@ Each program uses the default font of its framework.
 ## Linux
 
 A Ryzen 9 9950X3D with a GeForce RTX 5090, in a KDE session of its own without a screen, at 60 frames per
-second. Recorded on 2026-12-26 with GPUI 0.3.0 at `c267f38` and Rune at `fe9b5cf`. Each number is the median of
-three runs of 2.5 seconds, and all threads count.
-
-> **Preliminary.** RXUI 0.3 is at `2f402b4` here, and `all-resize` and `idle` are missing, because another
-> program used the computer. The numbers of `c12c04f` will replace these.
-
-RXUI 0.3 ran with a repair of [a busy loop](#a-busy-loop-in-rxui-03). Without it, RXUI 0.3 loses.
+second. Recorded on 2026-12-26 with RXUI 0.3 at `5093b63`, GPUI 0.3.0 at `c267f38` and Rune at `fe9b5cf`.
+Each number is the median of three runs of 2.5 seconds, in an order that changed. All threads count. No other
+program used the GPU, and the load average was below 2.
 
 Millions of instructions per frame, without those in the kernel:
 
 | Mode | RXUI, CPU | RXUI, GPU | RXUI 0.2.0 | GPUI | Rune |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `one` | 0.13 | 0.26 | 3.4 | 2.2 | 4.2 |
-| `all` | 9.9 | 3.1 | 21.0 | 36.3 | 23.9 |
+| `all` | 9.9 | 3.1 | 21.0 | 36.3 | 24.0 |
 | `one-resizes` | 0.37 | 0.34 | 4.4 | 2.4 | 4.7 |
+| `all-resize` | 13.0 | 5.2 | 48.3 | 42.8 | 48.7 |
 
 CPU time in ms per frame, with the kernel, for the program and then for the compositor:
 
 | Mode | RXUI, CPU | RXUI, GPU | RXUI 0.2.0 | GPUI | Rune |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `one` | 0.23 + 0.46 | 0.41 + 0.43 | 1.03 + 0.48 | 0.83 + 0.38 | 0.95 + 0.53 |
-| `all` | 1.06 + 0.53 | 0.71 + 0.47 | 2.63 + 0.42 | 3.62 + 0.36 | 2.95 + 0.44 |
-| `one-resizes` | 0.31 + 0.53 | 0.41 + 0.40 | 1.16 + 0.46 | 1.04 + 0.49 | 1.03 + 0.45 |
+| `one` | 0.20 to 0.25 + 0.44 | 0.44 + 0.46 | 0.90 + 0.41 | 0.81 + 0.38 | 0.95 + 0.53 |
+| `all` | 1.05 + 0.53 | 0.67 + 0.47 | 3.10 + 0.53 | 3.81 + 0.44 | 3.04 + 0.48 |
+| `one-resizes` | 0.31 + 0.53 | 0.50 + 0.49 | 1.31 + 0.53 | 0.99 + 0.48 | 1.12 + 0.55 |
+| `all-resize` | 1.29 + 0.50 | 0.80 + 0.42 | 4.43 + 0.36 | 4.30 + 0.42 | 4.91 + 0.48 |
 
-Memory in MB in `all`:
+If the times of a program differed by more than 15%, the round that was furthest off ran again, at most twice. One
+still differed by 25%, so the table shows its range.
+
+Memory in MB:
 
 | | RXUI, CPU | RXUI, GPU | RXUI 0.2.0 | GPUI | Rune |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Main memory of the program | 32 | 129 | 268 | 144 | 152 |
-| GPU memory of the program | 0 | 68 | 64 | 81 | 63 |
-| GPU memory of the compositor | 49 | 39 | 39 | 39 | 49 |
+| Program, `idle` | 22 | 123 | 255 | 132 | 140 |
+| Program, `all` | 32 | 128 | 266 | 143 | 151 |
+| Program, on the GPU | 0 | 68 | 64 | 81 | 63 |
+| Compositor, on the GPU | 49 | 39 | 39 | 39 | 49 |
 
-- **All programs showed 60 frames per second.** The time per frame says how much room is left.
-- **With all labels changing, the CPU renderer costs RXUI more than the GPU does**: 3.2 times the instructions and
-  1.5 times the CPU time. Filling the pixels is this difference.
-- **The compositor pays little for the CPU renderer.** It needs up to 0.13 ms more per frame than with RXUI, GPU, and
-  10 MB more GPU memory, which is about one picture of the window. Its times differ by up to 0.1 ms between equal
-  runs, so smaller differences mean nothing. Its memory is as high with Rune, whose reason is not known.
+- **All programs showed 60 frames per second** in all modes with changes. The time per frame says how much room is
+  left. An idle window took at most 0.2 ms of CPU time per second in any program.
+- **If much changes, the CPU renderer costs RXUI more than the GPU does**: 3.2 times the instructions and 1.6 times
+  the CPU time in `all`. A profile shows where they go: about half of its instructions fill pixels, and a third of
+  all are in one function that copies the pixels of glyphs that were drawn before.
+- **If one label changes, the CPU renderer is the cheaper one**, because nothing has to be told to a GPU.
+- **With the same kind of drawing**, RXUI, GPU takes 6% to 14% of the instructions of GPUI and Rune, and 16% to 54%
+  of their CPU time.
+- **The compositor pays little for the CPU renderer.** Its time differs by at most 0.08 ms per frame between RXUI,
+  CPU and RXUI, GPU, which is less than between equal runs. It needs 10 MB more GPU memory, about one picture of
+  the window. It needs as much with Rune, for a reason that is not known.
 - The graphics driver has threads in the kernel. They took at most 0.05 ms per frame with any program.
-- Main memory contains a share of the libraries, and all pixels that a program shares with the compositor.
+- The memory of a program contains a share of the libraries, and all pixels that it shares with the compositor.
 - The time that the GPU itself works is not measured.
-
-### A busy loop in RXUI 0.3
-
-While labels change, RXUI 0.3 keeps a whole CPU core busy on Wayland if the compositor supports input methods, as KDE
-does: 924 ms of CPU time per second in `one`, against 52 for GPUI. An idle window is not affected, and macOS does not
-have this code. The loop is in RXUI at `2f402b4` and still in the code of `c12c04f`.
-
-`turn` in `host/linux/mod.rs` clones the handle that wakes the event loop, once per pass. Dropping the clone wakes the
-loop too, so each pass starts the next one. Creating the handle only once repairs it. In a first test, the UI thread
-then needed 9 ms per second in `one` and not 674.
 
 ## macOS
 
