@@ -211,8 +211,9 @@ A combobox has an open state, a query and a highlight that the application does 
 - **`ui.control(value, |this, ui| ...)`** makes a scope in which `this` is `value`. This is a plain struct
   with the arguments and with what the control keeps. It is made again in each run, so it never
   has old arguments. The page about [controls](design-0.3-controls.md) has the rest.
-- **`ui.listener(|this, event, cx| ...)`** makes a listener of the application's view. The control can
-  call it from its own scope, such as `on_choose`.
+- **`.on_choose(ui, |this, event, cx| ...)`** is how the application gives a control a listener. `ui` tells
+  the compiler what `this` is. The method makes a `Listener` of the application's view, and the control
+  can call it from its own scope. `ui.listener(...)` makes one that two places share.
 - **Content** of the application inside a control, such as the rows of a popup, is a closure that
   runs with the application's view.
 
