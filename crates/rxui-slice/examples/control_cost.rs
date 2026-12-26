@@ -295,9 +295,9 @@ fn main() {
         ui.text_input(&v.text);
     });
     each("text input in a field", text, |ui, _, v| {
-        ui.add(field("label", |ui| {
+        field("label").show(ui, |ui| {
             ui.text_input(&v.text);
-        }));
+        });
     });
     each("callout", None, |ui, _, _| {
         ui.add(callout(Tone::Accent, "text"));

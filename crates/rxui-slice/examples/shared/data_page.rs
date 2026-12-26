@@ -106,7 +106,7 @@ impl Page {
             .item(MenuItem::command(&self.commands.find).icon(Icon::SEARCH))
             .item(MenuItem::command(&self.commands.print))
             .submenu(recent)
-            .separator()
+            .heading("View")
             .item(
                 MenuItem::new("Grid")
                     .checked(&self.has_grid)
@@ -133,6 +133,7 @@ impl View for Page {
             .on_command(&self.commands.find, |_, _| {})
             .show(|ui| {
                 ui.column().fill_width().fill_height().show(|ui| {
+                    ui.add(toasts(&self.messages));
                     ui.row()
                         .fill_width()
                         .align(Align::Center)
@@ -166,7 +167,6 @@ impl View for Page {
                     });
                 });
                 ui.add(context_menu(&self.menu_at, &file));
-                ui.add(toasts(&self.messages));
             });
     }
 }
@@ -177,7 +177,7 @@ impl Page {
             ui.listener(move |_: &mut Self, (), _| value.update(|on| *on = !*on))
         };
         toolbar(|bar| {
-            bar.item(MenuItem::command(&self.commands.save).icon(Icon::SAVE));
+            bar.labeled_item(MenuItem::command(&self.commands.save).icon(Icon::SAVE));
             bar.item(MenuItem::command(&self.commands.find).icon(Icon::SEARCH));
             bar.item(MenuItem::command(&self.commands.print).icon(Icon::FILE));
             bar.separator();
@@ -237,7 +237,8 @@ impl Page {
                 out.push(&file.name)
             })
             .column("folder", "Folder", Width::fill(120.), |_, file, out| {
-                out.push(file.parent.as_deref().unwrap_or("/"))
+                let folder = file.parent.as_deref().unwrap_or("/");
+                out.color(theme::TEXT_MUTED).push(folder)
             })
             .column("size", "Size", Width::pixels(size), |_, file, out| {
                 write!(out, "{}", file.size)

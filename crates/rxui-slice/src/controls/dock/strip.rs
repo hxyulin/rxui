@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     Align, Color, Control, Cx, Derived, DragEvent, ElementRef, Icon, Key, KeyEvent, Menu, MenuItem,
-    PointerButton, Role, ScrollAxes, ScrollBars, Ui, Value, derive, theme,
+    PointerButton, Role, ScrollAxes, ScrollBars, StandardText, Ui, Value, derive, theme,
 };
 use std::rc::Rc;
 
@@ -144,8 +144,9 @@ impl AreaView {
             .accessibility_role(Role::Tab)
             .bind_accessibility_selected(move |_| selected())
             .bind_accessibility_active(move |_| active())
-            .bind_accessibility_description(move |_, out| {
-                out.push(if modified.get() { "Modified" } else { "" })
+            .bind_accessibility_description(move |_, out| match modified.get() {
+                true => out.push(&StandardText::Modified.get()),
+                false => Ok(()),
             })
             .on_click(move |this, _| this.select(&click))
             .on_double_click(move |this, _| this.turn_maximized(&large))
@@ -206,7 +207,7 @@ impl AreaView {
                         if panel.closable.get() {
                             let name = name.clone();
                             // The keys close it too, so it is no Tab stop.
-                            ui.icon_button(Icon::X, "Close")
+                            ui.icon_button(Icon::X, StandardText::Close)
                                 .focusable(false)
                                 .icon_size(12.)
                                 .min_width(16.)
@@ -232,7 +233,7 @@ impl AreaView {
                 ui.add_keyed(&name, Reveal(panel.tab.clone()));
             }
             let is_open: Value<bool> = ui.keep("open", Value::default);
-            ui.icon_button(Icon::CHEVRON_DOWN, "All tabs")
+            ui.icon_button(Icon::CHEVRON_DOWN, StandardText::AllTabs)
                 .bind_accessibility_expanded({
                     let is_open = is_open.clone();
                     move |_| is_open.get()
@@ -250,7 +251,7 @@ impl AreaView {
                 let choose = ui.listener(move |this: &mut Self, (), _| this.select(&name));
                 MenuItem::new(title).checked(is_active).on_click(choose)
             });
-            let all = all.fold(Menu::new("All tabs"), Menu::item);
+            let all = all.fold(Menu::new(StandardText::AllTabs.get()), Menu::item);
             ui.add(menu(&is_open, &all));
         };
         ui.stack().width(theme::CONTROL_HEIGHT).show(|ui| {

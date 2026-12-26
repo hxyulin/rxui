@@ -104,8 +104,8 @@ impl Dock {
         self
     }
     /// Changes the menu of a tab. `f` gets the name of the panel and the usual menu, and returns the
-    /// one that shows, for example with other items or in another language. One without entries does
-    /// not show.
+    /// one that shows, for example with other items. One without entries does not show. Other languages
+    /// come from [`Cx::set_texts`](crate::Cx::set_texts).
     pub fn tab_menu(mut self, f: impl Fn(&str, Menu) -> Menu + 'static) -> Self {
         self.0.menu = Some(Rc::new(f));
         self

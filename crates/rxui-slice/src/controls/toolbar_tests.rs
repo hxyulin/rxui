@@ -160,3 +160,66 @@ fn the_focus_goes_with_a_button_that_moves() {
     assert_eq!(focused(&t), "Close");
     assert!(t.warnings().is_empty(), "{:?}", t.warnings());
 }
+
+/// A toolbar whose content has another form in the menu.
+struct Filters {
+    size: Value<u32>,
+    log: Value<String>,
+}
+impl View for Filters {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.add(toolbar(|bar| {
+            let run = ui.listener(|this: &mut Self, (), _| this.log.set("run".into()));
+            let run = MenuItem::new("Run").icon(Icon::PLAY).on_click(run);
+            bar.labeled_item(run);
+            let sizes = [10, 20].map(|size| {
+                let choose = ui.listener(move |this: &mut Self, (), _| this.size.set(size));
+                let is_chosen = self.size.derive(move |now| *now == size);
+                MenuItem::new(format!("{size} px"))
+                    .checked(is_chosen)
+                    .on_click(choose)
+            });
+            let [small, large] = sizes;
+            let menu = Menu::new("Size").item(small).item(large);
+            let size = ui.content(|this: &Self, ui| {
+                let size = this.size.clone();
+                ui.text_input_with(move |_, out| write!(out, "{}", size.get()))
+                    .on_propose(|_, _, _| {})
+                    .accessibility_label("Size")
+                    .width(300.);
+            });
+            bar.content_or(size, menu);
+        }));
+    }
+}
+#[test]
+fn content_can_go_into_the_menu_in_another_form() {
+    let mut t = TestUi::new(
+        Filters {
+            size: Value::new(10),
+            log: Value::default(),
+        },
+        [500., 200.],
+    );
+    // The title is beside the icon, so it needs no tooltip.
+    let run = t.find((Role::Button, "Run"));
+    assert!(run.rect[2] > 40., "{:?}", run.rect);
+    t.click("Run");
+    assert_eq!(t.read(|p| p.log.get()), "run");
+
+    t.click((Role::TextInput, "Size"));
+    t.resize([340., 200.]);
+    assert!(!t.has(Role::TextInput));
+    assert_eq!(focused_name(&t), "More");
+    t.click((Role::Button, "More"));
+    t.click((Role::MenuItem, "Size"));
+    t.click((Role::MenuItem, "20 px"));
+    assert_eq!(t.read(|p| p.size.get()), 20);
+    t.resize([500., 200.]);
+    assert_eq!(t.find(Role::TextInput).text, "20");
+    assert!(!t.has((Role::Button, "More")));
+    assert!(t.warnings().is_empty(), "{:?}", t.warnings());
+}
+fn focused_name(t: &TestUi<Filters>) -> String {
+    t.focused().map_or(String::new(), |e| e.name)
+}

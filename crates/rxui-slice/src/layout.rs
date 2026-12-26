@@ -1,17 +1,42 @@
 //! One pass goes down with limits and comes back with sizes.
 use crate::{
     heights::Heights,
+    rich::simplify,
     scene::Color,
     spaces::space_flag,
     style::{Align, Justify, LayoutStyle, Length},
-    text::{Fit, RichText, TextEngine},
+    text::{Fit, FontStyle, RichText, TextEngine},
     tree::{Fitted, Kind, Link, NEAR, NONE, Tree, flag},
+    words::Words,
 };
 use std::cell::Cell;
+
+mod wrap;
 
 /// The width of an input without another one. Its text does not decide it.
 const INPUT_WIDTH: f32 = 160.;
 
+/// The size of a text with styles of its own.
+#[cold]
+fn measure_rich(
+    engine: &mut dyn TextEngine,
+    words: &Words,
+    style: FontStyle,
+    fit: Fit,
+) -> [f32; 2] {
+    let text = words.as_str();
+    let (spans, style, _) = simplify(text, words.spans(), style);
+    if spans.is_empty() {
+        return engine.measure(text, &style, fit);
+    }
+    engine.measure_rich(&RichText {
+        text,
+        spans,
+        style,
+        fit,
+        share: None,
+    })
+}
 /// Which children of a container fill an axis.
 #[derive(Clone, Copy, PartialEq)]
 enum Filling {
@@ -249,6 +274,7 @@ impl Tree {
                 self.line::<false>(text, e, 1, &style, limit)
             }
             Kind::Scroll => self.line::<true>(text, e, 1, &style, limit),
+            Kind::Wrap => self.wrap(text, e, &style, limit),
             Kind::Fit => self.canvas(text, e, &style, limit),
             Kind::List => self.rows(text, e, &style, limit),
             Kind::Stack
@@ -334,6 +360,7 @@ impl Tree {
                 a.kind,
                 Kind::Row
                     | Kind::Column
+                    | Kind::Wrap
                     | Kind::Stack
                     | Kind::Label
                     | Kind::Button
@@ -438,16 +465,9 @@ impl Tree {
             self.shaped += 1;
             let text_style = style.text();
             let words = &self.texts[e as usize];
-            let (words, spans) = (words.as_str(), words.spans());
-            content = match spans.is_empty() {
-                true => text.measure(words, &text_style, fit),
-                false => text.measure_rich(&RichText {
-                    text: words,
-                    spans,
-                    style: text_style,
-                    fit,
-                    share: None,
-                }),
+            content = match words.is_rich() {
+                false => text.measure(words.as_str(), &text_style, fit),
+                true => measure_rich(text, words, text_style, fit),
             };
             content[0] = content[0].min(room);
         }
@@ -486,9 +506,13 @@ impl Tree {
     /// The axes in which a child takes the size of its parent, if the parent gives it in `axes`.
     fn stretches(&self, child: u32, axes: [bool; 2]) -> [bool; 2] {
         let may = match self.heads[child as usize].kind {
-            Kind::Row | Kind::Column | Kind::Stack | Kind::Scroll | Kind::List | Kind::Movable => {
-                axes
-            }
+            Kind::Row
+            | Kind::Column
+            | Kind::Wrap
+            | Kind::Stack
+            | Kind::Scroll
+            | Kind::List
+            | Kind::Movable => axes,
             // One line of text needs no more height.
             Kind::Input => [axes[0], false],
             _ => return [false; 2],
@@ -717,12 +741,17 @@ impl Tree {
             let layout = &self.style(child).layout;
             let margin = sides(&layout.margin);
             let mut length = layout.size[main];
-            if length.kind == Length::FIT
-                && self.heads[child as usize].kind.scrolls()
-                && self.scrolling(child)[main]
-            {
-                // It would never scroll if it could be longer than the room for it.
-                length.kind = Length::SHRINK;
+            if length.kind == Length::FIT {
+                let is_open = match self.heads[child as usize].kind {
+                    // It would never scroll if it could be longer than the room for it.
+                    Kind::Scroll | Kind::List => self.scrolling(child)[main],
+                    // It would never wrap either.
+                    Kind::Wrap => main == 0,
+                    _ => false,
+                };
+                if is_open {
+                    length.kind = Length::SHRINK;
+                }
             }
             let (min, max) = (layout.min[main], layout.max[main]);
             let unknown = !is_known && filling == Filling::None;
@@ -1032,31 +1061,45 @@ impl Tree {
         let mut more = 0.;
         let mut child = self.first_child(e);
         while child != NONE {
-            let fills = [0, 1]
-                .map(|a| late[a] && main != Some(a) && self.fills(child, a, main.unwrap_or(a)));
-            let all = self.stretches(child, stretch.all);
-            let waits = all != self.stretches(child, stretch.now);
-            if waits || fills != [false; 2] {
-                let margin = sides(&self.style(child).layout.margin);
-                let g = &self.geometry[child as usize];
-                let (mut limit, before) = match self.fitted.get(&child) {
-                    Some(fitted) if waits => (fitted.limit, fitted.size),
-                    _ => (g.limit, g.size),
-                };
-                for a in 0..2 {
-                    if fills[a] || all[a] && !stretch.now[a] {
-                        limit[a] = (room[a] - margin[a]).max(0.);
-                    }
-                }
-                self.set_stretched(child, all, limit);
-                let size = self.layout(text, child, limit);
-                if let (true, Some(main)) = (waits, main) {
-                    more += size[main] - before[main];
-                }
-            }
+            more += self.finish_child(text, child, late, main, room, stretch);
             child = self.next_child(child, e);
         }
         more
+    }
+    #[inline]
+    fn finish_child(
+        &mut self,
+        text: &mut dyn TextEngine,
+        child: u32,
+        late: [bool; 2],
+        main: Option<usize>,
+        room: [f32; 2],
+        stretch: &Stretch,
+    ) -> f32 {
+        let fills =
+            [0, 1].map(|a| late[a] && main != Some(a) && self.fills(child, a, main.unwrap_or(a)));
+        let all = self.stretches(child, stretch.all);
+        let waits = all != self.stretches(child, stretch.now);
+        if !waits && fills == [false; 2] {
+            return 0.;
+        }
+        let margin = sides(&self.style(child).layout.margin);
+        let g = &self.geometry[child as usize];
+        let (mut limit, before) = match self.fitted.get(&child) {
+            Some(fitted) if waits => (fitted.limit, fitted.size),
+            _ => (g.limit, g.size),
+        };
+        for a in 0..2 {
+            if fills[a] || all[a] && !stretch.now[a] {
+                limit[a] = (room[a] - margin[a]).max(0.);
+            }
+        }
+        self.set_stretched(child, all, limit);
+        let size = self.layout(text, child, limit);
+        match main {
+            Some(main) if waits => size[main] - before[main],
+            _ => 0.,
+        }
     }
 
     /// Children above each other.

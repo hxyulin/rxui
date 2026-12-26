@@ -7,8 +7,8 @@ use super::{
 };
 use crate::{
     Align, Binding, Color, Content, Cursor, Cx, Derived, DragEvent, Entity, Key, KeyEvent,
-    Listener, Menu, MenuItem, PointerButton, Role, ScrollAxes, ScrollBars, Sender, Side, Ui, Value,
-    View, WindowHandle, WindowOptions, derive, theme,
+    Listener, Menu, MenuItem, PointerButton, Role, ScrollAxes, ScrollBars, Sender, Side,
+    StandardText, Ui, Value, View, WindowHandle, WindowOptions, derive, theme,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -492,10 +492,10 @@ impl AreaView {
     }
     fn tab_menu(&self, name: &Name, ui: &Ui<'_, Self>) -> Menu {
         let mut menu = Menu::new(self.state.title(name));
-        let item = |title: &str, f: fn(&Self, &Name)| {
+        let item = |title: StandardText, f: fn(&Self, &Name)| {
             let name = name.clone();
             let run = ui.listener(move |this: &mut Self, (), _| f(this, &name));
-            MenuItem::new(title).on_click(run)
+            MenuItem::new(title.get()).on_click(run)
         };
         let has = |f: fn(&super::DockPanel) -> &crate::Prop<bool>| self.state.has(name, f);
         let Some((_, group)) = self.state.find(name) else {
@@ -503,28 +503,34 @@ impl AreaView {
         };
         let mut is_empty = true;
         if has(|panel| &panel.closable) {
-            menu = menu.item(item("Close", |this, name| this.close(name)));
+            menu = menu.item(item(StandardText::Close, |this, name| this.close(name)));
             is_empty = false;
         }
         if has(|panel| &panel.movable) {
             let mut items = Vec::new();
             if group.tabs.with(Vec::len) > 1 {
                 items.extend([
-                    item("Split left", |this, name| this.split_off(name, Side::Left)),
-                    item("Split right", |this, name| {
+                    item(StandardText::SplitLeft, |this, name| {
+                        this.split_off(name, Side::Left)
+                    }),
+                    item(StandardText::SplitRight, |this, name| {
                         this.split_off(name, Side::Right)
                     }),
-                    item("Split up", |this, name| this.split_off(name, Side::Above)),
-                    item("Split down", |this, name| this.split_off(name, Side::Below)),
+                    item(StandardText::SplitUp, |this, name| {
+                        this.split_off(name, Side::Above)
+                    }),
+                    item(StandardText::SplitDown, |this, name| {
+                        this.split_off(name, Side::Below)
+                    }),
                 ]);
             }
             if !self.is_main() {
-                items.push(item("Move to the main window", |this, name| {
+                items.push(item(StandardText::ToMainWindow, |this, name| {
                     this.state.move_to(name, To::Home);
                     this.commit();
                 }));
             } else if !cfg!(target_arch = "wasm32") && has(|panel| &panel.detachable) {
-                items.push(item("Move to a new window", |this, name| {
+                items.push(item(StandardText::ToNewWindow, |this, name| {
                     if let Some((_, group)) = this.state.find(name) {
                         this.open_window(&group, name, None);
                     }
@@ -541,7 +547,11 @@ impl AreaView {
             if !is_empty {
                 menu = menu.separator();
             }
-            let title = if is_large { "Restore" } else { "Maximize" };
+            let title = if is_large {
+                StandardText::Restore
+            } else {
+                StandardText::Maximize
+            };
             menu = menu.item(item(title, |this, name| this.turn_maximized(name)));
         }
         match &self.set.menu {

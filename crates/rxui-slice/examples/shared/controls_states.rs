@@ -136,28 +136,28 @@ impl Page {
             .background(theme::SURFACE);
     }
     fn fields(&self, ui: &mut Ui<'_, Self>) {
-        ui.add(field("Size", |ui| {
+        field("Size").show(ui, |ui| {
             ui.add(size(&self.unit));
-        }));
+        });
         let city = combobox(&self.cities, |city| (*city).to_owned()).detail(|c| c[..2].to_owned());
-        ui.add(field("City", |ui| {
+        field("City").show(ui, |ui| {
             ui.add(city.placeholder("Search")).fill_width();
-        }));
+        });
         ui.when(|this| !this.shows_popups.get(), Self::more_fields);
     }
     fn more_fields(&self, ui: &mut Ui<'_, Self>) {
-        ui.add(field("Name", |ui| {
-            ui.text_input(&self.name);
-        }))
-        .fill_width();
-        let taken = field("User", |ui| {
+        let name = field("Name").show(ui, |ui| {
             ui.text_input(&self.name);
         });
-        ui.add(taken.help("Others see it").error(&self.mistake));
-        let points = field("Font size", |ui| {
+        name.fill_width();
+        let taken = field("User").help("Others see it").error(&self.mistake);
+        taken.show(ui, |ui| {
+            ui.text_input(&self.name);
+        });
+        let points = field("Font size").beside(80.).help("In points");
+        points.show(ui, |ui| {
             ui.add(number_field(&self.size).range(6., 72.).step(0.5));
         });
-        ui.add(points.beside(80.).help("In points"));
         ui.row().gap(12.).show(|ui| {
             ui.add(number_field(&self.size).label("Fixed").decimals(1))
                 .disabled(true);

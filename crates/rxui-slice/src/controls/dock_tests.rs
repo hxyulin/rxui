@@ -553,6 +553,14 @@ fn the_menu_of_a_tab_moves_and_closes() {
     assert!(!state.is_open("d"));
 }
 #[test]
+fn the_application_translates_the_menu() {
+    let (mut t, _) = desk(&state());
+    t.update(|_, cx| cx.set_texts(|text| format!("<{}>", text.english())));
+    t.click(tab("A"));
+    t.key(Key::Menu);
+    assert!(t.has((Role::MenuItem, "<Split right>")) && t.has((Role::Button, "<Close>")));
+}
+#[test]
 fn the_application_changes_the_menu_and_adds_buttons() {
     struct Own(DockState, Value<String>);
     impl View for Own {

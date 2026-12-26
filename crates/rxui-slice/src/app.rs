@@ -11,6 +11,7 @@ use crate::{
     files::FileRequest,
     follow,
     native::{self, Place, Shared, WindowHandle},
+    open::Opened,
     record::{Fill, Text, TextSource},
     scene::Color,
     theme::Theme,
@@ -270,6 +271,8 @@ pub(crate) enum Request {
     Quit,
     /// Wants a dialog of the system.
     Files(Box<FileRequest>),
+    /// Gives something to another program.
+    Show(Opened),
 }
 thread_local! {
     static REQUESTS: RefCell<VecDeque<Request>> = const { RefCell::new(VecDeque::new()) };
@@ -287,7 +290,9 @@ pub(crate) fn has_requests() -> bool {
 /// For `who` has one window, which belongs to somebody else.
 pub(crate) fn refuse_requests(who: &str) {
     if has_requests() {
-        log::warn!("{who} has no other windows, no dialogs for files, and cannot quit");
+        log::warn!(
+            "{who} has no other windows, no dialogs for files, opens no files, and cannot quit"
+        );
         forget_requests();
     }
 }
@@ -312,6 +317,8 @@ pub(crate) trait Stage {
     fn bring_to_front(&mut self, id: WindowId);
     /// Shows a dialog above a window, or above nothing.
     fn ask_for_files(&mut self, window: Option<WindowId>, request: FileRequest);
+    /// Gives something to another program. An error only goes to the log.
+    fn show(&mut self, what: Opened);
 }
 /// Whether the application goes on.
 #[derive(Debug, Default)]
@@ -391,6 +398,7 @@ impl Life {
                 }
             }
             Request::Quit => self.quit(stage),
+            Request::Show(what) => stage.show(what),
             Request::Files(mut request) => {
                 let window = request.window.take().map(find);
                 // Without its window, nobody waits for the answer.

@@ -1,8 +1,11 @@
 //! What a table, a tree, menus, a toolbar and toasts cost.
 use super::{LIVE, median, usage::instructions};
 use rxui_slice::{
-    Entity, ListValue, Menu, MenuItem, Row, Selection, Ui, Value, View, controls::*, embed::Window,
-    render::text::FixedText,
+    Entity, ListValue, Menu, MenuItem, Row, Selection, Ui, Value, View,
+    controls::*,
+    embed::Window,
+    render::{engine::Engine, text::FixedText},
+    theme,
 };
 use std::{fmt::Write, sync::atomic::Ordering::Relaxed};
 
@@ -180,7 +183,48 @@ fn items(on: &Value<bool>) -> impl Iterator<Item = MenuItem> {
     })
 }
 
+/// Rows with texts in one style, with the fonts of the system. Styles should cost little more than
+/// a plain text.
+fn styled_cells() {
+    type Fill = fn(&str, &mut rxui_slice::Out) -> std::fmt::Result;
+    let kinds: [(&str, Fill); 4] = [
+        ("plain", |text, out| out.push(text)),
+        ("one color", |text, out| out.color(theme::DANGER).push(text)),
+        ("monospace", |text, out| out.monospace().push(text)),
+        ("one color for a part", |text, out| {
+            out.push(&text[..3])?;
+            out.color(theme::DANGER).push(&text[3..])
+        }),
+    ];
+    println!("\nscroll a list with 8 texts by a page, with real fonts");
+    for (name, fill) in kinds {
+        let page = Entity::new(Page((records(), fill), |(d, fill), ui| {
+            let fill = *fill;
+            ui.list(&d.rows, 20., move |ui| {
+                ui.row().show(|ui| {
+                    for _ in 0..COLUMNS {
+                        ui.text(move |_, row, out| fill(&row.text, out)).width(100.);
+                    }
+                });
+            });
+        }));
+        let mut engine = Engine::new();
+        engine.load_system_fonts();
+        let mut window = Window::new(&page, SIZE, 1.);
+        window.frame(&mut engine);
+        window.pointer_moved([50., 200.]);
+        let spent = (0..101).map(|_| {
+            let before = instructions();
+            window.wheel([0., 480.]);
+            window.frame(&mut engine);
+            instructions() - before
+        });
+        println!("  {name:<34}{:>8.1}", median(spent.collect()));
+    }
+}
+
 pub fn run() {
+    styled_cells();
     println!("\n10,000 rows with 8 columns, and 26 rows in the window");
     records_cost("ui.list with 8 texts", show_list);
     let mut table = records_cost("table", show_table);

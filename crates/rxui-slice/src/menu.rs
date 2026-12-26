@@ -6,6 +6,7 @@ use crate::{
     focus::{Key, KeyEvent},
     record::Prop,
     refs::{in_window, request_role},
+    standard_text::StandardText,
     window::Window,
 };
 use std::{
@@ -37,19 +38,20 @@ pub enum MenuRole {
     Zoom,
 }
 impl MenuRole {
-    /// The text of its item.
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Undo => "Undo",
-            Self::Redo => "Redo",
-            Self::Cut => "Cut",
-            Self::Copy => "Copy",
-            Self::Paste => "Paste",
-            Self::SelectAll => "Select All",
-            Self::CloseWindow => "Close Window",
-            Self::Minimize => "Minimize",
-            Self::Zoom => "Zoom",
-        }
+    /// The text of its item, see [`StandardText`].
+    pub fn title(self) -> String {
+        let text = match self {
+            Self::Undo => StandardText::Undo,
+            Self::Redo => StandardText::Redo,
+            Self::Cut => StandardText::Cut,
+            Self::Copy => StandardText::Copy,
+            Self::Paste => StandardText::Paste,
+            Self::SelectAll => StandardText::SelectAll,
+            Self::CloseWindow => StandardText::CloseWindow,
+            Self::Minimize => StandardText::Minimize,
+            Self::Zoom => StandardText::Zoom,
+        };
+        text.get()
     }
     /// Does it after this listener. From a menu in the window, it goes to the element that had the
     /// focus before. Only macOS does [`Self::Minimize`] and [`Self::Zoom`], from its own menus.
@@ -188,6 +190,7 @@ impl MenuItem {
 }
 /// What a [`Menu`] contains, for a control that shows it.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum MenuEntry {
     /// An item of the application.
     Item(MenuItem),
@@ -197,6 +200,19 @@ pub enum MenuEntry {
     Submenu(Menu),
     /// A line between groups of items.
     Separator,
+    /// The title of the items below it.
+    Heading(String),
+}
+impl From<MenuItem> for MenuEntry {
+    fn from(item: MenuItem) -> Self {
+        Self::Item(item)
+    }
+}
+impl From<Menu> for MenuEntry {
+    /// A menu inside of another one.
+    fn from(menu: Menu) -> Self {
+        Self::Submenu(menu)
+    }
 }
 /// A list of items with a title.
 #[derive(Clone, Debug)]
@@ -223,7 +239,7 @@ impl Menu {
     }
     /// The usual menu "Edit", for the text field with the focus.
     pub fn edit() -> Self {
-        Self::new("Edit")
+        Self::new(StandardText::Edit.get())
             .role(MenuRole::Undo)
             .role(MenuRole::Redo)
             .separator()
@@ -234,14 +250,15 @@ impl Menu {
     }
     /// The usual menu "Window". macOS adds the open windows to a menu with this title.
     pub fn window() -> Self {
-        Self::new("Window")
+        Self::new(StandardText::Window.get())
             .role(MenuRole::Minimize)
             .role(MenuRole::Zoom)
             .separator()
             .role(MenuRole::CloseWindow)
     }
-    fn entry(mut self, entry: MenuEntry) -> Self {
-        self.entries.push(entry);
+    /// Adds an item, a menu or any other entry, such as one of [`Self::entries`].
+    pub fn entry(mut self, entry: impl Into<MenuEntry>) -> Self {
+        self.entries.push(entry.into());
         self
     }
     /// Adds an item.
@@ -260,11 +277,16 @@ impl Menu {
     pub fn separator(self) -> Self {
         self.entry(MenuEntry::Separator)
     }
+    /// Adds a title above the next items, which nobody can choose. It ends at the next separator or
+    /// heading.
+    pub fn heading(self, text: impl Into<String>) -> Self {
+        self.entry(MenuEntry::Heading(text.into()))
+    }
     fn find(&self, fits: &impl Fn(&MenuItem) -> bool) -> Option<&MenuItem> {
         self.entries.iter().find_map(|entry| match entry {
             MenuEntry::Item(item) => fits(item).then_some(item),
             MenuEntry::Submenu(menu) => menu.find(fits),
-            MenuEntry::Role(_) | MenuEntry::Separator => None,
+            MenuEntry::Role(_) | MenuEntry::Separator | MenuEntry::Heading(_) => None,
         })
     }
 }
@@ -341,7 +363,12 @@ thread_local! {
 }
 /// The menus, if they changed since the last call.
 pub(crate) fn take_new() -> Option<MenuBar> {
-    IS_NEW.take().then(|| MENUS.with_borrow(Clone::clone))?
+    let menus = || MENUS.with_borrow(|menus| menus.clone().unwrap_or_else(MenuBar::standard));
+    IS_NEW.take().then(menus)
+}
+/// The menus have other texts of [`StandardText`] now.
+pub(crate) fn show_again() {
+    IS_NEW.set(true);
 }
 /// Forgets the menus of an earlier test.
 pub(crate) fn forget() {

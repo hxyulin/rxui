@@ -33,7 +33,7 @@ use std::{
 };
 
 /// Where something was written. Only debug builds store it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Site(#[cfg(debug_assertions)] &'static std::panic::Location<'static>);
 impl Site {
     #[track_caller]

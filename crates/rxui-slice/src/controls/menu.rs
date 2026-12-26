@@ -156,7 +156,7 @@ impl Level {
             MenuEntry::Item(item) => item.is_enabled(),
             MenuEntry::Role(role) => works_here(*role),
             MenuEntry::Submenu(_) => true,
-            MenuEntry::Separator => false,
+            _ => false,
         }
     }
     fn usable(&self) -> impl DoubleEndedIterator<Item = usize> {
@@ -206,7 +206,7 @@ impl Level {
                 role.choose(cx);
             }
             MenuEntry::Submenu(_) => self.open_submenu(at, by_key, cx),
-            MenuEntry::Item(_) | MenuEntry::Separator => {}
+            _ => {}
         }
     }
     /// Closes a submenu, or the menu itself with `closes_all`.
@@ -257,12 +257,12 @@ impl Level {
         }
     }
 }
-fn title(entry: &MenuEntry) -> &str {
+fn title(entry: &MenuEntry) -> String {
     match entry {
-        MenuEntry::Item(item) => item.title(),
+        MenuEntry::Item(item) => item.title().to_owned(),
         MenuEntry::Role(role) => role.title(),
-        MenuEntry::Submenu(menu) => menu.title(),
-        MenuEntry::Separator => "",
+        MenuEntry::Submenu(menu) => menu.title().to_owned(),
+        _ => String::new(),
     }
 }
 /// Only the menu bar of macOS can do the others.
@@ -374,6 +374,16 @@ fn level(ui: &mut Ui<'_, Level>, this: &Level) {
                                     .height(1.)
                                     .margin_y(PADDING)
                                     .background(theme::DIVIDER);
+                            }
+                            MenuEntry::Heading(text) => {
+                                ui.label(text)
+                                    .key(at)
+                                    .padding_x(theme::ROW_PADDING)
+                                    .margin_top(PADDING)
+                                    .font_size(theme::CAPTION)
+                                    .font_weight(600)
+                                    .color(theme::TEXT_MUTED)
+                                    .accessibility_role(Role::Heading);
                             }
                             entry => row(ui, this, at, entry, columns),
                         }

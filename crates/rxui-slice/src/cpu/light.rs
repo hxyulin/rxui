@@ -83,7 +83,12 @@ impl Light {
                 light: [65535, 0, 65535, 65535],
                 alpha: ONE,
             };
-            return *theme.get((paint.0 & 0x7fff_ffff) as usize).unwrap_or(&none);
+            let ink = *theme.get((paint.0 & 0xff_ffff) as usize).unwrap_or(&none);
+            let missing = paint.0 >> 24 & 127;
+            return Ink {
+                alpha: (ink.alpha * (127 - missing) + 63) / 127,
+                ..ink
+            };
         }
         let [r, g, b, a] = paint.0.to_le_bytes();
         let light = |v: u8| u32::from(self.decode[usize::from(v)]);

@@ -1,8 +1,9 @@
 //! A row of buttons. What does not fit goes into a menu.
 use super::menu::menu;
 use crate::{
-    Align, Content, Control, Derived, Element, ElementRef, Icon, Key, KeyEvent, Menu, MenuItem,
-    Role, ScrollAxes, ScrollBars, ScrollHandle, Ui, Value, derive, kinds, theme,
+    Align, Content, Control, Derived, Element, ElementRef, Icon, Key, KeyEvent, Menu, MenuEntry,
+    MenuItem, Role, ScrollAxes, ScrollBars, ScrollHandle, StandardText, Ui, Value, derive, kinds,
+    theme,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -16,15 +17,21 @@ pub struct Toolbar {
     entries: Vec<Entry>,
 }
 enum Entry {
-    Item(MenuItem),
+    Item {
+        item: MenuItem,
+        /// It shows the title beside the icon.
+        has_title: bool,
+    },
     Menu(Menu),
-    Content(Content),
+    /// With what stands for it in the menu, if it can go there.
+    Content(Content, Option<MenuEntry>),
     Separator,
 }
 /// Shows the items that `f` adds, which are the same as those of a [`Menu`]. Where the room ends, the
 /// last ones go into a menu "More".
 ///
-/// An item with an icon is a button with only the icon, and its title is the tooltip. A press does
+/// An item with an icon is a button with only the icon, and its title is the tooltip. See
+/// [`Toolbar::labeled_item`] for both. A press does
 /// not take the keyboard focus, so a command goes to the element that has it.
 ///
 /// Tab goes through the toolbar in one step, and the arrow keys, Home and End move in it.
@@ -62,16 +69,32 @@ pub fn toolbar(f: impl FnOnce(&mut Toolbar)) -> Toolbar {
 impl Toolbar {
     /// A button. One with [`MenuItem::checked`] looks pressed while it is on.
     pub fn item(&mut self, item: MenuItem) {
-        self.entries.push(Entry::Item(item));
+        self.entries.push(Entry::Item {
+            item,
+            has_title: false,
+        });
+    }
+    /// The same with the icon and the title beside it, for the most important items.
+    pub fn labeled_item(&mut self, item: MenuItem) {
+        self.entries.push(Entry::Item {
+            item,
+            has_title: true,
+        });
     }
     /// A button that opens a menu.
     pub fn menu(&mut self, menu: Menu) {
         self.entries.push(Entry::Menu(menu));
     }
     /// Anything else, such as an input or a select. It never goes into the menu, and Tab stops in
-    /// it.
+    /// it. See also [`Self::content_or`].
     pub fn content(&mut self, content: Content) {
-        self.entries.push(Entry::Content(content));
+        self.entries.push(Entry::Content(content, None));
+    }
+    /// Content that goes into the menu too when the room ends. There, `entry` stands for it: a
+    /// [`MenuItem`], or a [`Menu`] with the choices of a select.
+    pub fn content_or(&mut self, content: Content, entry: impl Into<MenuEntry>) {
+        let entry = Some(entry.into());
+        self.entries.push(Entry::Content(content, entry));
     }
     /// A line between groups.
     pub fn separator(&mut self) {
@@ -88,11 +111,11 @@ struct Shown {
 #[derive(Clone, Copy, PartialEq)]
 enum Shape {
     /// It can go into the menu.
-    Button,
-    Content,
+    Movable,
+    Fixed,
     Line,
 }
-/// Leaves out buttons from the end until the others and the menu fit.
+/// Leaves out what can go into the menu, from the end, until the others and the menu fit.
 fn fit(shapes: &[Shape], width: impl Fn(usize) -> f32, more: f32, room: f32) -> Shown {
     let mut left: Vec<usize> = (0..shapes.len()).collect();
     let mut has_more = false;
@@ -111,7 +134,7 @@ fn fit(shapes: &[Shape], width: impl Fn(usize) -> f32, more: f32, room: f32) -> 
         let widths = entries.iter().map(|at| width(*at));
         let widths = widths.chain(has_more.then_some(more));
         let needed = widths.map(|width| width + GAP).sum::<f32>() - GAP;
-        let last = left.iter().rposition(|at| shapes[*at] == Shape::Button);
+        let last = left.iter().rposition(|at| shapes[*at] == Shape::Movable);
         // The room is zero before the first layout.
         match last.filter(|_| needed > room + 0.5 && room > 0.) {
             Some(last) => {
@@ -126,7 +149,10 @@ fn fit(shapes: &[Shape], width: impl Fn(usize) -> f32, more: f32, room: f32) -> 
 /// Where the keyboard focus is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Place {
+    /// A button.
     Entry(usize),
+    /// Inside of content, which has its own keys.
+    Content(usize),
     More,
 }
 /// A button or content that the layout measures.
@@ -140,7 +166,7 @@ struct BarState {
     bar: ScrollHandle,
     more: Slot,
     is_open: Value<bool>,
-    /// None if it is in content or elsewhere.
+    /// None if it is not in the toolbar.
     focused: Value<Option<Place>>,
     /// The button that had it last. Tab comes back to it.
     last: Value<Option<Place>>,
@@ -158,10 +184,11 @@ impl Scope {
         match place {
             Place::More => true,
             Place::Entry(at) => match &self.set.entries[at] {
-                Entry::Item(item) => item.is_enabled(),
+                Entry::Item { item, .. } => item.is_enabled(),
                 Entry::Menu(_) => true,
-                Entry::Content(_) | Entry::Separator => false,
+                Entry::Content(..) | Entry::Separator => false,
             },
+            Place::Content(_) => false,
         }
     }
     /// The buttons that a key can reach, from left to right.
@@ -174,14 +201,14 @@ impl Scope {
     }
     fn element(&self, place: Place) -> &ElementRef {
         match place {
-            Place::Entry(at) => &self.slots[at].element,
+            Place::Entry(at) | Place::Content(at) => &self.slots[at].element,
             Place::More => &self.state.more.element,
         }
     }
     /// The buttons beside this one, up to the next content.
     fn run(&self, from: Place) -> Vec<Place> {
         let shown = self.shown.get();
-        let is_content = |at: &usize| matches!(self.set.entries[*at], Entry::Content(_));
+        let is_content = |at: &usize| matches!(self.set.entries[*at], Entry::Content(..));
         let mut run = Vec::new();
         for part in shown.entries.split(is_content) {
             run = part.iter().map(|at| Place::Entry(*at)).collect();
@@ -199,6 +226,9 @@ impl Scope {
     /// Where a key moves the focus. Tab goes on from there.
     fn key(&self, e: &KeyEvent) -> Option<Place> {
         let now = self.state.focused.get()?;
+        if let Place::Content(_) = now {
+            return None;
+        }
         if e.key == Key::Tab {
             // From an end of its buttons, Tab leaves the toolbar.
             let run = self.run(now);
@@ -228,8 +258,8 @@ impl<V: 'static> Control<V> for Toolbar {
         let slots = slots.map(|(at, _)| ui.keep(("slot", at), Slot::default));
         let slots: Rc<Vec<Slot>> = Rc::new(slots.collect());
         let shapes = self.entries.iter().map(|entry| match entry {
-            Entry::Item(_) | Entry::Menu(_) => Shape::Button,
-            Entry::Content(_) => Shape::Content,
+            Entry::Item { .. } | Entry::Menu(_) | Entry::Content(_, Some(_)) => Shape::Movable,
+            Entry::Content(_, None) => Shape::Fixed,
             Entry::Separator => Shape::Line,
         });
         let shapes: Vec<Shape> = shapes.collect();
@@ -272,11 +302,11 @@ impl<V: 'static> Control<V> for Toolbar {
                     if inside {
                         return;
                     }
-                    // The button with the focus can have moved into the menu, or out of it.
+                    // What had the focus can have moved into the menu, or out of it.
                     let shown = this.shown.get();
                     let last = this.places().pop();
                     match this.state.focused.get() {
-                        Some(Place::Entry(at))
+                        Some(Place::Entry(at) | Place::Content(at))
                             if shown.has_more && !shown.entries.contains(&at) =>
                         {
                             cx.focus(&this.state.more.element);
@@ -314,8 +344,9 @@ fn entries(this: &Scope, ui: &mut Ui<'_, Scope>) {
         }
         let slot = &this.slots[at];
         measured(ui, slot).key(at).show(|ui| match entry {
-            Entry::Item(item) => {
-                focus_stop(item_button(ui, item), &slot.element, Place::Entry(at));
+            Entry::Item { item, has_title } => {
+                let button = item_button(ui, item, *has_title);
+                focus_stop(button, &slot.element, Place::Entry(at));
             }
             Entry::Menu(entry) => {
                 let is_open = ui.keep(("open", at), || Value::new(false));
@@ -328,11 +359,11 @@ fn entries(this: &Scope, ui: &mut Ui<'_, Scope>) {
                     Place::Entry(at),
                 );
             }
-            Entry::Content(content) => {
+            Entry::Content(content, _) => {
                 ui.stack()
-                    .on_focus(|this, inside, _| {
+                    .on_focus(move |this, inside, _| {
                         if inside {
-                            this.state.focused.set(None);
+                            this.state.focused.set(Some(Place::Content(at)));
                         }
                     })
                     .show(|ui| ui.insert(content));
@@ -358,14 +389,15 @@ fn entries(this: &Scope, ui: &mut Ui<'_, Scope>) {
 impl Scope {
     /// What does not fit.
     fn more(&self, shown: &Shown) -> Menu {
-        let mut more = Menu::new("More");
+        let mut more = Menu::new(StandardText::More.get());
         for (at, entry) in self.set.entries.iter().enumerate() {
             more = match entry {
                 _ if shown.entries.contains(&at) => more,
-                Entry::Item(item) => more.item(item.clone()),
+                Entry::Item { item, .. } => more.item(item.clone()),
                 Entry::Menu(menu) => more.submenu(menu.clone()),
                 Entry::Separator => more.separator(),
-                Entry::Content(_) => more,
+                Entry::Content(_, Some(entry)) => more.entry(entry.clone()),
+                Entry::Content(_, None) => more,
             };
         }
         more
@@ -400,7 +432,7 @@ fn focus_stop<'u, 'a>(
                 return this.state.focused.set(Some(place));
             }
             let last = this.state.last.get().filter(|last| *last != place);
-            let comes_in = this.state.focused.get().is_none();
+            let comes_in = matches!(this.state.focused.get(), None | Some(Place::Content(_)));
             this.state.focused.set(Some(place));
             match last.filter(|last| comes_in && this.run(place).contains(last)) {
                 Some(last) => cx.focus(this.element(last)),
@@ -408,8 +440,14 @@ fn focus_stop<'u, 'a>(
             }
         })
 }
-fn item_button<'u, 'a>(ui: &'u mut Ui<'a, Scope>, item: &MenuItem) -> Button<'u, 'a> {
-    let button = match item.shown_icon() {
+fn item_button<'u, 'a>(
+    ui: &'u mut Ui<'a, Scope>,
+    item: &MenuItem,
+    has_title: bool,
+) -> Button<'u, 'a> {
+    let icon = item.shown_icon();
+    let button = match icon {
+        Some(icon) if has_title => ui.button(item.title()).quiet().leading_icon(icon),
         Some(icon) => ui.icon_button(icon, item.title()),
         None => ui.button(item.title()).quiet(),
     };
@@ -417,7 +455,7 @@ fn item_button<'u, 'a>(ui: &'u mut Ui<'a, Scope>, item: &MenuItem) -> Button<'u,
     let button = button
         .bind_disabled(move |_| !state.is_enabled())
         .on_click(move |_, cx| run.choose(cx));
-    let button = match (item.as_command(), item.shown_icon()) {
+    let button = match (item.as_command(), icon.filter(|_| !has_title)) {
         (Some(command), _) => button.tooltip(command.hint()),
         (None, Some(_)) => button.tooltip(item.title()),
         (None, None) => button,
@@ -442,7 +480,7 @@ fn menu_button(
     place: Place,
 ) {
     let button = match place {
-        Place::Entry(_) => ui.button(entry.title()).quiet().trailing_icon(icon),
+        Place::Entry(_) | Place::Content(_) => ui.button(entry.title()).quiet().trailing_icon(icon),
         Place::More => ui.icon_button(icon, entry.title()).tooltip(entry.title()),
     };
     let (by_click, by_key) = (is_open.clone(), is_open.clone());

@@ -2,7 +2,7 @@
 use super::matcher::{FuzzyMatcher, Matcher};
 use crate::{
     Align, Binding, Color, Control, DerivedList, ElementRef, Key, KeyEvent, ListValue, Listener,
-    Row, RowId, RowUi, Ui, Value, derive, theme,
+    Row, RowId, RowUi, StandardText, Text, Ui, Value, derive, theme,
 };
 use std::{cmp::Reverse, fmt, rc::Rc};
 
@@ -34,7 +34,7 @@ pub struct Combobox<I, T: 'static> {
     matcher: Rc<dyn Matcher>,
     value: Option<Binding<String>>,
     placeholder: String,
-    empty: String,
+    empty: Text,
     choose: Option<Listener<Row<T>>>,
     query: Option<Listener<String>>,
 }
@@ -73,7 +73,7 @@ pub fn combobox<I: ComboboxItems<T>, T: 'static>(
         matcher: Rc::new(FuzzyMatcher),
         value: None,
         placeholder: String::new(),
-        empty: "No results".to_owned(),
+        empty: StandardText::NoResults.into(),
         choose: None,
         query: None,
     }
@@ -112,9 +112,9 @@ impl<I, T: 'static> Combobox<I, T> {
         text.clone_into(&mut self.placeholder);
         self
     }
-    /// What the popup shows without a result, "No results" by default.
+    /// What the popup shows without a result. The default is [`StandardText::NoResults`].
     pub fn empty_text(mut self, text: &str) -> Self {
-        text.clone_into(&mut self.empty);
+        self.empty = text.into();
         self
     }
 }

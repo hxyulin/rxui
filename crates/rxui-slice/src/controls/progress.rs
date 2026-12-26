@@ -1,5 +1,5 @@
 //! How far some work is, and that work goes on.
-use crate::{Binding, Canvas, Color, Control, Cx, Role, Task, Ui, Value, theme};
+use crate::{Binding, Canvas, Control, Cx, Role, StandardText, Task, Ui, Value, theme};
 use std::{f32::consts::TAU, time::Duration};
 
 /// A bar that shows how far some work is, from [`progress`].
@@ -82,10 +82,6 @@ impl<V: 'static> Control<V> for Spinner {
                 let [width, height] = canvas.size();
                 let radius = width.min(height) / 2.;
                 let first = this.at.get();
-                let [r, g, b, _] = canvas
-                    .theme()
-                    .color(theme::ACCENT)
-                    .map(|v| (v * 255.) as u8);
                 for point in 0..POINTS {
                     let age = (first + POINTS - point) % POINTS;
                     let angle = point as f32 / POINTS as f32 * TAU;
@@ -93,14 +89,14 @@ impl<V: 'static> Control<V> for Spinner {
                         width / 2. + angle.sin() * radius * 0.78,
                         height / 2. - angle.cos() * radius * 0.78,
                     ];
-                    let color = Color::rgb(r, g, b).with_alpha(1. - age as f32 / POINTS as f32);
+                    let color = theme::ACCENT.with_alpha(1. - age as f32 / POINTS as f32);
                     canvas.fill_circle(at, radius * 0.2, color);
                 }
             })
             .width(theme::ICON_SIZE)
             .height(theme::ICON_SIZE)
             .accessibility_role(Role::Progress)
-            .accessibility_label("Loading");
+            .accessibility_label(StandardText::Loading);
         });
     }
 }

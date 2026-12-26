@@ -15,6 +15,7 @@ mod drag;
 pub(super) mod gpu;
 #[cfg(feature = "wgpu")]
 mod gpu_import;
+mod open;
 mod pacing;
 mod planes;
 mod pointer;
@@ -41,6 +42,7 @@ use display::Display;
 pub(super) use dmabuf::{Buffer, Importer};
 pub use dmabuf::{Colors, Dmabuf, DmabufFormat, DmabufPlane, HardwarePicture, Matrix};
 use drag::Router;
+pub(super) use open::open;
 use pacing::{Pace, Start};
 use pointer::{News, WaylandWindow};
 pub(super) use shm::Surface;

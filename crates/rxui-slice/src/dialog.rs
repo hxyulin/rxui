@@ -69,6 +69,7 @@ impl<V: 'static> Ui<'_, V> {
             open,
             request: None,
             place: None,
+            is_overlay: false,
             backdrop: crate::theme::SCRIM,
             of_control,
             fill: Rc::new(move |rec| {
@@ -125,13 +126,22 @@ impl Tree {
         let next = self.popups[at..].iter().find(|p| self.has_popup(p));
         next.map_or(NONE, |p| p.element)
     }
-    /// The number that a new popup gets among all, from back to front. A dialog is above
-    /// everything. Another popup is above what contains it, and below other dialogs.
+    /// The number that a new popup gets among all, from back to front. An overlay is above
+    /// everything, and a dialog is above everything else. Another popup is above what contains it,
+    /// and below other dialogs.
     pub(crate) fn popup_slot(&self, holder: u32, spec: &PopupSpec) -> usize {
-        if spec.is_dialog() {
+        if spec.is_overlay {
             return self.popups.len();
         }
-        self.dialog_above(holder).unwrap_or(self.popups.len())
+        let is_in_overlay = |p: &Popup| p.spec.is_overlay && self.is_inside(holder, p.element);
+        let end = match self.popups.iter().any(is_in_overlay) && !spec.is_dialog() {
+            true => self.popups.len(),
+            false => self.first_overlay(),
+        };
+        match spec.is_dialog() {
+            true => end,
+            false => self.dialog_above(holder).unwrap_or(end),
+        }
     }
     /// The lowest dialog that covers an element.
     fn dialog_above(&self, e: u32) -> Option<usize> {
@@ -159,7 +169,7 @@ impl Tree {
 }
 impl Window {
     /// The dialog in front, if nothing has asked it to close.
-    fn front_dialog(&self) -> Option<u32> {
+    pub(crate) fn front_dialog(&self) -> Option<u32> {
         let tree = &self.tree;
         let mut here = tree.popups.iter().filter(|p| tree.has_popup(p));
         let popup = here.rfind(|p| p.spec.is_dialog())?;

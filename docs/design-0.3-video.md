@@ -38,6 +38,9 @@ ui.video(&self.stream).height(180.);   // an element as any other
 An element shows the stream with its aspect. It can be clipped, scrolled and faded, and others can be
 above or below it. A new picture runs no code of the view. The view keeps the stream.
 
+Each stream has a `VideoId`. `video::stream()` gives numbers from 2³¹ on. A program with a renderer of its own calls
+`VideoStream::new(VideoId(n), ..)` and chooses smaller numbers, so the two never meet.
+
 | Backend | Where the picture is | A new picture | Videos in a window |
 | --- | --- | --- | --- |
 | Metal, wgpu | In the content | A frame of the GPU | Any number |

@@ -11,6 +11,7 @@ use crate::{
     },
     files::FileRequest,
     follow::queue_len,
+    open::Opened,
     scene::{Color, VideoId},
     tree::{Kind, NONE},
 };
@@ -48,6 +49,7 @@ impl Stage for Desk {
     }
     fn bring_to_front(&mut self, _: WindowId) {}
     fn ask_for_files(&mut self, _: Option<WindowId>, _: FileRequest) {}
+    fn show(&mut self, _: Opened) {}
 }
 impl Desk {
     /// Opens and closes the windows that the application asked for.

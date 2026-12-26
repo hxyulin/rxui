@@ -169,6 +169,8 @@ pub(crate) enum On {
     Link,
     Motion,
     Window,
+    /// Assistive technology opens or closes the element.
+    Expand,
     Command,
     DragStart,
     DragEnd,
@@ -186,7 +188,12 @@ impl On {
     fn ignores_pointer(self) -> bool {
         matches!(
             self,
-            Self::Motion | Self::Window | Self::Command | Self::DragEnd | Self::DropOutside
+            Self::Motion
+                | Self::Window
+                | Self::Command
+                | Self::DragEnd
+                | Self::DropOutside
+                | Self::Expand
         )
     }
 }
@@ -208,7 +215,7 @@ pub(crate) enum Data {
     Dragged(Dragged),
     /// Whether something took what was dragged.
     Dropped(bool),
-    /// The pointer or the focus came, or left.
+    /// The pointer or the focus came, or left. The same for an element that opens or closes.
     Inside(bool),
 }
 /// An event and what listeners decided about it.
@@ -316,7 +323,7 @@ impl EventState {
     pub(crate) fn inside(&self) -> bool {
         match self.data {
             Data::Inside(inside) => inside,
-            ref other => unreachable!("a listener for hover or focus got {other:?}"),
+            ref other => unreachable!("a listener for hover, focus or opening got {other:?}"),
         }
     }
 }

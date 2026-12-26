@@ -5,7 +5,7 @@
 //! [`Window::key_pressed`](crate::Window::key_pressed) runs the item if no element used the key.
 #![allow(unsafe_code)]
 use crate::{
-    Key, KeyEvent, MenuItem, MenuRole,
+    Key, KeyEvent, MenuItem, MenuRole, StandardText,
     menu::{Menu, MenuBar, MenuEntry},
 };
 use objc2::{
@@ -230,10 +230,10 @@ impl Builder {
     fn role(&self, role: MenuRole) -> Retained<NSMenuItem> {
         let system = |key| self.key(key);
         match role {
-            MenuRole::Minimize => self.native(role.title(), action(role), system('m')),
-            MenuRole::Zoom => self.native(role.title(), action(role), None),
-            MenuRole::CloseWindow => self.own(role.title(), system('w'), Choice::Role(role)),
-            _ => self.own(role.title(), role.edit_key(), Choice::Role(role)),
+            MenuRole::Minimize => self.native(&role.title(), action(role), system('m')),
+            MenuRole::Zoom => self.native(&role.title(), action(role), None),
+            MenuRole::CloseWindow => self.own(&role.title(), system('w'), Choice::Role(role)),
+            _ => self.own(&role.title(), role.edit_key(), Choice::Role(role)),
         }
     }
     /// A key of the application or of the window, unless a program steers with the keyboard.
@@ -253,6 +253,10 @@ impl Builder {
                 MenuEntry::Role(role) => native.addItem(&self.role(*role)),
                 MenuEntry::Submenu(menu) => self.submenu(&native, &self.fill(menu)),
                 MenuEntry::Separator => native.addItem(&NSMenuItem::separatorItem(self.mtm)),
+                MenuEntry::Heading(text) => {
+                    let title = NSString::from_str(text);
+                    native.addItem(&NSMenuItem::sectionHeaderWithTitle(&title, self.mtm));
+                }
             }
         }
         native
@@ -260,11 +264,12 @@ impl Builder {
     /// The menu with the name of the application, and the one that the system fills with services.
     fn application(&self, items: &[MenuItem]) -> [Retained<NSMenu>; 2] {
         let name = NSProcessInfo::processInfo().processName().to_string();
+        let named = |text: StandardText| text.get().replace("{name}", &name);
         let menu = self.menu(&name);
         let separate = || menu.addItem(&NSMenuItem::separatorItem(self.mtm));
         let add = |title: &str, action, key| menu.addItem(&self.native(title, Some(action), key));
         add(
-            &format!("About {name}"),
+            &named(StandardText::About),
             sel!(orderFrontStandardAboutPanel:),
             None,
         );
@@ -275,7 +280,8 @@ impl Builder {
             }
             separate();
         }
-        let services = NSMenu::initWithTitle(self.mtm.alloc(), ns_string!("Services"));
+        let title = NSString::from_str(&StandardText::Services.get());
+        let services = NSMenu::initWithTitle(self.mtm.alloc(), &title);
         self.submenu(&menu, &services);
         separate();
         let hide = self.key('h');
@@ -283,11 +289,19 @@ impl Builder {
             key.modifiers.alt = true;
             key
         });
-        add(&format!("Hide {name}"), sel!(hide:), hide);
-        add("Hide Others", sel!(hideOtherApplications:), others);
-        add("Show All", sel!(unhideAllApplications:), None);
+        add(&named(StandardText::Hide), sel!(hide:), hide);
+        add(
+            &StandardText::HideOthers.get(),
+            sel!(hideOtherApplications:),
+            others,
+        );
+        add(
+            &StandardText::ShowAll.get(),
+            sel!(unhideAllApplications:),
+            None,
+        );
         separate();
-        menu.addItem(&self.own(&format!("Quit {name}"), self.key('q'), Choice::Quit));
+        menu.addItem(&self.own(&named(StandardText::Quit), self.key('q'), Choice::Quit));
         [menu, services]
     }
 }
@@ -341,7 +355,7 @@ impl Menus {
         for menu in &menus.menus {
             let native = builder.fill(menu);
             builder.submenu(&bar, &native);
-            if menu.title == "Window" {
+            if menu.title == StandardText::Window.get() {
                 window = Some(native);
             }
         }
@@ -387,7 +401,8 @@ mod tests {
             .item(
                 // Nothing handles it.
                 MenuItem::command(&command("Off", 'o')),
-            );
+            )
+            .heading("Layout");
         let model = MenuBar::standard()
             .app_item(MenuItem::new("Settings…"))
             .menu(view);
@@ -405,6 +420,7 @@ mod tests {
         let view = bar.itemAtIndex(3).unwrap().submenu().unwrap();
         assert_eq!(view.itemAtIndex(0).unwrap().state(), NSControlStateValueOn);
         assert!(!view.itemAtIndex(1).unwrap().isEnabled());
+        assert!(view.itemAtIndex(2).unwrap().isSectionHeader());
 
         view.performActionForItemAtIndex(0);
         assert_eq!(woken.get(), 1);

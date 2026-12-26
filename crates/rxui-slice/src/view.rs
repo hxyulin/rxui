@@ -146,6 +146,8 @@ pub mod kinds {
     kinds!(
         /// Children side by side or below each other.
         Line,
+        /// Children side by side, in as many lines as they need.
+        Wrap,
         /// Children above each other.
         Stack,
         /// A decorated area without children.
@@ -172,6 +174,8 @@ pub mod kinds {
         Popup,
         /// Content in the middle of the window, which has to be finished first.
         Dialog,
+        /// Content that is always above everything else.
+        Overlay,
         /// The outermost element of a [`Control`](crate::Control).
         Control
     );
@@ -215,7 +219,7 @@ macro_rules! constructors {
             let _node = add(self.rec, Kind::$tree);
             #[cfg(debug_assertions)]
             {
-                _node.needs_show = matches!(stringify!($kind), "Line" | "Stack" | "Scroll");
+                _node.needs_show = matches!(stringify!($kind), "Line" | "Wrap" | "Stack" | "Scroll");
             }
             self.element()
         }
@@ -230,6 +234,15 @@ macro_rules! elements {
             row Line Row;
             /// Children below each other.
             column Line Column;
+            /// Children side by side, in as many lines as their widths need, such as tags. A child
+            /// that is too wide for the rest of a line starts the next one. The lines do not share
+            /// columns.
+            ///
+            /// In a row, the container takes at most the width that the others leave. A child with
+            /// [`fill_width`](Element::fill_width) gets a line of its own, and one with
+            /// [`fill_height`](Element::fill_height) is as high as its line. All children exist, so a
+            /// long list needs [`Ui::list`].
+            wrap Wrap Wrap;
             /// Children above each other, each with an alignment and an offset.
             stack Stack Stack;
             /// A decorated area without children.
@@ -755,6 +768,25 @@ impl<V: 'static, T: 'static> RowUi<'_, V, T> {
             of_control: self.of_control,
         });
         variants.push(std::mem::take(&mut self.rec.nodes));
+    }
+
+    /// Names the rows that [`Element::selection`](crate::Element::selection) can choose, such as
+    /// all but the headings of groups. The pointer, the keys, ranges and "select all" skip the
+    /// others. Those also get no background under the pointer, and assistive technology hears
+    /// nothing about choosing them.
+    ///
+    /// The condition gets only the data of the row, and it does not follow values. It does not
+    /// limit what the application selects. A range in a [`LazyList`](crate::LazyList) makes the
+    /// data of all its rows for this. In [`Ui::each`], it does nothing.
+    ///
+    /// # Panics
+    /// If it is in a [`Self::variant`].
+    pub fn selectable_by(&mut self, condition: impl Fn(&T) -> bool + 'static) {
+        assert!(
+            self.variants.is_some(),
+            "`ui.selectable_by` is for all rows, so it is outside of the variants"
+        );
+        self.fns.can_choose = Some(Box::new(condition));
     }
 
     /// A text that `f` writes for each row.
@@ -1414,6 +1446,24 @@ macro_rules! line_methods {
     )*};
 }
 line_methods!(Line Scroll);
+impl<U: AnyUi> Element<'_, U, kinds::Wrap> {
+    numbers! {
+        /// Room between two children of a line, and between two lines.
+        gap(gap: impl Into<Size>) node {
+            let gap = gap.into().0;
+            (node.style.layout.gap, node.style.layout.row_height) = (gap, gap);
+        }
+        /// Room between two children of a line.
+        gap_x(gap: impl Into<Size>) node { node.style.layout.gap = gap.into().0; }
+        /// Room between two lines.
+        gap_y(gap: impl Into<Size>) node { node.style.layout.row_height = gap.into().0; }
+        /// Place of the children in the height of their line. Without it, containers without a
+        /// height are as high as the line.
+        align(align: Align) node { node.style.layout.align = align.code(); }
+        /// Place of the children along each line.
+        justify(justify: Justify) node { node.style.layout.justify = justify as u32; }
+    }
+}
 macro_rules! parents {
     ($($kind:ident)*) => {$(
         impl<U: AnyUi> Element<'_, U, kinds::$kind> {
@@ -1431,7 +1481,7 @@ macro_rules! parents {
         }
     )*};
 }
-parents!(Line Stack Scroll);
+parents!(Line Wrap Stack Scroll);
 
 macro_rules! listeners {
     ($($(#[$doc:meta])+ $name:ident $event:ty, $on:ident $capture:literal $get:ident;)*) => {
@@ -1467,6 +1517,11 @@ macro_rules! listeners {
             /// A click ends at the control that used it: at a button, at an element with
             /// [`Element::pressable`], and at each listener that a control wrote. Other elements let
             /// it go on to the elements around them.
+            ///
+            /// A listener gets `&mut V`, so the name of a method fits only if that takes
+            /// `&mut self`: `.on_click(Self::save)`. For one with `&self`, the compiler says "type
+            /// mismatch in function arguments". Write `.on_click(|this, cx| this.save(cx))` then.
+            /// This is the same for all listeners.
             #[track_caller]
             pub fn on_click(self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Self {
                 self.listen_plain(On::Click, false, f)
@@ -1521,6 +1576,13 @@ macro_rules! listeners {
             #[track_caller]
             pub fn on_focus(self, f: impl Fn(&mut V, bool, &mut Cx<'_, V>) + 'static) -> Self {
                 self.listen_flag(On::Focus, f)
+            }
+            /// Assistive technology opens (`true`) or closes the element. Only an element with
+            /// [`Self::accessibility_expanded`] gets it, and only if this is a change. Without a
+            /// listener, the element gets a click instead.
+            #[track_caller]
+            pub fn on_accessibility_expand(self, f: impl Fn(&mut V, bool, &mut Cx<'_, V>) + 'static) -> Self {
+                self.listen_flag(On::Expand, f)
             }
             $($(#[$doc])+
             #[track_caller]
@@ -1613,6 +1675,13 @@ macro_rules! listeners {
             #[track_caller]
             pub fn on_focus(self, f: impl Fn(&mut V, &Row<T>, bool, &mut Cx<'_, V>) + 'static) -> Self {
                 self.listen_flag(On::Focus, f)
+            }
+            /// Assistive technology opens (`true`) or closes the row. Only a row with
+            /// [`Self::bind_accessibility_expanded`] gets it, and only if this is a change. Without
+            /// a listener, the row gets a click instead.
+            #[track_caller]
+            pub fn on_accessibility_expand(self, f: impl Fn(&mut V, &Row<T>, bool, &mut Cx<'_, V>) + 'static) -> Self {
+                self.listen_flag(On::Expand, f)
             }
             $($(#[$doc])+
             #[track_caller]

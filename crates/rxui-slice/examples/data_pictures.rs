@@ -33,11 +33,8 @@ fn main() {
             engine.load_system_fonts();
             let page = Page::new();
             page.update(|_, cx| {
-                cx.set_themes(Themes {
-                    light: theme.clone(),
-                    dark: theme.clone(),
-                    high_contrast: theme.clone(),
-                });
+                let themes = Themes::new(theme.clone(), theme.clone());
+                cx.set_themes(themes.with_high_contrast(theme.clone()));
                 cx.set_density(density);
             });
             let mut t = TestUi::with_engine(&page, size, engine);
