@@ -654,6 +654,36 @@ fn the_inspector_is_not_in_its_own_numbers() {
 }
 
 #[test]
+fn a_frame_after_a_change_does_not_ask_for_the_next_one() {
+    /// `build` reads the value itself, which debug builds check in a frame of its own.
+    struct Counter {
+        count: Value<u32>,
+    }
+    impl View for Counter {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let _ = self.count.get();
+            ui.text(|this, out| write!(out, "{}", this.count.get()));
+        }
+    }
+    trace::turn_on();
+    let count = Value::new(0);
+    let view = Counter {
+        count: count.clone(),
+    };
+    let mut t = TestUi::new(view, [300., 200.]);
+    t.settle();
+    let window = t.current();
+    let since = trace::last_number() + 1;
+    for n in 1..4 {
+        count.set(n);
+        t.frame();
+    }
+    let frames = trace::frames_since(window, since).0;
+    assert_eq!(frames.len(), 3);
+    assert!(frames.iter().all(|frame| !frame.continues));
+}
+
+#[test]
 fn a_change_has_its_cause_in_each_window_that_shows_it() {
     trace::turn_on();
     let voltage = Value::new(3.);

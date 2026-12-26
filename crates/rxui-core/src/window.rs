@@ -405,8 +405,6 @@ impl Window {
     /// without `cx.notify()`, and after a change of something that `build` read. See
     /// [`Self::set_checks`].
     pub fn needs_frame(&self) -> bool {
-        let scene = &self.tree.scene;
-        let homes = &self.tree.homes;
         #[cfg(debug_assertions)]
         if self.checks.is_needed() {
             return true;
@@ -415,6 +413,12 @@ impl Window {
         if self.tools.is_stale {
             return true;
         }
+        self.goes_on()
+    }
+    /// The same, without what only debug builds and the inspector want.
+    pub(crate) fn goes_on(&self) -> bool {
+        let scene = &self.tree.scene;
+        let homes = &self.tree.homes;
         self.has_queued()
             || homes.has_ended()
             || scene.has_dead()
