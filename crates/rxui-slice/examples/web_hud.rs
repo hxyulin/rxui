@@ -32,7 +32,7 @@ fn main() {
     change.forget();
     WebCanvas::new("app")
         .font(include_bytes!(
-            "../../rxui/tests/fonts/SourceSans3-Regular.otf"
+            "../tests/fonts/SourceSans3-Regular.otf"
         ))
         .above_page()
         .spawn(|| Entity::new(hud));

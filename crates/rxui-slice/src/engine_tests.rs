@@ -1,9 +1,9 @@
 use super::*;
 use crate::scene::{GlyphTexture, Kind};
 
-const SOURCE_SANS: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/SourceSans3-Regular.otf");
-const ARABIC: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/NotoSansArabic.ttf");
-const COLOR: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/TestColor.ttf");
+const SOURCE_SANS: &[u8] = include_bytes!("../tests/fonts/SourceSans3-Regular.otf");
+const ARABIC: &[u8] = include_bytes!("../tests/fonts/NotoSansArabic.ttf");
+const COLOR: &[u8] = include_bytes!("../tests/fonts/TestColor.ttf");
 
 pub(crate) fn engine() -> Engine {
     let mut engine = Engine::new();
@@ -826,7 +826,7 @@ fn glyphs_without_room_come_back() {
 
 #[test]
 fn a_font_file_gives_the_same_as_its_bytes() {
-    let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/../rxui-draw/tests/fonts/");
+    let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fonts/");
     let mut mapped = Engine::new();
     mapped
         .load_font_file(format!("{fonts}SourceSans3-Regular.otf"))

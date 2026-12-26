@@ -153,7 +153,7 @@ mod wgpu_program {
     impl Program {
         fn new() -> Self {
             let graphics =
-                pollster::block_on(rxui_draw::GraphicsContext::headless()).expect("a GPU");
+                pollster::block_on(rxui_draw_02::GraphicsContext::headless()).expect("a GPU");
             let (device, queue) = (graphics.device().clone(), graphics.queue().clone());
             let errors = Arc::<Mutex<Vec<String>>>::default();
             device.on_uncaptured_error({

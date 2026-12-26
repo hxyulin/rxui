@@ -24,7 +24,7 @@ fn main() {
     let has = |name| query.as_ref().is_some_and(|query| query.contains(name));
     let canvas = WebCanvas::new("app")
         .font(include_bytes!(
-            "../../rxui/tests/fonts/SourceSans3-Regular.otf"
+            "../tests/fonts/SourceSans3-Regular.otf"
         ))
         .theme_mode(ThemeMode::Dark)
         .background(rxui_slice::Color::rgb(23, 26, 33))

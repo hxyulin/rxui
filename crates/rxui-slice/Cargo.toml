@@ -236,7 +236,7 @@ accesskit_consumer = "0.39.1"
 png = "0.18"
 pollster = "1.0.1"
 # The tests compare text and boxes with 0.2.
-rxui-draw.workspace = true
+rxui-draw-02 = { package = "rxui-draw", version = "=0.2.0" }
 # A second opinion for layouts that both can express.
 taffy = { workspace = true, features = ["taffy_tree"] }
 
