@@ -59,7 +59,8 @@ A click goes to the middle of the element. It fails if something else is above i
 
 | Call | Meaning |
 | --- | --- |
-| `click`, `double_click`, `hover`, `drag`, `scroll` | The pointer |
+| `click`, `double_click`, `hover`, `click_at([x, y])` | The pointer |
+| `drag(what, [x, y])`, `drag_onto(what, target)`, `scroll(what, [x, y])` | Moves by a distance, or to another element |
 | `write("text")`, `key(Key::Enter)` | Keys, to the element with the focus |
 | `compose("ni")`, `commit("你")`, `replace_text(range, "é")` | What an input method does |
 | `selected_range()`, `text_in(range)`, `text_rect(range)`, `text_position(at)` | What the system finds in the text with the focus |

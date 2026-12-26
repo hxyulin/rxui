@@ -59,7 +59,7 @@ impl Entry {
 ///     fn build(&self, ui: &mut Ui<'_, Self>) {
 ///         ui.add(toolbar(|bar| {
 ///             let toggle = ui.listener(|this, (), _| {
-///                 this.has_grid.update(|has| *has = !*has);
+///                 this.has_grid.toggle();
 ///             });
 ///             let grid = MenuItem::new("Grid").icon(Icon::LAYOUT_GRID);
 ///             bar.item(grid.checked(&self.has_grid).on_click(toggle));
@@ -507,7 +507,7 @@ fn menu_button(
     };
     let (by_click, by_key) = (is_open.clone(), is_open.clone());
     focus_stop(button, &slot.element, place)
-        .on_click(move |_, _| by_click.update(|open| *open = !*open))
+        .on_click(move |_, _| by_click.toggle())
         .on_key(move |_, e, cx| {
             if e.key == Key::Down && e.modifiers == crate::Modifiers::default() {
                 by_key.set(true);

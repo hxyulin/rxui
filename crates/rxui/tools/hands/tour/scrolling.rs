@@ -183,8 +183,8 @@ fn grid(c: &mut Canvas) {
 }
 impl View for Scrolling {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().gap(10.).show(|ui| {
-            ui.row().fill_width().fill_height().gap(16.).show(|ui| {
+        ui.column().fill().gap(10.).show(|ui| {
+            ui.row().fill().gap(16.).show(|ui| {
                 ui.list(&self.rows, theme::ROW_HEIGHT, |ui| {
                     ui.row()
                         .fill_width()
@@ -204,14 +204,13 @@ impl View for Scrolling {
                     .axes(ScrollAxes::Both)
                     .scroll_handle(&self.sheet)
                     .key("sheet")
-                    .fill_width()
-                    .fill_height()
+                    .fill()
                     .border(1.)
                     .border_color(theme::DIVIDER)
                     .on_wheel(|this, event, _| this.step(event.phase, false))
                     .show(|ui| {
                         ui.stack().width(SHEET[0]).height(SHEET[1]).show(|ui| {
-                            ui.canvas(|_, c| grid(c)).fill_width().fill_height();
+                            ui.canvas(|_, c| grid(c)).fill();
                             ui.list(&self.few, theme::ROW_HEIGHT, |ui| {
                                 ui.row()
                                     .fill_width()

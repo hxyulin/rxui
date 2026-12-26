@@ -478,8 +478,7 @@ fn a_control_calls_the_application() {
             choose,
         };
         ui.control(combo, |_, ui| {
-            ui.button("choose")
-                .on_click(|this, _| this.open.update(|o| *o = !*o));
+            ui.button("choose").on_click(|this, _| this.open.toggle());
             ui.when(
                 move |_| open.get(),
                 move |_, ui| {

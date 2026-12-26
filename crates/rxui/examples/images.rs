@@ -61,7 +61,7 @@ fn paint(number: usize) -> Image {
 impl View for Pictures {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.on_mount(Self::load);
-        ui.row().fill_width().fill_height().show(|ui| {
+        ui.row().fill().show(|ui| {
             ui.scroll().width(232.).fill_height().show(|ui| {
                 ui.wrap().padding(12.).gap(8.).show(|ui| {
                     ui.each(&self.pictures, |ui| {
@@ -95,7 +95,7 @@ impl View for Pictures {
                     });
                 });
             });
-            let column = ui.column().fill_width().fill_height();
+            let column = ui.column().fill();
             column.padding(12.).gap(12.).show(|ui| {
                 ui.row().show(|ui| {
                     let fit = segmented(&self.fit)
@@ -107,13 +107,11 @@ impl View for Pictures {
                 ui.switch(&self.fit, |this, fit, ui| {
                     ui.image(&this.chosen)
                         .fit(*fit)
-                        .fill_width()
-                        .fill_height()
+                        .fill()
                         .background(theme::SURFACE)
                         .accessibility_label("The chosen picture");
                 })
-                .fill_width()
-                .fill_height();
+                .fill();
             });
         });
     }

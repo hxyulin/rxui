@@ -14,7 +14,7 @@ struct Panel {
 
 impl View for Panel {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.text_area(&self.text).fill_width().fill_height();
+        ui.text_area(&self.text).fill();
     }
 }
 

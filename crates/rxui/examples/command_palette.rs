@@ -45,8 +45,7 @@ impl App {
 impl View for App {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column()
-            .fill_width()
-            .fill_height()
+            .fill()
             .align(Align::Center)
             .justify(Justify::Center)
             .gap(16.)

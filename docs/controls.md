@@ -143,7 +143,7 @@ struct Page {
 
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let grid = ui.listener(|this, (), _| this.has_grid.update(|is_on| *is_on = !*is_on));
+        let grid = ui.listener(|this, (), _| this.has_grid.toggle());
         let file = Menu::new("File")
             .item(MenuItem::command(&self.save).icon(Icon::SAVE))
             .separator()

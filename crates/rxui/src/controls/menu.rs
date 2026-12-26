@@ -40,7 +40,7 @@ enum Opening {
 ///     fn build(&self, ui: &mut Ui<'_, Self>) {
 ///         let clear = ui.listener(|this, (), _| this.log.set(String::new()));
 ///         let file = Menu::new("File").item(MenuItem::new("Clear the log").on_click(clear));
-///         ui.button("File").on_click(|this, _| this.is_open.update(|open| *open = !*open));
+///         ui.button("File").on_click(|this, _| this.is_open.toggle());
 ///         ui.add(menu(&self.is_open, &file));
 ///     }
 /// }

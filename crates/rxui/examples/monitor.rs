@@ -42,54 +42,47 @@ impl Monitor {
 
 impl View for Monitor {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column()
-            .fill_width()
-            .fill_height()
-            .padding(16.)
-            .gap(12.)
-            .show(|ui| {
-                ui.row().gap(12.).align(Align::Center).show(|ui| {
-                    ui.text(|this, out| write!(out, "{:.1} %", this.last.get()))
-                        .font_size(28.)
-                        .tabular()
-                        .bind_color(|this| match this.last.get() > 90. {
-                            true => theme::DANGER,
-                            false => theme::TEXT,
-                        });
-                    ui.spacer();
-                    ui.button("")
-                        .bind_text(|this, out| {
-                            out.push(if this.is_paused.get() {
-                                "Go on"
-                            } else {
-                                "Pause"
-                            })
+        ui.column().fill().padding(16.).gap(12.).show(|ui| {
+            ui.row().gap(12.).align(Align::Center).show(|ui| {
+                ui.text(|this, out| write!(out, "{:.1} %", this.last.get()))
+                    .font_size(28.)
+                    .tabular()
+                    .bind_color(|this| match this.last.get() > 90. {
+                        true => theme::DANGER,
+                        false => theme::TEXT,
+                    });
+                ui.spacer();
+                ui.button("")
+                    .bind_text(|this, out| {
+                        out.push(if this.is_paused.get() {
+                            "Go on"
+                        } else {
+                            "Pause"
                         })
-                        .on_click(|this, _| {
-                            this.is_paused.update(|is_paused| *is_paused = !*is_paused)
-                        });
-                });
-                ui.canvas(|this, c| {
-                    let [width, height] = c.size();
-                    for part in 1..4 {
-                        let y = height * part as f32 / 4.;
-                        c.line([0., y], [width, y], Stroke::new(1., theme::BORDER));
-                    }
-                    let plot = Plot::new([0., 0., width, height], 0. ..100.).from_right();
-                    c.series(&this.load, &plot, Stroke::new(2., theme::ACCENT));
-                })
-                .fill_width()
-                .height(160.)
-                .background(theme::SURFACE)
-                .radius(theme::RADIUS)
-                .accessibility_role(Role::Image)
-                .accessibility_label("Load of the last minute");
-                ui.label("Alarms").text_role(TextRole::Heading);
-                ui.list(&self.alarms, 24., |ui| {
-                    ui.text(|_, alarm, out| out.push(alarm));
-                })
-                .fill_height();
+                    })
+                    .on_click(|this, _| this.is_paused.toggle());
             });
+            ui.canvas(|this, c| {
+                let [width, height] = c.size();
+                for part in 1..4 {
+                    let y = height * part as f32 / 4.;
+                    c.line([0., y], [width, y], Stroke::new(1., theme::BORDER));
+                }
+                let plot = Plot::new([0., 0., width, height], 0. ..100.).from_right();
+                c.series(&this.load, &plot, Stroke::new(2., theme::ACCENT));
+            })
+            .fill_width()
+            .height(160.)
+            .background(theme::SURFACE)
+            .radius(theme::RADIUS)
+            .accessibility_role(Role::Image)
+            .accessibility_label("Load of the last minute");
+            ui.label("Alarms").text_role(TextRole::Heading);
+            ui.list(&self.alarms, 24., |ui| {
+                ui.text(|_, alarm, out| out.push(alarm));
+            })
+            .fill_height();
+        });
     }
 }
 

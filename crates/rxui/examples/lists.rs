@@ -146,8 +146,7 @@ impl Lists {
                 .selection(&self.nodes)
                 .search_by(|node| node.name.clone()),
         )
-        .fill_width()
-        .fill_height()
+        .fill()
         .accessibility_label("Files");
     }
     fn people(&self, ui: &mut Ui<'_, Self>) {
@@ -178,7 +177,7 @@ impl Lists {
 
 impl View for Lists {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().show(|ui| {
+        ui.column().fill().show(|ui| {
             let pages = tabs(&self.page)
                 .tab(Page::Log, "Log")
                 .tab(Page::Tree, "Tree")

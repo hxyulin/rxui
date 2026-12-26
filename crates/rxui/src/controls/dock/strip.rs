@@ -240,7 +240,7 @@ impl AreaView {
                 })
                 .on_click({
                     let is_open = is_open.clone();
-                    move |_, _| is_open.update(|open| *open = !*open)
+                    move |_, _| is_open.toggle()
                 });
             let all = group.tabs.get().into_iter().map(|Tab { name, .. }| {
                 let title = this.state.title(&name);

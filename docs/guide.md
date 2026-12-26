@@ -75,13 +75,12 @@ struct Notes {
 
 impl Notes {
     fn add(&mut self) {
-        let title = self.title.get();
+        let title = self.title.take();
         if !title.is_empty() {
             self.notes.push(Entity::new(Note {
                 title: Value::new(title),
                 text: Value::default(),
             }));
-            self.title.set(String::new());
         }
     }
 }
@@ -160,10 +159,9 @@ impl Notes {
         }
     }
     fn add(&mut self) {
-        let title = self.title.get();
+        let title = self.title.take();
         if !title.is_empty() {
             self.notes.push(Note::new(&title));
-            self.title.set(String::new());
         }
     }
     fn open(note: &Entity<Note>, cx: &mut Cx<'_, Self>) {

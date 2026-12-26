@@ -65,6 +65,8 @@ A row reads like its data: `song.name`. For a clone of the data, write `Song::cl
 | `insert_row(i, row)` | Puts a removed row back with its ID, for undo |
 | `replace(rows, \|x\| key)` | Replaces all rows. Rows with the same key keep their ID and their elements |
 
+`find(id)` and `get(i)` give a row, and `position(id)` gives its place.
+
 `i` is a place, and `id` is a `RowId` from `Row::id(row)`. Use the ID in listeners, because a place is wrong after
 a sort.
 

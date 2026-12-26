@@ -11,7 +11,7 @@ struct Editor {
 
 impl View for Editor {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.text_area(&self.text).fill_width().fill_height();
+        ui.text_area(&self.text).fill();
     }
 }
 

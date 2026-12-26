@@ -139,7 +139,7 @@ fn line(ui: &mut Ui<'_, Voice>, words: &str, control: impl FnOnce(&mut Ui<'_, Vo
 }
 impl View for Voice {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().gap(18.).show(|ui| {
+        ui.column().fill().gap(18.).show(|ui| {
             line(ui, "“Save, button”", |ui| {
                 ui.button("Save").on_click(|this, _| this.save());
             });

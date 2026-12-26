@@ -89,8 +89,7 @@ impl Document {
         }
     }
     fn decide(&mut self, saves: bool, cx: &mut Cx<'_, Self>) {
-        let request = self.question.get();
-        self.question.set(None);
+        let request = self.question.take();
         if saves {
             self.closing = request;
             self.save(cx);
@@ -163,8 +162,7 @@ impl Document {
 impl View for Document {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column()
-            .fill_width()
-            .fill_height()
+            .fill()
             .on_command(&self.commands.new, |this, cx| {
                 let document = Self::new(this.commands.clone(), None, String::new());
                 Self::open_window(&document, cx);

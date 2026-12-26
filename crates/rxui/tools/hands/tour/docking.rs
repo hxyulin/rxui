@@ -165,10 +165,9 @@ impl Docking {
 }
 impl View for Docking {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().gap(12.).show(|ui| {
+        ui.column().fill().gap(12.).show(|ui| {
             ui.stack()
-                .fill_width()
-                .fill_height()
+                .fill()
                 .border(1.)
                 .border_color(theme::DIVIDER)
                 .background(theme::BACKGROUND)

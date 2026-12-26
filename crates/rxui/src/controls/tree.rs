@@ -550,8 +550,7 @@ impl<V: 'static, T: 'static, K: Hash + Eq + Clone + 'static> Control<V> for Tree
                                 let (id, icon) = (Row::id(row), icon.clone());
                                 let (row, acts) = (row.clone(), by_mark.clone());
                                 ui.stack()
-                                    .fill_width()
-                                    .fill_height()
+                                    .fill()
                                     .accessibility_hidden(true)
                                     .on_click(move |_, _| acts.toggle(id))
                                     // The row does not open too.

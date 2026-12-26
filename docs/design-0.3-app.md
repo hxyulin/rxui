@@ -113,8 +113,7 @@ let document = Entity::new_with(|cx| {
 ui.dialog(&self.question, |_, _, ui| {
     ui.button("Discard").on_click(|this, _| {
         this.is_given_up.set(true);
-        if let Some(request) = this.question.get() {
-            this.question.set(None);
+        if let Some(request) = this.question.take() {
             request.repeat();
         }
     });

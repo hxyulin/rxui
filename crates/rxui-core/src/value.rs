@@ -139,6 +139,32 @@ impl<T: 'static> Value<T> {
         let _edit = Edit(&self.0.follow, Site::here());
         f(&mut change_in(&self.0.value))
     }
+    /// Returns the value and leaves the default one, as [`Option::take`] does. Nothing changes if it
+    /// is the default one already.
+    ///
+    /// ```
+    /// # extern crate rxui_core as rxui;
+    /// # use rxui::Value;
+    /// let question = Value::new(Some("Delete?"));
+    /// assert_eq!(question.take(), Some("Delete?"));
+    /// assert_eq!(question.get(), None);
+    /// ```
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
+    pub fn take(&self) -> T
+    where
+        T: Default + PartialEq,
+    {
+        let default = T::default();
+        let mut now = change_in(&self.0.value);
+        let is_changed = *now != default;
+        let taken = std::mem::replace(&mut *now, default);
+        drop(now);
+        if is_changed {
+            count_set(&self.0.follow);
+            self.0.follow.changed();
+        }
+        taken
+    }
     /// Computes another value from this one, see [`derive()`].
     #[track_caller]
     pub fn derive<R: PartialEq + 'static>(&self, f: impl Fn(&T) -> R + 'static) -> Derived<R> {
@@ -197,6 +223,14 @@ impl<T: 'static> Value<T> {
     #[cfg(test)]
     pub(crate) fn followers(&self) -> usize {
         self.0.follow.len()
+    }
+}
+
+impl Value<bool> {
+    /// Changes `true` to `false`, and `false` to `true`.
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
+    pub fn toggle(&self) {
+        self.update(|is_on| *is_on = !*is_on);
     }
 }
 

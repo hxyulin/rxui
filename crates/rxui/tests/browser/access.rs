@@ -132,7 +132,7 @@ impl Docks {
 }
 impl View for Docks {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().show(|ui| {
+        ui.column().fill().show(|ui| {
             ui.add(dock(&self.0));
         });
     }

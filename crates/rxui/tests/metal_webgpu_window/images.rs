@@ -72,7 +72,7 @@ impl View for Gallery {
                 ui.image(small).width(75.5).height(41.3).fit(ImageFit::Fill);
                 // Above and below others.
                 ui.stack().width(70.).height(60.).show(|ui| {
-                    ui.block().fill_width().fill_height().background(line);
+                    ui.block().fill().background(line);
                     ui.image(logo).width(60.).height(40.).offset([5., 5.]);
                     ui.label("above").offset([12., 20.]);
                 });

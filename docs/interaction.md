@@ -206,9 +206,8 @@ impl View for Files {
                     ui.spacer();
                     ui.button("Cancel").on_click(|this, _| this.question.set(None));
                     ui.button("Delete").danger().default_button().on_click(|this, _| {
-                        let file = this.question.get();
+                        let file = this.question.take();
                         this.files.retain(|other| Some(other) != file.as_ref());
-                        this.question.set(None);
                     });
                 });
             });

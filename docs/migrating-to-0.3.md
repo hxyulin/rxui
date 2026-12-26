@@ -189,6 +189,7 @@ impl View for Items {
 | `fill_width` on a container in a column | Delete it. The container takes the whole width |
 | `fill_width` in a row, `fill_height` in a column | Keep it. It takes the space that is left |
 | `flex_grow(1.)` | `fill_width()` in a row, `fill_height()` in a column |
+| `fill_width().fill_height()` | `fill()` |
 | `align_self` on a child that fills | Add `fill_width()` |
 | `justify_content(SPACE_BETWEEN)` | `justify(Justify::SpaceBetween)`, or `ui.spacer()` between the children |
 | `absolute().left(x).top(y)` | A child of `ui.stack()` with `offset([x, y])` |

@@ -360,8 +360,7 @@ impl View for Editor {
             .axes(ScrollAxes::Both)
             .bars(ScrollBars::Always)
             .scroll_handle(&self.place)
-            .fill_width()
-            .fill_height()
+            .fill()
             .background(theme::INPUT)
             .show(|ui| {
                 ui.canvas(Self::draw)

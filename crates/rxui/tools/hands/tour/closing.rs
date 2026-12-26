@@ -108,10 +108,9 @@ impl Document {
         self.question.set(Some(request.clone()));
     }
     fn discard(&mut self) {
-        let Some(request) = self.question.get() else {
+        let Some(request) = self.question.take() else {
             return;
         };
-        self.question.set(None);
         self.is_given_up = true;
         self.record.line(DISCARDED);
         // Otherwise the application goes on with it after the red button.

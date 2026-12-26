@@ -150,7 +150,7 @@ impl View for Looks {
             cx.set_theme_mode(ThemeMode::System);
             cx.set_density(Density::Balanced);
         });
-        ui.column().fill_width().fill_height().gap(18.).show(|ui| {
+        ui.column().fill().gap(18.).show(|ui| {
             ui.row().gap(6.).show(|ui| {
                 for mode in MODES {
                     let color = self.mode.derive(move |now| chosen(*now == mode));

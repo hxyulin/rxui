@@ -397,7 +397,7 @@ impl View for Form {
                     .focusable(true)
                     .accessibility_role(Role::Switch)
                     .accessibility_checked(&self.on)
-                    .on_click(|this, _| this.on.update(|on| *on = !*on))
+                    .on_click(|this, _| this.on.toggle())
                     .show(|ui| {
                         ui.block().width(8.).height(8.).background(Color::theme(0));
                         ui.label("Logging");
@@ -410,8 +410,7 @@ impl View for Form {
                     .accessibility_label("Speed")
                     .accessibility_number(&self.speed, [0., 10.], 2.)
                     .on_accessibility_change(|this, new, _| this.speed.set(new));
-                ui.button("Menu")
-                    .on_click(|this, _| this.open.update(|open| *open = !*open));
+                ui.button("Menu").on_click(|this, _| this.open.toggle());
                 ui.popup(&self.open, |_, ui| {
                     ui.button("Close all");
                 });
@@ -935,15 +934,15 @@ fn updates_give_the_same_tree_as_a_new_start() {
                                 v.selection.select(&row);
                             }
                             15 | 16 => v.place.set(r.below(3)),
-                            17 => side.peek(|s| s.menu.update(|o| *o = !*o)),
+                            17 => side.peek(|s| s.menu.toggle()),
                             18 => side.peek(|s| s.lit.set(r.below(5))),
                             19 => side.peek(|s| s.ask.update(|a| *a = a.is_none().then_some(1))),
-                            11 => v.open.update(|o| *o = !*o),
-                            12 => v.dialog.update(|o| *o = !*o),
-                            13 => v.decorated.update(|o| *o = !*o),
+                            11 => v.open.toggle(),
+                            12 => v.dialog.toggle(),
+                            13 => v.decorated.toggle(),
                             14 => match r.below(3) {
-                                0 => v.off.update(|o| *o = !*o),
-                                1 => v.hidden.update(|o| *o = !*o),
+                                0 => v.off.toggle(),
+                                1 => v.hidden.toggle(),
                                 _ if n > 0 => v.rows.set(at, new(r)),
                                 _ => {}
                             },

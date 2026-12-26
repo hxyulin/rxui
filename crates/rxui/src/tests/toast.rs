@@ -10,8 +10,8 @@ struct Page {
 }
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.stack().fill_width().fill_height().show(|ui| {
-            ui.column().fill_width().fill_height().show(|ui| {
+        ui.stack().fill().show(|ui| {
+            ui.column().fill().show(|ui| {
                 ui.button("Save").on_click(|this, cx| {
                     let undo = cx.listener(|this, (), _| this.log.set("undo".into()));
                     this.messages.push(Toast::new("Saved").action("Undo", undo));

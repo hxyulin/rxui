@@ -755,8 +755,7 @@ impl View for Shell {
             cx.set_menus(crate::MenuBar::new().menu(file));
         });
         ui.column()
-            .fill_width()
-            .fill_height()
+            .fill()
             .on_command_when(&self.save, is_changed, |this, _| this.log.add("page"))
             .on_command(&self.wide, |_, cx| {
                 cx.window().expect("a key ran it").set_fullscreen(true);

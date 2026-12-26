@@ -176,30 +176,25 @@ impl Data {
 
 impl View for Data {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().show(|ui| {
+        ui.column().fill().show(|ui| {
             ui.add(self.tools(ui)).fill_width();
             let nodes = ui.content(|this, ui| {
                 ui.add(this.nodes())
-                    .fill_width()
-                    .fill_height()
+                    .fill()
                     .accessibility_label("Files")
                     .on_context_menu(|this, e, _| this.menu_at.set(Some(e.position)));
                 let menu = Menu::new("Files").item(this.close_all(ui));
                 ui.add(context_menu(&this.menu_at, &menu));
             });
             let rows = ui.content(|this, ui| {
-                ui.add(this.table(ui))
-                    .fill_width()
-                    .fill_height()
-                    .accessibility_label("Sizes");
+                ui.add(this.table(ui)).fill().accessibility_label("Sizes");
             });
             ui.add(
                 split_row(&self.split, nodes, rows)
                     .min(160., 300.)
                     .label("Width of the files"),
             )
-            .fill_width()
-            .fill_height();
+            .fill();
         });
     }
 }

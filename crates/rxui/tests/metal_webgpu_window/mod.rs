@@ -187,7 +187,7 @@ fn random_panel(r: &mut u32) -> Entity<Panel> {
 /// Some random input and changes of values.
 fn change(view: &Entity<Panel>, old: &mut Window, r: &mut u32, step: u64) {
     match below(r, 8) {
-        0 => view.read(|v| v.popup.update(|open| *open = !*open)),
+        0 => view.read(|v| v.popup.toggle()),
         1 => {
             old.text_committed(TEXTS[below(r, 6) as usize]);
         }
@@ -206,7 +206,7 @@ fn change(view: &Entity<Panel>, old: &mut Window, r: &mut u32, step: u64) {
             let at = below(r, count) as usize;
             match below(r, 9) {
                 0 => v.title.set(format!("Title {}", below(r, 5000))),
-                1 => v.open.update(|open| *open = !*open),
+                1 => v.open.toggle(),
                 2 => v.fade.set(below(r, 100) as f32 / 100.),
                 3 => v.width.set(below(r, 200) as f32 / 1.7),
                 4 => drop(v.rows.insert(at, random_row(r))),

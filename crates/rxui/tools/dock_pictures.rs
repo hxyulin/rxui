@@ -48,18 +48,14 @@ impl View for Page {
             });
         });
         let run = ui.listener(|_, (), _| {});
-        ui.column()
-            .fill_width()
-            .fill_height()
-            .background(theme::BACKGROUND)
-            .show(|ui| {
-                ui.add(dock(&self.dock).empty(empty).tab_actions(move |name| {
-                    match name.ends_with(".rs") {
-                        true => vec![MenuItem::new("Run").icon(Icon::PLAY).on_click(run.clone())],
-                        false => Vec::new(),
-                    }
-                }));
-            });
+        ui.column().fill().background(theme::BACKGROUND).show(|ui| {
+            ui.add(dock(&self.dock).empty(empty).tab_actions(
+                move |name| match name.ends_with(".rs") {
+                    true => vec![MenuItem::new("Run").icon(Icon::PLAY).on_click(run.clone())],
+                    false => Vec::new(),
+                },
+            ));
+        });
     }
 }
 fn page() -> Entity<Page> {

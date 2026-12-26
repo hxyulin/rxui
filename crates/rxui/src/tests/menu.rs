@@ -61,7 +61,7 @@ impl View for Host {
             .show(|ui| {
                 ui.row().show(|ui| {
                     ui.button("File")
-                        .on_click(|this, _| this.0.is_open.update(|open| *open = !*open));
+                        .on_click(|this, _| this.0.is_open.toggle());
                     ui.add(menu(&self.0.is_open, &file));
                     ui.text_input(&self.0.text).accessibility_label("Text");
                 });
