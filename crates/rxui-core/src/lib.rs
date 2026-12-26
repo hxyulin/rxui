@@ -158,7 +158,7 @@ pub use source::{DialogState, OpenState};
 pub use standard_text::StandardText;
 pub use style::{Align, Ellipsis, Gradient, Justify, Shadow, Size, TextRole};
 pub use tasks::{TaskError, TaskResult};
-pub use test_ui::{Find, TestElement, TestPicture, TestUi, Wishes};
+pub use test_ui::{Find, Requested, TestElement, TestPicture, TestUi};
 pub use text::FontFamily;
 pub use text_line::TextLine;
 pub use text_target::{TextContext, TextEvent};

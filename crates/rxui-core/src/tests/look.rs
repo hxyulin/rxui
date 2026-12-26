@@ -515,22 +515,22 @@ fn a_window_follows_the_system_until_the_application_chooses() {
     assert_eq!(t.window().colors[accent], shown);
     t.set_system(state(ColorScheme::Light, true));
     // The title bar follows the system by itself.
-    assert_eq!(t.wishes().color_scheme, None);
+    assert_eq!(t.requested().color_scheme, None);
     t.update(|_, cx| cx.set_theme_mode(ThemeMode::Dark));
     assert_eq!(background(&mut t), of(Theme::dark()));
-    assert_eq!(t.wishes().color_scheme, Some(ColorScheme::Dark));
+    assert_eq!(t.requested().color_scheme, Some(ColorScheme::Dark));
     t.set_system(state(ColorScheme::Light, false));
     assert_eq!(background(&mut t), of(Theme::dark()));
     // The window looks the same, but a later change of the system must not reach the title bar.
     t.update(|_, cx| cx.set_theme_mode(ThemeMode::Light));
     assert_eq!(background(&mut t), of(Theme::light()));
-    assert_eq!(t.wishes().color_scheme, Some(ColorScheme::Light));
+    assert_eq!(t.requested().color_scheme, Some(ColorScheme::Light));
     t.update(|_, cx| cx.set_theme_mode(ThemeMode::HighContrast));
     assert_eq!(background(&mut t), of(Theme::high_contrast()));
-    assert_eq!(t.wishes().color_scheme, Some(ColorScheme::Dark));
+    assert_eq!(t.requested().color_scheme, Some(ColorScheme::Dark));
     t.update(|_, cx| cx.set_theme_mode(ThemeMode::System));
     assert_eq!(background(&mut t), of(Theme::light()));
-    assert_eq!(t.wishes().color_scheme, None);
+    assert_eq!(t.requested().color_scheme, None);
     // A window can have colors of its own.
     let options = WindowOptions::new("dark").theme(Theme::dark());
     let other = Entity::new(Plain);
@@ -540,5 +540,5 @@ fn a_window_follows_the_system_until_the_application_chooses() {
     let id = *t.windows().last().unwrap();
     t.switch_to(id);
     assert_eq!(background(&mut t), of(Theme::dark()));
-    assert_eq!(t.wishes().color_scheme, Some(ColorScheme::Dark));
+    assert_eq!(t.requested().color_scheme, Some(ColorScheme::Dark));
 }

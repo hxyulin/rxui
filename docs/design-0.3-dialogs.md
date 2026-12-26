@@ -220,7 +220,7 @@ assert_eq!(t.read(|page| page.value.get()), "4.1");
 - Texts have a fixed width per letter. `TestUi::with_engine` takes another engine.
 - `open` and `close` add and remove windows, and `switch_to` says which one the other calls mean. So a
   test can move a panel between windows. Each action ends with the frames of all windows.
-- `wishes()` shows what the application asked the window system for, and `window_event` answers. See
+- `requested()` shows what the application asked the window system for, and `window_event` answers. See
   [host input](design-0.3-host-input.md#tests-of-an-application).
 - `warnings()` gives what the checks of debug builds found, with the place in the code. A test can end
   with `assert_eq!(t.warnings(), [])`. In release builds, the list is empty.

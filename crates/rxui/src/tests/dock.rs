@@ -208,7 +208,7 @@ fn a_panel_gets_a_window_and_comes_home() {
     );
     let window = t.windows()[1];
     t.switch_to(window);
-    assert_eq!(t.wishes().title, "Panel A");
+    assert_eq!(t.requested().title, "Panel A");
     assert!(t.has("kept"));
     // As large as it was.
     assert_eq!(state.layout().windows[0].size, [300., 401.]);
@@ -223,7 +223,7 @@ fn a_panel_gets_a_window_and_comes_home() {
     t.switch_to(window);
     assert!(drag(&mut t, "A", (here, [10., 9.])));
     t.switch_to(window);
-    assert_eq!(t.wishes().title, "Panel D");
+    assert_eq!(t.requested().title, "Panel D");
     log.take();
     assert!(t.request_close());
     assert_eq!(log.take(), "abcd");
@@ -830,9 +830,9 @@ fn commands_of_the_page_work_in_all_windows() {
     assert_eq!(log.take(), "page page");
     // The listener runs for the window of its view.
     assert!(t.key(Key::F(2)));
-    assert!(!t.wishes().is_fullscreen);
+    assert!(!t.requested().is_fullscreen);
     t.switch_to(main);
-    assert!(t.wishes().is_fullscreen);
+    assert!(t.requested().is_fullscreen);
     t.switch_to(own);
 
     // The key and the menu follow the page, also before it has drawn a frame.
@@ -888,14 +888,14 @@ fn a_panel_decides_about_its_window() {
     assert_eq!(state.layout().windows[0].size, [700., 300.]);
     let own = t.windows()[1];
     t.switch_to(own);
-    assert_eq!(t.wishes().title, "Log of today");
+    assert_eq!(t.requested().title, "Log of today");
     title.set("Log".into());
     t.settle();
-    assert_eq!(t.wishes().title, "Log");
+    assert_eq!(t.requested().title, "Log");
     // The title follows the panel that shows.
     state.move_panel("c", DockTarget::Tab("b", 1));
     t.settle();
-    assert_eq!(t.wishes().title, "C");
+    assert_eq!(t.requested().title, "C");
 
     // The size from a stored layout counts more.
     t.resize([500., 350.]);

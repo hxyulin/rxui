@@ -579,7 +579,7 @@ Labels, buttons, inputs, lists and dialogs are known to screen readers without w
 | Entry | Meaning |
 | --- | --- |
 | `App::new(id).run(\|cx\| ..)` | Starts the application |
-| `.icon`, `.font`, `.font_file`, `.font_family`, `.system_fonts`, `.shortcuts`, `.texts`, `.themes`, `.theme_mode`, `.density`, `.rendering`, `.keep_running` | Settings of `App`. See [Application](design-0.3-app.md#what-belongs-to-app) |
+| `.icon`, `.font`, `.font_file`, `.font_family`, `.system_fonts`, `.closing_shortcuts`, `.texts`, `.themes`, `.theme_mode`, `.density`, `.rendering`, `.keep_running` | Settings of `App`. See [Application](design-0.3-app.md#what-belongs-to-app) |
 | `cx.open_window(options, &entity)` | Opens a window. Returns a `WindowHandle` |
 | `WindowOptions::new(title)` | The title can be a `&Value`. `size`, `min_size`, `max_size`, `background`, `fullscreen`, `resizable`, `frame`, `always_on_top`, `saved_as(name)`, `commands_from(&element)`, `theme`, `video` |
 | `cx.window()` | The `WindowHandle` of this listener. `None` if no window shows the view, as in a message from another thread |
@@ -653,7 +653,7 @@ An `Entity`, a `Value` and the other handles stay on the thread of the windows. 
 | `picture(scale)` | The pixels of the window |
 | `clipboard()`, `copy(text)`, `file_dialog()`, `choose_files(paths)`, `opened()`, `drop_files(paths, x)`, `choose_menu(title)`, `set_system(state)` | The system, without a real one |
 | `request_close()`, `request_quit()`, `has_quit()` | |
-| `window_event(event)`, `wishes()` | What the system reports, and what the view asked of it |
+| `window_event(event)`, `requested()` | What the system reports, and what the view asked of it |
 | `raw_key(event)`, `raw_motion(event)` | Input for `on_raw_key` and `on_raw_motion` |
 | `scroll_in(x, phase, delta)` | A step of a touchpad gesture |
 

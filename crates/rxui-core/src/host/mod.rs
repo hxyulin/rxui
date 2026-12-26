@@ -210,7 +210,7 @@ struct Shell {
     root: Entity<()>,
     life: Life,
     places: places::Places,
-    /// See [`App::shortcuts`].
+    /// See [`App::closing_shortcuts`].
     has_shortcuts: bool,
     /// See [`App::new`].
     id: String,
