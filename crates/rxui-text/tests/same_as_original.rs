@@ -2,7 +2,6 @@
 use cosmic_text as original;
 use rxui_text::{
     Attrs, AttrsList, Ellipsize, FeatureTag, FontFeatures, FontSystem, LayoutBuffer, ShapeLine,
-    Wrap,
     fontdb::{Database, Family, Style, Weight},
 };
 
@@ -10,6 +9,12 @@ mod common;
 
 /// What differs between the parts of a text: weight, slope, tabular digits and the first byte.
 type Part = (u16, bool, bool, usize);
+
+/// Whether the text starts against the direction of its paragraph.
+fn starts_against(line: &ShapeLine) -> bool {
+    let first = line.spans.first();
+    first.is_some_and(|span| span.level.is_rtl() != line.rtl)
+}
 
 fn compare(db: Database, family: &str, texts: &[&str]) {
     let mut own = FontSystem::new_with_locale_and_db("en-US".into(), db.clone());
@@ -73,15 +78,23 @@ fn compare(db: Database, family: &str, texts: &[&str]) {
                             2 => (Ellipsize::Middle(lines), original::Ellipsize::Middle(limit)),
                             _ => (Ellipsize::End(lines), original::Ellipsize::End(limit)),
                         };
-                        let (own_wrap, other_wrap) = match wrap {
-                            true => (Wrap::Word, original::Wrap::Word),
-                            false => (Wrap::None, original::Wrap::None),
+                        let other_wrap = match wrap {
+                            true => original::Wrap::Word,
+                            false => original::Wrap::None,
                         };
+                        // cosmic-text aligns a line at the right of a width that does not wrap it.
+                        if !wrap && (lines > 1 || ellipsis == 0 && width.is_some()) {
+                            continue;
+                        }
+                        // It loses the first word there, or its width.
+                        let is_one = !wrap || ellipsis > 0 && lines == 1;
+                        if is_one && starts_against(&own_line) {
+                            continue;
+                        }
                         own_line.layout_to_buffer(
                             &mut scratch,
                             size,
                             width,
-                            own_wrap,
                             own_ellipsis,
                             &mut own_lines,
                         );
@@ -96,9 +109,8 @@ fn compare(db: Database, family: &str, texts: &[&str]) {
                             None,
                             original::Hinting::Disabled,
                         );
-                        let what = format!(
-                            "{text:?} {parts:?} {width:?} {own_wrap:?} {own_ellipsis:?} {size}"
-                        );
+                        let what =
+                            format!("{text:?} {parts:?} {width:?} {wrap} {own_ellipsis:?} {size}");
                         assert_eq!(own_lines.len(), other_lines.len(), "{what}");
                         for (a, b) in own_lines.iter().zip(&other_lines) {
                             assert_eq!(

@@ -3,7 +3,7 @@
 
 //! A measured width gives the same lines again.
 use rxui_text::{
-    Attrs, AttrsList, Ellipsize, ShapeLine, Wrap,
+    Attrs, AttrsList, Ellipsize, ShapeLine,
     fontdb::{Family, Weight},
 };
 
@@ -33,20 +33,16 @@ fn stable_wrap() {
         for spaces in ["", "    ", "            "] {
             let text = format!("{text}{spaces}");
             let line = ShapeLine::new(&mut font_system, &text, &attrs, 8);
-            for wrap in [Wrap::None, Wrap::Word] {
+            {
                 for start in [f32::INFINITY, f32::MAX, 80., 198.2132, 20., 4., 300.] {
                     let layout = |width: f32| {
                         let width = width.is_finite().then_some(width);
-                        common::lay_out(&line, 18., width, wrap, Ellipsize::None)
+                        common::lay_out(&line, 18., width, Ellipsize::None)
                     };
                     let widths = |width| layout(width).iter().map(|l| l.w).collect::<Vec<_>>();
                     let first = widths(start);
                     let widest = first.iter().copied().fold(0., f32::max);
-                    assert_eq!(
-                        first,
-                        widths(widest.min(start)),
-                        "{wrap:?} {start} {text:?}"
-                    );
+                    assert_eq!(first, widths(widest.min(start)), "{start} {text:?}");
                 }
             }
         }
@@ -64,13 +60,7 @@ fn wrap_extra_line() {
         "weeewoooo minim sint cillum sint consectetur cupidatat.",
     ] {
         let line = ShapeLine::new(&mut font_system, text, &attrs, 8);
-        lines.extend(common::lay_out(
-            &line,
-            14.,
-            Some(50.),
-            Wrap::Word,
-            Ellipsize::None,
-        ));
+        lines.extend(common::lay_out(&line, 14., Some(50.), Ellipsize::None));
     }
     assert_eq!(lines.iter().filter(|line| line.w == 0.).count(), 1);
     assert_eq!(lines.iter().filter(|line| line.w > 50.).count(), 4);

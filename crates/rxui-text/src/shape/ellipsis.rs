@@ -2,15 +2,20 @@
 // From cosmic-text 0.19.0, src/shape.rs. Copyright (c) 2022 System76. Changed; see CHANGES.md.
 
 //! Lines that show an ellipsis in place of what does not fit.
-use super::{
-    LayoutDirection, ShapeLine, ShapeSpan, ShapeWord, SpanWordGlyphPos, VisualLine, VlRange,
-    WordGlyphPos,
-};
+use super::{ShapeLine, ShapeSpan, ShapeWord, SpanWordGlyphPos, VisualLine, VlRange, WordGlyphPos};
 use crate::{AttrsList, Ellipsize, FontSystem};
 use std::ops::Range;
 
 /// span index used in `VlRange` to indicate this range is the ellipsis.
 pub(super) const ELLIPSIS_SPAN: usize = usize::MAX;
+
+/// Controls whether we layout spans forward or backward.
+/// Backward layout is used to improve efficiency
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum LayoutDirection {
+    Forward,
+    Backward,
+}
 
 impl ShapeLine {
     /// Shapes the ellipsis, in the style of the first character. Without it, a line that is too
@@ -81,8 +86,7 @@ impl ShapeLine {
                 &self.spans,
                 start_opt,
                 self.rtl,
-                Some(width),
-                ellipsize,
+                width,
                 ellipsis_w,
                 direction,
             );
@@ -110,7 +114,7 @@ impl ShapeLine {
         }
     }
 
-    pub(super) fn get_glyph_start_end(
+    fn get_glyph_start_end(
         word: &ShapeWord,
         start: SpanWordGlyphPos,
         span_index: usize,
@@ -128,7 +132,7 @@ impl ShapeLine {
         (start_glyph_pos, end_glyph_pos)
     }
 
-    pub(super) fn fit_glyphs(
+    fn fit_glyphs(
         word: &ShapeWord,
         font_size: f32,
         start: SpanWordGlyphPos,
@@ -145,13 +149,16 @@ impl ShapeLine {
 
         if forward {
             let mut glyph_end = start_glyph_pos;
-            for glyph_idx in start_glyph_pos..end_glyph_pos {
-                let g_w = word.glyphs[glyph_idx].width(font_size);
+            for (i, glyph) in word.glyphs[start_glyph_pos..end_glyph_pos]
+                .iter()
+                .enumerate()
+            {
+                let g_w = glyph.width(font_size);
                 if currently_used_width + glyphs_w + g_w > total_available_width {
                     break;
                 }
                 glyphs_w += g_w;
-                glyph_end = glyph_idx + 1;
+                glyph_end = start_glyph_pos + i + 1;
             }
             (glyph_end, glyphs_w)
         } else {
@@ -168,7 +175,223 @@ impl ShapeLine {
         }
     }
 
-    pub(super) fn remaining_content_exceeds(
+    /// This will fit as much as possible in one line
+    /// If forward is false, it will fit as much as possible from the end of the spans
+    /// it will stop when it gets to "start".
+    /// If forward is true, it will start from start and keep going to the end of the spans
+    fn layout_spans(
+        &self,
+        current_visual_line: &mut VisualLine,
+        font_size: f32,
+        spans: &[ShapeSpan],
+        start_opt: Option<SpanWordGlyphPos>,
+        rtl: bool,
+        max_width: f32,
+        ellipsis_w: f32,
+        direction: LayoutDirection,
+    ) {
+        let span_count = spans.len();
+
+        let mut total_w: f32 = 0.0;
+
+        // Against the direction of the line, the first word is the last one of its span.
+        let start = start_opt.unwrap_or_else(|| match spans.first() {
+            Some(span) if rtl != span.level.is_rtl() => SpanWordGlyphPos {
+                span: 0,
+                word: span.words.len(),
+                glyph: 0,
+            },
+            _ => SpanWordGlyphPos::ZERO,
+        });
+
+        let span_indices: Vec<usize> = if matches!(direction, LayoutDirection::Forward) {
+            (start.span..spans.len()).collect()
+        } else {
+            (start.span..spans.len()).rev().collect()
+        };
+
+        'outer: for span_index in span_indices {
+            let mut word_range_width = 0.;
+
+            let span = &spans[span_index];
+            let word_count = span.words.len();
+
+            let starting_word_index = if span_index == start.span {
+                start.word
+            } else {
+                0
+            };
+
+            let congruent = rtl == span.level.is_rtl();
+            let word_forward: bool = congruent == (direction == LayoutDirection::Forward);
+
+            let word_indices: Vec<usize> = match (direction, congruent) {
+                (LayoutDirection::Forward, true) => (starting_word_index..word_count).collect(),
+                (LayoutDirection::Forward, false) if span_index == start.span => {
+                    (0..start.word).rev().collect()
+                }
+                (LayoutDirection::Forward, false) => (0..word_count).rev().collect(),
+                (LayoutDirection::Backward, true) => {
+                    (starting_word_index..word_count).rev().collect()
+                }
+                (LayoutDirection::Backward, false) if span_index == start.span => {
+                    (0..start.word + usize::from(start.glyph > 0)).collect()
+                }
+                (LayoutDirection::Backward, false) => (0..word_count).collect(),
+            };
+            for word_idx in word_indices {
+                let word = &span.words[word_idx];
+                let word_width = if span_index == start.span && word_idx == start.word {
+                    let (start_glyph_pos, end_glyph_pos) =
+                        Self::get_glyph_start_end(word, start, span_index, word_idx, congruent);
+                    let glyphs = &word.glyphs[start_glyph_pos..end_glyph_pos];
+                    glyphs
+                        .iter()
+                        .fold(0., |w, glyph| w + glyph.width(font_size))
+                } else {
+                    word.width(font_size)
+                };
+
+                let overflowing = {
+                    max_width.is_finite()
+                        && (
+                            // if this  word doesn't fit, then we have an overflow
+                            (total_w + word_range_width + word_width > max_width)
+                                || (Self::remaining_content_exceeds(
+                                    spans,
+                                    font_size,
+                                    span_index,
+                                    word_idx,
+                                    word_count,
+                                    starting_word_index,
+                                    direction,
+                                    congruent,
+                                    start.span,
+                                    span_count,
+                                    ellipsis_w,
+                                ) && total_w + word_range_width + word_width + ellipsis_w
+                                    > max_width)
+                        )
+                };
+
+                if overflowing {
+                    // overflow detected
+                    let available = (max_width - ellipsis_w).max(0.0);
+
+                    let (glyph_end, glyphs_w) = Self::fit_glyphs(
+                        word,
+                        font_size,
+                        start,
+                        span_index,
+                        word_idx,
+                        congruent,
+                        total_w + word_range_width,
+                        available,
+                        word_forward,
+                    );
+
+                    let (start_pos, end_pos) = if word_forward {
+                        if span_index == start.span {
+                            if !congruent {
+                                (WordGlyphPos::ZERO, WordGlyphPos::new(word_idx, glyph_end))
+                            } else {
+                                (
+                                    start.word_glyph_pos(),
+                                    WordGlyphPos::new(word_idx, glyph_end),
+                                )
+                            }
+                        } else {
+                            (WordGlyphPos::ZERO, WordGlyphPos::new(word_idx, glyph_end))
+                        }
+                    } else {
+                        // For an incongruent span in the forward direction, the
+                        // word indices are (0..start.word).rev(). Cap the VlRange
+                        // end at start.word_glyph_pos() so it doesn't include
+                        // words beyond start.word that belong to a previous line.
+                        // For the backward direction (congruent span), the word
+                        // indices are (start.word..word_count).rev() and
+                        // span.words.len() is the correct end.
+                        let range_end = if span_index == start.span && !congruent {
+                            start.word_glyph_pos()
+                        } else {
+                            WordGlyphPos::new(span.words.len(), 0)
+                        };
+                        (WordGlyphPos::new(word_idx, glyph_end), range_end)
+                    };
+                    self.add_to_visual_line(
+                        current_visual_line,
+                        span_index,
+                        start_pos,
+                        end_pos,
+                        word_range_width + glyphs_w,
+                    );
+
+                    // don't iterate anymore since we overflowed
+                    current_visual_line.ellipsized = true;
+                    break 'outer;
+                }
+
+                word_range_width += word_width;
+
+                // Backward-only: if we've reached the starting point, commit and stop.
+                if matches!(direction, LayoutDirection::Backward)
+                    && word_idx == start.word
+                    && span_index == start.span
+                {
+                    let (start_pos, end_pos) = if word_forward {
+                        (WordGlyphPos::ZERO, start.word_glyph_pos())
+                    } else {
+                        (
+                            start.word_glyph_pos(),
+                            WordGlyphPos::new(span.words.len(), 0),
+                        )
+                    };
+
+                    self.add_to_visual_line(
+                        current_visual_line,
+                        span_index,
+                        start_pos,
+                        end_pos,
+                        word_range_width,
+                    );
+
+                    break 'outer;
+                }
+            }
+
+            // if we get to here that means we didn't ellipsize, so either the whole span fits,
+            // or we don't really care
+            total_w += word_range_width;
+            let (start_pos, end_pos) = if congruent {
+                if span_index == start.span {
+                    (
+                        start.word_glyph_pos(),
+                        WordGlyphPos::new(span.words.len(), 0),
+                    )
+                } else {
+                    (WordGlyphPos::ZERO, WordGlyphPos::new(span.words.len(), 0))
+                }
+            } else if span_index == start.span {
+                (WordGlyphPos::ZERO, start.word_glyph_pos())
+            } else {
+                (WordGlyphPos::ZERO, WordGlyphPos::new(span.words.len(), 0))
+            };
+
+            self.add_to_visual_line(
+                current_visual_line,
+                span_index,
+                start_pos,
+                end_pos,
+                word_range_width,
+            );
+        }
+
+        if matches!(direction, LayoutDirection::Backward) {
+            current_visual_line.ranges.reverse();
+        }
+    }
+
+    fn remaining_content_exceeds(
         spans: &[ShapeSpan],
         font_size: f32,
         span_index: usize,
@@ -233,8 +456,7 @@ impl ShapeLine {
                 spans,
                 start_opt,
                 rtl,
-                Some(width),
-                Ellipsize::End(1),
+                width,
                 ellipsis_w,
                 LayoutDirection::Forward,
             );
@@ -251,8 +473,7 @@ impl ShapeLine {
             spans,
             start_opt,
             rtl,
-            Some(width / 2.0),
-            Ellipsize::End(1),
+            width / 2.0,
             0., //pass 0 for ellipsis_w
             LayoutDirection::Forward,
         );
@@ -282,8 +503,7 @@ impl ShapeLine {
                     spans,
                     Some(start),
                     rtl,
-                    Some((width - starting_line.w - ellipsis_w).max(0.0)),
-                    Ellipsize::Start(1),
+                    (width - starting_line.w - ellipsis_w).max(0.0),
                     0., //pass 0 for ellipsis_w
                     LayoutDirection::Backward,
                 );

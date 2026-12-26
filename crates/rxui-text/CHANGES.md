@@ -26,13 +26,17 @@ change.
 - `ShapeLine::new` does not shape an ellipsis for each paragraph. `ShapeLine::with_ellipsis` does it.
 - `AttrsList::add_span` takes the spans in the order of the text.
 - `ShapeBuffer` is split. The part for lines is `LayoutBuffer`.
+- There is no `Wrap`. Text without a width goes the same way as text that wraps, and `Ellipsize::End(1)` cuts
+  one line. cosmic-text has a second way for that, which loses the first word of a line that starts
+  against the direction of its paragraph, such as the number in "123 45 مرحبا". Its lines with an ellipsis
+  have the same fault, or a width that is too small. Both are gone.
 - `FontSystem` finds the fonts of a style without copying the name of the family.
 - A slanted glyph has a field `fake_italic` instead of flags.
 
 ## Tests
 
 - The pictures are those of cosmic-text. The tests for what is left out are gone.
-- `same_as_original` compares every glyph with cosmic-text itself.
+- `same_as_original` compares every glyph with cosmic-text itself, except where that has the fault above.
 - The sample texts are new. Some of those in cosmic-text come from Wikipedia and Wiktionary, which have
   another license.
 - The fonts in `fonts` are under the SIL Open Font License 1.1, which is next to them.

@@ -55,16 +55,6 @@ pub(super) fn paragraph_ranges(text: &str) -> impl Iterator<Item = Range<usize>>
         })
 }
 
-fn has_rtl(text: &str) -> bool {
-    !text.is_ascii()
-        && text.chars().any(|c| {
-            matches!(c,
-                '\u{590}'..='\u{8ff}' | '\u{200f}' | '\u{202b}' | '\u{202e}' | '\u{2067}'
-                | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}'
-                | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
-        })
-}
-
 impl ShapedLines {
     fn line(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> u64 {
         self.clock += 1;
@@ -98,7 +88,7 @@ impl ShapedLines {
     /// Width of one line that is not kept.
     pub fn width(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> f32 {
         let line = shape(fonts, text, style);
-        lay_out(&line, &mut self.scratch, &mut self.laid, text, style, None);
+        lay_out(&line, &mut self.scratch, &mut self.laid, style, None);
         self.laid.iter().fold(0., |width, line| width.max(line.w))
     }
     /// Appends the lines of one paragraph without the carets at their ends. In text from right to
@@ -114,7 +104,7 @@ impl ShapedLines {
     ) {
         let key = self.line(fonts, text, style);
         let line = &self.entries[&key].line;
-        lay_out(line, &mut self.scratch, &mut self.laid, text, style, width);
+        lay_out(line, &mut self.scratch, &mut self.laid, style, width);
         push_carets(&self.laid, text, out);
     }
     pub fn lay_out(
@@ -134,7 +124,7 @@ impl ShapedLines {
             }
             let key = self.line(fonts, text, style);
             let line = &self.entries[&key].line;
-            lay_out(line, &mut self.scratch, &mut self.laid, text, style, width);
+            lay_out(line, &mut self.scratch, &mut self.laid, style, width);
             for line in &self.laid {
                 size[0] = size[0].max(line.w);
                 if let Some(pen) = &mut pen {
@@ -239,24 +229,9 @@ pub(super) fn lay_out(
     line: &cosmic::ShapeLine,
     scratch: &mut cosmic::LayoutBuffer,
     laid: &mut Vec<cosmic::LayoutLine>,
-    text: &str,
     style: &FontStyle,
     width: Option<f32>,
 ) {
-    // Without wrapping, cosmic-text can lose the first word of a line that starts against the
-    // direction of its paragraph. It keeps the word if it wraps at no limit.
-    let wrap = if width.is_some() || has_rtl(text) {
-        cosmic::Wrap::Word
-    } else {
-        cosmic::Wrap::None
-    };
     laid.clear();
-    line.layout_to_buffer(
-        scratch,
-        style.size,
-        width,
-        wrap,
-        cosmic::Ellipsize::None,
-        laid,
-    );
+    line.layout_to_buffer(scratch, style.size, width, cosmic::Ellipsize::None, laid);
 }

@@ -4,8 +4,7 @@
 //! Draws text as cosmic-text does, and compares it with its pictures.
 #![allow(dead_code, reason = "each test uses a part")]
 use rxui_text::{
-    Attrs, AttrsList, Ellipsize, FontSystem, LayoutBuffer, LayoutLine, ShapeLine, Wrap,
-    fontdb::Database,
+    Attrs, AttrsList, Ellipsize, FontSystem, LayoutBuffer, LayoutLine, ShapeLine, fontdb::Database,
 };
 use std::path::{Path, PathBuf};
 use swash::{
@@ -37,7 +36,6 @@ pub fn lay_out(
     line: &ShapeLine,
     size: f32,
     width: Option<f32>,
-    wrap: Wrap,
     ellipsize: Ellipsize,
 ) -> Vec<LayoutLine> {
     let mut lines = Vec::new();
@@ -45,7 +43,6 @@ pub fn lay_out(
         &mut LayoutBuffer::default(),
         size,
         width,
-        wrap,
         ellipsize,
         &mut lines,
     );
@@ -61,7 +58,6 @@ pub struct DrawTestCfg {
     font_size: f32,
     line_height: f32,
     canvas: [u32; 2],
-    wrap: Wrap,
     ellipsize: Ellipsize,
     at_right: bool,
 }
@@ -75,7 +71,6 @@ impl DrawTestCfg {
             font_size: 16.0,
             line_height: 20.0,
             canvas: [300; 2],
-            wrap: Wrap::Word,
             ellipsize: Ellipsize::None,
             at_right: false,
         }
@@ -99,9 +94,6 @@ impl DrawTestCfg {
             ..self
         }
     }
-    pub fn wrap(self, wrap: Wrap) -> Self {
-        Self { wrap, ..self }
-    }
     pub fn ellipsize(self, ellipsize: Ellipsize) -> Self {
         Self { ellipsize, ..self }
     }
@@ -120,7 +112,7 @@ impl DrawTestCfg {
         let line =
             ShapeLine::new(&mut fonts, self.text, &attrs, 8).with_ellipsis(&mut fonts, &attrs);
         let room = width as f32 - 2. * MARGIN;
-        let lines = lay_out(&line, self.font_size, Some(room), self.wrap, self.ellipsize);
+        let lines = lay_out(&line, self.font_size, Some(room), self.ellipsize);
 
         let mut picture = vec![255u8; (width * height) as usize];
         let mut context = ScaleContext::new();

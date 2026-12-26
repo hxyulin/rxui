@@ -130,7 +130,7 @@ impl Engine {
                 continue;
             }
             let Some(line) = lines.next() else { break };
-            shaped::lay_out(line, &mut self.scratch, &mut self.laid, text, style, width);
+            shaped::lay_out(line, &mut self.scratch, &mut self.laid, style, width);
             for line in &self.laid {
                 size[0] = size[0].max(line.w);
                 if let Some((pen, parts)) = &mut pen {
@@ -191,7 +191,7 @@ impl Engine {
             if let Some(line) = self.rich[&key].lines.first() {
                 let width = limit.is_finite().then_some(limit);
                 let (scratch, laid) = (&mut self.scratch, &mut self.laid);
-                shaped::lay_out(line, scratch, laid, paragraph, &rich.style, width);
+                shaped::lay_out(line, scratch, laid, &rich.style, width);
                 shaped::push_carets(laid, paragraph, out);
             }
         }
@@ -212,7 +212,7 @@ impl Engine {
     ) -> Option<(String, Vec<Span>)> {
         let key = self.shape_rich(text, spans, style);
         let line = self.rich[&key].lines.first()?;
-        shaped::lay_out(line, &mut self.scratch, &mut self.laid, text, style, None);
+        shaped::lay_out(line, &mut self.scratch, &mut self.laid, style, None);
         let glyphs = self.laid.iter().flat_map(|line| &line.glyphs);
         let mut glyphs: Vec<_> = glyphs.map(|g| (g.start, g.w)).collect();
         if glyphs.iter().map(|g| g.1).sum::<f32>() <= width {

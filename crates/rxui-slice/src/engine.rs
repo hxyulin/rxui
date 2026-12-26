@@ -21,10 +21,10 @@ use crate::{
     scene::GlyphUpload,
     text::{Caret, CaretLine, Fit, FontFamily, FontStyle, Glyph, RichText, TextEngine, TextPart},
 };
-use rxui_text as cosmic;
 pub(crate) use families::add_font;
 use fonts::Fonts;
 use images::{Images, Pen};
+use rxui_text as cosmic;
 use shaped::ShapedLines;
 use simple::Simple;
 use std::{borrow::Cow, ops::Range};

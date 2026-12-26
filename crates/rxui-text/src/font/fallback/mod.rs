@@ -216,10 +216,10 @@ impl<'a> FontFallbackIter<'a> {
                 let script_family = script_families[self.script_i.1];
                 self.script_i.1 += 1;
                 for m_key in font_match_keys_iter() {
-                    if self.face_contains_family(m_key.id, script_family) {
-                        if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
-                            return Some(font);
-                        }
+                    if self.face_contains_family(m_key.id, script_family)
+                        && let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight)
+                    {
+                        return Some(font);
                     }
                 }
                 log::debug!(
@@ -239,10 +239,10 @@ impl<'a> FontFallbackIter<'a> {
             let common_family = common_families[self.common_i];
             self.common_i += 1;
             for m_key in font_match_keys_iter() {
-                if self.face_contains_family(m_key.id, common_family) {
-                    if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
-                        return Some(font);
-                    }
+                if self.face_contains_family(m_key.id, common_family)
+                    && let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight)
+                {
+                    return Some(font);
                 }
             }
             log::debug!("failed to find family '{common_family}'");
@@ -257,10 +257,9 @@ impl<'a> FontFallbackIter<'a> {
             if forbidden_families
                 .iter()
                 .all(|family_name| !self.face_contains_family(id, family_name))
+                && let Some(font) = self.font_system.get_font(id, self.ideal_weight)
             {
-                if let Some(font) = self.font_system.get_font(id, self.ideal_weight) {
-                    return Some(font);
-                }
+                return Some(font);
             }
         }
 

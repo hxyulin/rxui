@@ -49,16 +49,8 @@ pub struct LayoutLine {
     pub glyphs: Vec<LayoutGlyph>,
 }
 
-/// Wrapping mode
-#[derive(Debug, Eq, PartialEq, Clone, Copy)]
-pub enum Wrap {
-    /// No wrapping
-    None,
-    /// Wraps at the word level
-    Word,
-}
-
-/// What a text shows that does not fit. The number is that of its lines.
+/// What a text shows that does not fit. The number is that of its lines, at least one. Text in
+/// one line is not wrapped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Ellipsize {
     /// No Ellipsizing

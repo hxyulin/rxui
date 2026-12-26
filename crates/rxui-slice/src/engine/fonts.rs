@@ -253,9 +253,7 @@ impl Fonts {
         attrs: &cosmic::AttrsList,
         faces: &[(Set, Option<ID>)],
     ) -> cosmic::ShapeLine {
-        let shape = |fonts: &mut _| {
-            cosmic::ShapeLine::new(fonts, text, attrs, 8)
-        };
+        let shape = |fonts: &mut _| cosmic::ShapeLine::new(fonts, text, attrs, 8);
         if faces.iter().all(|(set, _)| *set == Set::Few) {
             let line = shape(&mut self.few);
             let words = line.spans.iter().flat_map(|span| &span.words);
