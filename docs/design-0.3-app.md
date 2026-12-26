@@ -42,7 +42,7 @@ open. An application that opens no window waits for one.
 | Method | Meaning |
 | --- | --- |
 | `new(id)` | The ID of the application. Linux finds the `.desktop` file by it, and saved places of windows belong to it |
-| `icon(AppIcon)` | The icon of windows on X11. macOS takes the one of the bundle, and Wayland the one of the `.desktop` file |
+| `icon(image)` | The icon of windows on X11. macOS takes the one of the bundle, and Wayland the one of the `.desktop` file |
 | `font`, `font_file`, `font_family`, `system_fonts` | Installed fonts are read only when a text needs them. The first own font turns them off on purpose, see [Fonts](design-0.3-style.md#fonts). `font_file` maps a file instead of copying it |
 | `rendering(Rendering)` | `Auto`, `Cpu` or `Gpu`. `Auto` is the CPU. `Gpu` without a usable GPU falls back to the CPU and logs it. `cx.rendering()` tells which one the application really uses |
 | `shortcuts(false)` | No keys for closing and quitting, see [Shortcuts](#shortcuts) |

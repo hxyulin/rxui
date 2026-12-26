@@ -55,7 +55,7 @@ fn paint(number: usize) -> Image {
             pixels.push(255);
         }
     }
-    Image::from_rgba8(SIZE[0], SIZE[1], pixels).expect("each pixel has four bytes")
+    Image::from_rgba(SIZE, pixels).expect("each pixel has four bytes")
 }
 
 impl View for Pictures {

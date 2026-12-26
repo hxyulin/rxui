@@ -6,7 +6,7 @@ use crate::{
 };
 
 fn image(width: u32, height: u32) -> Image {
-    Image::from_rgba8(width, height, vec![255; (width * height * 4) as usize]).unwrap()
+    Image::from_rgba([width, height], vec![255; (width * height * 4) as usize]).unwrap()
 }
 type Build = fn(&mut Ui<'_, Page>, &Page);
 struct Page {
@@ -215,7 +215,7 @@ fn all_that_gives_an_image_works() {
 #[test]
 fn a_wrong_size_is_an_error() {
     for (width, height, bytes) in [(0, 4, 0), (2, 2, 15), (2, 2, 17), (u32::MAX, u32::MAX, 4)] {
-        let error = Image::from_rgba8(width, height, vec![0; bytes]).unwrap_err();
+        let error = Image::from_rgba([width, height], vec![0; bytes]).unwrap_err();
         assert!(matches!(error, ImageError::InvalidSize));
     }
 }

@@ -339,8 +339,8 @@ impl State {
             };
         }
         if let Some(icon) = self.shell.icon.as_ref().filter(|_| self.display.is_none()) {
-            let [width, height] = icon.size;
-            match Icon::from_rgba(icon.pixels.clone(), width, height) {
+            let [width, height] = icon.size();
+            match Icon::from_rgba(icon.straight_pixels(), width, height) {
                 Ok(icon) => attributes = attributes.with_window_icon(Some(icon)),
                 Err(error) => log::warn!("the icon cannot be used: {error}"),
             }

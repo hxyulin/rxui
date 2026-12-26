@@ -27,4 +27,4 @@ pub use rxui_core::*;
 // The compiler then says why it is missing elsewhere.
 #[doc(inline)]
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
-pub use rxui_core::{App, AppError, AppIcon};
+pub use rxui_core::{App, AppError};

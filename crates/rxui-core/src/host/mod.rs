@@ -41,7 +41,7 @@ use crate::{
     clipboard, settings, value::set_waker,
 };
 use access::Accessibility;
-pub use app::{App, AppIcon};
+pub use app::App;
 pub use graphics::{GraphicsError, Target};
 pub use hardware::{VideoBuffer, VideoError};
 use input::Input;
@@ -215,7 +215,7 @@ struct Shell {
     /// See [`App::new`].
     id: String,
     #[cfg_attr(target_os = "macos", allow(dead_code, reason = "the bundle has it"))]
-    icon: Option<AppIcon>,
+    icon: Option<crate::Image>,
     /// The number of the next window.
     opened: usize,
     /// The number of the last frame.

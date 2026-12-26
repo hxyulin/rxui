@@ -121,7 +121,7 @@ impl View for Everything {
 }
 
 fn some_image(n: u32) -> Option<Image> {
-    let image = |[w, h]: [u32; 2]| Image::from_rgba8(w, h, vec![9; (w * h) as usize * 4]).unwrap();
+    let image = |[w, h]: [u32; 2]| Image::from_rgba([w, h], vec![9; (w * h) as usize * 4]).unwrap();
     (n > 0).then(|| image([n * 30, 20]))
 }
 fn everything(r: &mut Random) -> Test<Everything> {
