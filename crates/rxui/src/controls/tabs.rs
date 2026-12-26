@@ -8,6 +8,32 @@ pub struct Tabs<T: 'static>(Options<T>);
 ///
 /// The strip is one Tab stop. The arrow keys, Home and End choose a page at once. Many tabs need a
 /// `ui.scroll()` around the strip.
+///
+/// ```
+/// use rxui::{controls::*, *};
+///
+/// #[derive(Clone, Copy, PartialEq)]
+/// enum Tab {
+///     Files,
+///     Log,
+/// }
+///
+/// struct Page {
+///     tab: Value<Tab>,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.add(tabs(&self.tab).tab(Tab::Files, "Files").tab(Tab::Log, "Log"));
+///         ui.switch(&self.tab, |_, tab, ui| {
+///             ui.label(match tab {
+///                 Tab::Files => "Two files",
+///                 Tab::Log => "No messages",
+///             });
+///         });
+///     }
+/// }
+/// ```
 pub fn tabs<T: Clone + PartialEq + 'static>(page: impl Into<Binding<T>>) -> Tabs<T> {
     let keys = Keys {
         up_and_down: false,

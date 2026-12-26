@@ -16,6 +16,20 @@ pub struct Switch {
 /// [`checkbox`](super::checkbox).
 ///
 /// The label is the name for assistive technology.
+///
+/// ```
+/// use rxui::{controls::*, *};
+///
+/// struct Page {
+///     is_online: Value<bool>,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.add(switch(&self.is_online, "Online"));
+///     }
+/// }
+/// ```
 pub fn switch(on: impl Into<Binding<bool>>, label: impl Into<Text>) -> Switch {
     Switch {
         on: on.into(),

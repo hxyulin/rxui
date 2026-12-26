@@ -3,6 +3,8 @@ extend-exclude = [
     "*.csv",
     "*.log",
     "crates/rxui/tests/fonts/*",
+    "crates/rxui-text/fonts/*",
+    "crates/rxui-text/tests/common/scripts.txt",
 ]
 
 [default.extend-words]
@@ -14,3 +16,9 @@ uffer = "uffer"
 ths = "ths"
 # ELF relocations with an addend.
 rela = "rela"
+# A table of fonts, and scripts of Unicode.
+trak = "trak"
+tham = "tham"
+vai = "vai"
+# A mistake that a user corrects, in a test of the browser host.
+teh = "teh"

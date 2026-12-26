@@ -4,36 +4,29 @@
 //! node crates/rxui/tests/browser/serve.mjs
 //! ```
 //!
-//! This builds the page and prints its address. Without a parameter, the CPU draws. `?gpu` asks for
-//! WebGPU or WebGL2, and `?controls` shows inputs, a combobox and a long list instead.
+//! This builds the page and prints its address. The CPU draws it. With `?gpu` in the address, it
+//! is WebGPU or WebGL2.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code, unused_imports))]
 
-#[path = "shared/controls.rs"]
-mod controls;
-#[path = "shared/dashboard.rs"]
+#[path = "dashboard.rs"]
 mod dashboard;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
     use rxui::{
-        Entity, Rendering, ThemeMode,
+        Entity, Rendering,
         web::{WebCanvas, log_panics},
     };
     log_panics();
     let query = web_sys::window().and_then(|page| page.location().search().ok());
-    let has = |name| query.as_ref().is_some_and(|query| query.contains(name));
-    let canvas = WebCanvas::new("app")
+    let wants_gpu = query.is_some_and(|query| query.contains("gpu"));
+    WebCanvas::new("app")
         .font(include_bytes!("../tests/fonts/SourceSans3-Regular.otf"))
-        .theme_mode(ThemeMode::Dark)
-        .background(rxui::Color::rgb(23, 26, 33))
-        .rendering(match has("gpu") {
+        .rendering(match wants_gpu {
             true => Rendering::Gpu,
             false => Rendering::Auto,
-        });
-    if has("controls") {
-        return canvas.spawn(|| Entity::new(controls::Filtered::new(10_000)));
-    }
-    canvas.spawn(|| Entity::new(dashboard::Dashboard::new(40)));
+        })
+        .spawn(|| Entity::new(dashboard::Dashboard::new()));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

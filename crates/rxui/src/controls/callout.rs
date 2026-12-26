@@ -53,6 +53,21 @@ pub struct Callout {
 }
 /// Shows a message with an icon and a faint background, as wide as its room. Assistive technology
 /// reads a warning and an error at once.
+///
+/// ```
+/// use rxui::{controls::*, *};
+///
+/// struct Page {
+///     error: Value<String>,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         let retry = ui.listener(|this: &mut Self, (), _| this.error.set(String::new()));
+///         ui.add(callout(Tone::Danger, &self.error).title("Not saved").action("Try again", retry));
+///     }
+/// }
+/// ```
 pub fn callout(tone: Tone, text: impl Into<Text>) -> Callout {
     Callout {
         tone,

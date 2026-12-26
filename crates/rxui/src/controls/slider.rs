@@ -20,6 +20,21 @@ pub struct Slider<T: 'static> {
 ///
 /// Escape during a drag brings the number back. The control is 200 pixels wide without a width.
 /// Assistive technology needs a name: `ui.add(slider(&gain)).accessibility_label("Gain")`.
+///
+/// ```
+/// use rxui::{controls::*, *};
+///
+/// struct Page {
+///     gain: Value<f32>,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.label("Gain");
+///         ui.add(slider(&self.gain).range(-12., 12.).step(0.5)).accessibility_label("Gain");
+///     }
+/// }
+/// ```
 pub fn slider<T: Number>(number: impl Into<Binding<T>>) -> Slider<T> {
     Slider {
         number: number.into(),

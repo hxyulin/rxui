@@ -72,7 +72,7 @@ What is around it is new. The next good edit repairs it.
   including a `LazyLock` or `OnceLock`. One starts again when an edit changes its type or first value,
   and a message names it.
 - Elements that are found again, with their focus, scroll offset, text selection and undo steps. An
-  element is found by its place, its kind and its key, as in a [part](guide.md) that runs again.
+  element is found by its place, its kind and its key, as in a [part](state.md) that runs again.
 - What `ui.keep` keeps, by its key and type.
 - The state of controls from `ui.add`, also if their lines move. A control without a key goes on as the
   one that had its place among the controls of the same type. So a new slider before another one takes

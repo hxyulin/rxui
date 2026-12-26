@@ -69,6 +69,20 @@ impl<M> Queue<M> {
 /// Sends messages to an entity from any thread. See [`Cx::sender`].
 ///
 /// The function of the entity ends with the last clone, after it got all messages.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// struct Meter {
+///     volts: Value<f32>,
+/// }
+///
+/// let meter = Entity::new_with(|cx| {
+///     let sender = cx.sender(|this: &mut Meter, volts: f32, _cx| this.volts.set(volts));
+///     std::thread::spawn(move || sender.send(4.2));
+///     Meter { volts: Value::new(0.) }
+/// });
+/// ```
 pub struct Sender<M>(Arc<Side<M>>);
 /// What all clones of a sender share.
 struct Side<M> {

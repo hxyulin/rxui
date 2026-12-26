@@ -326,6 +326,21 @@ pub(crate) struct Drawing {
 /// Places are in logical pixels from the left top of the element, and angles in radians,
 /// clockwise from the right. Later shapes are above earlier ones. A shape with a number that is
 /// not finite is left out.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// fn cross<V: 'static>(ui: &mut Ui<'_, V>) {
+///     ui.canvas(|_, c| {
+///         let [width, height] = c.size();
+///         let stroke = Stroke::new(2., theme::DANGER);
+///         c.line([0., 0.], [width, height], stroke);
+///         c.line([width, 0.], [0., height], stroke);
+///     })
+///     .width(16.)
+///     .height(16.);
+/// }
+/// ```
 pub struct Canvas {
     size: [f32; 2],
     theme: Value<Theme>,
