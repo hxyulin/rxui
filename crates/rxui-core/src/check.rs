@@ -315,7 +315,7 @@ impl Window {
             }
             if let What::Canvas(draw, drawing) = &scope.what {
                 let size = self.tree.geometry[e as usize].size;
-                let mut canvas = Canvas::new(text, size, self.around().theme.clone());
+                let mut canvas = Canvas::new(text, size, self.around().theme.clone(), drawing);
                 let done = quietly_as(Track::Signature(0), || draw(&mut canvas));
                 if done.is_some() && !canvas.drawing.is_same(drawing) {
                     found.push((scope.site, DRAWN));

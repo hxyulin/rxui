@@ -1319,7 +1319,7 @@ impl Window {
     /// Draws a canvas. After a panic, the old shapes stay.
     fn run_canvas(&mut self, text: &mut dyn TextEngine, e: u32) {
         let size = self.tree.geometry[e as usize].size;
-        let mut canvas = Canvas::new(text, size, self.around().theme.clone());
+        let theme = self.around().theme.clone();
         let window = self.home;
         let Some(scope) = self.tree.extra_mut(e).and_then(|x| x.scope.as_mut()) else {
             return;
@@ -1330,6 +1330,7 @@ impl Window {
             return;
         };
         let draw = draw.clone();
+        let mut canvas = Canvas::new(text, size, theme, drawing);
         let result = catch_unwind(AssertUnwindSafe(|| {
             follow::run(me, Follower::NOBODY, Track::Fresh, || draw(&mut canvas));
         }));
