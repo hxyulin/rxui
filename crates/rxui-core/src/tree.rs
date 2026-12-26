@@ -20,6 +20,7 @@ use crate::{
     spaces::space_flag,
     style::{Align, Justify, Length, Style, Styles},
     theme::{self, Theme},
+    trace,
     words::Words,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -200,6 +201,8 @@ pub(crate) struct ViewBind {
     pub birth: u32,
     pub signature: u32,
     pub site: Site,
+    #[cfg(feature = "devtools")]
+    pub target: crate::record::Target,
 }
 pub(crate) enum What {
     Build(Fill),
@@ -656,6 +659,7 @@ impl Tree {
         self.leave_room(e);
         let head = std::mem::replace(&mut self.heads[i], UNUSED);
         self.styles.release(head.style);
+        trace::left(head.birth);
         Words::put(&mut self.texts[i], Words::EMPTY);
         if head.flags & (flag::NATURAL[0] | flag::NATURAL[1]) != 0 {
             self.fitted.remove(&e);
@@ -890,6 +894,7 @@ impl Tree {
 
     /// Lays out this element in the next pass. Its parent follows if the size changes.
     pub fn mark_layout(&mut self, e: u32) {
+        trace::marks_layout();
         let e = match self.heads[e as usize].kind {
             Kind::Group => self.parent(e),
             _ => e,
@@ -919,6 +924,7 @@ impl Tree {
         }
     }
     pub fn mark_paint(&mut self, e: u32) {
+        trace::marks_paint();
         let flags = &mut self.heads[e as usize].flags;
         if *flags & flag::WRITTEN != 0 {
             if *flags & (flag::PAINT | flag::MOVED) == 0 {
@@ -937,6 +943,7 @@ impl Tree {
         }
     }
     pub fn mark_moved(&mut self, e: u32) {
+        trace::marks_paint();
         let flags = &mut self.heads[e as usize].flags;
         if *flags & flag::FRESH == 0 {
             if *flags & (flag::PAINT | flag::MOVED) == 0 {

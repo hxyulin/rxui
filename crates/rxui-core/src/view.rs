@@ -787,6 +787,7 @@ pub(crate) fn build<V: View>(view: &Entity<V>) -> Fill {
                 });
             }
         }
+        crate::trace::builds::<V>();
         view.peek(|v| v.build(&mut Ui::new(rec, &view)));
     })
 }

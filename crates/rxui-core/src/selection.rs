@@ -3,6 +3,7 @@ use crate::{
     follow::{Follow, Followed, count_set, request_sweep},
     list::{Row, RowId},
     seal::identity,
+    trace,
     value::{Derived, derive},
 };
 use rustc_hash::FxHashSet;
@@ -76,12 +77,15 @@ pub struct Seen {
 #[derive(Clone)]
 pub struct Choice(Rc<Inner>);
 impl Choice {
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn new(many: Option<RefCell<Many>>) -> Self {
-        Self(Rc::new(Inner {
+        let inner = Rc::new(Inner {
             follow: Follow::new(),
             row: Cell::new(None),
             many,
-        }))
+        });
+        trace::note_source::<Self>(&inner);
+        Self(inner)
     }
     pub fn is_same(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
@@ -146,11 +150,13 @@ impl Choice {
         }
         Some(rows)
     }
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn changed(&self) {
-        count_set();
+        count_set(&self.0.follow);
         self.0.follow.changed();
     }
     /// Selects this row or none, and nothing else.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn set(&self, row: Option<RowId>) {
         let is_other = self.0.row.replace(row) != row;
         let Some(many) = &self.0.many else {
@@ -176,12 +182,14 @@ impl Choice {
         }
     }
     /// Changes several rows.
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn change<R>(&self, f: impl FnOnce(&mut Many) -> R) -> R {
         let many = self.0.many.as_ref().expect("it can have several rows");
         let result = f(&mut many.borrow_mut());
         self.changed();
         result
     }
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn set_marked(&self, is_marked: bool) {
         if let Some(many) = &self.0.many
             && many.borrow().is_marked != is_marked
@@ -190,6 +198,7 @@ impl Choice {
         }
     }
     /// Selects or releases a row, from which the next range starts.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn toggle(&self, row: RowId) {
         if !self.is_many() {
             return self.set((self.now() != Some(row)).then_some(row));
@@ -204,6 +213,7 @@ impl Choice {
         });
     }
     /// Moves the keys to a row, without selecting it.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn move_to(&self, row: RowId) {
         if self.0.row.replace(Some(row)) != Some(row) {
             self.changed();
@@ -216,6 +226,7 @@ impl Choice {
         anchor.or(self.now())
     }
     /// Selects a range, which ends at `row`. `adds` keeps what was selected.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn select_range(&self, rows: Vec<RowId>, row: RowId, adds: bool) {
         let before = self.0.row.replace(Some(row));
         self.change(|many| {
@@ -233,6 +244,7 @@ impl Choice {
         });
     }
     /// Selects many rows. The start of a range and the row for the keys stay.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn select_all(&self, rows: Vec<RowId>) {
         self.change(|many| {
             many.rows = rows.into_iter().collect();
@@ -241,6 +253,7 @@ impl Choice {
     }
     /// Takes out rows that are not in the list any more. If the row for the keys is gone, they go on
     /// at `next`. If all selected rows are gone, the row for the keys is selected.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn remove(&self, gone: impl Fn(RowId) -> bool, next: impl FnOnce() -> Option<RowId>) {
         let is_gone = self.now().is_some_and(&gone);
         let Some(many) = &self.0.many else {
@@ -329,6 +342,7 @@ identity! {
     <> MultiSelection: |s: &Self| Rc::as_ptr(&s.0.0);
 }
 impl Default for Selection {
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -340,18 +354,22 @@ impl fmt::Debug for Selection {
 }
 impl Selection {
     /// Makes a selection without a row.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn new() -> Self {
         Self(Choice::new(None))
     }
     /// Selects a row. In a list, only the old and the new row are updated.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn select<T>(&self, row: &Row<T>) {
         self.0.set(Some(Row::id(row)));
     }
     /// Selects the row with an ID, or none.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn set(&self, row: Option<RowId>) {
         self.0.set(row);
     }
     /// Selects no row.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn clear(&self) {
         self.0.set(None);
     }
@@ -394,6 +412,7 @@ impl Selection {
 #[derive(Clone)]
 pub struct MultiSelection(Choice);
 impl Default for MultiSelection {
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -408,22 +427,27 @@ impl fmt::Debug for MultiSelection {
 }
 impl MultiSelection {
     /// Makes a selection without rows.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn new() -> Self {
         Self(Choice::new(Some(RefCell::default())))
     }
     /// Selects only this row, which also becomes the active one.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn select<T>(&self, row: &Row<T>) {
         self.0.set(Some(Row::id(row)));
     }
     /// Selects the row, or releases it if it is selected. The others stay as they are.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn toggle<T>(&self, row: &Row<T>) {
         self.0.toggle(Row::id(row));
     }
     /// Selects the rows with these IDs and no others. The active row stays.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn set(&self, rows: impl IntoIterator<Item = RowId>) {
         self.0.select_all(rows.into_iter().collect());
     }
     /// Selects no row.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn clear(&self) {
         self.0.set(None);
     }

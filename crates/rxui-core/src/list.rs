@@ -5,6 +5,7 @@ use crate::{
         request_sweep, run_derives,
     },
     seal::{Core, Sealed, identity},
+    trace,
     value::{Derived, Source, derive},
 };
 use std::{
@@ -266,26 +267,31 @@ identity! {
     <T> DerivedList<T>: |l: &Self| Rc::as_ptr(&l.0.0);
 }
 impl<T: 'static> Default for ListValue<T> {
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn default() -> Self {
         Self::new()
     }
 }
 impl<T: 'static> From<Vec<T>> for ListValue<T> {
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn from(rows: Vec<T>) -> Self {
         rows.into_iter().collect()
     }
 }
 impl<T: 'static, const N: usize> From<[T; N]> for ListValue<T> {
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn from(rows: [T; N]) -> Self {
         rows.into_iter().collect()
     }
 }
 impl<T: 'static> Extend<T> for &ListValue<T> {
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn extend<I: IntoIterator<Item = T>>(&mut self, rows: I) {
         ListValue::extend(self, rows);
     }
 }
 impl<T: 'static> FromIterator<T> for ListValue<T> {
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn from_iter<I: IntoIterator<Item = T>>(rows: I) -> Self {
         let mut all = Rows {
             rows: Vec::new(),
@@ -303,14 +309,17 @@ impl<T: 'static> FromIterator<T> for ListValue<T> {
                 data: Rc::new(data),
             })
             .collect();
-        Self(Rc::new(Inner {
+        let inner = Rc::new(Inner {
             follow: Follow::new(),
             rows: RefCell::new(all),
-        }))
+        });
+        trace::note_source::<Self>(&inner);
+        Self(inner)
     }
 }
 impl<T: 'static> ListValue<T> {
     /// Makes an empty list. `ListValue::from(vec)` and `collect` make one with rows.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn new() -> Self {
         Self::from_iter([])
     }
@@ -319,9 +328,10 @@ impl<T: 'static> ListValue<T> {
             request_sweep(self.0.clone());
         }
     }
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn change<R>(&self, f: impl FnOnce(&mut Rows<T>) -> R) -> R {
         let result = f(&mut self.0.rows.borrow_mut());
-        count_set();
+        count_set(&self.0.follow);
         self.0.follow.changed();
         result
     }
@@ -389,6 +399,7 @@ impl<T: 'static> ListValue<T> {
     ///
     /// # Panics
     /// If `index` is larger than the length.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn insert(&self, index: usize, data: T) -> RowId {
         assert!(index <= self.0.rows.borrow().rows.len());
         self.change(|all| {
@@ -403,11 +414,13 @@ impl<T: 'static> ListValue<T> {
         })
     }
     /// Appends a row and returns its ID.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn push(&self, data: T) -> RowId {
         let end = self.0.rows.borrow().rows.len();
         self.insert(end, data)
     }
     /// Appends rows.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn extend(&self, rows: impl IntoIterator<Item = T>) {
         for data in rows {
             self.push(data);
@@ -419,6 +432,7 @@ impl<T: 'static> ListValue<T> {
     ///
     /// # Panics
     /// If `index` is larger than the length.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn insert_row(&self, index: usize, row: Row<T>) -> RowId {
         assert!(index <= self.0.rows.borrow().rows.len());
         self.change(|all| {
@@ -436,6 +450,7 @@ impl<T: 'static> ListValue<T> {
     ///
     /// # Panics
     /// If there is no such row.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn remove(&self, index: usize) -> Row<T> {
         self.change(|all| {
             let row = all.rows.remove(index);
@@ -445,11 +460,13 @@ impl<T: 'static> ListValue<T> {
         })
     }
     /// Removes the row with an ID, and returns it if it was in the list. This looks at all rows.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn take(&self, row: RowId) -> Option<Row<T>> {
         let index = self.place(row)?;
         Some(self.remove(index))
     }
     /// Removes the rows for which `f` returns `false`.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn retain(&self, mut f: impl FnMut(&T) -> bool) {
         // `f` may read the list.
         let mut rows = self.0.rows.borrow().rows.clone();
@@ -473,6 +490,7 @@ impl<T: 'static> ListValue<T> {
         drop(old);
     }
     /// Removes all rows.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn clear(&self) {
         let old = self.change(|all| {
             all.forget();
@@ -487,6 +505,7 @@ impl<T: 'static> ListValue<T> {
     ///
     /// # Panics
     /// If one of the rows does not exist.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn move_row(&self, from: usize, to: usize) {
         let len = self.0.rows.borrow().rows.len();
         assert!(from < len && to < len);
@@ -510,6 +529,7 @@ impl<T: 'static> ListValue<T> {
     /// counts.update(id, |n| *n += 1);
     /// assert_eq!(**counts.find(id).as_ref().unwrap(), 4);
     /// ```
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn update<R>(&self, row: RowId, f: impl FnOnce(&mut T) -> R) -> Option<R>
     where
         T: Clone,
@@ -531,6 +551,7 @@ impl<T: 'static> ListValue<T> {
     ///
     /// # Panics
     /// If there is no such row.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn set(&self, index: usize, data: T) {
         assert!(index < self.0.rows.borrow().rows.len());
         self.change(|all| {
@@ -542,6 +563,7 @@ impl<T: 'static> ListValue<T> {
     }
     /// Replaces all rows. A row with the same key as an old one stays the same row, and counts
     /// as changed only if its data differs. Of rows with equal keys, only the first can stay.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn replace<K: Hash + Eq>(&self, rows: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K)
     where
         T: PartialEq,
@@ -689,7 +711,7 @@ impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> Derive for ListNode<T, F> {
             let old = std::mem::replace(&mut all.rows, new);
             all.forget();
             drop(all);
-            list.follow.changed();
+            list.follow.changed_at(list.follow.info.made());
             drop(old);
         }
     }
@@ -743,7 +765,7 @@ where
         });
         if let Some(next) = next {
             let old = list.rows.borrow_mut().commit(next);
-            list.follow.changed();
+            list.follow.changed_at(list.follow.info.made());
             drop(old);
         }
     }

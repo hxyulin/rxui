@@ -123,14 +123,17 @@ impl ScrollHandle {
     /// Jumps to an offset. The next layout limits it to the content.
     ///
     /// This also works before the area exists, for example to restore a position.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn set_offset(&self, at: [f64; 2]) {
         self.0.offset.set(at.map(|v| v.max(0.)));
         self.jump(false);
     }
     /// Jumps to the end, see [`Self::is_at_end`]. This also counts what the next frame adds.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn scroll_to_end(&self) {
         self.jump(true);
     }
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn jump(&self, to_end: bool) {
         self.0.is_placed.set(true);
         self.0.to_end.set(to_end);

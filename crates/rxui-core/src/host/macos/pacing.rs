@@ -78,6 +78,11 @@ pub(super) struct Pace {
     has_times: bool,
 }
 impl Pace {
+    /// Seconds between two refreshes, or zero before the first.
+    #[cfg(feature = "devtools")]
+    pub fn interval(&self) -> f64 {
+        self.interval
+    }
     /// `has_times` says whether [`Self::presented`] will get the time of each frame.
     pub fn new(has_times: bool) -> Self {
         Self {

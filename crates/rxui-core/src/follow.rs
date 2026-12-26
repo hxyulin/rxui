@@ -3,7 +3,7 @@
 //! While a binding runs, each value that it reads notes it as a [`Follower`]. A change of the
 //! value puts its followers into the queue of their window. A follower whose birth number does
 //! not match any more belongs to something that is gone, and is ignored.
-use crate::{entity::is_updating, react};
+use crate::{entity::is_updating, react, record::Site, trace};
 use std::{
     any::Any,
     cell::{Cell, RefCell},
@@ -289,8 +289,11 @@ pub(crate) struct Follow {
     /// How often it changed.
     #[cfg(debug_assertions)]
     changes: Cell<u32>,
+    #[cfg_attr(not(feature = "devtools"), allow(dead_code, reason = "it is empty"))]
+    pub info: trace::Info,
 }
 impl Follow {
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn new() -> Self {
         Self {
             id: new_id(),
@@ -301,6 +304,7 @@ impl Follow {
             is_loose: Cell::new(false),
             #[cfg(debug_assertions)]
             changes: Cell::new(0),
+            info: trace::Info::new(Site::here()),
         }
     }
     #[cfg(debug_assertions)]
@@ -427,7 +431,14 @@ impl Follow {
         sweep
     }
     /// Queues all followers, once per epoch.
-    pub fn changed(&self) {
+    #[cfg_attr(feature = "devtools", track_caller)]
+    #[inline]
+    pub fn changed(&self) -> trace::Why {
+        self.changed_at(Site::here())
+    }
+    /// The same for a change that something at `site` made.
+    pub fn changed_at(&self, site: Site) -> trace::Why {
+        let why = trace::changed(self.id, &self.info, site);
         touch();
         #[cfg(debug_assertions)]
         self.changes.set(self.changes.get().wrapping_add(1));
@@ -439,7 +450,7 @@ impl Follow {
         crate::value::wake();
         let epoch = EPOCH.get();
         if self.queued.replace(epoch) == epoch || self.first.get() == Follower::NOBODY {
-            return;
+            return why;
         }
         let rest = self.rest.take();
         QUEUES.with_borrow_mut(|queues| {
@@ -453,7 +464,12 @@ impl Follow {
                 }
             }
         });
+        trace::queued(&why, || {
+            let more = rest.iter().flat_map(|r| r.followers.iter().copied());
+            std::iter::once(self.first.get()).chain(more)
+        });
         self.rest.set(rest);
+        why
     }
     fn retain(&self, live: impl Fn(Follower) -> bool) {
         if self.first.get() != Follower::NOBODY && !live(self.first.get()) {
@@ -473,6 +489,35 @@ impl Follow {
                 self.rest.set(Some(rest));
             }
         }
+    }
+    /// Each live follower once. The list keeps those that ended or ran again until the next sweep.
+    #[cfg(feature = "devtools")]
+    pub fn followers(&self) -> Vec<Follower> {
+        let rest = self.rest.take();
+        let more = rest.iter().flat_map(|r| r.followers.iter().copied());
+        let all = std::iter::once(self.first.get()).chain(more);
+        let is_alive = |f: &Follower| {
+            f.window != DERIVED
+                || DERIVES.with_borrow(|all| {
+                    let entry = &all[f.element as usize];
+                    let node = entry.node.as_ref().filter(|_| entry.birth == f.birth);
+                    node.is_some_and(|node| node.strong_count() > 0)
+                })
+        };
+        let all = all.filter(|f| *f != Follower::NOBODY && is_alive(f));
+        let mut all: Vec<_> = all.collect();
+        self.rest.set(rest);
+        all.sort_by_key(|f| (f.window, f.element, f.binding, std::cmp::Reverse(f.birth)));
+        all.dedup_by_key(|f| (f.window, f.element, f.binding));
+        all
+    }
+    /// Whether it belongs to a derived value.
+    #[cfg(feature = "devtools")]
+    pub fn is_derived(&self) -> bool {
+        let rest = self.rest.take();
+        let is_derived = rest.as_ref().is_some_and(|r| r.owner.is_some());
+        self.rest.set(rest);
+        is_derived
     }
     #[cfg(test)]
     pub fn len(&self) -> usize {
@@ -518,7 +563,10 @@ fn make_room(queue: &mut Vec<Follower>) {
     queue.reserve(queue.len().max(64));
 }
 /// Counts a value that was set, and reports one that a binding set.
-pub(crate) fn count_set() {
+pub(crate) fn count_set(follow: &Follow) {
+    if follow.info.is_hidden() {
+        return;
+    }
     VALUES_SET.set(VALUES_SET.get() + 1);
     if cfg!(debug_assertions) && is_running() {
         log::warn!("a binding or a part set a value; it shows only in the next frame");
@@ -843,7 +891,16 @@ pub(crate) fn run_derives() {
             continue;
         }
         *count += 1;
-        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| node.run())) {
+        let me = Follower {
+            element: at,
+            binding: 0,
+            window: DERIVED,
+            birth,
+        };
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| {
+            let _because = trace::Because::of(&me);
+            node.run();
+        })) {
             if !panic.is::<Late>() {
                 // The next change of a source runs it again.
                 let site = DERIVES.with_borrow(|d| d[at as usize].site);

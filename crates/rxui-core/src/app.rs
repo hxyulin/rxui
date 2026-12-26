@@ -225,6 +225,9 @@ pub(crate) struct Opening {
     content: Fill,
     /// The number of the queue. The [`Window`] has it once it exists.
     id: Option<u16>,
+    /// See [`Window::is_tool`].
+    #[cfg(feature = "devtools")]
+    pub is_tool: bool,
     shared: Rc<Shared>,
     place: Rc<Place>,
 }
@@ -236,6 +239,8 @@ impl Opening {
             options,
             content: build(view),
             id: Some(id),
+            #[cfg(feature = "devtools")]
+            is_tool: false,
             shared,
             place,
         }
@@ -245,6 +250,8 @@ impl Opening {
     }
     /// Makes the elements of the window.
     pub fn open(mut self, windows: &mut Windows, size: [f32; 2], scale: f32) -> WindowId {
+        #[cfg(feature = "devtools")]
+        let _quiet = crate::trace::Quiet::when(self.is_tool);
         let id = self.id.take().expect("it opens once");
         let parts = (id, self.shared.clone(), self.place.clone());
         let opened = windows.open_with(parts, self.content.clone(), size, scale);
@@ -252,6 +259,10 @@ impl Opening {
         window.set_theme(self.options.theme.clone());
         window.set_background(self.options.background);
         window.outer = self.options.commands_from.take();
+        #[cfg(feature = "devtools")]
+        {
+            window.title_text = self.options.title.get();
+        }
         if let Title::Live(title) = &self.options.title {
             window.title = Some(follow_title(title, &self.shared));
         }
@@ -371,6 +382,11 @@ impl Life {
             }
         }
         self.is_over |= self.is_out_of_windows(stage) && !has_requests();
+        #[cfg(feature = "devtools")]
+        if self.is_over {
+            // Only that of the inspector can be left.
+            self.quit(stage);
+        }
         if self.is_over {
             forget_requests();
         }
@@ -380,7 +396,7 @@ impl Life {
         !self.is_over
             && !self.keeps_running
             && self.opened > 0
-            && stage.contents().ids().next().is_none()
+            && !stage.contents().has_app_window()
     }
     fn serve_one(&mut self, stage: &mut dyn Stage, request: Request) {
         // The one with this content, if it is still there.

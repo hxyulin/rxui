@@ -22,6 +22,8 @@ native = ["accessibility", "rxui-core/native"]
 wgpu = ["rxui-core/wgpu"]
 # The tree for assistive technology. Without it, elements still take what it would show.
 accessibility = ["rxui-core/accessibility"]
+# The inspector, and the connection for the `rxui` command. Only for development.
+devtools = ["rxui-core/devtools"]
 # Reads images from files in the formats PNG and JPEG.
 image-decoding = ["rxui-core/image-decoding"]
 # A canvas of a page, drawn with the CPU. It exists only on wasm32. Add `wgpu` for WebGPU.

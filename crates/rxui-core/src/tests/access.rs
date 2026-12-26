@@ -764,7 +764,9 @@ impl View for Side {
                     },
                 );
                 ui.row()
-                    .bind_accessibility_active(|this, s| s.voltage.get() == this.lit.get().into())
+                    .bind_accessibility_active(|this, s| {
+                        s.voltage.get() == f64::from(this.lit.get())
+                    })
                     .show(|ui| {
                         ui.text(|_, s, out| out.push(&s.name));
                         ui.button("in")

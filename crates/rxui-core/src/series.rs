@@ -3,6 +3,7 @@ use crate::{
     follow::{Follow, Followed, count_set, request_sweep},
     scene::{GAP, Instance},
     seal::identity,
+    trace,
 };
 use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
 
@@ -51,16 +52,22 @@ identity! {
     <> Series: |s: &Self| Rc::as_ptr(&s.0);
 }
 impl Series {
+    fn with(inner: Inner) -> Self {
+        let inner = Rc::new(inner);
+        trace::note_source::<Self>(&inner);
+        Self(inner)
+    }
     /// Makes an empty series that keeps the last `capacity` samples.
     ///
     /// # Panics
     /// If `capacity` is less than 2 or more than 1,048,576.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn new(capacity: usize) -> Self {
         assert!(
             (2..=MOST).contains(&capacity),
             "a series keeps from 2 to {MOST} samples, not {capacity}"
         );
-        Self(Rc::new(Inner {
+        Self::with(Inner {
             follow: Follow::new(),
             ring: RefCell::new(Ring {
                 values: Vec::new(),
@@ -69,23 +76,25 @@ impl Series {
                 start: 0,
                 origin: 0,
             }),
-        }))
+        })
     }
     /// Copies the samples with their numbers into a series of its own, for example to freeze a
     /// chart. In a binding or a part, it follows this series like [`Self::samples`].
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn snapshot(&self) -> Self {
         self.follow();
         let ring = self.0.ring.borrow();
-        Self(Rc::new(Inner {
+        Self::with(Inner {
             follow: Follow::new(),
             ring: RefCell::new(Ring {
                 values: ring.values.clone(),
                 ..*ring
             }),
-        }))
+        })
     }
     /// Adds a sample. If the series is full, the oldest one goes. A sample that is not a finite
     /// number, or not below 1e30, leaves a gap in the line.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn push(&self, sample: f32) {
         self.extend([sample]);
     }
@@ -93,6 +102,7 @@ impl Series {
     ///
     /// # Panics
     /// If the iterator uses this series.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn extend(&self, samples: impl IntoIterator<Item = f32>) {
         {
             let ring = &mut *self.0.ring.borrow_mut();
@@ -111,6 +121,7 @@ impl Series {
         self.changed();
     }
     /// Removes all samples. The next one still gets the next number.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn clear(&self) {
         {
             let ring = &mut *self.0.ring.borrow_mut();
@@ -118,8 +129,9 @@ impl Series {
         }
         self.changed();
     }
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn changed(&self) {
-        count_set();
+        count_set(&self.0.follow);
         self.0.follow.changed();
     }
     /// How many samples it keeps at most.

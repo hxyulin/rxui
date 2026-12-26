@@ -30,6 +30,11 @@ mod clipboard;
 mod close;
 mod commands;
 mod cpu;
+#[cfg(all(feature = "devtools", not(unix)))]
+compile_error!("the feature `devtools` works only on macOS and Linux");
+#[cfg(feature = "devtools")]
+#[doc(hidden)]
+pub mod devtools;
 mod dialog;
 mod drag;
 mod each;
@@ -95,6 +100,9 @@ mod text;
 pub mod theme;
 mod timer;
 mod tooltip;
+#[cfg_attr(feature = "devtools", path = "devtools/trace.rs")]
+#[cfg_attr(not(feature = "devtools"), path = "devtools/no_trace.rs")]
+mod trace;
 mod tree;
 mod valid;
 mod value;

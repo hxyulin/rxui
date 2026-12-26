@@ -7,9 +7,10 @@ use crate::{
     },
     list::{DerivedList, ListValue, Row, RowId, derive_rows},
     react,
+    record::Site,
     seal::{Sealed, identity},
     selection::{MultiSelection, Selection},
-    send, timer,
+    send, timer, trace,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -25,11 +26,11 @@ use std::{
 };
 
 // An edit can have changed the value even when its callback unwinds.
-struct Edit<'a>(&'a Follow);
+struct Edit<'a>(&'a Follow, Site);
 impl Drop for Edit<'_> {
     fn drop(&mut self) {
-        count_set();
-        self.0.changed();
+        count_set(self.0);
+        self.0.changed_at(self.1);
     }
 }
 
@@ -75,17 +76,21 @@ identity! {
     <T> Derived<T>: |v: &Self| Rc::as_ptr(&v.value.0);
 }
 impl<T: Default + 'static> Default for Value<T> {
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn default() -> Self {
         Self::new(T::default())
     }
 }
 impl<T: 'static> Value<T> {
     /// Makes a value without followers.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn new(value: T) -> Self {
-        Self(Rc::new(Inner {
+        let inner = Rc::new(Inner {
             follow: Follow::new(),
             value: RefCell::new(value),
-        }))
+        });
+        trace::note_source::<Self>(&inner);
+        Self(inner)
     }
     /// Returns a copy. A binding or a part that calls this follows the value.
     pub fn get(&self) -> T
@@ -106,6 +111,7 @@ impl<T: 'static> Value<T> {
     }
     /// Changes the value at once. Its followers run once, in the next frame. Nothing happens if
     /// the value is equal to the last one.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn set(&self, value: T)
     where
         T: PartialEq,
@@ -114,7 +120,7 @@ impl<T: 'static> Value<T> {
         if *old != value {
             let retired = std::mem::replace(&mut *old, value);
             drop(old);
-            count_set();
+            count_set(&self.0.follow);
             self.0.follow.changed();
             // Dropping it may run code of the application, which may read this value.
             drop(retired);
@@ -122,8 +128,9 @@ impl<T: 'static> Value<T> {
     }
     /// Changes the value in place. It counts as changed in any case. Only
     /// [`Self::set`] compares.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn update<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let _edit = Edit(&self.0.follow);
+        let _edit = Edit(&self.0.follow, Site::here());
         f(&mut self.0.value.borrow_mut())
     }
     /// Computes another value from this one, see [`derive()`].
@@ -140,6 +147,8 @@ impl<T: 'static> Value<T> {
     {
         let slot = Arc::new(Slot {
             newest: Mutex::new(None),
+            #[cfg(feature = "devtools")]
+            site: Mutex::new(None),
             queued: AtomicBool::new(false),
         });
         let id = follow::new_key();
@@ -323,7 +332,7 @@ impl<T: PartialEq + 'static, F: Fn() -> T> Derive for DeriveNode<T, F> {
             if *old != new {
                 let retired = std::mem::replace(&mut *old, new);
                 drop(old);
-                value.follow.changed();
+                value.follow.changed_at(value.follow.info.made());
                 drop(retired);
             }
         }
@@ -395,6 +404,9 @@ impl<T: Clone + PartialEq + 'static> Derived<Vec<T>> {
 
 struct Slot<T> {
     newest: Mutex<Option<T>>,
+    /// Where the writer was called last.
+    #[cfg(feature = "devtools")]
+    site: Mutex<Option<Site>>,
     queued: AtomicBool,
 }
 trait Drain {
@@ -411,6 +423,8 @@ impl<T: PartialEq + 'static> Drain for WriterEnd<T> {
         self.slot.queued.store(false, Ordering::SeqCst);
         let newest = self.slot.newest.lock().expect("lock poisoned").take();
         if let (Some(new), Some(value)) = (newest, self.value.upgrade()) {
+            #[cfg(feature = "devtools")]
+            let _sent = trace::sent_at(self.slot.site.lock().expect("lock poisoned").take());
             Value(value).set(new);
         }
     }
@@ -485,7 +499,14 @@ impl<T> fmt::Debug for Writer<T> {
 }
 impl<T: Send> Writer<T> {
     /// Replaces the value in the next frame. The thread of the value wakes once per frame.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn set(&self, value: T) {
+        #[cfg(feature = "devtools")]
+        self.slot
+            .site
+            .lock()
+            .expect("lock poisoned")
+            .replace(Site::here());
         let _retired = self
             .slot
             .newest

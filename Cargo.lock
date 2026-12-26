@@ -2442,6 +2442,8 @@ dependencies = [
  "rustc-hash 2.1.5",
  "rustix 1.1.7",
  "rxui-text",
+ "serde",
+ "serde_json",
  "smithay-clipboard",
  "softbuffer",
  "swash",

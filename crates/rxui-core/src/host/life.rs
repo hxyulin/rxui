@@ -22,6 +22,15 @@ pub(super) trait Screens {
     /// Keeps a window until a dialog above it is closed. AppKit does that itself.
     #[cfg(target_os = "linux")]
     fn kept(&self, at: usize) -> std::sync::Arc<winit::window::Window>;
+    /// Nobody can see the window.
+    #[cfg(feature = "devtools")]
+    fn is_hidden(&self, at: usize) -> bool;
+    /// Seconds between two refreshes of the display, or zero if nobody knows.
+    #[cfg(feature = "devtools")]
+    fn interval(&self, at: usize) -> f64;
+    /// Brings the elements up to date without drawing them.
+    #[cfg(feature = "devtools")]
+    fn advance(&mut self, at: usize);
     /// The application has quit.
     fn end(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.exit();
@@ -118,6 +127,8 @@ pub(super) fn serve(screens: &mut impl Screens, event_loop: &ActiveEventLoop) ->
         screens.shell().places = places;
         note_positions(screens, event_loop);
     }
+    #[cfg(feature = "devtools")]
+    super::devtools::serve(screens);
     let mut life = std::mem::take(&mut screens.shell().life);
     let any = life.serve(&mut Desk {
         screens,

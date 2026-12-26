@@ -624,6 +624,10 @@ impl Window {
     /// not pass the keys that the input method uses.
     pub fn key_pressed(&mut self, event: impl Into<KeyEvent>) -> bool {
         let event = event.into();
+        #[cfg(feature = "devtools")]
+        if self.tool_key(event) {
+            return true;
+        }
         self.dismiss_tooltip();
         self.make_active();
         self.used_key = true;

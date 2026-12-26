@@ -118,6 +118,9 @@ pub(crate) struct Scene {
     pub bars: Vec<u32>,
     pub size: [f32; 2],
     pub scale_factor: f32,
+    /// The room for a mark of the tools.
+    #[cfg(feature = "devtools")]
+    pub mark_room: Option<Room>,
     glyphs: Vec<Glyph>,
     generation: u32,
 }
@@ -435,6 +438,10 @@ impl Tree {
         self.scene.data.clear();
         self.scene.dead.clear();
         (self.scene.end, self.scene.unused) = (0, 0);
+        #[cfg(feature = "devtools")]
+        {
+            self.scene.mark_room = None;
+        }
         self.scene.start_write(0);
         self.write_tree(text, self.root, self.start_of(0));
         self.write_tree(text, self.layer, self.start_of(0));
