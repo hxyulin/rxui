@@ -43,6 +43,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends kwin-wayland dbus
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked --no-fail-fast
+      - name: Test and bundle a standalone desktop application
+        run: cargo test -p rxui-cli --locked --test project -- --ignored
       - name: X11 protocol tests of draglet
         run: |
           # DISPLAY must expand in xvfb-run's child shell, after it selects a display.
@@ -55,6 +57,11 @@ jobs:
           crates/rxui/tests/in_kwin.sh cargo test -p rxui --all-features --locked --test wakes
         env:
           RXUI_TEST_NATIVE_WINDOW: 1
+      - name: A failed renderer change leaves both Wayland windows on the CPU
+        run: crates/rxui/tests/in_kwin.sh cargo test -p rxui --all-features --locked --test switching
+        env:
+          RXUI_TEST_SWITCH: cpu
+          RXUI_GPU: rxui-no-such-adapter
       - name: Hot reload applies edits to a running application
         run: |
           cargo test -p rxui-cli --all-features --locked --test dev --no-run
@@ -74,6 +81,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-features --locked --no-fail-fast
+      - name: Test and bundle a standalone desktop application
+        run: cargo test -p rxui-cli --locked --test project -- --ignored
       - run: cargo check --workspace --all-targets --all-features --locked
 
   windows:
@@ -86,6 +95,8 @@ jobs:
       - run: cargo clippy -p rxui -p rxui-core --all-targets --all-features --locked -- -D warnings
       - run: cargo check -p rxui -p rxui-core --all-features --target aarch64-pc-windows-msvc --locked
       - run: cargo test --workspace --all-features --locked --no-fail-fast
+      - name: Test and bundle a standalone desktop application
+        run: cargo test -p rxui-cli --locked --test project -- --ignored
 
   web:
     timeout-minutes: 30

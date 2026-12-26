@@ -3,9 +3,12 @@
 User interfaces for desktop applications and browsers. A view creates its elements once. After that, a `Value`
 updates what shows it.
 
+See the [guide](https://github.com/hxyulin/rxui/blob/develop/docs/guide.md) to create, test and bundle a desktop application.
+
 ```rust,no_run
 use rxui::*;
 
+#[derive(Default)]
 struct Counter {
     count: Value<i32>,
 }
@@ -27,12 +30,8 @@ impl View for Counter {
 }
 
 fn main() -> Result<(), AppError> {
-    App::new("org.example.counter").run(|cx| {
-        let counter = Entity::new(Counter {
-            count: Value::new(0),
-        });
-        cx.open_window(WindowOptions::new("Counter").size([240., 80.]), &counter);
-    })
+    let window = WindowOptions::new("Counter").size([240., 80.]);
+    App::new("org.example.counter").run_window(window, Counter::default())
 }
 ```
 

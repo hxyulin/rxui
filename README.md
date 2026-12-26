@@ -19,9 +19,23 @@
 
 This is RXUI 0.3, which is not released yet. Version 0.2 is on [crates.io](https://crates.io/crates/rxui).
 
+From this checkout, create a desktop app with its own test.
+
+```sh
+cargo install --locked --path crates/rxui-cli
+rxui new ../counter --path crates/rxui
+cd ../counter
+cargo test
+cargo run
+```
+
+After closing the window, run `rxui bundle` for a [local release](docs/guide.md#build-a-local-release).
+Here is the core of the app.
+
 ```rust,no_run
 use rxui::*;
 
+#[derive(Default)]
 struct Counter {
     count: Value<i32>,
 }
@@ -43,12 +57,8 @@ impl View for Counter {
 }
 
 fn main() -> Result<(), AppError> {
-    App::new("org.example.counter").run(|cx| {
-        let counter = Entity::new(Counter {
-            count: Value::new(0),
-        });
-        cx.open_window(WindowOptions::new("Counter").size([240., 80.]), &counter);
-    })
+    let window = WindowOptions::new("Counter").size([240., 80.]);
+    App::new("org.example.counter").run_window(window, Counter::default())
 }
 ```
 
@@ -77,6 +87,7 @@ RXUI contains:
 | Microsoft Windows 10 and 11 | **Not tried yet**, only [under Wine](docs/design-0.3-windows.md) |
 
 The CPU draws by default. The GPU is a choice, with Metal on macOS and wgpu on Linux and Windows.
+Desktop apps can [switch while running](docs/application.md#the-cpu-or-the-gpu) or select `Rendering::Adaptive`.
 [The CPU and the GPU](docs/performance/cpu-and-gpu-0.3.md) compares them.
 
 ## What does not work yet
@@ -112,7 +123,7 @@ Run an example with `cargo run -p rxui --example gallery`:
 | --- | --- |
 | [`counter`](crates/rxui/examples/counter.rs) | The program above |
 | [`gallery`](crates/rxui/examples/gallery) | All ready-made controls, in all themes |
-| [`dashboard`](crates/rxui/examples/dashboard.rs) | Live values from a thread, charts, a table and a dock |
+| [`dashboard`](crates/rxui/examples/dashboard.rs) | Live charts, a table, a dock and a renderer selector |
 | [`notes`](crates/rxui/examples/notes.rs) | A window for each item of a list. The guide explains it |
 | [`editor`](crates/rxui/examples/editor.rs) | Files, menus, and a question before closing |
 | [`code_editor`](crates/rxui/examples/code_editor) | An editor that keeps and draws its text itself |

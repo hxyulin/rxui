@@ -2,9 +2,12 @@
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
-pub(crate) const HELP: &str = r#"Inspects, drives and measures a running RXUI application.
+pub(crate) const HELP: &str = r#"Creates, builds and inspects RXUI applications.
 
-The application needs the `devtools` feature of rxui, and RXUI_DEVTOOLS=1 when it starts.
+  rxui new <directory> [--path <rxui crate>]    Create a desktop application
+  rxui bundle                                  Build a local release for this system
+
+For inspection the application needs the `devtools` feature of rxui, and RXUI_DEVTOOLS=1 when it starts.
 
 Usage: rxui [--json] [--app <name or pid>] [--window <number>] <command>
 

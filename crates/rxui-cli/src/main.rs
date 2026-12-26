@@ -12,12 +12,12 @@ mod client;
 mod dev;
 #[cfg(unix)]
 mod mcp;
+mod project;
 #[cfg(unix)]
 mod run;
 #[cfg(unix)]
 mod text;
 
-#[cfg(unix)]
 fn main() -> std::process::ExitCode {
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
@@ -26,10 +26,21 @@ fn main() -> std::process::ExitCode {
     if let Some(code) = dev::wrapper::run() {
         return code;
     }
-    run::main()
-}
-#[cfg(not(unix))]
-fn main() -> std::process::ExitCode {
-    eprintln!("rxui: this system is not supported yet, only macOS and Linux are");
-    std::process::ExitCode::from(2)
+    if let Some(code) = project::run() {
+        return code;
+    }
+    #[cfg(unix)]
+    return run::main();
+    #[cfg(not(unix))]
+    {
+        println!("{}", project::HELP);
+        match std::env::args_os()
+            .nth(1)
+            .and_then(|s| s.into_string().ok())
+            .as_deref()
+        {
+            None | Some("-h" | "--help" | "help") => std::process::ExitCode::SUCCESS,
+            _ => std::process::ExitCode::from(2),
+        }
+    }
 }

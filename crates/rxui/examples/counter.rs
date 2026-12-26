@@ -1,6 +1,7 @@
 //! A number and two buttons. Start here.
 use rxui::*;
 
+#[derive(Default)]
 struct Counter {
     count: Value<i32>,
 }
@@ -22,22 +23,13 @@ impl View for Counter {
 }
 
 fn main() -> Result<(), AppError> {
-    App::new("org.example.counter").run(|cx| {
-        let counter = Entity::new(Counter {
-            count: Value::new(0),
-        });
-        cx.open_window(WindowOptions::new("Counter").size([240., 80.]), &counter);
-    })
+    let window = WindowOptions::new("Counter").size([240., 80.]);
+    App::new("org.example.counter").run_window(window, Counter::default())
 }
 
 #[test]
 fn the_buttons_count() {
-    let mut t = TestUi::new(
-        Counter {
-            count: Value::new(0),
-        },
-        [240., 80.],
-    );
+    let mut t = TestUi::new(Counter::default(), [240., 80.]);
     t.click("More");
     t.click("More");
     t.click("Less");

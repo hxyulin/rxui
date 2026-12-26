@@ -20,7 +20,7 @@ Version 0.3 has another way to describe a view, so an application has to change 
 - **Breaking:** popups and dialogs follow a value. They have no background until they call `raised()`.
 - **Breaking:** the feature `native` is on by default. It contains the menus, the dialogs for files, the docking between
   windows and the opening of files, which had features of their own.
-- The CPU draws by default. `App::rendering(Rendering::Gpu)` asks for the GPU: Metal on macOS, and wgpu on Linux with
+- The CPU draws by default. `App::rendering(Rendering::Gpu)` asks for the GPU: Metal on macOS, and wgpu on Linux and Windows with
   the feature `wgpu`.
 - **Breaking:** the icon of the windows is `App::icon` in place of `WindowOptions::icon`.
 - **Breaking:** `Image::from_rgba([width, height], pixels)` replaces `Image::from_rgba8`.
@@ -32,6 +32,16 @@ Version 0.3 has another way to describe a view, so an application has to change 
 - `rxui dev` keeps the focus, scroll offsets, popups and docks of all windows, and handlers of entities get the new code.
 
 ### Added
+
+- `rxui new` creates a desktop application with a test. `rxui bundle` builds a local release for the current system.
+- `App::run_window` opens a single view. `App::state_dir` finds the directory for saved application state.
+- `TextLine::lay_out` measures a line and its caret positions outside a canvas.
+- Labels and icons inherit the nearest container text color unless they have their own.
+- Single-line text inputs take leading and trailing icons. `Image::crop` extracts a rectangle of pixels.
+- `Setup` can start timers and tasks in `Entity::new_with`.
+- On macOS an isolated redraw such as a blinking caret no longer keeps the display link running for eight more refreshes.
+- Desktop applications can change the renderer with `Cx::set_rendering`, handle a failure with
+  `Cx::try_set_rendering` and follow `Rendering::current()`. `Rendering::Adaptive` chooses by workload.
 
 - `rxui why`, `rxui values` and `rxui updates` show the causes of changes, also as tools for a coding agent.
 - `ListValue`, with rows that keep their elements when the list changes, and lists that filter and sort another one.
@@ -70,7 +80,6 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Removed
 
-- **Windows on Microsoft Windows.** Applications that need them stay on 0.2.
 - The crates `rxui-draw` and `rxui-host`. Programs that use the painter alone stay on `rxui-draw` 0.2.
 - `grid`, themes for a part of a window, pinch gestures and sequences of keys.
 - The features `layout`, `rendering`, `tasks` and `gles`.

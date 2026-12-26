@@ -45,17 +45,6 @@ pub(super) struct Built {
 fn cargo() -> Command {
     Command::new("cargo")
 }
-fn metadata() -> Result<Value, Failure> {
-    let output = cargo()
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|error| format!("cannot run cargo: {error}"))?;
-    if !output.status.success() {
-        return Err("cargo cannot read this workspace".into());
-    }
-    Ok(serde_json::from_slice(&output.stdout)?)
-}
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
@@ -72,7 +61,12 @@ fn has_kind(target: &Value, kind: &str) -> bool {
 
 impl Project {
     pub(super) fn find(options: &Dev) -> Result<Self, Failure> {
-        Self::choose(&metadata()?, options, &std::env::current_dir()?).map_err(Into::into)
+        Self::choose(
+            &crate::project::metadata()?,
+            options,
+            &std::env::current_dir()?,
+        )
+        .map_err(Into::into)
     }
     /// Like `cargo run`: the package of this directory or the default ones, and the only
     /// executable in them.

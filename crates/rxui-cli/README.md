@@ -1,11 +1,24 @@
 # rxui-cli
 
-The `rxui` command applies edits to a running [RXUI](https://github.com/hxyulin/rxui)
-application, and inspects, drives and measures one for scripts and coding agents.
+The `rxui` command creates and bundles desktop applications. It also applies edits to a running
+[RXUI](https://github.com/hxyulin/rxui) application and lets scripts inspect, drive and measure it.
+
+## Starting an application
+
+For the unreleased 0.3 version, run these commands from the repository root.
 
 ```sh
-cargo install rxui-cli
+cargo install --locked --path crates/rxui-cli
+rxui new ../counter --path crates/rxui
+cd ../counter
+cargo test
+cargo run
+rxui bundle
 ```
+
+The last command builds a local release for the current system. See the
+[guide](https://github.com/hxyulin/rxui/blob/develop/docs/guide.md#build-a-local-release)
+for the app ID, output paths and distribution steps.
 
 ## Developing
 

@@ -4,13 +4,16 @@ The `rxui` command shows, drives and measures a running application from a shell
 for scripts and coding agents. For a window with the same data, see the
 [inspector](inspector.md). It works on macOS and Linux, not on Windows.
 
+For `rxui new` and `rxui bundle`, see the [first program](guide.md#the-first-program).
+Those commands also work on Windows and do not need the `devtools` feature.
+
 ## Turning it on
 
 The application needs the `devtools` feature of `rxui`, and `RXUI_DEVTOOLS=1` when it
 starts:
 
 ```sh
-cargo install --path crates/rxui-cli
+cargo install --locked --path crates/rxui-cli
 RXUI_DEVTOOLS=1 cargo run -p rxui --example gallery --features devtools
 ```
 

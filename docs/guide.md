@@ -5,17 +5,29 @@ This guide starts with a counter and ends with an application that has several w
 
 ## The first program
 
+Start in a checkout of the 0.3 branch. The version on crates.io still has the 0.2 API.
+Install the matching command once, then create an application next to the checkout.
+
 ```sh
-cargo new notes
-cd notes
-cargo add rxui
+cargo install --locked --path crates/rxui-cli
+rxui new ../counter --path crates/rxui
+cd ../counter
+cargo test
+cargo run
 ```
 
-Put this into `src/main.rs`, and start it with `cargo run`:
+Click More and Less. Close the window and run the application again to check its saved size.
+The test in `src/main.rs` clicks the same buttons without opening a window.
+The generated project uses an absolute path to this checkout. On a second machine, point that dependency
+at its checkout. Once 0.3 is published, use `rxui = "0.3"` instead.
+
+For an existing Cargo project, run `cargo add rxui --path /path/to/rxui/crates/rxui`.
+Here is the same counter without the saved size and test.
 
 ```rust,no_run
 use rxui::*;
 
+#[derive(Default)]
 struct Counter {
     count: Value<i32>,
 }
@@ -37,12 +49,8 @@ impl View for Counter {
 }
 
 fn main() -> Result<(), AppError> {
-    App::new("org.example.counter").run(|cx| {
-        let counter = Entity::new(Counter {
-            count: Value::new(0),
-        });
-        cx.open_window(WindowOptions::new("Counter").size([240., 80.]), &counter);
-    })
+    let window = WindowOptions::new("Counter").size([240., 80.]);
+    App::new("org.example.counter").run_window(window, Counter::default())
 }
 ```
 
@@ -50,11 +58,33 @@ fn main() -> Result<(), AppError> {
 - **`build` creates the elements. It runs once.** It does not run again when the number changes.
 - **`ui.text` follows what its function reads.** When `count` changes, only this function runs again.
 - **A listener changes the state.** It gets the struct as `this`.
-- **An `Entity` holds the struct.** The window shows it.
+- **`run_window` puts the struct into an `Entity`.** Use `App::run` when you need to create several windows or share an entity.
 
 There is one mistake that everybody makes once. `ui.label(self.name.get())` reads the value while `build`
 runs, so the label never changes. Write `ui.label(&self.name)` and pass the value itself. Debug builds log a
 warning when they find such a label.
+
+## Build a local release
+
+Run `rxui bundle` from the directory containing the application's `Cargo.toml`. It builds the release
+binary with Cargo and prints the path to the result. The binary must have the package name.
+The starter already includes the following setting. For your own application, give it a stable ID
+and pass the same string to `App::new`. Changing the ID also changes where the application looks for saved windows.
+
+```toml
+[package.metadata.rxui]
+id = "org.example.counter"
+```
+
+| Build on | Result |
+| --- | --- |
+| macOS | `bundle/counter.app` next to the release binary. Open it with Finder. It has an ad hoc signature for local use |
+| Linux | `bundle/counter/` with `bin/counter` and `share/applications/org.example.counter.desktop`. Install both under the same prefix with its `bin` on the user's PATH |
+| Windows | The release `counter.exe`. The starter hides the console in release builds |
+
+Use `cargo build --release` if all you need is the binary. Keep `devtools` and `hot-reload` out of release builds.
+Before distributing an application, include any assets it loads from disk and test it on a clean machine.
+The command leaves installer creation, distribution signing and notarization to you.
 
 ## A list and an input
 

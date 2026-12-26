@@ -32,14 +32,14 @@ and run `cargo fmt`. On push, they run clippy with warnings denied.
 
 `crates/rxui-core` has the state, layout, text, drawing and windows. `crates/rxui` has the ready-made controls on top of
 it, and is what applications use. `crates/draglet` has native drags between
-windows and its own version. It does not depend on RXUI. `crates/rxui-cli` still speaks to applications with RXUI 0.2.
+windows and its own version. It does not depend on RXUI. `crates/rxui-cli` speaks to applications with RXUI 0.3.
 
 ## Find the right source
 
 | Location | Purpose |
 | --- | --- |
 | `crates/rxui-core/src/` | State, elements, layout, text and drawing, with most of the tests in `src/tests/` |
-| `crates/rxui-core/src/host/` | Windows of macOS and Linux, and the canvas of browsers |
+| `crates/rxui-core/src/host/` | Desktop windows on macOS, Linux and Windows, and the browser canvas |
 | `crates/rxui/src/controls/` | The ready-made controls, which use only the public API. Their tests are in `src/tests/` |
 | `crates/rxui/examples/` | Programs for users. Each has a test |
 | `crates/rxui/tools/` | Programs that measure (`*_cost`), make pictures or check windows by hand. Cargo runs them as examples too |
@@ -92,8 +92,11 @@ self-hosted runner labelled `rxui-gpu` with a working graphics driver. If you ch
 cargo test -p rxui --all-features --test metal_webgpu -- --include-ignored
 ```
 
-CI tests all features on Linux and macOS, and single features on Linux. RXUI has no windows on Microsoft Windows yet, so
-CI only checks there that the crate compiles.
+On a desktop with a GPU, test a live change in two windows with
+`RXUI_TEST_SWITCH=gpu cargo test -p rxui --features wgpu --test switching`.
+On a CPU-only build of Linux or Windows use `RXUI_TEST_SWITCH=cpu` and omit `--features wgpu`.
+
+CI tests all features on Linux, macOS and Windows, and single features on Linux.
 Windows and native interaction still need a manual check on the affected system. Report those checks in the pull
 request.
 
