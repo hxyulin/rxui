@@ -7,8 +7,22 @@ use crate::{
 };
 #[cfg(target_os = "linux")]
 use crate::{host::hardware::Lent, scene::VideoId};
-use std::sync::Arc;
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+    sync::Arc,
+};
 use winit::window::Window;
+
+type Shared = (wgpu::Device, wgpu::Queue);
+thread_local! {
+    // A host can be dropped without ever running. Never prolong its device's life.
+    static ACTIVE: RefCell<Weak<Shared>> = const { RefCell::new(Weak::new()) };
+}
+
+pub(in crate::host) fn active() -> Option<Shared> {
+    ACTIVE.with_borrow(|weak| weak.upgrade().map(|pair| (*pair).clone()))
+}
 
 /// Device discovery may take many frames. It can run before handing the device to the UI.
 #[derive(Debug)]
@@ -65,6 +79,7 @@ impl Prepared {
         } = self;
         let backend = WebGpu::new(&device, &queue);
         Gpu {
+            shared: Rc::new((device.clone(), queue.clone())),
             #[cfg(target_os = "linux")]
             importer: GpuImporter::new(&adapter, &device),
             instance,
@@ -79,6 +94,7 @@ impl Prepared {
 /// A device with the backend on it.
 #[derive(Debug)]
 pub(in crate::host) struct Gpu {
+    shared: Rc<Shared>,
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
@@ -88,6 +104,9 @@ pub(in crate::host) struct Gpu {
     pub backend: WebGpu,
 }
 impl Gpu {
+    pub fn publish(&self) {
+        ACTIVE.with_borrow_mut(|slot| *slot = Rc::downgrade(&self.shared));
+    }
     pub fn new() -> Result<Self, WebGpuError> {
         Ok(Prepared::new()?.finish())
     }
@@ -100,9 +119,11 @@ impl Gpu {
             device,
             queue,
             backend,
+            shared,
             #[cfg(target_os = "linux")]
             importer,
         } = self;
+        drop(shared);
         drop(backend);
         #[cfg(target_os = "linux")]
         drop(importer);
@@ -123,6 +144,9 @@ impl Gpu {
                 ..new
             }
         };
+        if ACTIVE.with_borrow(|slot| slot.ptr_eq(&Rc::downgrade(&self.shared))) {
+            new.publish();
+        }
         Ok(new)
     }
     pub fn is_real(&self) -> bool {

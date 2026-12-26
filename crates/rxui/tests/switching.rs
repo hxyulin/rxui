@@ -10,11 +10,15 @@ use std::{
 struct Page {
     mounts: Rc<Cell<usize>>,
     text: Value<String>,
+    image: Value<Option<Image>>,
 }
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.on_mount(|this, _| this.mounts.set(this.mounts.get() + 1));
-        ui.text_input(&self.text).accessibility_label("Text");
+        ui.row().show(|ui| {
+            ui.image(&self.image).width(24.).height(24.);
+            ui.text_input(&self.text).accessibility_label("Text");
+        });
     }
 }
 
@@ -23,6 +27,7 @@ struct Run {
     frames: Cell<[usize; 2]>,
     mounts: Rc<Cell<usize>>,
     finished: Cell<bool>,
+    image: Value<Option<Image>>,
 }
 
 fn main() {
@@ -64,6 +69,7 @@ fn main() {
                 options,
                 &Entity::new(Page {
                     mounts: run.mounts.clone(),
+                    image: run.image.clone(),
                     text: Value::new(format!("Document {index}")),
                 }),
             )
@@ -117,6 +123,37 @@ fn change(cx: &mut Cx<'_, ()>, run: Rc<Run>, windows: [WindowHandle; 2], gpu: bo
         }
         assert_eq!(result, Ok(target));
         assert_eq!(cx.rendering(), target);
+        #[cfg(feature = "wgpu")]
+        assert_eq!(
+            Rendering::wgpu_device().is_some(),
+            target == Rendering::Gpu && !cfg!(target_os = "macos")
+        );
+        // Publish once on the first GPU. Both windows must keep drawing the
+        // same snapshot through CPU fallback and a second, distinct device.
+        #[cfg(feature = "wgpu")]
+        if step == 0
+            && let Some((device, queue)) = Rendering::wgpu_device()
+        {
+            use render::wgpu::{self, util::DeviceExt};
+            let texture = device.create_texture_with_data(
+                &queue,
+                &wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d::default(),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    usage: wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                },
+                Default::default(),
+                &[0, 255, 0, 255],
+            );
+            run.image
+                .set(Some(Image::from_wgpu(&device, &queue, &texture).unwrap()));
+        }
         let before = run.frames.get();
         cx.after(Duration::from_millis(350), move |_, cx| {
             assert!(windows.iter().all(WindowHandle::is_open));

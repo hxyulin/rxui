@@ -120,6 +120,11 @@ required-features = ["native"]
 test = true
 
 [[example]]
+name = "viewport"
+required-features = ["native", "wgpu"]
+test = true
+
+[[example]]
 name = "embed"
 required-features = ["native", "wgpu"]
 test = true

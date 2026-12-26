@@ -26,6 +26,9 @@ pub mod cpu {
 pub mod metal {
     pub use crate::metal::*;
 }
+/// The version used by [`crate::Image`] and [`webgpu`].
+#[cfg(feature = "wgpu")]
+pub use wgpu;
 /// Draws with wgpu.
 #[cfg(feature = "wgpu")]
 pub mod webgpu {

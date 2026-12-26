@@ -187,6 +187,14 @@ impl Renderer {
         self.good = 0;
         self.errors = 0;
     }
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    pub(super) fn publish(&self) {
+        #[cfg(all(feature = "wgpu", any(target_os = "linux", windows)))]
+        if let AnyBackend::Wgpu(gpu) = &self.backend {
+            gpu.publish();
+        }
+        crate::app::set_rendering(self.rendering());
+    }
     /// What draws.
     pub fn rendering(&self) -> Rendering {
         self.backend.rendering()

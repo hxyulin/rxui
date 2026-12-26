@@ -239,12 +239,9 @@ because a new sample would then draw the whole canvas again. A canvas that shows
 
 ## An own GPU pipeline
 
-The trial does not build this. A backend for the CPU has no device to share. An application with its
-own pipeline has two ways:
-
-1. It asks for the GPU instead of `Auto`, and gets an error if there is none.
-2. It draws into an image, and shows this image as it shows a video. This works with each backend.
-   With the CPU backend, the image has to come back from the GPU.
+A desktop application can [draw into a wgpu texture](images.md#a-wgpu-viewport-inside-a-desktop-window)
+and show a snapshot in a canvas. The CPU backend reads back the pixels when needed.
+An engine that owns the render pass can also [embed the UI](embedding.md) on its own device.
 
 ### Metal submissions
 

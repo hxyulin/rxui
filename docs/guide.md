@@ -280,7 +280,7 @@ fn a_note_can_be_added() {
 | Movement | [Animation](animation.md) |
 | Charts and other drawings | [Drawing](drawing.md) |
 | An editor for code, or a terminal | [An editor of your own](editors.md) |
-| Pictures and live video | [Images and video](images.md) |
+| Pictures, video and custom wgpu content | [Images and video](images.md), [viewport example](../crates/rxui/examples/viewport.rs) |
 | Panels that the user can arrange | [Docking](docking.md) |
 | Windows, closing, menus, files and the clipboard | [Application](application.md) |
 | Screen readers | [Accessibility](accessibility.md) |

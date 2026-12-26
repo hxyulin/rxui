@@ -973,6 +973,18 @@ impl WebGpu {
         let (device, queue) = (&self.device, &self.queue);
         let limit = device.limits().max_texture_dimension_2d;
         let make = |image: &Image, first: u32, count: u32| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if first == 0
+                && count == 1
+                && let Some((owner, texture)) = image.texture()
+                && owner == device
+            {
+                return Ok(bind_textures(
+                    device,
+                    &self.layouts[1],
+                    [&self.blank, texture],
+                ));
+            }
             let ([width, height], _) = image.level(first);
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 mip_level_count: count,

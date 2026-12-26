@@ -89,6 +89,7 @@ RXUI contains:
 The CPU draws by default. The GPU is a choice, with Metal on macOS and wgpu on Linux and Windows.
 Desktop apps can [switch while running](docs/application.md#the-cpu-or-the-gpu) or select `Rendering::Adaptive`.
 [The CPU and the GPU](docs/performance/cpu-and-gpu-0.3.md) compares them.
+A [custom wgpu viewport](docs/images.md#a-wgpu-viewport-inside-a-desktop-window) works alongside native Metal or CPU drawing.
 
 ## What does not work yet
 
@@ -135,6 +136,7 @@ Run an example with `cargo run -p rxui --example gallery`:
 | [`monitor`](crates/rxui/examples/monitor.rs) | A chart and an alarm with numbers from a thread |
 | [`images`](crates/rxui/examples/images.rs), [`animation`](crates/rxui/examples/animation.rs) | Pictures from tasks, and springs |
 | [`hud`](crates/rxui/examples/hud.rs) | A layer above live video, with raw keys and a locked pointer |
+| [`viewport`](crates/rxui/examples/viewport.rs) | A wgpu shader under an RXUI overlay. Add `--features wgpu` |
 | [`embed`](crates/rxui/examples/embed.rs) | A panel in a program that draws with wgpu. Add `--features wgpu` |
 | [`web_dashboard`](crates/rxui/examples/web_dashboard.rs), [`web_hud`](crates/rxui/examples/web_hud.rs) | The same views in a [browser](docs/web.md) |
 

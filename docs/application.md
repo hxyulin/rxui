@@ -71,6 +71,9 @@ can still take time. Windows keep their views, focus and input.
   Live video streams hold renderer resources. Drop them before switching or expect `RenderingError::VideoInUse`.
 - Live switching requires a desktop host. Embedded views and browsers keep the host's renderer.
 
+A [wgpu viewport](images.md#a-wgpu-viewport-inside-a-desktop-window) can share a device with the host.
+Its images survive a live switch. A switch to CPU can cause a readback of the last picture.
+
 Try the selector in `cargo run -p rxui --example dashboard`. On Linux and Windows add `--features wgpu`.
 
 ## Windows

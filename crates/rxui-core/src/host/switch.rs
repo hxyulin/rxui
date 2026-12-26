@@ -1,10 +1,7 @@
 //! A renderer change belongs to all windows. Keep drawing until the new device is ready.
 //! There is at most one discovery in flight, even if several requests arrive in one turn.
 use super::{Message, State, graphics::AnyBackend, now, video, waker};
-use crate::{
-    Rendering, RenderingError,
-    app::{self, Change},
-};
+use crate::{Rendering, RenderingError, app::Change};
 use winit::event_loop::ActiveEventLoop;
 
 #[cfg(all(not(target_os = "macos"), feature = "wgpu"))]
@@ -150,7 +147,7 @@ impl State {
         if let Some(policy) = &mut self.shell.adaptive {
             *policy = Adaptive::new(rendering, now());
         }
-        app::set_rendering(rendering);
+        self.shell.renderer.publish();
         let proxy = self.shell.proxy.clone();
         video::set_maker(self.video_maker(), move || Box::new(waker(proxy.clone())));
         Ok(rendering)

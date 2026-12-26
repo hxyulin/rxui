@@ -39,6 +39,45 @@ let view = Entity::new(Photo { photo: Value::new(Some(image)) });
 RXUI ignores color profiles and the rotation in the metadata of a photo. An animated file shows its first
 picture.
 
+## A wgpu viewport inside a desktop window
+
+Enable the `wgpu` feature. RXUI still draws the window with the [selected renderer](application.md#the-cpu-or-the-gpu).
+On macOS that can be native Metal. An image can sit between two RXUI layers in a canvas, take a rounded
+clip and stay on screen while the renderer changes. The [viewport example](../crates/rxui/examples/viewport.rs)
+draws a triangle with a shader and a target with RXUI. Try its CPU and GPU buttons.
+
+```sh
+cargo run -p rxui --features wgpu --example viewport
+```
+
+Use `rxui::render::wgpu` for the matching wgpu types. On the UI thread, `Rendering::wgpu_device()`
+returns the active device and queue on Linux and Windows when wgpu draws the window. On native Metal or
+CPU it returns `None`. Use your own device there. A custom shader still needs a working adapter even when the
+window uses the CPU. Keep an ordinary image or a canvas drawing as a fallback if the app must run without one.
+
+1. Render to a texture with `RENDER_ATTACHMENT | COPY_SRC`. Use `Rgba8UnormSrgb` or `Bgra8UnormSrgb`.
+   Clear to opaque or premultiply alpha in linear light. Resolve multisampling into a single-sample 2D target.
+2. Submit the work. Then call `Image::from_wgpu(&device, &queue, &target)?`. With a texture view, pass
+   `view.texture()` to copy the underlying texture. RXUI copies the whole first level of a single-layer texture.
+3. Draw the result with `ui.image(&image)` or `c.image(&image, rect, radius)`.
+   Draw overlay marks afterwards. Put independently changing overlays on another canvas in a `ui.stack()`.
+
+**Cost.** Each new image owns a GPU copy. The call waits for that copy so that the native queue can
+safely sample it and the producer can reuse its target. Full-resolution sampling stays on the GPU with
+the same wgpu device or the same underlying Metal device. CPU drawing, another device, cropping and
+building smaller levels each need pixels in memory. They share one lazy readback per image.
+For live content, size the target to the viewport in physical pixels. Reuse the pipeline and render target
+on a worker. Create a [writer](tasks.md) on the UI thread with `let writer = picture.writer()` where
+`picture` is a `Value<Option<Image>>`. Move the writer to the worker and call `writer.set(Some(image))`
+after each changed frame. Only the latest image reaches the next UI frame.
+If a smaller level will be needed, call `image.prepare()` before sending. Recheck the device after a renderer
+switch or device loss. An image keeps its original device alive until the last handle goes away.
+
+**Other hosts.** If the engine owns the window, [embed RXUI](embedding.md) on its device.
+Both texture APIs require the same major version of wgpu. For an older engine, copy rows to a buffer
+on its device, remove row padding and convert to straight RGBA before calling `Image::from_rgba`.
+Browsers can use RGBA images or an embedded view. The blocking snapshot API is desktop only.
+
 ## Video
 
 A video stream has two ends. The view shows the stream, and a thread sends the pictures:

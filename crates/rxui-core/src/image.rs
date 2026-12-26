@@ -19,6 +19,15 @@ use std::{
     },
 };
 
+#[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+mod gpu;
+
+enum Pixels {
+    Memory(Vec<u8>),
+    #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+    Gpu(Box<gpu::Snapshot>),
+}
+
 /// A picture in full color, such as a photo, a map or a logo. [`Ui::image`](crate::Ui::image) and
 /// [`Canvas::image`](crate::Canvas::image) show it.
 ///
@@ -43,7 +52,7 @@ struct Data {
     id: u64,
     size: [u32; 2],
     /// Premultiplied sRGB, as red, green, blue and alpha.
-    pixels: Vec<u8>,
+    pixels: Pixels,
     is_opaque: bool,
     /// Copies with half of the size, a quarter and so on, down to one pixel.
     smaller: OnceLock<Vec<Level>>,
@@ -82,10 +91,17 @@ impl Image {
         Self(Arc::new(Data {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             size,
-            pixels,
+            pixels: Pixels::Memory(pixels),
             is_opaque,
             smaller: OnceLock::new(),
         }))
+    }
+    fn pixels(&self) -> &[u8] {
+        match &self.0.pixels {
+            Pixels::Memory(bytes) => bytes,
+            #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+            Pixels::Gpu(snapshot) => snapshot.pixels(),
+        }
     }
     /// Copies a rectangle of pixels, measured from the top left. The whole image shares
     /// its pixels with the original. For repeated drawing, keep the result.
@@ -108,7 +124,7 @@ impl Image {
         let left = x as usize * 4;
         let right = left + width as usize * 4;
         let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
-        for row in self.0.pixels[start..]
+        for row in self.pixels()[start..]
             .chunks_exact(stride)
             .take(height as usize)
         {
@@ -120,7 +136,7 @@ impl Image {
     /// The pixels without the alpha in their colors, as [`Self::from_rgba`] takes them.
     #[cfg(all(any(target_os = "linux", windows), feature = "native"))]
     pub(crate) fn straight_pixels(&self) -> Vec<u8> {
-        let mut pixels = self.0.pixels.clone();
+        let mut pixels = self.pixels().to_vec();
         pixels::unmultiply(&mut pixels);
         pixels
     }
@@ -190,7 +206,7 @@ impl Image {
             loop {
                 let (size, pixels) = match levels.last() {
                     Some(last) => (last.size, last.pixels.as_slice()),
-                    None => (self.0.size, self.0.pixels.as_slice()),
+                    None => (self.0.size, self.pixels()),
                 };
                 if size == [1; 2] {
                     return levels;
@@ -218,7 +234,7 @@ impl Image {
     /// The size and the pixels after halving the size `level` times.
     pub(crate) fn level(&self, level: u32) -> ([u32; 2], &[u8]) {
         match level.checked_sub(1) {
-            None => (self.0.size, &self.0.pixels),
+            None => (self.0.size, self.pixels()),
             Some(at) => {
                 let level = &self.smaller()[at as usize];
                 (level.size, &level.pixels)
@@ -297,6 +313,9 @@ impl ImageFit {
 pub enum ImageError {
     /// A side is zero, or the number of bytes does not fit the size.
     InvalidSize,
+    /// The texture cannot be copied or the graphics device failed.
+    #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+    Gpu(String),
     /// The bytes are not a PNG or JPEG file that can be read.
     #[cfg(feature = "image-decoding")]
     Decode(Arc<dyn std::error::Error + Send + Sync>),
@@ -310,6 +329,8 @@ pub enum ImageError {
 impl fmt::Display for ImageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+            Self::Gpu(message) => write!(f, "cannot copy the texture: {message}"),
             Self::InvalidSize => f.write_str("the size of an image does not fit its pixels"),
             #[cfg(feature = "image-decoding")]
             Self::Decode(error) => write!(f, "cannot read an image: {error}"),
@@ -325,6 +346,8 @@ impl fmt::Display for ImageError {
 impl std::error::Error for ImageError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+            Self::Gpu(_) => None,
             Self::InvalidSize => None,
             #[cfg(feature = "image-decoding")]
             Self::TooLarge { .. } => None,

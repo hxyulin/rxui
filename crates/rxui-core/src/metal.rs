@@ -494,6 +494,13 @@ impl Metal {
         self.write_instances(scene, next, frame, &mut counts)?;
         self.write_tables(scene, next, frame, &mut counts)?;
         let make = |image: &Image, first: u32, levels: u32| {
+            #[cfg(feature = "wgpu")]
+            if first == 0
+                && levels == 1
+                && let Some(texture) = images::shared(&self.device, image)
+            {
+                return Ok(texture);
+            }
             let pixels = (first..first + levels).map(|level| image.level(level).1.len() as u64);
             counts.bytes += pixels.sum::<u64>();
             images::texture(&self.device, image, first, levels)

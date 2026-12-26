@@ -3,6 +3,9 @@
 A program with windows of its own can show a view of RXUI. The view draws into a texture of wgpu, or into memory. The
 program passes on the input and the time, and puts the picture into its own.
 
+If RXUI owns the window, [show a wgpu viewport as an image](images.md#a-wgpu-viewport-inside-a-desktop-window).
+That path lets the rest of the window use Metal or the CPU.
+
 ```rust
 use rxui::{
     embed::{Embedded, Painter},

@@ -1,6 +1,6 @@
 //! Windows on macOS, Linux and Windows, drawn with the GPU or the CPU, see [`Rendering`].
 //!
-//! All windows, events and frames belong to the main thread. It never waits for the GPU or the
+//! All windows, events and frames belong to the main thread. For presentation it does not wait for the GPU or the
 //! screen: a frame starts when there is a free image and the backend has a free buffer. Otherwise
 //! the changes wait for the next refresh. A window draws at most once per refresh.
 //!
@@ -11,6 +11,28 @@
 //! What all systems share is here: input, content, videos and reports. Each system has a module
 //! with its `State`, which opens the windows and decides when a frame starts.
 mod access;
+
+#[cfg(feature = "wgpu")]
+impl Rendering {
+    /// The desktop host's current wgpu device and queue, on the UI thread.
+    /// Returns `None` on CPU or native Metal, where applications use their
+    /// own device. Check again when rendering changes or a device is lost.
+    /// Keeping a clone keeps its device alive across switches.
+    ///
+    /// Pass both to [`crate::Image::from_wgpu`] to avoid a readback when the
+    /// window is rendered by wgpu on Linux or Windows.
+    pub fn wgpu_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            system::gpu::active()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            None
+        }
+    }
+}
+
 mod app;
 mod capture;
 #[cfg(feature = "devtools")]
@@ -338,8 +360,8 @@ impl Host {
         };
         #[cfg(feature = "devtools")]
         devtools::listen(&mut shell);
-        crate::app::set_rendering(shell.renderer.rendering());
         let mut state = State::new(shell, &event_loop)?;
+        state.shell.renderer.publish();
         let proxy = event_loop.create_proxy();
         video::set_maker(state.video_maker(), move || Box::new(waker(proxy.clone())));
         Ok(Self { state, event_loop })

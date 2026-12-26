@@ -236,9 +236,7 @@ one case in 19,934 pictures and those without it none in 19,479.
 **Dark shadows.** An Intel GPU also rounds a little differently when it blends dark shadows. One test therefore
 allows a few pixels more that are two steps away, on all systems but macOS.
 
-A custom element that draws with wgpu needs the `wgpu` feature. RXUI then creates the wgpu device
-on top of its own. A small test on Metal did this: wgpu and our own queue used each other's
-buffers. The order of work in one window image is not tested yet.
-
-The workspace forbids unsafe code except in listed places. The Metal backend will be one more, in a
-module of its own.
+With the `wgpu` feature, [a viewport](images.md#a-wgpu-viewport-inside-a-desktop-window) submits its
+own drawing first. `Image::from_wgpu` waits for a private texture copy before publishing the image.
+Native Metal can sample that copy directly on the same physical device. The test in `metal_webgpu`
+overwrites the source and checks a clipped image between two layers on wgpu, native Metal and CPU.

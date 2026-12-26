@@ -372,6 +372,94 @@ impl Scene {
         pictures
     }
 }
+#[test]
+#[ignore = "needs a GPU"]
+fn a_wgpu_viewport_is_an_immutable_image_between_native_layers() {
+    let size = [19, 9];
+    let mut gpu = WgpuScreen::new(size, false);
+    let mut other = WgpuScreen::new(size, false);
+    let mut cpu = CpuScreen::new(size, Format::Rgba);
+    #[cfg(target_os = "macos")]
+    let mut metal = MetalScreen::new(size);
+    for format in [
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+    ] {
+        let mut descriptor = wgpu::TextureDescriptor {
+            label: None,
+            size: gpu.texture.size(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        };
+        let source = gpu.device.create_texture(&descriptor);
+        descriptor.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let private = gpu.device.create_texture(&descriptor);
+        assert!(rxui::Image::from_wgpu(&gpu.device, &gpu.queue, &private).is_err());
+        let clear = |color| {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            let view = source.create_view(&Default::default());
+            encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(color),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            gpu.queue.submit([encoder.finish()]);
+        };
+        clear(wgpu::Color::RED);
+        let image = rxui::Image::from_wgpu(&gpu.device, &gpu.queue, &source).unwrap();
+        clear(wgpu::Color::GREEN);
+        let mut scene = Scene::new(size, 1.);
+        scene.spaces.push(space([0.; 2], 1., 1., [3., 0., 16., 9.]));
+        scene
+            .instances
+            .push(boxed([0., 0., 19., 9.], 0., Color::rgb(0, 0, 255), 0));
+        scene.instances.push(Instance {
+            rect: [0., 0., 19., 9.],
+            space_kind: Instance::pack(1, Kind::Image),
+            ..Default::default()
+        });
+        scene
+            .instances
+            .push(boxed([6., 0., 6., 9.], 0., Color::rgb(0, 255, 0), 0));
+        scene.draws = vec![
+            Draw::Instances(0..1),
+            Draw::Image {
+                image: image.clone(),
+                at: 1,
+                levels: 0..1,
+            },
+            Draw::Instances(2..3),
+        ];
+        let check = |screen: &mut dyn Screen| {
+            let counts = scene.draw(screen);
+            let pixels = screen.read();
+            assert_eq!(pixel(&pixels, 19, [1, 4]), [0, 0, 255, 255]);
+            assert_eq!(pixel(&pixels, 19, [4, 4]), [255, 0, 0, 255]);
+            assert_eq!(pixel(&pixels, 19, [9, 4]), [0, 255, 0, 255]);
+            counts.bytes
+        };
+        // No upload of the image (684 bytes) on the device that made it.
+        assert!(check(&mut gpu) < 684);
+        #[cfg(target_os = "macos")]
+        assert!(check(&mut metal) < 684);
+        assert!(check(&mut other) >= 684);
+        check(&mut cpu);
+        assert_eq!(image.crop([1, 1, 5, 5]).unwrap().size(), [5, 5]);
+    }
+}
+
 fn instance(glyph: &Glyph, at: [f32; 2], color: Color, space: u32) -> Instance {
     let [x, y, w, h] = glyph.rect;
     Instance {
