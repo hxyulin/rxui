@@ -1,4 +1,4 @@
-//! Measures text without a GPU: `cargo run --release -p rxui-slice --example text_cost`.
+//! Measures text without a GPU: `cargo run --release -p rxui --example text_cost`.
 //!
 //! The numbers are thousands of CPU instructions, and bytes that stay allocated. A page has 100
 //! paragraphs of about 50 words. Glyph images are drawn before the frames that are measured, except
@@ -20,7 +20,7 @@ fn main() {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod measure {
     use super::usage::{self, instructions};
-    use rxui_slice::{
+    use rxui::{
         Entity, Ui, Value, View,
         embed::Window,
         render::{

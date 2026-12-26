@@ -23,7 +23,7 @@ These parts have a page of their own. "Built" means that it works and has tests.
 | [Docking](design-0.3-docking.md) | Live panels that move between windows, and the ready-made dock | Built, on macOS not tried in a visible window |
 | [Images](design-0.3-images.md) | Pictures from a file or from memory, as an element and in a canvas | Built |
 | [Backends](design-0.3-backends.md) | CPU, Metal and wgpu, and windows on macOS and Linux | Built |
-| [Web](design-0.3-web.md) | Browsers | Built, without accessibility |
+| [Web](design-0.3-web.md) | Browsers | Built. Not tried with a real screen reader |
 | [Migration](design-0.3-migration.md) | Moving an application from 0.2 | Proposal |
 | [Tools](design-0.3-tools.md) | Hot reload, inspecting, profiling | Designed |
 | [Other languages](design-0.3-bindings.md) | C++ and Python | Tried |
@@ -400,25 +400,21 @@ Taffy stays only in tests, as a second opinion for layouts that both can express
 
 ## Text
 
-The final core contains a trimmed copy of the parts of cosmic-text it uses: shaping of lines, font
-fallback, bidirectional text and line breaking. These are about 4,900 of 11,800 lines. The copy
-keeps the license notices and lists its changes. The editor parts are not included, because
-RXUI has its own.
+`rxui-text` is a trimmed copy of the parts of cosmic-text that RXUI uses: shaping of lines, font fallback,
+bidirectional text and line breaking. These are about 3,500 of 11,800 lines. The copy keeps the license files and
+lists its changes. The editor parts are not included, because RXUI has its own. [Text](design-0.3-text.md) has the
+details and the cost.
 
 HarfRust still shapes, swash still draws glyphs, and fontdb still finds fonts.
 
-The copy allows us to:
+- Words are split in only one place, and words in Latin letters come from a table.
+- Shaped words are apart from lines, so a new width does not shape again.
+- The system font has its optical size, so text on macOS is as wide as in native applications.
+- Right-to-left lines that do not wrap keep their first number.
 
-- join it with the table for short text, so words are split in only one place;
-- keep shaped words apart from lines, so a new width does not shape again;
-- set the optical size of fonts, which makes text on macOS as wide as in native applications;
-- fix the lost first number in right-to-left lines that do not wrap;
-- write glyph positions directly into the scene.
+We maintain line breaking and fallback ourselves. The tests of cosmic-text for these parts came with the copy, and its
+later fixes are worth reading at each release.
 
-We then maintain line breaking and fallback ourselves. The tests of cosmic-text for these parts
-come with the copy, and its later fixes are worth reading at each release.
-
-RXUI still uses cosmic-text itself for text that is not simple, and has the fast path for short text.
 `App::font_file` maps a font file instead of copying it into memory.
 
 Installed fonts are read only when a text needs them. The first `App::font` still turns them off. This is on
@@ -597,7 +593,7 @@ mouse and keyboard with little delay. The core has these things for it:
 | --- | --- |
 | `rxui` | The ready-made controls, docking, and the public API. Applications depend on this one only |
 | `rxui-core` | Everything below the controls: state, elements, layout, text, scene, backends, windows |
-| `rxui-text` | The trimmed text layout, see [Text](#text). Not made yet |
+| `rxui-text` | The trimmed text layout, see [Text](design-0.3-text.md) |
 | `rxui-macros` | `ui!`, later and only with the `macros` feature |
 | `rxui-cli`, `draglet` | As today |
 
@@ -669,7 +665,7 @@ and no part. A new window size runs neither. All that was missing then is built 
 3. **Decision** of the owner to replace the core of `rxui`. Done.
 4. **Core.** Done. Its parts are the [crates](#crates). What 0.2 had and 0.3 lacks is in
    [what is open](design-0.3-open.md).
-5. **Text.** The trimmed copy replaces cosmic-text. Layouts are compared with 0.2.
+5. **Text.** Done. The trimmed copy replaced cosmic-text.
 6. **Examples, inspector and hot reload** move to the new core.
 7. **Migration guide**, tried on two real applications, and the release. See [migration](design-0.3-migration.md).
 8. **C++ and Python** packages, marked experimental, in a later 0.3 release.

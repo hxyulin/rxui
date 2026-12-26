@@ -46,9 +46,9 @@ both crates or beside the others of its topic. "Missing" is described below the 
 | Popups, dialogs, commands, menus | 59 | Covered | No sequences of keys. A hover card opens only by the pointer | Page behind a dialog, places at the edge, a card in a popup | A menu bar in the window, order of dialog buttons |
 | Other controls | 104 | Covered | Options have the type of the application. A combobox has no list without a popup | Choice of a long select, a toolbar with other items, errors, an empty table | Vertical toolbars, moving columns, an error at the input of a number field |
 | Docking | 70 | Covered | A bar stops at the least size and pushes no other one. Tabs without room go into a menu | | |
-| Accessibility | 38 | Covered on macOS and Linux | | Disabled elements, very long characters | Browsers, 10 of these tests |
+| Accessibility | 38 | Covered on macOS, Linux and in browsers | | Disabled elements, very long characters | |
 | Windows and system | 51 | Covered on macOS and Linux | Requests go through `WindowHandle` and `Cx` | | Windows |
-| Browser | 22 | Covered, with the browser check | | | Accessibility |
+| Browser | 22 | Covered, with the browser check | | | |
 | Helper for tests | 12 | Covered | | | A search for controls that no scrolling can show |
 | Inspector, connection, hot reload | 54 | | | | The [tools](#tools) |
 
