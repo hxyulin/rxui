@@ -17,6 +17,8 @@ mod drag;
 mod files;
 mod graphics;
 mod hardware;
+#[cfg(feature = "hot-reload")]
+mod hot_reload;
 mod input;
 mod keyboard;
 mod life;
@@ -160,6 +162,9 @@ enum Message {
     /// For the window with a number, sent at a time.
     Input(usize, TestInput, f64),
     Accessibility(accesskit_winit::Event),
+    /// From `rxui dev`.
+    #[cfg(feature = "hot-reload")]
+    HotReload(hot_reload::Change),
 }
 /// Ends the host from any thread.
 #[derive(Clone, Debug)]
@@ -207,6 +212,8 @@ struct Shell {
     report: Option<Reporter>,
     failure: Option<AppError>,
     proxy: EventLoopProxy<Message>,
+    #[cfg(feature = "hot-reload")]
+    patches: hot_reload::Patches,
 }
 impl Shell {
     fn report(&mut self, report: Report) {
@@ -284,6 +291,8 @@ impl Host {
             report: None,
             failure: None,
             proxy: event_loop.create_proxy(),
+            #[cfg(feature = "hot-reload")]
+            patches: hot_reload::Patches::default(),
         };
         crate::app::set_rendering(shell.renderer.rendering());
         let mut state = State::new(shell, &event_loop)?;
@@ -315,6 +324,8 @@ impl Host {
     fn run_boxed(self, start: Start) -> Result<(), AppError> {
         let mut state = self.state;
         state.shell.start = Some(start);
+        #[cfg(feature = "hot-reload")]
+        hot_reload::connect(self.event_loop.create_proxy());
         let result = self.event_loop.run_app(&mut state);
         state.take_presented();
         // They hold connections of the system.

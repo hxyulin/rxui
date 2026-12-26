@@ -58,6 +58,8 @@ native = [
     "objc2-foundation/NSRunLoop",
 ]
 
+# Loads changed code while an application runs. `rxui dev` turns it on. It exists only on macOS and Linux.
+hot-reload = ["native", "dep:subsecond"]
 # Reads images from files in the formats PNG and JPEG.
 image-decoding = ["dep:image_codec"]
 
@@ -83,6 +85,8 @@ accesskit_winit = { version = "0.34.1", optional = true }
 # Dialogs for files, and the thread that waits for them.
 pollster = { version = "1.0.1", optional = true }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"], optional = true }
+# Loads the patches of `rxui dev`.
+subsecond = { version = "0.7.10", optional = true }
 winit = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -252,7 +256,7 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "objc2-core-video",
 ] }
 
-# Only the Metal backend, some loops of the CPU backend, the layers, surfaces and notices of a window, and the menus and the question to quit on macOS may allow unsafe code, in their own modules.
+# Only the Metal backend, some loops of the CPU backend, the layers, surfaces and notices of a window, and the menus and the question to quit on macOS, and hot reload may allow unsafe code, in their own modules.
 [lints.rust]
 missing_docs = "warn"
 unsafe_code = "deny"

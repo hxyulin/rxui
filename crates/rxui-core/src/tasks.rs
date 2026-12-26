@@ -6,6 +6,7 @@
 use crate::{
     entity::{Attached, Cx, WeakEntity},
     follow::new_key,
+    hot,
     send::{self, Deadline, Deliver},
     timer::Task,
     value::{INBOX, Inbox},
@@ -105,7 +106,7 @@ fn finish<V: 'static, T>(
 ) {
     let is_wanted = send::remove_end(id);
     if let (true, Some(entity), Some(done)) = (is_wanted, entity.upgrade(), done.take()) {
-        entity.update(|view, cx| done(view, result, cx));
+        entity.update(|view, cx| hot::call(|| done(view, result, cx)));
     }
 }
 

@@ -5,6 +5,7 @@
 use crate::{
     entity::{Attached, Cx, WeakEntity},
     follow::new_key,
+    hot,
     value::{INBOX, Inbox},
 };
 use rustc_hash::FxHashMap;
@@ -233,7 +234,7 @@ impl<V: 'static, M, F: Fn(&mut V, M, &mut Cx<'_, V>)> Deliver for End<V, M, F> {
             let Some((message, more)) = self.queue.pop() else {
                 return false;
             };
-            entity.update(|view, cx| (self.f)(view, message, cx));
+            entity.update(|view, cx| hot::call(|| (self.f)(view, message, cx)));
             if !more {
                 return false;
             }

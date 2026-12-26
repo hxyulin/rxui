@@ -1,6 +1,6 @@
 //! What closes gives back its places, also after many rounds.
 use super::Test;
-use crate::{Entity, ListValue, Movable, Ui, Value, View, scene::Color};
+use crate::{Entity, ListValue, Movable, Ui, Value, View, Window, scene::Color};
 
 /// Everything that can close. All of it follows a value that stays.
 struct Page {
@@ -90,8 +90,8 @@ impl View for Page {
     }
 }
 /// Sizes of everything that a window keeps for its elements.
-fn sizes(t: &Test<Page>, long: &Value<u32>) -> [(&'static str, usize); 7] {
-    let tree = &t.window.tree;
+pub(super) fn sizes(window: &Window, long: &Value<u32>) -> [(&'static str, usize); 7] {
+    let tree = &window.tree;
     let live = (0..tree.heads.len() as u32).filter(|e| tree.heads[*e as usize].birth != 0);
     // A list that is shown keeps the places of rows that left.
     let templates = live
@@ -148,7 +148,7 @@ fn what_closes_gives_its_places_back() {
             t.window.rebuild();
         }
         t.frame();
-        for (most, (_, size)) in most[turn as usize / 60].iter_mut().zip(sizes(&t, &long)) {
+        for (most, (_, size)) in most[turn as usize / 60].iter_mut().zip(sizes(&t.window, &long)) {
             *most = size.max(*most);
         }
         rows.remove(new);
@@ -156,10 +156,10 @@ fn what_closes_gives_its_places_back() {
         movable.set(None);
         open.set(false);
         t.frame();
-        sizes(&t, &long);
+        sizes(&t.window, &long);
     }
     t.compare_with_new("after all rounds");
-    let names = sizes(&t, &long).map(|s| s.0);
+    let names = sizes(&t.window, &long).map(|s| s.0);
     for (name, (first, second)) in names.iter().zip(most[1].iter().zip(&most[2])) {
         assert!(second <= first, "{name} grow from {first} to {second}");
     }

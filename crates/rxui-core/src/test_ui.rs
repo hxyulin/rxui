@@ -901,6 +901,11 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.settle();
         result
     }
+    /// Does what happens after new code was loaded.
+    #[cfg(all(test, feature = "hot-reload"))]
+    pub(crate) fn reload(&mut self) -> u32 {
+        crate::hot::reload(&mut self.windows)
+    }
     /// The window, for what this type does not have. [`Self::settle`] shows the result.
     pub fn window(&mut self) -> &mut Window {
         self.on(self.current)
