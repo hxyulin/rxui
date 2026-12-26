@@ -3,8 +3,9 @@ use crate::{
     entity::{Cx, Entity},
     focus::KeyEvent,
     input::{Data, EventState, Named, On},
+    popup::Popup,
     record::{Bound, OfView, Run, Setting, Site, Target, Text, TextSource},
-    refs::request_command,
+    refs::{ElementRef, request_command},
     seal::identity,
     style::Look,
     tree::NONE,
@@ -79,6 +80,10 @@ thread_local! {
     /// The window that got the last key or press, or zero. Its focus decides for the menu of the
     /// application.
     static ACTIVE: Cell<u16> = const { Cell::new(0) };
+    /// The element of another window that gets its commands too.
+    static OUTER: RefCell<Option<ElementRef>> = const { RefCell::new(None) };
+    /// That element, or one around it, answers differently now.
+    static OUTER_DIFFERS: Cell<bool> = const { Cell::new(false) };
 }
 /// The window whose focus decides, or zero before the first event.
 pub(crate) fn active_window() -> u16 {
@@ -86,6 +91,13 @@ pub(crate) fn active_window() -> u16 {
 }
 fn has_watched() -> bool {
     ANY.get()
+}
+fn watched() -> Vec<Rc<Inner>> {
+    WATCHED.with_borrow_mut(|all| {
+        all.retain(|c| c.strong_count() > 0);
+        ANY.set(!all.is_empty());
+        all.iter().filter_map(Weak::upgrade).collect()
+    })
 }
 
 impl Command {
@@ -152,6 +164,7 @@ impl Command {
     }
 }
 
+type Condition<V> = Rc<dyn Fn(&V) -> bool>;
 /// A question or an order to the elements around the focus.
 #[derive(Debug)]
 pub(crate) struct Call {
@@ -159,8 +172,7 @@ pub(crate) struct Call {
     runs: bool,
     /// What the closest element that knows the command said.
     is_enabled: Cell<Option<bool>>,
-    /// Asks about the commands with this shortcut instead.
-    #[cfg(debug_assertions)]
+    /// This is about the commands with this shortcut instead.
     key: Option<KeyEvent>,
     /// Where the element got the command.
     #[cfg(debug_assertions)]
@@ -172,19 +184,24 @@ impl Call {
             id,
             runs,
             is_enabled: Cell::new(None),
-            #[cfg(debug_assertions)]
             key: None,
             #[cfg(debug_assertions)]
             site: Cell::new(None),
         }
     }
+    /// For the commands with a shortcut.
+    fn by_key(key: KeyEvent, runs: bool) -> Self {
+        Self {
+            key: Some(key),
+            ..Self::new(0, runs)
+        }
+    }
     /// Whether this is about a command.
     fn means(&self, command: &Command) -> bool {
-        #[cfg(debug_assertions)]
-        if let Some(key) = self.key {
-            return command.is_key(key);
+        match self.key {
+            Some(key) => command.is_key(key),
+            None => self.id == command.id(),
         }
-        self.id == command.id()
     }
 }
 
@@ -217,30 +234,32 @@ impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
         condition: impl Fn(&V) -> bool + 'static,
         f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static,
     ) -> Self {
-        let is_met = Rc::new(Cell::new(false));
-        let (entity, result) = (self.view().clone(), is_met.clone());
+        let condition = Rc::new(condition);
+        let (entity, followed) = (self.view().clone(), condition.clone());
+        // A change needs a frame, which asks again. Each command has a condition of its own.
         let run: Run = Rc::new(OfView {
             entity,
             f: move |view: &V, _: &mut Out| {
-                result.set(condition(view));
+                followed(view);
                 Setting::Nothing
             },
         });
-        // Each command has a condition of its own.
         let bind = (Bound::View(run), Site::here(), Target::Nothing);
         self.node().binds.push(bind);
-        self.handle(command, Some(is_met), f)
+        self.handle(command, Some(condition), f)
     }
     #[track_caller]
     fn handle(
         self,
         command: &Command,
-        is_met: Option<Rc<Cell<bool>>>,
+        condition: Option<Condition<V>>,
         f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static,
     ) -> Self {
         let entity: Entity<V> = self.view().clone();
         let run = Rc::new(move |event: &EventState, runs: bool| {
-            let is_enabled = is_met.as_ref().is_none_or(|is_met| is_met.get());
+            // Another window can ask while this one is covered and draws no frames.
+            let is_met = |condition: &Condition<V>| entity.peek(|view| condition(view));
+            let is_enabled = condition.as_ref().is_none_or(is_met);
             if is_enabled && runs {
                 entity.update_for(Some(event), |view, cx| f(view, cx));
             }
@@ -311,14 +330,8 @@ impl Window {
     pub(crate) fn call_command(&mut self, id: u32, runs: bool) -> Option<bool> {
         let event = EventState::new(Data::Command(Call::new(id, runs)));
         let (path, _had_focus) = self.command_path();
-        for e in path {
-            if self.tree.is_live(e.0, e.1) && !self.tree.is_disabled(e.0) {
-                self.dispatch_to(e, On::Command, &event);
-                if event.stopped.get() {
-                    break;
-                }
-            }
-        }
+        self.ask(path, &event);
+        self.ask_outer(&event);
         let is_enabled = event.command().is_enabled.get();
         #[cfg(debug_assertions)]
         if runs && is_enabled.is_none() && !_had_focus {
@@ -326,14 +339,78 @@ impl Window {
         }
         is_enabled
     }
+    /// Gives a command to the first of some elements that handles it.
+    fn ask(&mut self, path: Vec<Named>, event: &EventState) {
+        for e in path {
+            if event.stopped.get() {
+                break;
+            }
+            if self.tree.is_live(e.0, e.1) && !self.tree.is_disabled(e.0) {
+                self.dispatch_to(e, On::Command, event);
+            }
+        }
+    }
+    /// Goes on in the other window that [`WindowOptions::commands_from`] names. All windows share
+    /// their elements, so this one can ask them.
+    ///
+    /// [`WindowOptions::commands_from`]: crate::WindowOptions::commands_from
+    fn ask_outer(&mut self, event: &EventState) {
+        let outer = self.outer.as_ref().filter(|_| !event.stopped.get());
+        let Some((window, e)) = outer.and_then(|outer| outer.place_outside(self.id)) else {
+            return;
+        };
+        let path = self.path_for_others(e);
+        self.acts_for = window;
+        self.ask(path, event);
+        self.acts_for = self.id;
+    }
+    /// Runs the command with this shortcut in the other window. Returns whether one handled it.
+    pub(crate) fn outer_command_key(&mut self, key: KeyEvent) -> bool {
+        if self.outer.is_none() {
+            return false;
+        }
+        let call = Call::by_key(key, !key.is_repeat);
+        let event = EventState::new(Data::Command(call));
+        self.ask_outer(&event);
+        event.command().is_enabled.get().is_some()
+    }
+    /// An element and those around it, for a command from another window. Nothing while a dialog of
+    /// its window covers it.
+    fn path_for_others(&self, (e, birth): Named) -> Vec<Named> {
+        let tree = &self.tree;
+        if !tree.is_live(e, birth) {
+            return Vec::new();
+        }
+        // The root of the window, or of a movable that no window shows.
+        let root = |mut e: u32| {
+            while tree.around(e) != NONE {
+                e = tree.around(e);
+            }
+            e
+        };
+        let around = tree
+            .popups
+            .iter()
+            .rposition(|p| tree.is_inside(e, p.element));
+        let above = &tree.popups[around.map_or(0, |at| at + 1)..];
+        let covers =
+            |p: &Popup| p.spec.is_dialog() && p.spec.is_open() && root(p.holder) == root(e);
+        if above.iter().any(covers) {
+            return Vec::new();
+        }
+        let mut path = Vec::new();
+        let mut at = e;
+        while at != NONE {
+            path.push((at, tree.heads[at as usize].birth));
+            at = tree.around(at);
+        }
+        path
+    }
     /// A key did nothing. Reports the command that it would have run with a focus.
     #[cfg(debug_assertions)]
     pub(crate) fn check_command_key(&mut self, key: KeyEvent) {
         if !self.command_path().1 {
-            self.check_command(Call {
-                key: Some(key),
-                ..Call::new(0, false)
-            });
+            self.check_command(Call::by_key(key, false));
         }
     }
     /// Reports an element that would have got a command with the focus in it.
@@ -389,6 +466,7 @@ impl Window {
     /// This window got an event of the user, so its focus decides about commands from now on.
     pub(crate) fn make_active(&mut self) {
         if ACTIVE.replace(self.id) != self.id {
+            OUTER.set(self.outer.clone());
             self.note_commands();
         }
     }
@@ -399,14 +477,14 @@ impl Window {
     /// Finds out which commands are enabled, if something shows it.
     pub(crate) fn update_commands(&mut self) {
         self.commands_differ = false;
-        if !has_watched() || ![0, self.id].contains(&ACTIVE.get()) {
+        if !has_watched() {
             return;
         }
-        let watched = WATCHED.with_borrow_mut(|all| {
-            all.retain(|c| c.strong_count() > 0);
-            ANY.set(!all.is_empty());
-            all.iter().filter_map(Weak::upgrade).collect::<Vec<_>>()
-        });
+        if ![0, self.id].contains(&ACTIVE.get()) {
+            return self.tell_active();
+        }
+        OUTER_DIFFERS.set(false);
+        let watched = watched();
         for command in watched {
             let is_enabled = self.call_command(command.id, false) == Some(true);
             command.is_enabled.set(is_enabled);
@@ -414,8 +492,30 @@ impl Window {
         settle_values();
         self.flush();
     }
+    /// Whether other commands can be enabled than those that something shows.
+    pub(crate) fn has_new_commands(&self) -> bool {
+        self.commands_differ || (OUTER_DIFFERS.get() && ACTIVE.get() == self.id)
+    }
+    /// The user is in another window. If that one asks elements of this window about commands, it
+    /// has to know when they answer differently.
+    fn tell_active(&mut self) {
+        let e = OUTER.with_borrow(|outer| outer.as_ref()?.place_in(self.id));
+        let Some(e) = e else { return };
+        let path = self.path_for_others(e);
+        let answers = watched().into_iter().map(|command| {
+            let event = EventState::new(Data::Command(Call::new(command.id, false)));
+            self.ask(path.clone(), &event);
+            event.command().is_enabled.get()
+        });
+        let answers: Vec<_> = answers.collect();
+        if answers != self.told_commands {
+            self.told_commands = answers;
+            OUTER_DIFFERS.set(true);
+        }
+    }
     pub(crate) fn leave_commands(&self) {
         if ACTIVE.get() == self.id {
+            OUTER.take();
             ACTIVE.set(0);
         }
     }

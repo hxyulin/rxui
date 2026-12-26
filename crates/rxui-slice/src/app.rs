@@ -13,6 +13,7 @@ use crate::{
     native::{self, Place, Shared, WindowHandle},
     open::Opened,
     record::{Fill, Text, TextSource},
+    refs::ElementRef,
     scene::Color,
     theme::Theme,
     value::{Derived, derive},
@@ -95,6 +96,7 @@ pub struct WindowOptions {
         allow(dead_code, reason = "only windows of a system have a place")
     )]
     pub(crate) saved_as: Option<String>,
+    pub(crate) commands_from: Option<ElementRef>,
     pub(crate) background: Option<Color>,
     pub(crate) theme: Option<Theme>,
     #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
@@ -115,6 +117,7 @@ impl WindowOptions {
             has_frame: true,
             is_on_top: false,
             saved_as: None,
+            commands_from: None,
             background: None,
             theme: None,
             #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
@@ -181,6 +184,18 @@ impl WindowOptions {
         self.saved_as = Some(name.replace(char::is_control, " "));
         self
     }
+    /// Makes this window a part of another one for [commands](crate::Command), such as a palette or a
+    /// panel that the user took out. A command that nothing in this window handles goes to this
+    /// element of the other window, and to those around it. So its shortcut works in both windows,
+    /// and menus and buttons show the same state.
+    ///
+    /// While a dialog covers the element in its window, it gets no commands from here.
+    /// [`Element::on_key`](crate::Element::on_key) and
+    /// [`Element::on_shortcut`](crate::Element::on_shortcut) get only the keys of their own window.
+    pub fn commands_from(mut self, element: &ElementRef) -> Self {
+        self.commands_from = Some(element.clone());
+        self
+    }
     /// Colors of its own for this window, for example a dark window of a light application. The title
     /// bar follows. The sizes stay those of the application.
     pub fn theme(mut self, theme: Theme) -> Self {
@@ -233,6 +248,7 @@ impl Opening {
         let window = windows.get(opened).expect("it opened now");
         window.set_theme(self.options.theme.clone());
         window.set_background(self.options.background);
+        window.outer = self.options.commands_from.take();
         if let Title::Live(title) = &self.options.title {
             window.title = Some(follow_title(title, &self.shared));
         }

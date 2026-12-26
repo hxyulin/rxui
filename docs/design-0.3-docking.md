@@ -126,6 +126,14 @@ line of text and reads it again, so an application needs no `serde`:
 **Windows.** A panel that is dropped outside of all windows gets a window of its own. The dock opens and closes these
 windows. When the user closes one, its panels come home. When the dock goes, its windows go.
 
+- **Options.** `DockPanel::window(|options| options.size([900., 500.]).saved_as("log"))` changes those of the window that
+  opens for this panel. The size and the place of a stored layout count more, and those of `saved_as` most.
+  `.window_title(..)` gives the window another title than the tab.
+- **Commands.** A [command](design-0.3-interaction.md) that nothing in such a window handles goes to the dock in the main
+  window, and to the elements around it. So a panel answers to the same shortcuts in both windows, and the menu bar shows
+  the same state. While a dialog covers the dock in the main window, its commands are not reachable from the other
+  windows either.
+
 | | Drop outside | Place in a stored layout |
 | --- | --- | --- |
 | macOS, X11 | Opens a window at the pointer | Yes |
@@ -289,9 +297,7 @@ ranges and movables.
 - A handle that is kept inside of its own view keeps the content alive for ever.
 - An application has to store the text of a layout itself. The system does not tell when a window moves, so
   `on_commit` does not run then. Read `DockState::layout` at the end too.
-- The window of a panel has the usual options. An application cannot set others, such as "always on top".
-- Shortcuts and commands of the main window do not get the keys of the other windows of the dock. The menu bar of
-  macOS works in all of them.
+- `on_key` and `on_shortcut` of the main window do not get the keys of the other windows of the dock. Commands do.
 - All tabs of a group cannot be dragged at once.
 - The menu of a tab that opens with a key is at the start of the strip, because a control cannot ask for the place
   of another element.

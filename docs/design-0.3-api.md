@@ -575,7 +575,7 @@ Labels, buttons, inputs, lists and dialogs are known to screen readers without w
 | `App::new(id).run(\|cx\| ..)` | Starts the application |
 | `.icon`, `.font`, `.font_file`, `.font_family`, `.system_fonts`, `.shortcuts`, `.texts`, `.themes`, `.theme_mode`, `.density`, `.rendering`, `.keep_running` | Settings of `App`. See [Application](design-0.3-app.md#what-belongs-to-app) |
 | `cx.open_window(options, &entity)` | Opens a window. Returns a `WindowHandle` |
-| `WindowOptions::new(title)` | The title can be a `&Value`. `size`, `min_size`, `max_size`, `background`, `fullscreen`, `resizable`, `frame`, `always_on_top`, `saved_as(name)`, `theme`, `video` |
+| `WindowOptions::new(title)` | The title can be a `&Value`. `size`, `min_size`, `max_size`, `background`, `fullscreen`, `resizable`, `frame`, `always_on_top`, `saved_as(name)`, `commands_from(&element)`, `theme`, `video` |
 | `cx.window()` | The `WindowHandle` of this listener. `None` if no window shows the view, as in a message from another thread |
 | `window.focus()`, `close()`, `request_close()`, `is_open()` | |
 | `window.position()` | Where the window is. `None` on Wayland and in a browser. It follows no value |

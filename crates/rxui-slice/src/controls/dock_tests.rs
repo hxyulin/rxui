@@ -1,8 +1,8 @@
 //! Tests of [`dock`].
 use super::{testing::Log, *};
 use crate::{
-    Entity, Find, Icon, Key, KeyEvent, MenuItem, Modifiers, PointerButton, Role, Side, TestUi, Ui,
-    Value, View, WindowId, theme,
+    Command, Entity, Find, Icon, Key, KeyEvent, MenuItem, Modifiers, PointerButton, Role, Side,
+    TestUi, Ui, Value, View, WindowId, theme,
 };
 
 const HALF: SplitPosition = SplitPosition::Fraction(0.5);
@@ -735,4 +735,178 @@ fn sides_are_those_of_the_target() {
         assert!(state.move_panel("a", DockTarget::Beside("d", side)));
         assert!(main(&state).contains(layout), "{side:?} {}", main(&state));
     }
+}
+
+/// A view around the dock with commands, and a panel with one of its own.
+struct Shell {
+    state: DockState,
+    save: Command,
+    wide: Command,
+    is_changed: Value<bool>,
+    question: Value<Option<u8>>,
+    log: Log,
+}
+impl View for Shell {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let is_changed = |this: &Self| this.is_changed.get();
+        ui.on_mount(|this, cx| {
+            let file = crate::Menu::new("File").item(MenuItem::command(&this.save));
+            cx.set_menus(crate::MenuBar::new().menu(file));
+        });
+        ui.column()
+            .fill_width()
+            .fill_height()
+            .on_command_when(&self.save, is_changed, |this, _| this.log.add("page"))
+            .on_command(&self.wide, |_, cx| {
+                cx.window().expect("a key ran it").set_fullscreen(true);
+            })
+            .show(|ui| {
+                ui.button("Disk").command(&self.save);
+                ui.add(dock(&self.state));
+                ui.dialog(&self.question, |_, _, ui| {
+                    ui.button("Yes");
+                });
+            });
+    }
+}
+struct Editor {
+    save: Command,
+    is_own: Value<bool>,
+    question: Value<Option<u8>>,
+    log: Log,
+}
+impl View for Editor {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.part(|this, ui| {
+            let mut all = ui.column();
+            if this.is_own.get() {
+                all = all.on_command(&this.save, |this, _| this.log.add("panel"));
+            }
+            all.show(|ui| {
+                ui.button("Editor");
+                ui.dialog(&this.question, |_, _, ui| {
+                    ui.button("No");
+                });
+            });
+        });
+    }
+}
+#[test]
+fn commands_of_the_page_work_in_all_windows() {
+    let log = Log::default();
+    let save = Command::new("Save").with_shortcut(Key::Char('s').with_command());
+    let wide = Command::new("Wide").with_shortcut(Key::F(2));
+    let editor = Entity::new(Editor {
+        save: save.clone(),
+        is_own: Value::new(false),
+        question: Value::default(),
+        log: log.clone(),
+    });
+    let state = DockState::new(DockNode::tabs(["editor", "other"]));
+    state.add("editor", DockPanel::new("Editing", &editor));
+    state.add("other", DockPanel::new("Other", &note("other")));
+    let shell = Shell {
+        state: state.clone(),
+        save: save.clone(),
+        wide,
+        is_changed: Value::new(true),
+        question: Value::default(),
+        log: log.clone(),
+    };
+    let mut t = TestUi::new(shell, [601., 401.]);
+    let key = Key::Char('s').with_command();
+    let main = t.current();
+    t.click("Editor");
+    assert!(t.key(key));
+    assert_eq!(log.take(), "page");
+
+    state.move_panel("editor", DockTarget::Window);
+    t.settle();
+    let own = t.windows()[1];
+    t.switch_to(own);
+    t.click("Editor");
+    assert!(t.key(key) && save.is_enabled());
+    t.choose_menu("Save");
+    assert_eq!(log.take(), "page page");
+    // The listener runs for the window of its view.
+    assert!(t.key(Key::F(2)));
+    assert!(!t.wishes().is_fullscreen);
+    t.switch_to(main);
+    assert!(t.wishes().is_fullscreen);
+    t.switch_to(own);
+
+    // The key and the menu follow the page, also before it has drawn a frame.
+    t.read(|shell| shell.is_changed.set(false));
+    assert!(t.window().key_pressed(key));
+    assert_eq!(log.take(), "");
+    t.settle();
+    assert!(!save.is_enabled());
+    t.read(|shell| shell.is_changed.set(true));
+    t.settle();
+    assert!(save.is_enabled());
+
+    // A dialog of the main window covers its commands.
+    t.read(|shell| shell.question.set(Some(1)));
+    t.settle();
+    assert!(!save.is_enabled() && !t.key(key));
+    t.read(|shell| shell.question.set(None));
+    t.settle();
+    assert!(save.is_enabled());
+    // One of the panel keeps the keys, as in the main window.
+    editor.read(|editor| editor.question.set(Some(1)));
+    t.settle();
+    assert!(!t.key(key));
+    editor.read(|editor| editor.question.set(None));
+    t.settle();
+    assert_eq!(log.take(), "");
+
+    // What the panel handles itself does not leave it.
+    editor.read(|editor| editor.is_own.set(true));
+    t.settle();
+    t.click("Editor");
+    assert!(t.key(key));
+    assert_eq!(log.take(), "panel");
+    assert!(!t.window().needs_frame());
+    assert_eq!(t.warnings(), []);
+}
+#[test]
+fn a_panel_decides_about_its_window() {
+    let state = DockState::new(DockNode::row(
+        SplitPosition::Fraction(0.5),
+        DockNode::tabs(["a"]),
+        DockNode::tabs(["b", "c"]),
+    ));
+    let title = Value::new("Log of today".to_owned());
+    let log = DockPanel::new("Log", &note("the log")).window_title(&title);
+    state.add("a", DockPanel::new("A", &note("the a")));
+    state.add("b", log.window(|options| options.size([700., 300.])));
+    state.add("c", DockPanel::new("C", &note("the c")));
+    let (mut t, _) = desk(&state);
+    t.grab((Role::Tab, "Log"));
+    t.drag_outside();
+    t.release();
+    assert_eq!(state.layout().windows[0].size, [700., 300.]);
+    let own = t.windows()[1];
+    t.switch_to(own);
+    assert_eq!(t.wishes().title, "Log of today");
+    title.set("Log".into());
+    t.settle();
+    assert_eq!(t.wishes().title, "Log");
+    // The title follows the panel that shows.
+    state.move_panel("c", DockTarget::Tab("b", 1));
+    t.settle();
+    assert_eq!(t.wishes().title, "C");
+
+    // The size from a stored layout counts more.
+    t.resize([500., 350.]);
+    state.open("b");
+    t.settle();
+    let stored = state.layout();
+    assert_eq!(stored.windows[0].size, [500., 350.]);
+    state.reset();
+    t.settle();
+    assert_eq!(t.windows().len(), 1);
+    state.set_layout(&stored);
+    t.settle();
+    assert_eq!(state.layout().windows[0].size, [500., 350.]);
 }

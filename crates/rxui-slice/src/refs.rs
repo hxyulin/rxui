@@ -40,6 +40,11 @@ impl ElementRef {
         let here = places.iter().find(|p| p.0 == CURRENT.get());
         here.or(places.first()).copied()
     }
+    /// The element in another window than this one, with that window.
+    pub(crate) fn place_outside(&self, window: u16) -> Option<(u16, Named)> {
+        let places = self.0.borrow();
+        places.iter().find(|p| p.0 != window).copied()
+    }
     /// The element in one window.
     pub(crate) fn place_in(&self, window: u16) -> Option<Named> {
         let places = self.0.borrow();
