@@ -225,6 +225,21 @@ fn a_mode_without_text_gets_only_keys() {
     assert!(seen(&t).last().unwrap().contains(r#"text: """#));
 }
 #[test]
+#[cfg(feature = "native")]
+fn an_input_method_stays_while_the_caret_has_no_line() {
+    let mut t = open("ab", [2, 2]);
+    let before = t.window().caret_rect();
+    assert_eq!(before, Some([10., 0., 0., 13.]));
+    // The lines are those of the last frame, and do not reach the caret.
+    assert!(t.window().text_committed("cd"));
+    assert_eq!(t.window().caret_rect(), None);
+    assert!(t.window().takes_composition());
+    assert_eq!(Some(t.window().caret_place(before)), before);
+    assert_eq!(t.window().caret_place(None)[..2], [0., 0.]);
+    t.frame();
+    assert_eq!(t.window().caret_place(before), [20., 0., 0., 13.]);
+}
+#[test]
 fn nothing_asks_while_nothing_changes() {
     let mut t = open("ab", [1, 1]);
     t.settle();

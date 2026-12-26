@@ -222,7 +222,7 @@ impl Keyboard {
             // It starts again below.
             native.set_ime_allowed(false);
         }
-        let caret = (window.caret_rect()).filter(|_| window.takes_composition());
+        let caret = (window.takes_composition()).then(|| window.caret_place(self.caret));
         if caret == self.caret {
             return is_over;
         }

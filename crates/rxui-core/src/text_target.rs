@@ -408,15 +408,19 @@ impl Window {
         if text.is_empty() && old.is_none() {
             return true;
         }
-        let chosen = range.or_else(|| old.and_then(|old| old.range));
+        let chosen = range.or_else(|| old.as_ref()?.range.clone());
         let inside = |at: usize| text.floor_char_boundary(at);
         let selection = inside(selection.start.min(selection.end))..inside(selection.end);
-        if !text.is_empty() {
-            target.composition.replace(Some(Composition {
-                text: text.to_owned(),
-                selection: selection.clone(),
-                range: chosen.clone(),
-            }));
+        let new = (!text.is_empty()).then(|| Composition {
+            text: text.to_owned(),
+            selection: selection.clone(),
+            range: chosen.clone(),
+        });
+        // Wayland repeats it.
+        let is_same = new == old;
+        *target.composition.borrow_mut() = new;
+        if is_same {
+            return true;
         }
         let range = chosen.unwrap_or_else(|| target.context().selection());
         self.tree.note(e);
@@ -495,8 +499,8 @@ impl Window {
     #[cfg(all(target_os = "macos", feature = "native"))]
     pub(crate) fn system_text(&self) -> Option<SystemText> {
         let state = self.text_state()?;
-        let caret = self.caret_rect()?;
         let e = self.focused()?;
+        let caret = self.caret_place(None);
         let (at, scale) = self.tree.window_place(e);
         Some(SystemText {
             state,
@@ -592,6 +596,16 @@ impl Window {
         let local = [0, 1].map(|a| (at[a] - from[a]) / scale);
         let lines = self.tree.shown_lines(e);
         (scale > 0.).then(|| position_at(&lines, local))?
+    }
+    /// Where an input method shows its window. A caret that no line has is out of view, or its line
+    /// comes with the next frame, so the place before counts. A target without any is at its corner.
+    #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+    pub(crate) fn caret_place(&self, before: Option<[f32; 4]>) -> [f32; 4] {
+        let corner = || {
+            let e = self.focused().unwrap_or_default();
+            self.rect_in_window(e, [0., 0., 1., 16.])
+        };
+        self.caret_rect().or(before).unwrap_or_else(corner)
     }
     fn rect_in_window(&self, e: u32, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
         let (at, scale) = self.tree.window_place(e);

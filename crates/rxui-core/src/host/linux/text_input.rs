@@ -185,6 +185,8 @@ pub(super) struct InputMethod {
     surface: Option<WlSurface>,
     /// None while it is off.
     told: Option<Told>,
+    /// Where the caret was last.
+    place: Option<[f32; 4]>,
     commits: u32,
     /// The change that comes next is from the input method.
     is_own_change: bool,
@@ -200,6 +202,7 @@ impl InputMethod {
             listener: None,
             surface: None,
             told: None,
+            place: None,
             commits: 0,
             is_own_change: false,
             is_behind: false,
@@ -253,12 +256,13 @@ impl InputMethod {
             self.object.disable();
             self.commit();
         }
-        let is_own_change = std::mem::take(&mut self.is_own_change);
         if std::mem::take(&mut self.is_behind) && self.told.is_some() {
             return;
         }
-        let rect = window.caret_rect().filter(|_| window.takes_composition());
-        let new = rect.map(|[x, y, w, h]| {
+        let is_own_change = std::mem::take(&mut self.is_own_change);
+        let new = window.takes_composition().then(|| {
+            let [x, y, w, h] = window.caret_place(self.place);
+            self.place = Some([x, y, w, h]);
             let around = window
                 .text_state()
                 .unwrap_or_default()
@@ -270,6 +274,9 @@ impl InputMethod {
                 rect: [x, y, w.max(1.), h].map(|v| v.round() as i32),
             }
         });
+        if new.is_none() {
+            self.place = None;
+        }
         if new == self.told {
             return;
         }
