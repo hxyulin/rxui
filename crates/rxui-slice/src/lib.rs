@@ -51,6 +51,7 @@ mod history;
 mod host;
 mod hover;
 mod icon;
+mod image;
 mod input;
 mod key;
 mod layout;
@@ -128,6 +129,7 @@ pub use heights::RowHeight;
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
 pub use host::{App, AppError, AppIcon};
 pub use icon::{Icon, IconError};
+pub use image::{Image, ImageError, ImageFit};
 pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent, WheelPhase};
 pub use list::{DerivedList, ListValue, Row, RowId, StoredList};
 pub use menu::{Menu, MenuBar, MenuEntry, MenuItem, MenuRole};

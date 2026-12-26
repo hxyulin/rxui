@@ -724,6 +724,8 @@ impl Window {
                 true => self.tree.set_text(e, self.out.as_str()),
                 false => self.tree.set_rich(e, self.out.as_str(), &self.out.spans),
             }
+        } else if let Setting::Image = setting {
+            self.tree.set_image(e, self.out.image.take());
         } else {
             let mut style = *self.tree.named_style(e);
             setting.apply(&mut style);
@@ -863,6 +865,7 @@ impl Window {
                 signature = reads.signature;
                 match setting {
                     Setting::Text => node.text = self.out.words(),
+                    Setting::Image => node.text = Words::of_image(self.out.image.take()),
                     _ => setting.apply(&mut node.style),
                 }
             }
@@ -949,7 +952,7 @@ impl Window {
         if let Some(references) = &node.references {
             self.set_motion(e, references);
         }
-        self.tree.set_rich(e, node.text.as_str(), node.text.spans());
+        self.tree.set_words(e, &node.text);
         self.tree.set_style(e, &node.style);
         let needs_extra = has_content
             || !binds.is_empty()
@@ -1441,7 +1444,7 @@ impl Window {
                     let style = *self.tree.styles.named(a.style);
                     self.tree.set_style(e, &style);
                     if !has_bound_text {
-                        self.tree.set_rich(e, a.text.as_str(), a.text.spans());
+                        self.tree.set_words(e, &a.text);
                     }
                 }
             }
@@ -1914,6 +1917,9 @@ impl Window {
             match setting {
                 Setting::Text if is_new => {
                     self.tree.texts[e as usize] = self.out.words();
+                }
+                Setting::Image if is_new => {
+                    self.tree.texts[e as usize] = Words::of_image(self.out.image.take());
                 }
                 _ if is_new => {
                     let mut style = *self.tree.named_style(e);

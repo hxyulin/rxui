@@ -76,7 +76,7 @@ are rounded, first the dashboard and then the HUD.
 | Docking | 2,820 | 290 / 0 | Built, with [`dock`](design-0.3-docking.md#the-dock) | Tree, workspace and native drag |
 | Theme | 1,720 | 1,540 / 70 | Built | Almost all data and rules |
 | Icons | 1,110 | 340 / 0 | Built | Data and SVG paths |
-| Images | 290 | 0 / 20 | Video built, images missing | Nothing |
+| Images | 290 | 0 / 20 | [Built](design-0.3-images.md) | Nothing |
 | Animation | 1,160 | 10 / 0 | Built with springs | Springs |
 | Custom drawing | 290 and `rxui-draw` | 640 / 180 | Built as `ui.canvas` | Nothing |
 | Tasks | 1,080 | 150 / 0 | Built | Almost all |
@@ -101,7 +101,6 @@ of 0.2. So most of them have to be translated like an application, with the same
 | Opening and showing files with other programs | Dashboard | Move the module |
 | `ui.wrap()` and `ui.grid()` | Dashboard, 15 uses | Named |
 | Inspector and hot reload | Development | [Designed](design-0.3-tools.md) |
-| Images | HUD, 20 uses | Not designed |
 
 Neither application needs pinch, an own editor that takes an input method, or a host for Windows.
 
@@ -190,7 +189,7 @@ the same speed, and its result does not have to be thrown away.
 1. The slice becomes `rxui`. This is a decision of the owner.
 2. **The HUD can move.** It uses the canvas, the input of the host, `cx.sender`, video, own fonts and `App`. A text
    above video has `theme::TEXT_SHADOW`, which somebody has to judge with a real video.
-3. Images. **The HUD can run fully.**
+3. **The HUD can run fully.** Images are built.
 4. Opening files with other programs and `ui.wrap()`. **The dashboard can run fully.** Its pages can start before.
 5. Inspector and `rxui dev`.
 6. What neither application uses. It can come after 0.3.0.
@@ -217,6 +216,7 @@ the dashboard, where the first five rows cover about 4,000 places.
 | Inputs with rules | `on_change` stores the text | `on_propose` checks the text and sets the value | Person |
 | Popups | A condition in `view` | `ui.popup` or `ui.dialog` with a value | Person |
 | Custom elements | `CustomElement::paint` | `ui.canvas` | Person |
+| Images | `image(source)`, `ImageFit::Stretch` | `ui.image(&image)`, `ImageFit::Fill` | Tool |
 | Results of tasks | A completion for each call | The same with `cx.spawn` and `cx.spawn_blocking` | Tool |
 
 ### State and views

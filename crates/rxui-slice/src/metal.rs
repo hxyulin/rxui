@@ -10,14 +10,16 @@
 
 mod buffer;
 mod glyphs;
+mod images;
 mod offscreen;
 mod video;
 
 use crate::{
+    image::{Image, Textures},
     scene::{
         Backend, Counts, Draw, Frame, GlyphTexture, GlyphUpload, Instance, Nv12, Space, VideoId,
     },
-    valid::{spaces_are_valid, tables_are_complete},
+    valid::{image_levels_are_valid, spaces_are_valid, tables_are_complete},
 };
 use buffer::SharedBuffer;
 use glyphs::Glyphs;
@@ -36,7 +38,7 @@ use objc2_metal::{
 };
 pub use offscreen::OffscreenTexture;
 use rustc_hash::FxHashMap;
-use std::{collections::VecDeque, ffi::c_void, ops::Range, ptr::NonNull, sync::Arc};
+use std::{collections::VecDeque, ffi::c_void, ops::Range, ptr::NonNull, rc::Rc, sync::Arc};
 use video::{Keep, Video};
 
 type Device = ProtocolObject<dyn MTLDevice>;
@@ -157,6 +159,7 @@ pub struct MetalScene {
     /// Instances of the last frame.
     instances: u32,
     colors: Vec<[f32; 4]>,
+    images: Vec<Rc<Texture>>,
     version: u64,
 }
 
@@ -174,6 +177,7 @@ pub struct Metal {
     /// In place of a texture that has no content yet.
     blank: Glyphs,
     videos: FxHashMap<VideoId, Video>,
+    images: Textures<Texture>,
     frame: u64,
     /// All frames up to this one have ended.
     finished: u64,
@@ -236,6 +240,7 @@ impl Metal {
             glyph_size: 0,
             blank,
             videos: FxHashMap::default(),
+            images: Textures::default(),
             frame: 0,
             finished: 0,
             running: VecDeque::new(),
@@ -422,6 +427,12 @@ impl Metal {
         };
         self.write_instances(scene, next, frame, &mut counts)?;
         self.write_tables(scene, next, frame, &mut counts)?;
+        let make = |image: &Image, first: u32, levels: u32| {
+            let pixels = (first..first + levels).map(|level| image.level(level).1.len() as u64);
+            counts.bytes += pixels.sum::<u64>();
+            images::texture(&self.device, image, first, levels)
+        };
+        (self.images).follow(frame.draws, &mut scene.images, images::LIMIT, make)?;
         let commands = self.queue.commandBuffer().ok_or(MetalError::OutOfMemory)?;
         self.encode(scene, next, frame, &target, &commands, &mut counts)?;
         if let Some(drawable) = target.present {
@@ -633,27 +644,46 @@ impl Metal {
             encoder.setVertexBuffer_offset_atIndex(Some(tables.raw()), 0, 3);
         }
         let mut bound = None;
+        let mut images = scene.images.iter();
+        let mut has_glyphs = false;
         for draw in frame.draws {
             match draw {
-                Draw::Instances(range) => {
+                Draw::Instances(_) | Draw::Image { .. } => {
+                    let range = match draw {
+                        Draw::Instances(range) => range.clone(),
+                        Draw::Image { at, .. } => *at..at + 1,
+                        Draw::Video { .. } => continue,
+                    };
                     if range.is_empty() {
                         continue;
                     }
                     if bound != Some(false) {
                         encoder.setRenderPipelineState(&pipelines.instances);
-                        let [mask, color] = &self.glyphs;
+                        let [mask, _] = &self.glyphs;
                         let mask = mask.as_ref().unwrap_or(&self.blank).texture();
-                        let color = color.as_ref().unwrap_or(&self.blank).texture();
-                        // SAFETY: As above. Both textures can be sampled as floats. The
+                        // SAFETY: As above. The texture can be sampled as floats. The
                         // vertex shader leaves out a path or series whose points are not in
                         // the buffer.
                         unsafe {
                             encoder.setFragmentBuffer_offset_atIndex(Some(instances.raw()), 0, 0);
                             encoder.setVertexBuffer_offset_atIndex(Some(instances.raw()), 0, 1);
                             encoder.setFragmentTexture_atIndex(Some(mask), 0);
-                            encoder.setFragmentTexture_atIndex(Some(color), 1);
                         }
                         bound = Some(false);
+                        has_glyphs = false;
+                    }
+                    let texture = match draw {
+                        Draw::Image { .. } => images.next().map(|image| &**image),
+                        _ if has_glyphs => None,
+                        _ => {
+                            let color = self.glyphs[1].as_ref().unwrap_or(&self.blank);
+                            Some(color.texture())
+                        }
+                    };
+                    has_glyphs = !matches!(draw, Draw::Image { .. });
+                    if let Some(texture) = texture {
+                        // SAFETY: As above. The texture can be sampled as floats.
+                        unsafe { encoder.setFragmentTexture_atIndex(Some(texture), 1) };
                     }
                     // SAFETY: `check_frame` made sure that the range is within
                     // `frame.instances`, which the buffer holds.
@@ -835,6 +865,9 @@ fn check_frame(frame: &Frame<'_>) -> Result<(), MetalError> {
     let draws = frame.draws.iter().all(|draw| match draw {
         Draw::Instances(range) => range.start <= range.end && range.end <= frame.instances,
         Draw::Video { .. } => true,
+        Draw::Image { image, at, levels } => {
+            *at < frame.instances && image_levels_are_valid(image, levels)
+        }
     });
     (writes && draws && spaces_are_valid(frame))
         .then_some(())

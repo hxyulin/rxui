@@ -269,6 +269,7 @@ impl Tree {
                     }
                 }
             }
+            Kind::Image => self.image_size(e, &style, limit),
             Kind::Row => self.line::<false>(text, e, 0, &style, limit),
             Kind::Column | Kind::Popup | Kind::Dialog => {
                 self.line::<false>(text, e, 1, &style, limit)
@@ -365,6 +366,7 @@ impl Tree {
                     | Kind::Label
                     | Kind::Button
                     | Kind::Spacer
+                    | Kind::Image
                     | Kind::Group
             );
             count += (a.kind != Kind::Group) as u32;
@@ -374,7 +376,9 @@ impl Tree {
                 && b.flags & (flag::LAYOUT | NATURAL) == 0
                 && !tree.may_have_spaces(e)
                 && (b.flags & flag::STEADY != 0
-                    || tree.texts[e as usize].as_bytes() == tree.texts[like as usize].as_bytes())
+                    || a.kind != Kind::Image
+                        && tree.texts[e as usize].as_bytes()
+                            == tree.texts[like as usize].as_bytes())
         });
         if !is_same {
             return false;
@@ -434,6 +438,37 @@ impl Tree {
             let size = style.size[a].exact(limit[a]);
             size.map(|size| style.clamp(a, size))
         })
+    }
+    /// An image has one unit per pixel. With one side given, or with less room, it keeps its
+    /// proportions.
+    fn image_size(&mut self, e: u32, style: &LayoutStyle, limit: [f32; 2]) -> [f32; 2] {
+        let border = self.style(e).look.borders;
+        let padding = sides(&style.padding);
+        let around = [0, 1].map(|a| padding[a] + border[a] + border[a + 2]);
+        let exact = Self::exact(style, limit);
+        let is_fixed =
+            |a: usize| style.size[a].kind == Length::FIXED || !self.has(e, flag::NATURAL[a]);
+        if exact[0].is_some() && exact[1].is_some() && is_fixed(0) && is_fixed(1) {
+            self.heads[e as usize].flags |= flag::STEADY;
+        }
+        let image = self.texts[e as usize].image();
+        let natural = image.map_or([0.; 2], |image| image.size().map(|v| v as f32));
+        let mut scale = f32::INFINITY;
+        for a in (0..2).filter(|&a| natural[a] > 0.) {
+            let most = match (exact[a], style.size[a].kind) {
+                (Some(size), _) => size,
+                (_, Length::SHRINK) => limit[a].min(style.max[a]),
+                _ => style.max[a],
+            };
+            scale = scale.min((most - around[a]).max(0.) / natural[a]);
+        }
+        if exact == [None; 2] {
+            scale = scale.min(1.);
+        }
+        if !scale.is_finite() {
+            scale = 1.;
+        }
+        [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a] * scale + around[a])))
     }
     fn text_size(
         &mut self,

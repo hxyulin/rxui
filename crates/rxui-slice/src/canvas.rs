@@ -1,5 +1,6 @@
 //! Shapes that an application draws itself.
 use crate::{
+    image::Image,
     scene::{Color, Instance, Kind},
     series::Series,
     style::Align,
@@ -282,6 +283,12 @@ impl Plot {
 enum Shape {
     /// A box, a line or an arc.
     Instance(Instance),
+    Image {
+        instance: Instance,
+        image: Image,
+        /// Number of its instance among those of the element.
+        slot: u32,
+    },
     Path {
         instance: Instance,
         points: Range<u32>,
@@ -311,6 +318,7 @@ pub(crate) struct Drawing {
     text: String,
     /// The first shape of each target, its end, and its number.
     targets: Vec<(u32, u32, u32)>,
+    has_images: bool,
 }
 
 /// Draws shapes in the area of an element. See [`Ui::canvas`](crate::Ui::canvas).
@@ -409,6 +417,30 @@ impl Canvas {
                 ..Instance::default()
             },
         );
+    }
+    /// Draws all of an image into a rectangle: left, top, width and height. A radius makes round
+    /// corners. So an image can be an icon in full color.
+    ///
+    /// The rectangle decides the proportions; see [`Image::size`]. A transform moves and scales
+    /// it, but a rotation does not turn the image, as with a text.
+    pub fn image(&mut self, image: &Image, [x, y, w, h]: [f32; 4], radius: f32) {
+        let scale = self.transform.size();
+        let [left, top] = self.transform.apply([x, y]);
+        // It turns around its middle.
+        let [middle_x, middle_y] = self.transform.apply([x + w / 2., y + h / 2.]);
+        let [left, top] = match self.transform.turn[1] == 0. {
+            true => [left, top],
+            false => [middle_x - w * scale / 2., middle_y - h * scale / 2.],
+        };
+        let rect = [left, top, w * scale, h * scale];
+        if is_finite(&rect) && radius.is_finite() && rect[2] > 0. && rect[3] > 0. {
+            self.drawing.has_images = true;
+            self.drawing.shapes.push(Shape::Image {
+                instance: image_instance(rect, [radius * scale; 4], [1.; 2], 0),
+                image: image.clone(),
+                slot: 0,
+            });
+        }
     }
     /// Draws the outline of a rectangle: left, top, width and height. Its line is half inside and half
     /// outside. A radius makes round corners. After a rotation, they are round only by the line.
@@ -662,7 +694,7 @@ impl Drawing {
     }
     fn is_hit(&self, shape: &Shape, at: Point) -> bool {
         let (instance, points) = match shape {
-            Shape::Instance(instance) => (instance, &[][..]),
+            Shape::Instance(instance) | Shape::Image { instance, .. } => (instance, &[][..]),
             Shape::Path { instance, points } => (
                 instance,
                 &self.points[points.start as usize..points.end as usize],
@@ -745,6 +777,18 @@ impl Drawing {
                         ..
                     },
                 ) => (a, b, c) == (x, y, z),
+                (
+                    Shape::Image {
+                        instance: a,
+                        image: b,
+                        ..
+                    },
+                    Shape::Image {
+                        instance: x,
+                        image: y,
+                        ..
+                    },
+                ) => (a, b) == (x, y),
                 (a, b) => a == b,
             })
     }
@@ -767,6 +811,13 @@ impl Drawing {
                     space_kind: instance.space_kind | space,
                     ..*instance
                 }),
+                Shape::Image { instance, slot, .. } => {
+                    *slot = (out.len() - first) as u32;
+                    out.push(Instance {
+                        space_kind: instance.space_kind | space,
+                        ..*instance
+                    });
+                }
                 Shape::Path { instance, points } => {
                     out.push(Instance {
                         space_kind: instance.space_kind | space,
@@ -826,6 +877,18 @@ impl Drawing {
         }
         shaped
     }
+    /// All images, with the number of their instance and the instance itself.
+    pub fn images(&self) -> impl Iterator<Item = (u32, &Instance, &Image)> {
+        let shapes = self.shapes.iter().filter(|_| self.has_images);
+        shapes.filter_map(|shape| match shape {
+            Shape::Image {
+                instance,
+                image,
+                slot,
+            } => Some((*slot, instance, image)),
+            _ => None,
+        })
+    }
     /// Gives the entries that new samples change to `write`, with their places among those of
     /// the element.
     pub fn write_samples(&mut self, mut write: impl FnMut(u32, &[Instance])) {
@@ -864,6 +927,23 @@ impl Drawing {
             }
             *written = known;
         }
+    }
+}
+/// The instance for an image. `shares` is how much of it shows on each axis.
+pub(crate) fn image_instance(
+    rect: [f32; 4],
+    radii: [f32; 4],
+    shares: [f32; 2],
+    space: u32,
+) -> Instance {
+    let [width, height] = shares.map(|share| Color(share.to_bits()));
+    Instance {
+        rect,
+        shape: radii,
+        color: width,
+        border_color: height,
+        space_kind: Instance::pack(space, Kind::Image),
+        ..Instance::default()
     }
 }
 /// The first two entries of a series with a point for each `every` samples.

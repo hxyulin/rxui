@@ -5,6 +5,7 @@
 mod uploads;
 
 use crate::{
+    image::{Image, Textures},
     scene::{
         Backend, Counts, Draw, Frame, GlyphTexture, GlyphUpload, Instance, Nv12, Space, VideoId,
     },
@@ -15,6 +16,7 @@ use std::{
     fmt,
     ops::Range,
     pin::Pin,
+    rc::Rc,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
@@ -274,6 +276,7 @@ pub struct WebGpuScene {
     video_draws: Vec<VideoDraw>,
     written_video_draws: Vec<VideoDraw>,
     video_buffer: Option<wgpu::Buffer>,
+    images: Vec<Rc<wgpu::BindGroup>>,
 }
 
 /// Draws frames with wgpu.
@@ -295,6 +298,7 @@ pub struct WebGpu {
     /// In place of a texture that has no content yet.
     blank: wgpu::Texture,
     videos: FxHashMap<VideoId, Video>,
+    images: Textures<wgpu::BindGroup>,
     /// Frames that have not ended and read the memory of somebody else.
     lent: Arc<AtomicU32>,
     /// Set if the device belongs to a program with callbacks of its own.
@@ -472,6 +476,8 @@ impl WebGpu {
                 label: Some("RXUI scene"),
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
+                // For images. All else has one level.
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
                 ..Default::default()
             }),
             reports,
@@ -480,6 +486,7 @@ impl WebGpu {
             glyph_group: None,
             blank: create_texture(device, wgpu::TextureFormat::R8Unorm, [1, 1]),
             videos: FxHashMap::default(),
+            images: Textures::default(),
             lent: Arc::default(),
             scopes: None,
             uploads: Uploads::default(),
@@ -633,6 +640,7 @@ impl WebGpu {
         }
         self.write_tables(scene, frame, writer, &mut counts);
         self.write_video_draws(scene, frame, writer, &mut counts);
+        self.take_images(scene, frame, &mut counts)?;
         self.uploads = uploads;
         self.encode(scene, frame, target, pipelines, encoder, &mut counts);
         self.check()?;
@@ -854,6 +862,35 @@ impl WebGpu {
         }
         Ok(())
     }
+    /// Makes the textures of new images. The smaller copies come from the CPU, so all backends have
+    /// the same ones.
+    fn take_images(
+        &mut self,
+        scene: &mut WebGpuScene,
+        frame: &Frame<'_>,
+        counts: &mut Counts,
+    ) -> Result<(), WebGpuError> {
+        let (device, queue) = (&self.device, &self.queue);
+        let limit = device.limits().max_texture_dimension_2d;
+        let make = |image: &Image, first: u32, count: u32| {
+            let ([width, height], _) = image.level(first);
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                mip_level_count: count,
+                ..texture_descriptor(wgpu::TextureFormat::Rgba8UnormSrgb, [width, height])
+            });
+            for at in 0..count {
+                let ([width, height], pixels) = image.level(first + at);
+                write_level(queue, &texture, at, [0, 0, width, height], pixels);
+                counts.bytes += pixels.len() as u64;
+            }
+            Ok(bind_textures(
+                device,
+                &self.layouts[1],
+                [&self.blank, &texture],
+            ))
+        };
+        (self.images).follow(frame.draws, &mut scene.images, limit, make)
+    }
     fn write_video_draws(
         &self,
         scene: &mut WebGpuScene,
@@ -924,6 +961,8 @@ impl WebGpu {
             pass.set_bind_group(0, scene.tables.as_ref(), &[]);
             let mut bound = None;
             let mut videos = 0;
+            let mut images = scene.images.iter();
+            let mut has_glyphs = false;
             for draw in frame.draws {
                 match draw {
                     Draw::Instances(range) => {
@@ -935,10 +974,26 @@ impl WebGpu {
                         if bound != Some(false) {
                             pass.set_pipeline(&pipelines.instances);
                             pass.set_vertex_buffer(0, instances.slice(..));
-                            pass.set_bind_group(1, self.glyph_group.as_ref(), &[]);
                             bound = Some(false);
                         }
+                        if !std::mem::replace(&mut has_glyphs, true) {
+                            pass.set_bind_group(1, self.glyph_group.as_ref(), &[]);
+                        }
                         pass.draw(0..4, range.clone());
+                    }
+                    Draw::Image { at, .. } => {
+                        let (Some(image), Some(instances)) = (images.next(), &scene.instances)
+                        else {
+                            continue;
+                        };
+                        if bound != Some(false) {
+                            pass.set_pipeline(&pipelines.instances);
+                            pass.set_vertex_buffer(0, instances.slice(..));
+                            bound = Some(false);
+                        }
+                        pass.set_bind_group(1, &**image, &[]);
+                        has_glyphs = false;
+                        pass.draw(0..4, *at..at + 1);
                     }
                     Draw::Video { video, .. } => {
                         let (Some(video), Some(draws), Some(pipeline)) = (
@@ -954,6 +1009,7 @@ impl WebGpu {
                             bound = Some(true);
                         }
                         pass.set_bind_group(1, &video.group, &[]);
+                        has_glyphs = false;
                         pass.draw(0..4, videos..videos + 1);
                         videos += 1;
                     }
@@ -967,7 +1023,7 @@ impl WebGpu {
         let keeps: Vec<Keep> = (frame.draws.iter())
             .filter_map(|draw| match draw {
                 Draw::Video { video, .. } => self.videos.get(video)?.keep.clone(),
-                Draw::Instances(_) => None,
+                Draw::Instances(_) | Draw::Image { .. } => None,
             })
             .collect();
         let lent = (!keeps.is_empty()).then(|| {
@@ -1121,9 +1177,15 @@ fn create_buffer(device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages) ->
 fn create_texture(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
-    [width, height]: [u32; 2],
+    size: [u32; 2],
 ) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
+    device.create_texture(&texture_descriptor(format, size))
+}
+fn texture_descriptor(
+    format: wgpu::TextureFormat,
+    [width, height]: [u32; 2],
+) -> wgpu::TextureDescriptor<'static> {
+    wgpu::TextureDescriptor {
         label: Some("RXUI scene"),
         size: wgpu::Extent3d {
             width,
@@ -1137,18 +1199,22 @@ fn create_texture(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
         texture_binding_view_dimension: None,
-    })
+    }
 }
-fn write_texture(
+fn write_texture(queue: &wgpu::Queue, texture: &wgpu::Texture, rect: [u32; 4], pixels: &[u8]) {
+    write_level(queue, texture, 0, rect, pixels);
+}
+fn write_level(
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
+    mip_level: u32,
     [x, y, width, height]: [u32; 4],
     pixels: &[u8],
 ) {
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture,
-            mip_level: 0,
+            mip_level,
             origin: wgpu::Origin3d { x, y, z: 0 },
             aspect: wgpu::TextureAspect::All,
         },

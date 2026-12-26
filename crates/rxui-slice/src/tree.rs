@@ -6,6 +6,7 @@ use crate::{
     each::Each,
     edit::Input,
     follow::{Follower, new_birth},
+    image::Image,
     input::Named,
     key::KeyId,
     movable::{Focused, Homes, Left, Movable, Store},
@@ -60,6 +61,8 @@ pub(crate) enum Kind {
     Group,
     /// Content that can move to another place or window, with its children above each other.
     Movable,
+    /// Pixels in full color.
+    Image,
 }
 impl Kind {
     pub fn style(self) -> Style {
@@ -528,7 +531,7 @@ impl Tree {
             spaces: 0,
         };
         self.geometry[i] = NO_GEOMETRY;
-        self.texts[i] = text;
+        Words::put(&mut self.texts[i], text);
         let look = &self.styles.get(style).look;
         if kind.has_space() || look.grouped != 0 || look.clip != 0 {
             self.update_spaces_of(e);
@@ -653,7 +656,7 @@ impl Tree {
         self.leave_room(e);
         let head = std::mem::replace(&mut self.heads[i], UNUSED);
         self.styles.release(head.style);
-        self.texts[i] = Words::EMPTY;
+        Words::put(&mut self.texts[i], Words::EMPTY);
         if head.flags & (flag::NATURAL[0] | flag::NATURAL[1]) != 0 {
             self.fitted.remove(&e);
         }
@@ -965,14 +968,42 @@ impl Tree {
             self.replace_text(e, text, Words::new(text));
         }
     }
+    /// Sets what an element shows: a text, or an image.
+    pub fn set_words(&mut self, e: u32, words: &Words) {
+        if self.heads[e as usize].kind == Kind::Image {
+            self.set_image(e, words.image().cloned());
+        } else {
+            self.set_rich(e, words.as_str(), words.spans());
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    pub fn set_image(&mut self, e: u32, image: Option<Image>) {
+        let old = self.texts[e as usize].image();
+        if old == image.as_ref() {
+            return;
+        }
+        let resizes = old.map(Image::size) != image.as_ref().map(Image::size);
+        self.texts[e as usize] = Words::of_image(image);
+        self.note(e);
+        self.mark_paint(e);
+        if resizes {
+            self.content_changed(e);
+        }
+    }
     #[inline(always)]
     fn replace_text(&mut self, e: u32, text: &str, words: Words) {
         if self.heads[e as usize].kind == Kind::Input {
             self.move_carets(e, text);
         }
-        self.texts[e as usize] = words;
+        Words::put(&mut self.texts[e as usize], words);
         self.note(e);
         self.mark_paint(e);
+        self.content_changed(e);
+    }
+    /// Marks the layout if the size depends on the content.
+    #[inline(always)]
+    fn content_changed(&mut self, e: u32) {
         if self.has(e, flag::STEADY) {
             return;
         }

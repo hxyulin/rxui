@@ -5,7 +5,7 @@ use super::{
     lists::{Signal, signal},
 };
 use crate::{
-    Key, ListValue, Selection, Ui, Value, View,
+    Image, Key, ListValue, Selection, Ui, Value, View,
     scene::{Color, VideoId},
 };
 use std::fmt::Write;
@@ -17,6 +17,7 @@ struct Everything {
     open: Value<bool>,
     popup: Value<bool>,
     width: Value<f32>,
+    image: Value<Option<Image>>,
     fade: Value<f32>,
     title: Value<String>,
     plain: usize,
@@ -72,6 +73,11 @@ impl View for Everything {
                             .show(|ui| {
                                 ui.text(|_, s, out| out.push(&s.name));
                                 ui.text(|_, s, out| write!(out, ":{}", s.voltage.get()));
+                                ui.image(None)
+                                    .bind_image(|this, s| {
+                                        this.image.get().filter(|_| s.voltage.get() > 300.)
+                                    })
+                                    .height(8.);
                                 ui.when(
                                     |_, s| s.voltage.get() > 500.,
                                     |_, _, ui| {
@@ -91,6 +97,7 @@ impl View for Everything {
             ui.row().gap(3.).show(|ui| {
                 ui.text_input(&self.title).width(70.);
                 ui.video(&VideoId(1)).width(&self.width).height(20.);
+                ui.image(&self.image).max_width(40.);
                 ui.when(
                     |this| this.open.get(),
                     |_, ui| {
@@ -113,6 +120,10 @@ impl View for Everything {
     }
 }
 
+fn some_image(n: u32) -> Option<Image> {
+    let image = |[w, h]: [u32; 2]| Image::from_rgba8(w, h, vec![9; (w * h) as usize * 4]).unwrap();
+    (n > 0).then(|| image([n * 30, 20]))
+}
 fn everything(r: &mut Random) -> Test<Everything> {
     #[cfg_attr(not(feature = "accessibility"), expect(unused_mut))]
     let mut t = Test::new(Everything {
@@ -122,6 +133,7 @@ fn everything(r: &mut Random) -> Test<Everything> {
         open: Value::new(false),
         popup: Value::new(false),
         width: Value::new(30.),
+        image: Value::new(None),
         fade: Value::new(0.5),
         title: Value::new("title".to_owned()),
         plain: 3,
@@ -141,7 +153,7 @@ fn a_changed_window_looks_like_a_new_one() {
         for step in 0..60 {
             let mut done = String::new();
             for _ in 0..=r.below(4) {
-                let what = r.below(13);
+                let what = r.below(14);
                 write!(done, " {what}").unwrap();
                 t.view.update(|v, cx| {
                     let n = v.signals.len() as u32;
@@ -167,6 +179,7 @@ fn a_changed_window_looks_like_a_new_one() {
                         8 => v.width.set(r.below(200) as f32),
                         9 => v.fade.set(r.below(5) as f32 / 4.),
                         12 => v.popup.update(|o| *o = !*o),
+                        13 => v.image.set(some_image(r.below(4))),
                         10 => v.title.set("t".repeat(r.below(40) as usize)),
                         11 => {
                             v.plain = r.below(9) as usize;
@@ -228,7 +241,10 @@ fn scrolling_and_resizing_leave_the_same_as_a_full_write() {
                         v.signals.remove(at);
                         v.signals.insert(at / 2, signal("new", f64::from(step)));
                     }),
-                    3 => t.view.peek(|v| v.width.set(r.below(300) as f32)),
+                    3 => t.view.peek(|v| {
+                        v.width.set(r.below(300) as f32);
+                        v.image.set(some_image(r.below(4)));
+                    }),
                     // This moves the scroll area.
                     6 => t.view.peek(|v| v.open.update(|open| *open = !*open)),
                     _ => {

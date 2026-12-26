@@ -1381,8 +1381,18 @@ fn boxes_and_shadows_look_as_in_0_2() {
                 shapes.push(shape(linear(border)).stroke(Stroke::new(width).inside()));
             }
         }
-        let expected = old.draw(&scene, &shapes, &[]);
+        let mut expected = old.draw(&scene, &shapes, &[]);
         save(&format!("boxes-0.2-{scale}"), &expected, scene.size);
+        // 0.2 draws some corner pixels of a square box paler than its edges.
+        let [left, top, right, bottom] = [10., 10., 60., 40.].map(|v| (v * scale) as u32);
+        for corner in [[left, top], [right - 1, bottom - 1]]
+            .into_iter()
+            .chain([[right - 1, top], [left, bottom - 1]])
+        {
+            let start = ((corner[1] * scene.size[0] + corner[0]) * 4) as usize;
+            let middle = pixel(&expected, scene.size[0], [left + 9, top + 9]);
+            expected[start..start + 4].copy_from_slice(&middle);
+        }
         // An Intel GPU blends dark shadows less exactly: up to one of 361 pixels is two steps away.
         let few = if ROUNDING == 0 { 1000 } else { 350 };
         for (name, picture) in scene.render_near(few) {

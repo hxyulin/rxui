@@ -45,6 +45,7 @@ pub(super) fn kind(instance: &Instance) -> Kind {
         7 => Kind::Path,
         8 => Kind::Series,
         9 => Kind::Gradient,
+        10 => Kind::Image,
         _ => Kind::Empty,
     }
 }
@@ -57,6 +58,7 @@ pub(super) fn pixel(edge: f32) -> f32 {
 }
 /// An edge after adding a place to an offset. The sum is not exact far down in a list, so one
 /// that is nearly at a pixel is moved there. A scrolled box then looks the same.
+#[inline(always)]
 fn edge(offset: f32, place: f32) -> f32 {
     let edge = offset + place;
     let whole = edge.round();
@@ -136,11 +138,18 @@ pub(super) struct Shape {
     pub is_shadow: bool,
 }
 impl Shape {
+    #[inline]
     pub fn new(instance: &Instance, place: &Place) -> Option<Self> {
         let [x, y, w, h] = instance.rect;
-        let low = [x, y].map(|v| v * place.scale);
-        let high = [low[0] + w * place.scale, low[1] + h * place.scale];
-        let [low, high] = [low, high].map(|v| [0, 1].map(|i| near(edge(place.offset[i], v[i]))));
+        let [left, top] = place.offset;
+        let [x, y] = [x * place.scale, y * place.scale];
+        // Written out, because a chart has very many boxes and the compiler does not inline a
+        // `map` in a `map`.
+        let low = [near(edge(left, x)), near(edge(top, y))];
+        let high = [
+            near(edge(left, x + w * place.scale)),
+            near(edge(top, y + h * place.scale)),
+        ];
         let size = [high[0] - low[0], high[1] - low[1]];
         // This also leaves out what is not a number.
         if !(size[0] > 0. && size[1] > 0.) {
@@ -166,8 +175,16 @@ impl Shape {
             is_shadow: kind(instance) == Kind::Shadow && border > 0.,
         })
     }
+    /// The left top and the size.
+    pub fn bounds(&self) -> [[f32; 2]; 2] {
+        [self.low, self.half.map(|v| v * 2.)]
+    }
     /// The pixels that it can cover.
     pub fn area(&self) -> Area {
+        if self.is_square() {
+            let ([l, t], [r, b]) = (self.low, self.high);
+            return Area::new([l.floor(), t.floor(), r.ceil(), b.ceil()]);
+        }
         let more = if self.is_shadow {
             1. + 3. * self.border
         } else {
@@ -186,37 +203,48 @@ impl Shape {
         let at = pixel as f32 + 0.5 - self.low[axis];
         (at / (self.high[axis] - self.low[axis])).clamp(0., 1.)
     }
-    /// A square box on whole pixels, without a border.
-    fn is_plain(&self) -> bool {
-        self.largest == 0.
-            && self.border == 0.
-            && [self.low, self.high]
-                .as_flattened()
-                .iter()
-                .all(|v| v.fract() == 0.)
+    /// A box without radii. The cover of its pixels is that of the column times that of the row.
+    pub fn is_square(&self) -> bool {
+        self.largest == 0. && !self.is_shadow
     }
-    /// The pixels of a plain box.
-    pub fn plain(&self) -> Option<Area> {
-        let ([l, t], [r, b]) = (self.low, self.high);
-        self.is_plain().then(|| Area::new([l, t, r, b]))
+    /// How much of a column or row is between two edges that are `inset` inside of the box.
+    #[inline(always)]
+    fn band(&self, axis: usize, pixel: i32, inset: f32) -> f32 {
+        let at = pixel as f32;
+        let [low, high] = [self.low[axis] + inset, self.high[axis] - inset];
+        ((high - at).clamp(0., 1.) - (low - at).clamp(0., 1.)).max(0.)
     }
-    /// The part where all pixels have the same cover. For a plain box, corners are apart.
+    /// The columns or rows of a square box without a border, in up to three parts with the same
+    /// cover each.
+    pub fn bands(&self, axis: usize) -> [([i32; 2], f32); 3] {
+        let (low, high) = (self.low[axis], self.high[axis]);
+        let [first, last] = [low.floor() as i32, high.ceil() as i32];
+        let start = low.ceil() as i32;
+        let end = (high.floor() as i32).max(start);
+        [
+            ([first, start], self.band(axis, first, 0.)),
+            ([start, end], 1.),
+            ([end, last.max(end)], self.band(axis, end, 0.)),
+        ]
+    }
+    /// The part where all pixels have the same cover.
     pub fn flat(&self) -> Area {
-        if let Some(area) = self.plain() {
-            return area;
-        }
         if self.is_shadow {
             return Area::NONE;
         }
         let ([l, t], [r, b]) = (self.low, self.high);
         let edge = self.zone();
-        Area::new([l + edge, t + edge, r - edge, b - edge].map(f32::ceil))
+        let low = [l, t].map(|v| (v + edge).ceil());
+        let high = [r, b].map(|v| (v - edge).floor());
+        Area::new([low[0], low[1], high[0], high[1]])
     }
     /// The distance from an edge after which a row or column of pixels no longer changes.
     fn zone(&self) -> f32 {
         if self.is_shadow {
             // The sums get no closer to one here than 16 bits can show.
             self.largest + 4.5 * self.border + 1.
+        } else if self.largest == 0. {
+            self.border
         } else {
             (self.largest + self.border + 3.).ceil()
         }
@@ -244,6 +272,13 @@ impl Shape {
     }
     /// The outer cover and that of the area inside the border.
     fn parts(&self, x: i32, y: i32) -> [f32; 2] {
+        if self.is_square() {
+            let cover = |inset| self.band(0, x, inset) * self.band(1, y, inset);
+            return match self.border > 0. {
+                true => [cover(0.), cover(self.border)],
+                false => [cover(0.); 2],
+            };
+        }
         let outer = self.cover(x, y, self.half, self.radii);
         if self.border <= 0. {
             return [outer, outer];
@@ -263,15 +298,17 @@ impl Shape {
     }
     fn cover(&self, x: i32, y: i32, half: [f32; 2], radii: [f32; 4]) -> f32 {
         let p = self.local(x, y);
+        let one =
+            |i: usize| (half[i] - p[i] + 0.5).clamp(0., 1.) - (-half[i] - p[i] + 0.5).clamp(0., 1.);
+        let square = one(0) * one(1);
+        if radii == [0.; 4] {
+            return square;
+        }
         let distance = |x, y| rounded_box_distance(self.local(x, y), half, radii);
         let here = distance(x, y);
         // `fwidth` compares the pixels of a block of two by two.
         let change = (distance(x ^ 1, y) - here).abs() + (distance(x, y ^ 1) - here).abs();
-        let one =
-            |i: usize| (half[i] - p[i] + 0.5).clamp(0., 1.) - (-half[i] - p[i] + 0.5).clamp(0., 1.);
-        (0.5 - here / change.max(1e-6))
-            .clamp(0., 1.)
-            .min(one(0) * one(1))
+        (0.5 - here / change.max(1e-6)).clamp(0., 1.).min(square)
     }
     /// [`Self::shares`] of the pixels of a row from one column to another. Neighbors need the
     /// distances of each other, so this needs a third of them.
@@ -282,7 +319,7 @@ impl Shape {
         [fill, border]: [f32; 2],
         out: &mut Vec<[u32; 2]>,
     ) {
-        if to - from <= FEW {
+        if to - from <= FEW || self.is_square() {
             // A block would cost more, as for a thin line.
             return out.extend((from..to).map(|x| self.shares(x, y, [fill, border])));
         }
@@ -332,10 +369,13 @@ impl Shape {
             };
             xs.map(distance)
         };
-        let (here, below) = (distances(y), distances(y ^ 1));
         let one =
             |half: f32, p: f32| (half - p + 0.5).clamp(0., 1.) - (-half - p + 0.5).clamp(0., 1.);
         let row = one(half[1], y as f32 + 0.5 - self.center[1]);
+        if radii == [0.; 4] {
+            return xs.map(|x| one(half[0], x) * row);
+        }
+        let (here, below) = (distances(y), distances(y ^ 1));
         std::array::from_fn(|i| {
             let change = (here[i ^ 1] - here[i]).abs() + (below[i] - here[i]).abs();
             (0.5 - here[i] / change.max(1e-6))
@@ -343,40 +383,32 @@ impl Shape {
                 .min(one(half[0], xs[i]) * row)
         })
     }
-    /// The corner pixels of a plain box that `fwidth` makes weaker, with their cover. Both
-    /// neighbors in the block of such a pixel are outside.
-    pub fn weak_corners(&self) -> impl Iterator<Item = [i32; 2]> + use<> {
-        let Area([l, t, r, b]) = self.plain().unwrap_or(Area::NONE);
-        let xs = [Some(l), (r - 1 != l).then_some(r - 1)];
-        let ys = [Some(t), (b - 1 != t).then_some(b - 1)];
-        let is_out = |v: i32, low: i32, high: i32| !(low..high).contains(&(v ^ 1));
-        let xs = xs.into_iter().flatten().filter(move |x| is_out(*x, l, r));
-        xs.flat_map(move |x| {
-            let ys = ys.into_iter().flatten().filter(move |y| is_out(*y, t, b));
-            ys.map(move |y| [x, y])
-        })
-    }
     /// Whether a color that covers everything hides all below it in an area.
     pub fn is_flat_in(&self, area: Area) -> bool {
-        self.flat().contains(area) && !self.weak_corners().any(|[x, y]| area.has(x, y))
+        self.flat().contains(area)
     }
-    /// Whether the picture stays the same when it moves by whole pixels.
-    pub fn moves_exactly(&self, by: [i32; 2]) -> bool {
-        let whole = |v: f32| v.fract() == 0.;
-        let on_pixels = self.low.into_iter().chain(self.high).all(whole);
-        // The blocks of `fwidth` do not move with it, so another corner can become weak.
-        let same_blocks = by.iter().all(|v| v % 2 == 0);
-        on_pixels && (self.is_shadow || same_blocks || !self.has_weak_corner(by))
-    }
-    /// Whether a corner is weak here or after a move. That of any other box can be.
-    fn has_weak_corner(&self, by: [i32; 2]) -> bool {
-        let moved = |by: [i32; 2]| Self {
-            low: [self.low[0] + by[0] as f32, self.low[1] + by[1] as f32],
-            high: [self.high[0] + by[0] as f32, self.high[1] + by[1] as f32],
-            ..*self
-        };
-        let is_weak = |by| moved(by).weak_corners().next().is_some();
-        !self.is_plain() || is_weak([0; 2]) || is_weak(by)
+    /// Whether the picture stays the same after a move by whole pixels from the place where it was
+    /// `old`.
+    #[inline]
+    pub fn moves_exactly(&self, by: [i32; 2], old: impl FnOnce() -> Option<Self>) -> bool {
+        // The blocks of `fwidth` do not move with it, which changes round corners.
+        let same_blocks = self.largest == 0. || self.is_shadow || by.iter().all(|v| v % 2 == 0);
+        let is_whole = |i: usize| self.low[i].fract() == 0. && self.high[i].fract() == 0.;
+        if !same_blocks {
+            return false;
+        }
+        if (0..2).all(|i| by[i] == 0 || is_whole(i)) {
+            return true;
+        }
+        // An edge between two pixels can be rounded in another way.
+        self.is_square()
+            && self.border.fract() == 0.
+            && old().is_some_and(|old| {
+                (0..2).all(|i| {
+                    let is_same = |new: f32, old: f32| new - by[i] as f32 == old;
+                    is_same(self.low[i], old.low[i]) && is_same(self.high[i], old.high[i])
+                })
+            })
     }
 
     /// Whether tables can have the cover of its corners: edges on whole pixels, and one radius.
@@ -393,7 +425,9 @@ impl Shape {
         let more = self.reach();
         let low = self.low.map(|v| v as i32 - more);
         let high = self.high.map(|v| v as i32 + more);
-        let side = self.zone().ceil() as i32 + more;
+        // The last pixel of a side stands for all in the middle.
+        let last = i32::from(self.is_square());
+        let side = self.zone().ceil() as i32 + more + last;
         let size = [high[0] - low[0], high[1] - low[1]];
         let is_large = size.map(|v| v >= 2 * side);
         // Tables of small shadows would seldom be shared.
@@ -672,7 +706,7 @@ mod tests {
                     if (rows[0]..rows[1]).contains(&y) {
                         assert_eq!(here, shape.shares(x, rows[0], [1.; 2]), "{x} {y}");
                     }
-                    if !shape.area().has(x, y) {
+                    if !shape.area().contains(Area([x, y, x + 1, y + 1])) {
                         assert_eq!(here, [0, 0], "{x} {y}");
                     }
                 }

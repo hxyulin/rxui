@@ -6,6 +6,7 @@ use crate::{
     follow::Follower,
     heights::{Height, Heights, pixels},
     icon::Icon,
+    image::Image,
     input::EventState,
     key::KeyId,
     list::{Row, RowId, Step},
@@ -96,6 +97,7 @@ pub(crate) enum RowBind<V, T> {
     Bool(RowGet<V, T, bool>, fn(bool) -> Setting),
     Pair(RowGet<V, T, [f32; 2]>, fn([f32; 2]) -> Setting),
     Shared(Run),
+    Image(RowGet<V, T, Option<Image>>),
 }
 pub(crate) type RowCall<V, T> = Box<dyn Fn(&mut V, &Row<T>, &EventState, &mut Cx<'_, V>)>;
 pub(crate) struct RowPart<V: 'static, T> {
@@ -408,6 +410,10 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             RowBind::Color(f, make) => make(f(view, row)),
             RowBind::Size(f, make) => make(f(view, row)),
             RowBind::Icon(f, make) => make(f(view, row)),
+            RowBind::Image(f) => {
+                out.image = f(view, row);
+                Setting::Image
+            }
             RowBind::Bool(f, make) => make(f(view, row)),
             RowBind::Pair(f, make) => make(f(view, row)),
             RowBind::Shared(_) => unreachable!("handled above"),

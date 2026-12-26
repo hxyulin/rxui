@@ -314,7 +314,7 @@ pub(crate) struct Look {
     pub focusable: u32,
     /// The element and its content get no input.
     pub disabled: u32,
-    /// The stream of a video.
+    /// The stream of a video, or how an image fits.
     pub video: u32,
     /// The fill color or the border follows something, so a box keeps its place while it is
     /// invisible. With other flags.

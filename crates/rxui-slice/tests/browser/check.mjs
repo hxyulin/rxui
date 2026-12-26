@@ -349,6 +349,12 @@ const cases = [
         : red > 235 && blue < 90 ? "red" : blue > 235 && red < 90 ? "blue" : `${red} ${blue}`;
     equal("colors", colors.map(name), ["red", "mixed", "blue", "red", "mixed", "blue"]);
   }, { view: "shapes" }],
+  ["an image has its colors", async (t) => {
+    // The four corners of the image, where its colors are not mixed.
+    const colors = await t.colors([221, 1], [238, 1], [221, 18], [238, 18]);
+    equal("corners", colors.map((color) => color.slice(0, 3).map((v) => v > 127)),
+      [[true, false, false], [false, true, false], [false, false, true], [true, true, true]]);
+  }, { view: "shapes" }],
   ["keys and buttons are released when the page loses the focus", async (t) => {
     await t.click(LIST);
     equal("events", await t.hears("up Primary"), ["Focus(true)", "down Primary", "up Primary"]);

@@ -1418,7 +1418,7 @@ fn usage(desk: &mut Desk) -> Vec<(&'static str, usize)> {
             all.push(("sizes", tree.fitted.len()));
         }
         all.push(("spaces", tree.scene.spaces_in_use()));
-        all.push(("videos", tree.scene.videos_in_use()));
+        all.push(("videos and images", tree.scene.cuts_in_use()));
         all.push(("instances", tree.scene.end as usize));
     }
     all

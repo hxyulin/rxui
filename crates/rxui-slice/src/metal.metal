@@ -32,6 +32,7 @@ struct Video {
 };
 constant uint BOX = 1, SHADOW = 2, GLYPH = 3, COLOR_GLYPH = 4;
 constant uint LINE = 5, ARC = 6, PATH = 7, SERIES = 8, GRADIENT = 9;
+constant uint IMAGE = 10;
 // Numbers of an instance, and those that belong to the shape before it.
 constant uint WORDS = 12, DATA = 11;
 constant float GAP = 1e30;
@@ -73,7 +74,7 @@ float4 fitted(float4 r, float2 size) {
 struct Fragment {
     float4 position [[position]];
     // From the center of a box or arc, from the left top of another shape, or in a glyph
-    // texture.
+    // texture. That is in texels if `border` is 1, and then no filter is needed.
     float2 local;
     // For the shapes of a canvas, the pixels per unit, and the radius or the index.
     float2 half_size [[flat]];
@@ -111,7 +112,7 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
     const device Instance &instance = instances[index];
     uint kind = instance.space_kind >> 24;
     uint space_index = instance.space_kind & 0xffffff;
-    if (kind == 0 || kind > GRADIENT || space_index >= frame.spaces) return out;
+    if (kind == 0 || kind > IMAGE || space_index >= frame.spaces) return out;
     Space space = spaces[space_index];
     float2 corner = float2(vertex_index & 1, vertex_index >> 1);
     float pixels = space.scale * frame.scale;
@@ -120,7 +121,7 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
     out.kind = kind;
     out.color = paint_color(instance.color, frame, colors);
     out.color.a *= space.opacity;
-    if (kind >= LINE && kind != GRADIENT) {
+    if (kind >= LINE && kind < GRADIENT) {
         float4 shape = instance.shape;
         const device float *numbers = (const device float *)instances;
         if (kind >= PATH && !is_complete(numbers, index, kind, shape, frame.instances)) return out;
@@ -147,17 +148,19 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
         }
         return out;
     }
-    if (kind >= GLYPH && kind != GRADIENT) {
+    if (kind >= GLYPH && kind < GRADIENT) {
         float2 size = rect.zw * pixels;
         // An image with one texel per pixel belongs on whole pixels. Half a pixel goes down.
         // The small offset keeps all glyphs of a text on the same side.
         if (kind == GLYPH && all(abs(size - instance.shape.zw) < 1.0 / 64.0)) {
             low = floor(low + 0.5 - 1.0 / 128.0);
             size = instance.shape.zw;
+            out.border = 1.0;
         }
         float2 point = clipped(low + corner * size, space, frame);
         out.position = clip_position(point, frame);
-        out.local = (instance.shape.xy + (point - low) / size * instance.shape.zw) / frame.texture;
+        out.local = instance.shape.xy + (point - low) / size * instance.shape.zw;
+        if (out.border == 0.0) out.local /= frame.texture;
         return out;
     }
     float2 half_size = rect.zw * 0.5;
@@ -174,6 +177,11 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
     if (kind == GRADIENT || (kind == BOX && instance.border > 0.0)) {
         out.border_color = paint_color(instance.border_color, frame, colors);
         out.border_color.a *= space.opacity;
+    }
+    if (kind == IMAGE) {
+        out.color = float4(as_type<float>(instance.color), as_type<float>(instance.border_color),
+                           0.0, space.opacity);
+        out.border_color = float4(rect.zw * pixels, 0.0, 0.0);
     }
     return out;
 }
@@ -194,7 +202,9 @@ float box_coverage(float2 p, float2 half_size, float4 radii) {
     float distance = rounded_box_distance(p, half_size, radii);
     float edge = max(fwidth(distance), 1e-6);
     float2 footprint = max(fwidth(p), 1e-6);
-    return min(saturate(0.5 - distance / edge), filtered_box(p, half_size, footprint));
+    float square = filtered_box(p, half_size, footprint);
+    // Without radii, the distance would make some corners paler, and others after a move.
+    return all(radii == 0.0) ? square : min(saturate(0.5 - distance / edge), square);
 }
 // Shadow of a rounded box after Evan Wallace's "Fast Rounded Rectangle Shadows": exact in a
 // row, and four rows within three standard deviations.
@@ -331,13 +341,31 @@ float4 canvas_color(Fragment in, const device float *numbers) {
     return line + premultiplied(in.color, cover.x) * (1.0 - line.a);
 }
 
+// The middle of an image, whose shares are in `color`. `border_color` has the size in pixels.
+float4 image_color(Fragment in, texture2d<float> image) {
+    constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    float2 size = float2(image.get_width(), image.get_height());
+    float2 shown = size * in.color.xy;
+    float2 per_pixel = shown / in.border_color.xy;
+    float at = log2(max(per_pixel.x, per_pixel.y));
+    float2 texel = in.local / in.half_size * 0.5 * shown + size * 0.5;
+    // With one texel per pixel, a small error of the place would mix two texels.
+    if (at <= 1.0 / 256.0) {
+        float2 center = floor(texel) + 0.5;
+        texel = select(texel, center, abs(texel - center) < 1.0 / 64.0);
+    }
+    return image.sample(smooth, texel / size, level(max(at, 0.0))) * in.color.a;
+}
+
 fragment float4 instance_fragment(Fragment in [[stage_in]],
                                   const device float *numbers [[buffer(0)]],
                                   texture2d<float> mask [[texture(0)]],
                                   texture2d<float> color_glyphs [[texture(1)]]) {
-    if (in.kind >= LINE && in.kind != GRADIENT) return canvas_color(in, numbers);
+    if (in.kind >= LINE && in.kind < GRADIENT) return canvas_color(in, numbers);
     constexpr sampler linear_sampler(filter::linear, address::clamp_to_edge);
     if (in.kind == GLYPH) {
+        // Each pixel is in the middle of a texel, so a filter could only add an error.
+        if (in.border == 1.0) return premultiplied(in.color, mask.read(uint2(in.local)).r);
         return premultiplied(in.color, mask.sample(linear_sampler, in.local, level(0)).r);
     }
     if (in.kind == COLOR_GLYPH) {
@@ -347,6 +375,7 @@ fragment float4 instance_fragment(Fragment in [[stage_in]],
         return premultiplied(in.color,
                              shadow_coverage(in.local, in.half_size, in.radii, in.border));
     }
+    if (in.kind == IMAGE) return image_color(in, color_glyphs) * box_coverage(in.local, in.half_size, in.radii);
     float outer = box_coverage(in.local, in.half_size, in.radii);
     if (in.kind == GRADIENT) {
         float2 part = saturate(in.local / in.half_size * 0.5 + 0.5);

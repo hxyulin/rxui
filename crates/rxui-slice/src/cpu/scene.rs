@@ -2,6 +2,7 @@
 use super::{
     CpuError,
     area::{Area, Damage},
+    image::Shown,
     light::{Ink, Light},
     shape::{Image, Place, Shape, kind, space},
     stroke,
@@ -79,6 +80,8 @@ pub struct CpuScene {
     colors: Vec<[f32; 4]>,
     pub(super) inks: Vec<Ink>,
     pub(super) items: Vec<Item>,
+    /// In the order of their instances.
+    images: Vec<Shown>,
     /// Counts the uploads of glyphs before the last frame.
     glyphs: u64,
     /// What has to be drawn, after pixels were moved.
@@ -126,13 +129,14 @@ impl CpuScene {
         }
         self.take_spaces(frame, full);
         let items = self.new_items(frame.draws, videos);
+        let images = self.take_images(frame.draws);
         let order = Order::new(&self.items, &items);
         self.items = items;
         if full || !order.is_kept {
             self.replace(frame);
             self.damage.add(Area::of_size(self.size));
         } else {
-            self.change(frame, &order, self.glyphs != glyphs);
+            self.change(frame, &order, &images, self.glyphs != glyphs);
         }
         self.glyphs = glyphs;
         let mut damage = self.damage.clone();
@@ -180,19 +184,59 @@ impl CpuScene {
         })
     }
     fn new_items(&self, draws: &[Draw], videos: &FxHashMap<VideoId, Picture>) -> Vec<Item> {
-        let item = |draw: &Draw| match draw {
-            Draw::Instances(range) => (!range.is_empty()).then(|| Item::Instances(range.clone())),
-            Draw::Video { video, rect, space } => {
-                let picture = videos.get(video)?;
-                let place = self.places.get(*space as usize)?;
-                Some(Item::Video {
-                    id: *video,
-                    version: picture.version,
-                    place: VideoPlace::new(*rect, picture.size, place)?,
-                })
-            }
+        let mut items: Vec<Item> = Vec::with_capacity(draws.len());
+        let add = |items: &mut Vec<Item>, range: Range<u32>| match items.last_mut() {
+            // An image is one of the instances here.
+            Some(Item::Instances(last)) if last.end == range.start => last.end = range.end,
+            _ if range.is_empty() => {}
+            _ => items.push(Item::Instances(range)),
         };
-        draws.iter().filter_map(item).collect()
+        for draw in draws {
+            match draw {
+                Draw::Instances(range) => add(&mut items, range.clone()),
+                Draw::Image { at, .. } => add(&mut items, *at..at + 1),
+                Draw::Video { video, rect, space } => {
+                    let item = || {
+                        let picture = videos.get(video)?;
+                        let place = self.places.get(*space as usize)?;
+                        Some(Item::Video {
+                            id: *video,
+                            version: picture.version,
+                            place: VideoPlace::new(*rect, picture.size, place)?,
+                        })
+                    };
+                    items.extend(item());
+                }
+            }
+        }
+        items
+    }
+    /// Takes the images of a frame. Returns the instances that show another one than before.
+    fn take_images(&mut self, draws: &[Draw]) -> Vec<u32> {
+        let shown = |draw: &Draw| match draw {
+            Draw::Image { image, at, levels } => Some(Shown {
+                at: *at,
+                image: image.clone(),
+                levels: levels.clone(),
+            }),
+            _ => None,
+        };
+        let mut images: Vec<_> = draws.iter().filter_map(shown).collect();
+        images.sort_unstable_by_key(|shown| shown.at);
+        if images == self.images {
+            return Vec::new();
+        }
+        let old = std::mem::replace(&mut self.images, images);
+        let is_new = |shown: &&Shown| {
+            let before = old.binary_search_by_key(&shown.at, |old| old.at);
+            before.is_ok_and(|at| old[at] != **shown)
+        };
+        self.images.iter().filter(is_new).map(|s| s.at).collect()
+    }
+    /// The image of an instance.
+    pub(super) fn image(&self, index: usize) -> Option<&Shown> {
+        let at = (self.images).binary_search_by_key(&(index as u32), |shown| shown.at);
+        at.ok().map(|at| &self.images[at])
     }
     fn area_of(&self, instance: &Instance) -> Area {
         self.area_after(instance, [0; 2]).0
@@ -206,10 +250,19 @@ impl CpuScene {
         };
         let (area, is_exact) = match kind(instance) {
             Kind::Empty => return (Area::NONE, true),
-            Kind::Box | Kind::Shadow | Kind::Gradient => match Shape::new(instance, place) {
-                Some(shape) => (shape.area(), by == [0; 2] || shape.moves_exactly(by)),
-                None => return (Area::NONE, true),
-            },
+            Kind::Box | Kind::Shadow | Kind::Gradient | Kind::Image => {
+                match Shape::new(instance, place) {
+                    Some(shape) => {
+                        let old = || {
+                            let old = self.old_place(space(instance));
+                            (kind(instance) != Kind::Image).then(|| Shape::new(instance, old))?
+                        };
+                        let is_exact = by == [0; 2] || shape.moves_exactly(by, old);
+                        (shape.area(), is_exact)
+                    }
+                    None => return (Area::NONE, true),
+                }
+            }
             Kind::Glyph | Kind::ColorGlyph => {
                 let image = Image::new(instance, place);
                 (image.area(), image.is_steady)
@@ -278,7 +331,7 @@ impl CpuScene {
         }
     }
     /// Takes a frame, and collects where it differs from the last one.
-    fn change(&mut self, frame: &Frame<'_>, order: &Order, new_glyphs: bool) {
+    fn change(&mut self, frame: &Frame<'_>, order: &Order, images: &[u32], new_glyphs: bool) {
         let mut shift = self.find_shift().filter(|shift| self.is_worth(shift));
         let mut damage = std::mem::take(&mut self.damage);
         // What looked different at a place. If it moved, its pixels are now at another one.
@@ -295,6 +348,11 @@ impl CpuScene {
         let moves =
             |scene: &Self, instance: &Instance| shift.is_some() && scene.moves(space(instance));
 
+        for at in images {
+            if let Some(area) = self.areas.get(*at as usize) {
+                left(&mut damage, *area, false);
+            }
+        }
         for item in &order.removed {
             match item {
                 Item::Instances(range) => {
@@ -375,6 +433,9 @@ impl CpuScene {
         }
         if !self.old.is_empty() {
             self.change_spaces(&shift, &mut damage);
+        }
+        for at in images {
+            damage.add(self.areas[*at as usize]);
         }
         for item in &order.added {
             match item {
@@ -822,7 +883,7 @@ mod tests {
             ..unchanged(&draws, &spaces)
         };
         next(&mut scene, frame);
-        let around = |x, y| Area([x - 1, y - 1, x + 21, y + 21]);
+        let around = |x, y| Area([x, y, x + 20, y + 20]);
         assert_eq!(scene.damage(), [around(150, 30), around(30, 150)]);
         // An instance can leave the draw list without a write.
         next(&mut scene, unchanged(&[Draw::Instances(0..101)], &spaces));

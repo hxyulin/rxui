@@ -1,5 +1,9 @@
 //! Checks of what the core gives to a backend.
-use crate::scene::{Draw, Frame, GlyphTexture, GlyphUpload, Nv12};
+use crate::{
+    image::Image,
+    scene::{Draw, Frame, GlyphTexture, GlyphUpload, Nv12},
+};
+use std::ops::Range;
 
 /// Whether all ranges of a frame are inside of their data.
 pub(crate) fn frame_is_valid(frame: &Frame<'_>) -> bool {
@@ -11,8 +15,15 @@ pub(crate) fn frame_is_valid(frame: &Frame<'_>) -> bool {
     let draws = frame.draws.iter().all(|draw| match draw {
         Draw::Instances(range) => range.start <= range.end && range.end <= frame.instances,
         Draw::Video { .. } => true,
+        Draw::Image { image, at, levels } => {
+            *at < frame.instances && image_levels_are_valid(image, levels)
+        }
     });
     writes && draws && spaces_are_valid(frame)
+}
+/// Whether an image has the one or two copies that a frame needs.
+pub(crate) fn image_levels_are_valid(image: &Image, levels: &Range<u32>) -> bool {
+    matches!(levels.end.checked_sub(levels.start), Some(1 | 2)) && levels.end <= image.level_count()
 }
 /// Whether the ranges of changed spaces are in order and inside of the table.
 pub(crate) fn spaces_are_valid(frame: &Frame<'_>) -> bool {

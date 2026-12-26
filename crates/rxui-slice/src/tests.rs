@@ -32,6 +32,7 @@ mod hazards;
 mod heights;
 mod icons;
 mod idle;
+mod images;
 mod input;
 mod keys;
 mod layout;
@@ -79,6 +80,8 @@ const UNKNOWN: Space = Space {
 };
 /// The kind of the first video in [`Shown`].
 pub(crate) const VIDEO: u32 = 1000;
+/// The kind of the first image of the program in [`Shown`].
+pub(crate) const IMAGE: u32 = 1_000_000;
 /// Something visible, in logical pixels of the window.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Shown {
@@ -130,7 +133,8 @@ impl Screen {
         let mut shown = Vec::new();
         for draw in &self.draws {
             let range = match draw {
-                Draw::Instances(range) => range,
+                Draw::Instances(range) => range.clone(),
+                Draw::Image { at, .. } => *at..at + 1,
                 Draw::Video { video, rect, space } => {
                     let space = &self.spaces[*space as usize];
                     let [x, y] = [0, 1].map(|a| space.offset[a] + rect[a] * space.scale);
@@ -162,6 +166,10 @@ impl Screen {
                 if kind == Shape::Empty as u32 || outside {
                     continue;
                 }
+                let kind = match draw {
+                    Draw::Image { image, .. } => IMAGE + image.id() as u32,
+                    _ => kind,
+                };
                 shown.push(Shown {
                     kind,
                     rect: [x, y, w, h].map(|v| (v * 64.).round() / 64.),

@@ -188,6 +188,26 @@ picture to the screen. This is a fast computer. Slow CPUs and GPUs were not meas
 Each pixel of a chart looks at the segments near it, so a line with many samples per pixel or a
 great width costs more.
 
+### Very many boxes with the CPU backend
+
+A timeline in a dashboard shows 44 strips with 81,000 boxes in one list. The boxes start between two pixels. Millions
+of instructions per frame, with all threads:
+
+| Change | Before | Now | Metal |
+| --- | --- | --- | --- |
+| The list scrolls by 3 pixels | 313 | 33 | 0.3 |
+| New events, so the time moves (33,000 boxes) | 102 | 57 | 13 |
+| Zoom with all boxes in view | 235 | 134 | 33 |
+
+- **Scrolling** moves the pixels now, also for boxes between two pixels. What is left is one look at each box,
+  about 400 instructions, to find those that do not move with the others.
+- **New events and zoom** write all boxes again, and each one looks different. The core and the application need
+  12 and 34 million of this. A box takes about 1,200 instructions to draw.
+- **If the time moves by whole pixels,** put the canvas into something that moves, instead of drawing all shapes at
+  another place. RXUI does not find out that all shapes of a new list moved in the same way.
+- **Merge what is in one pixel column** before `fill_rect`. RXUI does not skip hidden boxes: most are half transparent
+  or do not cover the ones before them, and to look for the others costs more than to draw them.
+
 ## What runs again
 
 The closure runs again as a whole when a value that it read changes, or when the size changes. It

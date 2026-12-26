@@ -221,6 +221,7 @@ impl Window {
                     || self.tree.takes_focus(e)
             }
             Kind::Label if self.is_icon(e) => self.access_of(e).is_some() || self.hears_click(e),
+            Kind::Image => self.access_of(e).is_some() || self.hears_click(e),
             _ => true,
         }
     }
@@ -288,6 +289,7 @@ impl Window {
         match self.tree.heads[e as usize].kind {
             _ if list.is_some_and(is_selectable) => Role::Option,
             _ if list.is_some() => Role::ListItem,
+            Kind::Image => Role::Image,
             Kind::Label if self.is_icon(e) => Role::Image,
             Kind::Label => Role::Label,
             Kind::Button => Role::Button,

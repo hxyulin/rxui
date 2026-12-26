@@ -184,7 +184,7 @@ fn all_processors_draw_the_same_pixels() {
             sum = (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
         }
     }
-    assert_eq!(sum, 0xb682_f7dd_0fee_a752, "{sum:#x}");
+    assert_eq!(sum, 0xd7ac_7ff6_d264_c08d, "{sum:#x}");
 }
 
 /// Few images again and again, above one color and above several, cut and whole, also after their
@@ -235,7 +235,7 @@ fn repeated_glyphs_have_the_same_pixels() {
         };
         cpu.set_glyphs(64, &[upload]).unwrap();
     }
-    assert_eq!(sum, 0x42fb_be84_242a_854c, "{sum:#x}");
+    assert_eq!(sum, 0xa759_19fe_0242_cad9, "{sum:#x}");
 }
 
 /// Many small and large changes to a scene with all kinds of instances.
@@ -305,6 +305,79 @@ fn a_changed_scene_has_the_pixels_of_a_new_one() {
         for (i, (a, b)) in pixels.iter().zip(&new).enumerate() {
             let at = [i as u32 % SIZE[0], i as u32 / SIZE[0]];
             assert_eq!(a.to_ne_bytes(), b.to_ne_bytes(), "step {step}, {at:?}");
+        }
+    }
+}
+
+/// The bars of a chart start between two pixels. In a list that scrolls by whole pixels, also by an
+/// odd number, their pixels only move.
+#[test]
+fn bars_between_pixels_move_exactly() {
+    let mut random = Random(21);
+    let r = &mut random;
+    let mut cpu = Cpu::new();
+    let all = [0., 0., 300., 200.];
+    let list = [20., 10., 280., 190.];
+    for (scale, border) in [(1., 0.), (1.5, 0.), (1., 1.)] {
+        let mut data = Vec::new();
+        for row in 0..40 {
+            for _ in 0..50 {
+                let rect = [
+                    r.below(26_000) as f32 / 100.,
+                    row as f32 * 12. + r.below(3) as f32 / 3.,
+                    r.below(700) as f32 / 100.,
+                    1. + r.below(80) as f32 / 10.,
+                ];
+                data.push(Instance {
+                    rect,
+                    border,
+                    color: r.paint(),
+                    border_color: r.paint(),
+                    space_kind: Instance::pack(1, Kind::Box),
+                    ..Instance::default()
+                });
+            }
+        }
+        let count = data.len() as u32;
+        let mut kept = CpuScene::default();
+        let mut pixels = vec![0; (SIZE[0] * SIZE[1]) as usize];
+        let mut at = [20., 10.];
+        for (step, by) in [[0, 0], [0, -3], [0, -1], [0, 2], [1, 0], [-5, -7]]
+            .into_iter()
+            .enumerate()
+        {
+            at = [0, 1].map(|i| at[i] + by[i] as f32);
+            let scene = Scene {
+                instances: data.clone(),
+                spaces: vec![space([0.; 2], 1., 1., all), space(at, scale, 1., list)],
+                draws: vec![Draw::Instances(0..count)],
+                background: [0.1, 0.2, 0.3, 1.],
+            };
+            let writes = [Write {
+                at: 0,
+                data: 0..count,
+            }];
+            let frame = Frame {
+                size: SIZE,
+                scale_factor: 1.,
+                background: scene.background,
+                instances: count,
+                writes: if step == 0 { &writes } else { &[] },
+                data: &data,
+                spaces: &scene.spaces,
+                changed_spaces: &[0..2],
+                colors: (step == 0).then_some(&[]),
+                draws: &scene.draws,
+            };
+            let target = target(&mut pixels, Format::Bgra, 1);
+            cpu.draw(&mut kept, &frame, target).unwrap();
+            let new = scene.draw(&mut cpu, Format::Bgra);
+            assert_eq!(pixels, new, "{scale} {border} {by:?}");
+            if step > 0 {
+                assert_eq!(kept.shift.as_ref().map(|s| s.by), Some(by));
+                let drawn: usize = kept.damage.areas.iter().map(|a| a.pixels()).sum();
+                assert!(drawn < 260 * 180 / 5, "{by:?} draws {drawn} pixels");
+            }
         }
     }
 }

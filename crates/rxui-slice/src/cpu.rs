@@ -7,9 +7,11 @@
 //! The maths is that of `webgpu.wgsl`, in linear light. A pixel gets the same value from a full
 //! frame and from one that draws only its surroundings, and on each processor.
 mod area;
+mod image;
 mod kernel;
 mod light;
 mod paint;
+pub(crate) mod pixels;
 mod ready;
 mod scene;
 mod series;
