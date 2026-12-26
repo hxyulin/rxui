@@ -881,8 +881,7 @@ fn limited(
     let mut out = Vec::new();
     engine.caret_lines(text, &style, fit, 0., &mut out);
     assert_eq!(out.len() as f32 * style.line_height, size[1], "{text:?}");
-    let ends = out.iter().map(|l| l.range.end);
-    assert_eq!(ends.last(), Some(text.len()));
+    assert_eq!(out.last().map(|l| l.range.end), Some(text.len()));
     let shown = |line: &CaretLine| {
         let wide = line.carets.windows(2).filter(|c| c[0].x != c[0].end);
         wide.map(|c| &text[c[0].at..c[1].at]).collect::<String>()
