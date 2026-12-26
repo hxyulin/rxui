@@ -390,7 +390,7 @@ impl Selection {
     }
     /// The selected row. When it leaves a list with this selection, the next one is selected. A
     /// list without [`Element::selection`](crate::Element::selection) does not know of this one, so
-    /// the row stays selected, and [`ListValue::find`](crate::ListValue::find) tells whether it
+    /// the row stays selected, and [`ListValue::get`](crate::ListValue::get) tells whether it
     /// still exists.
     pub fn get(&self) -> Option<RowId> {
         self.0.follow();

@@ -252,7 +252,7 @@ fn button<'u, 'a, V: 'static>(
 fn set_menus(cx: &mut Cx<'_, Document>) {
     let item = |title, key, run: fn(&mut Document, &mut Cx<'_, Document>)| {
         let command = Command::new(title).with_shortcut(Key::Char(key).with_command());
-        MenuItem::command(&command).on_click(cx, move |this, cx| run(this, cx))
+        MenuItem::command(&command).on_click(cx, run)
     };
     let file = Menu::new("File")
         .item(item("Open…", 'o', Document::open))

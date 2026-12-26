@@ -48,14 +48,14 @@ impl<T> RowHeight<T> {
     /// Computes the height of a row from its data, for example a header among normal rows.
     ///
     /// `f` returns a number or a name such as [`theme::ROW_HEIGHT`](crate::theme::ROW_HEIGHT). It runs
-    /// once for each row of the list, and again when [`ListValue::set`] or [`ListValue::replace`]
+    /// once for each row of the list, and again when [`ListValue::set_at`] or [`ListValue::replace`]
     /// gives a row other data. After another [`Density`](crate::Density), or another theme with other
     /// sizes, it runs for all rows. Sources that it reads are not followed. The compiler needs the type
     /// of the row: `RowHeight::by(|hit: &Hit| hit.height())`.
     ///
     /// The list panics if a height is not a positive number.
     ///
-    /// [`ListValue::set`]: crate::ListValue::set
+    /// [`ListValue::set_at`]: crate::ListValue::set_at
     /// [`ListValue::replace`]: crate::ListValue::replace
     pub fn by<H: Into<Size>>(f: impl Fn(&T) -> H + 'static) -> Self {
         Self(Height::By(Rc::new(move |row| f(row).into())))
