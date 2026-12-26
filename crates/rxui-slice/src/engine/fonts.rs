@@ -1,7 +1,7 @@
 //! The fonts of an engine: a few that are always open, and all of the system if a text needs them.
 //!
 //! To read every installed font takes 8 ms on a fast computer whose disk cache is warm, and 70 ms
-//! after a start of the system. After that, cosmic-text opens each of their files again for each
+//! after a start of the system. After that, `rxui-text` opens each of their files again for each
 //! new weight. Most text needs none of that. So `few` has the fonts of the application and the
 //! faces of those installed families that text uses, which their file names tell. `all` comes with
 //! the first text that has a character, a weight or a slope that `few` lacks.
@@ -9,23 +9,23 @@
 //! A text looks as if all fonts had been there from the start:
 //!
 //! - A text only uses `few` if that has the face it asks for, and that face has all its characters.
-//!   With the other fonts, cosmic-text would choose the same face. Otherwise the whole text is
+//!   With the other fonts, `rxui-text` would choose the same face. Otherwise the whole text is
 //!   shaped with `all`.
 //! - A face has the same ID in both. `all` starts as a copy of `few`, and later `few` only gets
 //!   faces out of `all`. So glyphs and their images stay valid when `all` comes.
 use super::{
-    Request, attrs, cosmic,
-    cosmic::fontdb::{Database, FaceInfo, ID, Query, Source},
+    Request, attrs,
     families::{Families, Search},
     request,
 };
 use crate::text::{FontFamily, FontStyle};
+use rxui_text::fontdb::{Database, FaceInfo, ID, Query, Source};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub(super) struct Fonts {
-    few: cosmic::FontSystem,
-    all: Option<cosmic::FontSystem>,
+    few: rxui_text::FontSystem,
+    all: Option<rxui_text::FontSystem>,
     /// Whether text can use the installed fonts.
     has_system: bool,
     families: Families,
@@ -39,8 +39,8 @@ pub(super) enum Set {
     All,
 }
 
-fn system(db: Database) -> cosmic::FontSystem {
-    cosmic::FontSystem::new_with_locale_and_db("en-US".into(), db)
+fn system(db: Database) -> rxui_text::FontSystem {
+    rxui_text::FontSystem::new_with_locale_and_db("en-US".into(), db)
 }
 impl Default for Fonts {
     fn default() -> Self {
@@ -97,22 +97,22 @@ impl Fonts {
         }
         self.few.db().is_empty()
     }
-    pub fn set(&mut self, set: Set) -> &mut cosmic::FontSystem {
+    pub fn set(&mut self, set: Set) -> &mut rxui_text::FontSystem {
         match set {
             Set::Few => &mut self.few,
             Set::All => self.all(),
         }
     }
     /// The font of a face from either set.
-    pub fn font(&mut self, id: ID, weight: u16) -> Option<std::sync::Arc<cosmic::Font>> {
+    pub fn font(&mut self, id: ID, weight: u16) -> Option<std::sync::Arc<rxui_text::Font>> {
         let fonts = match &mut self.all {
             Some(all) if self.few.db().face(id).is_none() => all,
             _ => &mut self.few,
         };
-        fonts.get_font(id, cosmic::Weight(weight))
+        fonts.get_font(id, rxui_text::Weight(weight))
     }
     /// All fonts. This reads the installed ones the first time.
-    fn all(&mut self) -> &mut cosmic::FontSystem {
+    fn all(&mut self) -> &mut rxui_text::FontSystem {
         if !self.has_system {
             return &mut self.few;
         }
@@ -240,8 +240,8 @@ impl Fonts {
             && (face.weight == attrs.weight || has_weight());
         is_exact.then_some(id)
     }
-    /// How cosmic-text finds the font of a style.
-    pub fn attrs(&mut self, style: &FontStyle) -> cosmic::Attrs<'_> {
+    /// How `rxui-text` finds the font of a style.
+    pub fn attrs(&mut self, style: &FontStyle) -> rxui_text::Attrs<'_> {
         self.face(style);
         attrs(self.families.of(style.family), style)
     }
@@ -250,10 +250,10 @@ impl Fonts {
     pub fn shape(
         &mut self,
         text: &str,
-        attrs: &cosmic::AttrsList,
+        attrs: &rxui_text::AttrsList,
         faces: &[(Set, Option<ID>)],
-    ) -> cosmic::ShapeLine {
-        let shape = |fonts: &mut _| cosmic::ShapeLine::new(fonts, text, attrs, 8);
+    ) -> rxui_text::ShapeLine {
+        let shape = |fonts: &mut _| rxui_text::ShapeLine::new(fonts, text, attrs, 8);
         if faces.iter().all(|(set, _)| *set == Set::Few) {
             let line = shape(&mut self.few);
             let is_complete = line.glyphs().iter().all(|glyph| {

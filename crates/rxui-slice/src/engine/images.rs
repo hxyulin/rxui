@@ -1,5 +1,5 @@
 //! Glyph images: draws them, keeps them in the textures, and places them on the pixel grid.
-use super::{atlas::Atlas, cosmic, drawn};
+use super::{atlas::Atlas, drawn};
 use crate::{
     icon::Icon,
     scene::{GlyphTexture, GlyphUpload, Kind},
@@ -35,14 +35,14 @@ impl Pen<'_> {
 /// Font and size of consecutive glyphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Face {
-    pub font: cosmic::fontdb::ID,
+    pub font: rxui_text::fontdb::ID,
     pub weight: u16,
     pub italic: bool,
     /// Bits of the font size in physical pixels.
     pub size: u32,
 }
 impl Face {
-    pub fn of(glyph: &cosmic::LayoutGlyph, scale: f32) -> Self {
+    pub fn of(glyph: &rxui_text::LayoutGlyph, scale: f32) -> Self {
         Self {
             font: glyph.font_id,
             weight: glyph.font_weight.0,
@@ -418,7 +418,7 @@ enum Drawn {
 /// Draws glyphs with swash, as 0.2 does.
 struct Raster {
     context: ScaleContext,
-    keys: FxHashMap<cosmic::fontdb::ID, swash::CacheKey>,
+    keys: FxHashMap<rxui_text::fontdb::ID, swash::CacheKey>,
 }
 impl Default for Raster {
     fn default() -> Self {
@@ -436,7 +436,7 @@ impl std::fmt::Debug for Raster {
 impl Raster {
     fn draw(
         &mut self,
-        font: &cosmic::Font,
+        font: &rxui_text::Font,
         face: Face,
         size: f32,
         phase: [u8; 2],
@@ -461,7 +461,7 @@ impl Raster {
     }
     fn draw_free(
         &mut self,
-        font: &cosmic::Font,
+        font: &rxui_text::Font,
         face: Face,
         size: f32,
         glyph: u16,
@@ -479,8 +479,8 @@ impl Raster {
 }
 fn scaler<'a>(
     context: &'a mut ScaleContext,
-    keys: &mut FxHashMap<cosmic::fontdb::ID, swash::CacheKey>,
-    font: &'a cosmic::Font,
+    keys: &mut FxHashMap<rxui_text::fontdb::ID, swash::CacheKey>,
+    font: &'a rxui_text::Font,
     face: Face,
     size: f32,
 ) -> swash::scale::Scaler<'a> {

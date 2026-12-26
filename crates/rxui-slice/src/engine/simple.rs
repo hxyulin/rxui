@@ -1,7 +1,7 @@
 //! Short text in one line and one font, which `rxui-text` mostly shapes with a table. So only the
 //! last text is kept, and its glyphs need no layout.
 use super::{
-    Caret, FontStyle, Request, cosmic,
+    Caret, FontStyle, Request,
     fonts::{Fonts, Set},
     images::{Face, Images, Pen},
     request,
@@ -14,8 +14,8 @@ const MAX_LEN: usize = 256;
 #[derive(Debug, Default)]
 pub(super) struct Simple {
     /// Which fonts shape text of a style.
-    styles: Vec<(Request, Set, cosmic::AttrsList)>,
-    line: cosmic::ShapeLine,
+    styles: Vec<(Request, Set, rxui_text::AttrsList)>,
+    line: rxui_text::ShapeLine,
     /// What `line` holds: a text and the index of its style.
     text: String,
     style: Option<usize>,
@@ -23,7 +23,7 @@ pub(super) struct Simple {
 
 /// One shaped line in a single face.
 pub(super) struct Run<'a> {
-    line: &'a cosmic::ShapeLine,
+    line: &'a rxui_text::ShapeLine,
 }
 
 impl Simple {
@@ -42,14 +42,14 @@ impl Simple {
             Some(index) => index,
             None => {
                 let (set, _) = fonts.face(style);
-                let attrs = cosmic::AttrsList::new(&fonts.attrs(style));
+                let attrs = rxui_text::AttrsList::new(&fonts.attrs(style));
                 self.styles.push((request, set, attrs));
                 self.styles.len() - 1
             }
         };
         if self.style != Some(index) || self.text != text {
             self.style = None;
-            if !cosmic::is_simple(text) {
+            if !rxui_text::is_simple(text) {
                 return None;
             }
             let (_, set, attrs) = &self.styles[index];

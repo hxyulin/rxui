@@ -1,9 +1,6 @@
-//! Text that cosmic-text shapes, kept without its size and width.
-//!
-//! cosmic-text shapes words but does not let others keep them. So the cache holds whole
-//! paragraphs, and a changed paragraph is shaped again.
+//! Shaped paragraphs, kept without their size and width. A changed one is shaped again as a whole.
 use super::{
-    Caret, CaretLine, FontStyle, Request, cosmic,
+    Caret, CaretLine, FontStyle, Request,
     fonts::Fonts,
     images::{Face, Images, Pen},
     request,
@@ -18,15 +15,15 @@ const MAX_LINES: usize = 4096;
 struct Entry {
     text: Box<str>,
     request: Request,
-    line: cosmic::ShapeLine,
+    line: rxui_text::ShapeLine,
     used: u64,
 }
 #[derive(Default)]
 pub(super) struct ShapedLines {
     entries: FxHashMap<u64, Entry>,
     clock: u64,
-    scratch: cosmic::LayoutBuffer,
-    laid: Vec<cosmic::LayoutLine>,
+    scratch: rxui_text::LayoutBuffer,
+    laid: Vec<rxui_text::LayoutLine>,
 }
 impl std::fmt::Debug for ShapedLines {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -42,13 +39,13 @@ pub(super) fn paragraphs(text: &str) -> impl Iterator<Item = &str> {
 }
 pub(super) fn paragraph_ranges(text: &str) -> impl Iterator<Item = Range<usize>> {
     let mut ended = true;
-    let lines = cosmic::LineIter::new(text);
+    let lines = rxui_text::LineIter::new(text);
     lines
         .map(Some)
         .chain([None])
         .filter_map(move |line| match line {
             Some((line, ending)) => {
-                ended = ending != cosmic::LineEnding::None;
+                ended = ending != rxui_text::LineEnding::None;
                 Some(line)
             }
             None => ended.then_some(text.len()..text.len()),
@@ -157,9 +154,9 @@ impl ShapedLines {
     }
 }
 /// Appends the lines of a paragraph without the carets at their ends.
-pub(super) fn push_carets(laid: &[cosmic::LayoutLine], text: &str, out: &mut Vec<CaretLine>) {
+pub(super) fn push_carets(laid: &[rxui_text::LayoutLine], text: &str, out: &mut Vec<CaretLine>) {
     // The spaces where a line breaks belong to it, but have no glyphs.
-    let first = |line: &cosmic::LayoutLine| line.glyphs.iter().map(|g| g.start).min();
+    let first = |line: &rxui_text::LayoutLine| line.glyphs.iter().map(|g| g.start).min();
     let mut start = 0;
     for (n, line) in laid.iter().enumerate() {
         let next = laid[n + 1..].iter().find_map(first);
@@ -174,7 +171,7 @@ pub(super) fn push_carets(laid: &[cosmic::LayoutLine], text: &str, out: &mut Vec
     }
 }
 /// Appends the places of the characters in one line, whose first byte is `first`.
-fn line_carets(line: &cosmic::LayoutLine, text: &str, first: usize, out: &mut Vec<Caret>) {
+fn line_carets(line: &rxui_text::LayoutLine, text: &str, first: usize, out: &mut Vec<Caret>) {
     // Start, end, left, right and direction of what is drawn for the same characters.
     let mut clusters: Vec<(usize, usize, f32, f32, bool)> = Vec::new();
     for glyph in &line.glyphs {
@@ -223,26 +220,26 @@ fn line_carets(line: &cosmic::LayoutLine, text: &str, first: usize, out: &mut Ve
         last = edge(1.);
     }
 }
-fn shape(fonts: &mut Fonts, text: &str, style: &FontStyle) -> cosmic::ShapeLine {
+fn shape(fonts: &mut Fonts, text: &str, style: &FontStyle) -> rxui_text::ShapeLine {
     let faces = [fonts.face(style)];
-    let attrs = cosmic::AttrsList::new(&fonts.attrs(style));
+    let attrs = rxui_text::AttrsList::new(&fonts.attrs(style));
     fonts.shape(text, &attrs, &faces)
 }
 /// The width of the widest line, and the number of lines.
 pub(super) fn measure(
-    line: &cosmic::ShapeLine,
-    scratch: &mut cosmic::LayoutBuffer,
+    line: &rxui_text::ShapeLine,
+    scratch: &mut rxui_text::LayoutBuffer,
     style: &FontStyle,
     width: Option<f32>,
 ) -> (f32, usize) {
-    line.measure(scratch, style.size, width, cosmic::Ellipsize::None)
+    line.measure(scratch, style.size, width, rxui_text::Ellipsize::None)
 }
 pub(super) fn lay_out(
-    line: &cosmic::ShapeLine,
-    scratch: &mut cosmic::LayoutBuffer,
-    laid: &mut Vec<cosmic::LayoutLine>,
+    line: &rxui_text::ShapeLine,
+    scratch: &mut rxui_text::LayoutBuffer,
+    laid: &mut Vec<rxui_text::LayoutLine>,
     style: &FontStyle,
     width: Option<f32>,
 ) {
-    line.layout_to_buffer(scratch, style.size, width, cosmic::Ellipsize::None, laid);
+    line.layout_to_buffer(scratch, style.size, width, rxui_text::Ellipsize::None, laid);
 }

@@ -1,6 +1,6 @@
-//! Text with several styles. cosmic-text shapes it with a style for each part.
+//! Text with several styles. `rxui-text` shapes it with a style for each part.
 use super::{
-    Engine, blank_line_break, cosmic,
+    Engine, blank_line_break,
     fonts::Set,
     images::{Face, Pen},
     shaped,
@@ -18,7 +18,7 @@ pub(super) struct Shaped {
     /// Where each part ends, and what changes its glyphs.
     spans: Box<[(usize, u32)]>,
     request: super::Request,
-    lines: Vec<cosmic::ShapeLine>,
+    lines: Vec<rxui_text::ShapeLine>,
 }
 
 /// A text without line breaks, which become spaces, and its spans.
@@ -56,7 +56,8 @@ impl Engine {
             // Paragraphs are parts of the text.
             let first = line.as_ptr() as usize - text.as_ptr() as usize;
             let last = first + line.len();
-            let mut list = cosmic::AttrsList::new(&self.fonts.attrs(style).metadata(spans.len()));
+            let mut list =
+                rxui_text::AttrsList::new(&self.fonts.attrs(style).metadata(spans.len()));
             let mut faces = Vec::with_capacity(spans.len() + 1);
             let mut start = 0;
             for (n, span) in spans.iter().enumerate() {

@@ -138,7 +138,7 @@ first frame by that.
 
 ### The installed fonts
 
-To read all of them takes 8 ms on macOS with 1,009 faces. Then cosmic-text opens each file again for
+To read all of them takes 8 ms on macOS with 1,009 faces. Then `rxui-text` opens each file again for
 each new weight, which takes 4 to 9 ms. So the engine opens only the files of the families that text
 uses, which it finds by their names. All others are read for the first text with a character, a weight
 or a slope that is missing. That text is right in its first frame, and no other text changes.
