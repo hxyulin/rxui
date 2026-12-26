@@ -82,7 +82,7 @@ ui.row()
     .accessibility_role(Role::CheckBox)
     .accessibility_checked(&self.wrap)
     .focusable(true)
-    .on_click(|this, _| this.wrap.update(|w| *w = !*w))
+    .on_click(|this, _| this.wrap.toggle())
     .show(|ui| { ui.label("Wrap lines"); });
 ui.list(&self.rows, 24., |ui| {
     ui.row()

@@ -76,6 +76,11 @@ pub struct Seen {
 /// What both kinds of selection are for a list.
 #[derive(Clone)]
 pub struct Choice(Rc<Inner>);
+impl fmt::Debug for Choice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Choice").finish_non_exhaustive()
+    }
+}
 impl Choice {
     #[cfg_attr(feature = "devtools", track_caller)]
     fn new(many: Option<RefCell<Many>>) -> Self {

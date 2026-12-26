@@ -21,8 +21,7 @@ impl Page {
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.row().disabled(&self.off).show(|ui| {
-            ui.button("Menu")
-                .on_click(|this, _| this.menu.update(|open| *open = !*open));
+            ui.button("Menu").on_click(|this, _| this.menu.toggle());
             ui.when(
                 |this| this.has_overlay.get(),
                 |_, ui| {

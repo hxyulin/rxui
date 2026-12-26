@@ -22,7 +22,7 @@ struct Host(Page, Commands);
 impl Host {
     fn menu(&self, ui: &Ui<'_, Self>) -> Menu {
         let log = |what: &'static str| {
-            ui.listener(move |this: &mut Self, (), _| {
+            ui.listener(move |this, (), _| {
                 this.0.log.update(|log| log.push_str(what));
             })
         };
@@ -61,7 +61,7 @@ impl View for Host {
             .show(|ui| {
                 ui.row().show(|ui| {
                     ui.button("File")
-                        .on_click(|this, _| this.0.is_open.update(|open| *open = !*open));
+                        .on_click(|this, _| this.0.is_open.toggle());
                     ui.add(menu(&self.0.is_open, &file));
                     ui.text_input(&self.0.text).accessibility_label("Text");
                 });

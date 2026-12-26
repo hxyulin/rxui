@@ -97,11 +97,11 @@ impl Data {
         }
     }
     fn close_all(&self, ui: &Ui<'_, Self>) -> MenuItem {
-        let close = ui.listener(|this: &mut Self, (), _| this.tree.replace_open([]));
+        let close = ui.listener(|this, (), _| this.tree.replace_open([]));
         MenuItem::new("Close all folders").on_click(close)
     }
     fn tools(&self, ui: &Ui<'_, Self>) -> Toolbar {
-        let open = ui.listener(|this: &mut Self, (), _| {
+        let open = ui.listener(|this, (), _| {
             let folders = this.files.with(|files| {
                 let folders = files.iter().filter(|file| file.is_folder());
                 folders.map(|file| file.path.clone()).collect::<Vec<_>>()
@@ -115,7 +115,7 @@ impl Data {
             bar.separator();
             let sizes = [("Name", Column::Name), ("Size", Column::Size)];
             let order = sizes.map(|(title, column)| {
-                let sort = ui.listener(move |this: &mut Self, (), _| {
+                let sort = ui.listener(move |this, (), _| {
                     this.sort.set(Some(Sort {
                         column,
                         is_descending: false,
@@ -139,7 +139,7 @@ impl Data {
         .search_by(|file| file.name().to_owned())
     }
     fn table(&self, ui: &Ui<'_, Self>) -> impl Control<Self> + use<> {
-        let remove = ui.listener(|this: &mut Self, row, _| drop(this.files.take(row)));
+        let remove = ui.listener(|this, row, _| drop(this.files.take(row)));
         table(&self.shown, theme::ROW_HEIGHT)
             .column(
                 Column::Name,
@@ -176,30 +176,25 @@ impl Data {
 
 impl View for Data {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().show(|ui| {
+        ui.column().fill().show(|ui| {
             ui.add(self.tools(ui)).fill_width();
             let nodes = ui.content(|this, ui| {
                 ui.add(this.nodes())
-                    .fill_width()
-                    .fill_height()
+                    .fill()
                     .accessibility_label("Files")
                     .on_context_menu(|this, e, _| this.menu_at.set(Some(e.position)));
                 let menu = Menu::new("Files").item(this.close_all(ui));
                 ui.add(context_menu(&this.menu_at, &menu));
             });
             let rows = ui.content(|this, ui| {
-                ui.add(this.table(ui))
-                    .fill_width()
-                    .fill_height()
-                    .accessibility_label("Sizes");
+                ui.add(this.table(ui)).fill().accessibility_label("Sizes");
             });
             ui.add(
                 split_row(&self.split, nodes, rows)
                     .min(160., 300.)
                     .label("Width of the files"),
             )
-            .fill_width()
-            .fill_height();
+            .fill();
         });
     }
 }

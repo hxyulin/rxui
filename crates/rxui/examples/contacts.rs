@@ -85,8 +85,7 @@ impl Contacts {
 impl View for Contacts {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.row()
-            .fill_width()
-            .fill_height()
+            .fill()
             .on_command_when(
                 &self.delete,
                 |this| this.selection.get().is_some(),

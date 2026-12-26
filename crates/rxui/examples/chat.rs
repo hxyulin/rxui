@@ -102,7 +102,7 @@ fn bubble(ui: &mut RowUi<'_, Chat, Message>, color: Color, border: Color) {
 
 impl View for Chat {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().show(|ui| {
+        ui.column().fill().show(|ui| {
             ui.list(&self.messages, RowHeight::measured(44.), |ui| {
                 ui.variant(
                     |message| message.is_mine,

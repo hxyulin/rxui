@@ -133,7 +133,7 @@ pub use files::FileDialog;
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
 pub use heights::RowHeight;
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
-pub use host::{App, AppError, AppIcon};
+pub use host::{App, AppError};
 pub use icon::{Icon, IconError};
 pub use image::{Image, ImageError, ImageFit};
 pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent, WheelPhase};

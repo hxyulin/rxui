@@ -21,7 +21,7 @@ impl View for Lamp {
             ui.label(&self.name); // the value itself
             ui.text(|this, out| write!(out, "{:.0} %", this.level.get() * 100.)); // a function
             ui.button("Switch").on_click(|this, _| {
-                this.is_on.update(|is_on| *is_on = !*is_on);
+                this.is_on.toggle();
             });
             ui.block()
                 .height(12.)
@@ -40,6 +40,8 @@ impl View for Lamp {
 | `with(\|x\| ..)` | Reads in place, without a clone |
 | `set(x)` | Replaces the content. An equal value changes nothing |
 | `update(\|x\| ..)` | Changes it in place. This always counts as a change |
+| `take()` | Returns the content and leaves the default one, such as `None` or an empty text |
+| `toggle()` | Of a `Value<bool>`: changes `true` to `false` and back |
 
 A clone of a `Value` is another handle for the same content. A value stays on the thread of the windows. See
 [Tasks and threads](tasks.md) for data from other threads.
@@ -184,7 +186,7 @@ struct Search {
 impl Search {
     fn new(cx: &mut Setup<Self>) -> Self {
         let query = Value::new(String::new());
-        cx.on_change(&query, |this: &mut Self, query, _cx| this.count.set(query.len()));
+        cx.on_change(&query, |this, query, _cx| this.count.set(query.len()));
         Self { query, count: Value::new(0) }
     }
 }

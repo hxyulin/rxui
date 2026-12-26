@@ -61,3 +61,29 @@ fn enter_presses_the_focused_button_and_not_the_form_around_it() {
     let counts = t.view.read(|v| (v.written.get(), v.discarded.get()));
     assert_eq!(counts, (0, 1));
 }
+#[test]
+fn a_nested_use_says_what_to_do() {
+    let says = |f: &dyn Fn()| {
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_err();
+        let text = panic.downcast_ref::<String>().cloned();
+        text.unwrap_or_else(|| (*panic.downcast_ref::<&str>().unwrap()).into())
+    };
+    let value = crate::Value::new(1);
+    let list = crate::ListValue::from([1]);
+    let entity = crate::Entity::new(1);
+    let nested = [
+        says(&|| value.update(|n| *n += value.get())),
+        says(&|| value.with(|n| value.set(n + 1))),
+        says(&|| list.with(|_| _ = list.push(2))),
+        says(&|| entity.update(|_, _| entity.read(|_| ()))),
+        says(&|| entity.read(|_| entity.update(|_, _| ()))),
+    ];
+    assert!(nested.iter().all(|m| m.starts_with("this ")), "{nested:?}");
+    let places = [
+        says(&|| _ = list.insert(2, 0)),
+        says(&|| list.set(1, 0)),
+        says(&|| _ = list.remove(1)),
+        says(&|| list.move_row(0, 1)),
+    ];
+    assert!(places.iter().all(|m| m.contains("a list with 1 rows")));
+}

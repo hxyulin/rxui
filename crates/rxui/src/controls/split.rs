@@ -124,7 +124,7 @@ impl<V: 'static> Control<V> for Split {
                     true => ui.row(),
                     false => ui.column(),
                 };
-                container.fill_width().fill_height().clip().show(|ui| {
+                container.fill().clip().show(|ui| {
                     let first = ui.stack().clip();
                     let first = match is_row {
                         true => first
@@ -137,8 +137,7 @@ impl<V: 'static> Control<V> for Split {
                     first.show(|ui| ui.insert(&this.set.panes[0]));
                     bar(ui, &this.set, room);
                     ui.stack()
-                        .fill_width()
-                        .fill_height()
+                        .fill()
                         .clip()
                         .show(|ui| ui.insert(&this.set.panes[1]));
                 });

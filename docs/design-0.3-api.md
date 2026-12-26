@@ -66,11 +66,10 @@ impl Tasks {
     }
 
     fn add(&mut self) {
-        if let Some(draft) = self.draft.get() {
+        if let Some(draft) = self.draft.take() {
             let name = draft.read(|draft| draft.name.get());
             self.tasks.push(Todo { name, is_done: false });
         }
-        self.draft.set(None);
     }
 }
 
@@ -160,8 +159,10 @@ Sizes and positions are `f32` in logical pixels. A size is `[width, height]`, a 
 `[x, y, width, height]`.
 
 **What can grow.** Keys, pointer buttons, cursors, roles, changes of a window and errors can get more variants, so
-a `match` needs a last arm for the others. Events can get more fields. `RawKeyEvent::new` and `MotionEvent::new`
-create one for a host or a test. All other enums, such as `Side` and `Align`, are complete.
+a `match` needs a last arm for the others. Events can get more fields. `RawKeyEvent::press`, `RawKeyEvent::release`
+and `MotionEvent::new` create one for a host or a test. `Rendering`, `Density`, `ThemeMode`, `ImageFit`, `Justify`,
+`TextRole`, `ScrollBars` and `Tone` can get more variants too. All other enums, such as `Side` and `Align`, are
+complete.
 
 **What only RXUI implements.** `Source`, `Sources`, `AnyList`, `StoredList`, `AnySelection`, `OpenState`,
 `DialogState` and `AnyUi` are closed. A control can name them for what it accepts. Own types go through a `Value` or a
@@ -673,8 +674,12 @@ screen readers need the role too: `t.click((Role::TextInput, "Search"))`, `t.cli
 | An element between a popup and its button | The popup is at the wrong element | Write the popup right after its button |
 | `on_command`, `on_shortcut` or `on_key` on an element inside of the view | Nothing happens while nothing has the focus. Warning in debug builds for a command | Put it on the outermost element of the view, or give the focus to something inside with `cx.focus` |
 | `.on_click(Self::save)` for `fn save(&self, ..)` | "Type mismatch in function arguments", because a listener gets `&mut self` | `.on_click(\|this, cx\| this.save(cx))` |
-| A listener inside of the function for a `tree` or a `table` | "Type annotations needed". Rust does not know the view there | Name it: `\|this: &mut Self, row, cx\|` |
+| A listener inside of the function for a `tree` or a `table` | "Type annotations needed". Rust does not know the view there | Name it: `\|this, row, cx\|` |
 | `offset` outside a `stack` | Nothing. Warning in debug builds | `translate`, or a `stack` |
+| `fill_height()` directly in `ui.scroll()` | As high as the content, which is nothing for a block. Warning in debug builds | A height |
+| `ui.popup` before its button | The popup belongs to what is around it. Warning in debug builds if that fills the window | Write the popup right after its button |
+| `ui.text_input(&derived)` without `on_propose` | Typing does nothing. Warning in debug builds | `on_propose`, or `ui.label(..).selectable()` |
+| One `ElementRef` for two elements | `cx.focus` finds only one of them. Warning in debug builds if both are written in the same place | One for each |
 | `focusable(true)` with `on_click` | Space and Enter do nothing. Warning in debug builds | `pressable()` |
 | `ui.row();` without `.show(..)` | Nothing. Warning in debug builds | `ui.row().show(\|ui\| ..)` |
 | More than 256 elements, parts and views inside of each other, or a view that shows itself | A panic that says so | Rows with an indent for deep data |

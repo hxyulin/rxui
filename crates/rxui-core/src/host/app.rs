@@ -1,35 +1,10 @@
 //! What belongs to the whole application.
 use super::{AppError, Host};
 use crate::{
-    Cx, Density, FontFamily, StandardText, ThemeMode, Themes, app::Rendering, engine::Engine,
-    standard_text, theme,
+    Cx, Density, FontFamily, Image, StandardText, ThemeMode, Themes, app::Rendering,
+    engine::Engine, standard_text, theme,
 };
 use std::{borrow::Cow, fmt, path::PathBuf};
-
-/// The icon of all windows on X11, as rows of red, green, blue and alpha with 8 bits.
-///
-/// macOS takes the icon of the bundle, and Wayland that of the `.desktop` file with the ID of the
-/// application.
-#[derive(Clone, PartialEq, Eq)]
-pub struct AppIcon {
-    pub(super) size: [u32; 2],
-    pub(super) pixels: Vec<u8>,
-}
-impl fmt::Debug for AppIcon {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AppIcon")
-            .field("size", &self.size)
-            .finish_non_exhaustive()
-    }
-}
-impl AppIcon {
-    /// Makes an icon of a width and height in pixels. Alpha is not multiplied into the colors.
-    /// Returns `None` if the number of bytes does not fit, or if a side is zero.
-    pub fn from_rgba(size: [u32; 2], pixels: Vec<u8>) -> Option<Self> {
-        let bytes = u64::from(size[0]) * u64::from(size[1]) * 4;
-        (bytes > 0 && bytes == pixels.len() as u64).then_some(Self { size, pixels })
-    }
-}
 
 enum Font {
     Data(Cow<'static, [u8]>),
@@ -57,7 +32,7 @@ enum Font {
 #[must_use = "`run` starts it"]
 pub struct App {
     id: String,
-    icon: Option<AppIcon>,
+    icon: Option<Image>,
     fonts: Vec<Font>,
     families: Vec<(FontFamily, Vec<String>)>,
     has_system_fonts: Option<bool>,
@@ -92,7 +67,10 @@ impl App {
         }
     }
     /// Sets the icon of the windows on X11.
-    pub fn icon(mut self, icon: AppIcon) -> Self {
+    ///
+    /// macOS takes the icon of the bundle, and Wayland that of the `.desktop` file with the ID of the
+    /// application.
+    pub fn icon(mut self, icon: Image) -> Self {
         self.icon = Some(icon);
         self
     }

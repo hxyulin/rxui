@@ -26,8 +26,7 @@ impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column()
             .gap(4.)
-            .fill_width()
-            .fill_height()
+            .fill()
             .background(Color::theme(1))
             .on_key(|this, e, _| this.note(&format!("{:?}", e.key)))
             .on_wheel(|this, _, _| this.note("wheel"))
@@ -474,7 +473,7 @@ impl View for Options {
             ] {
                 ui.row()
                     .pressable()
-                    .on_click(|this, _| this.on.update(|on| *on = !*on))
+                    .on_click(|this, _| this.on.toggle())
                     .accessibility_role(role)
                     .show(|ui| {
                         ui.label(name);
@@ -484,7 +483,7 @@ impl View for Options {
                 row.row()
                     .pressable()
                     .accessibility_role(Role::CheckBox)
-                    .on_click(|this, _, _| this.on.update(|on| *on = !*on))
+                    .on_click(|this, _, _| this.on.toggle())
                     .show(|row| {
                         row.label("in a list");
                     });

@@ -113,7 +113,7 @@ fn show_table(d: &Records, ui: &mut Ui<'_, Page<Records>>) {
             cell(at, row, out)
         });
     }
-    ui.add(all).fill_width().fill_height();
+    ui.add(all).fill();
 }
 /// The same texts without headers, edges and widths that follow a value.
 fn show_list(d: &Records, ui: &mut Ui<'_, Page<Records>>) {
@@ -245,8 +245,7 @@ pub fn run() {
             })
             .selection(&d.chosen),
         )
-        .fill_width()
-        .fill_height();
+        .fill();
     });
     tree.cost("another selected node", |d, _, i| {
         d.chosen.select(&d.nodes.get(i % 2).unwrap());
@@ -266,7 +265,7 @@ pub fn run() {
                 ui.add(toolbar(|bar| items(&d.on).for_each(|item| bar.item(item))));
             });
     });
-    toolbar.cost("one check mark", |d, _, _| d.on.update(|on| *on = !*on));
+    toolbar.cost("one check mark", |d, _, _| d.on.toggle());
     toolbar.cost("wider or narrower by a button", |d, _, i| {
         d.width.set(if i % 2 == 0 { 300. } else { 350. });
     });
@@ -275,10 +274,10 @@ pub fn run() {
         let all = items(&d.on).fold(Menu::new("File"), Menu::item);
         ui.add(menu(&d.is_open, &all));
     });
-    menu.cost("open or close", |d, _, _| d.is_open.update(|on| *on = !*on));
+    menu.cost("open or close", |d, _, _| d.is_open.toggle());
     menu.page.read(|page| page.0.is_open.set(true));
     menu.window.frame(&mut menu.engine);
-    menu.cost("one check mark", |d, _, _| d.on.update(|on| *on = !*on));
+    menu.cost("one check mark", |d, _, _| d.on.toggle());
 
     let mut toasts = Run::new("toasts, none", bar, |d, ui| {
         ui.add(toasts(&d.toasts));

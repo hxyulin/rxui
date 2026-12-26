@@ -168,7 +168,7 @@ impl Basic {
                 cx.write_clipboard("Gallery");
             });
             let online = self.is_online.clone();
-            let turn = ui.listener(move |_, (), _| online.update(|on| *on = !*on));
+            let turn = ui.listener(move |_, (), _| online.toggle());
             let recent = Menu::new("Open recent")
                 .item(MenuItem::new("notes.txt"))
                 .item(MenuItem::new("plan.txt"));
@@ -243,7 +243,7 @@ fn section<V: 'static>(ui: &mut Ui<'_, V>, title: &str, show: impl FnOnce(&mut U
 
 impl View for Basic {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.scroll().fill_width().fill_height().show(|ui| {
+        ui.scroll().fill().show(|ui| {
             ui.row().padding(24.).gap(40.).show(|ui| {
                 ui.column().fill_width().gap(28.).show(|ui| {
                     section(ui, "Buttons", |ui| self.buttons(ui));

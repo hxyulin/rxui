@@ -76,13 +76,13 @@ impl View for Capture {
                 }
                 match e.code {
                     KeyCode::Escape => window.unlock_pointer(),
-                    KeyCode::Function(8) => panic!("F8 was pressed"),
-                    KeyCode::Function(9) => window.lock_pointer(),
-                    KeyCode::Function(10) => {
+                    KeyCode::F(8) => panic!("F8 was pressed"),
+                    KeyCode::F(9) => window.lock_pointer(),
+                    KeyCode::F(10) => {
                         window.set_fullscreen(!window.is_fullscreen());
                         window.set_fullscreen(window.is_fullscreen());
                     }
-                    KeyCode::Function(11) => window.set_fullscreen(!window.is_fullscreen()),
+                    KeyCode::F(11) => window.set_fullscreen(!window.is_fullscreen()),
                     _ => {}
                 }
             })

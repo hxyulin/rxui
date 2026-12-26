@@ -36,8 +36,7 @@ struct Panel {
 impl View for Panel {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column()
-            .fill_width()
-            .fill_height()
+            .fill()
             .padding(16.)
             .gap(14.)
             .radius(theme::RADIUS_LARGE)

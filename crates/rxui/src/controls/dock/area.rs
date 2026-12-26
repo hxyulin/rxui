@@ -151,7 +151,7 @@ impl AreaView {
             ui.on_unmount(|this, _| this.close_windows(|_| false));
         }
         let dock = ui.stack().reference(&self.parts.dock);
-        dock.fill_width().fill_height().clip().show(|ui| {
+        dock.fill().clip().show(|ui| {
             // It only tells the size of the dock. The panels are not inside, because a scroll area
             // prepares what is outside of its view.
             ui.scroll()
@@ -159,21 +159,20 @@ impl AreaView {
                 .bars(ScrollBars::None)
                 .pointer_events(false)
                 .accessibility_hidden(true)
-                .fill_width()
-                .fill_height()
+                .fill()
                 .show(|_| {});
             let is_small = self.parts.places.derive(|places| places.is_small);
             ui.part(move |this, ui| {
                 if is_small.get() {
                     let scroll = ui.scroll().axes(ScrollAxes::Both);
-                    scroll.fill_width().fill_height().show(|ui| {
+                    scroll.fill().show(|ui| {
                         ui.stack()
                             .bind_width(|this| this.parts.places.with(|p| p.size[0]))
                             .bind_height(|this| this.parts.places.with(|p| p.size[1]))
                             .show(|ui| this.show_all(ui));
                     });
                 } else {
-                    let all = ui.stack().fill_width().fill_height();
+                    let all = ui.stack().fill();
                     all.show(|ui| this.show_all(ui));
                 }
             });
@@ -191,7 +190,7 @@ impl AreaView {
         ui.when(
             |this| this.parts.groups.with(Vec::is_empty),
             |this, ui| {
-                let room = ui.stack().fill_width().fill_height();
+                let room = ui.stack().fill();
                 room.on_drag_over(|this, e: &DragEvent<Dragged>, cx| {
                     if !this.takes(&e.payload) {
                         cx.prevent_default();
@@ -278,8 +277,7 @@ impl AreaView {
             move || (group.active.get()).map_or(String::new(), |name| state.title(&name))
         });
         ui.column()
-            .fill_width()
-            .fill_height()
+            .fill()
             .on_key(move |this, e, cx| {
                 if this.group_key(&keys, e, cx) {
                     cx.prevent_default();
@@ -289,8 +287,7 @@ impl AreaView {
             .show(|ui| {
                 self.strip(group, title.clone(), ui);
                 ui.stack()
-                    .fill_width()
-                    .fill_height()
+                    .fill()
                     .clip()
                     .accessibility_role(Role::TabPanel)
                     .accessibility_label(title)
@@ -498,7 +495,7 @@ impl AreaView {
         let mut menu = Menu::new(self.state.title(name));
         let item = |title: StandardText, f: fn(&Self, &Name)| {
             let name = name.clone();
-            let run = ui.listener(move |this: &mut Self, (), _| f(this, &name));
+            let run = ui.listener(move |this, (), _| f(this, &name));
             MenuItem::new(title.get()).on_click(run)
         };
         let has = |f: fn(&super::DockPanel) -> &crate::Prop<bool>| self.state.has(name, f);
@@ -718,7 +715,7 @@ impl AreaView {
         if !self.is_main() {
             return;
         }
-        let ended = cx.sender(|this: &mut Self, id: u32, _| this.window_ended(id));
+        let ended = cx.sender(|this, id: u32, _| this.window_ended(id));
         *self.parts.ended.borrow_mut() = Some(ended);
         let state = self.state.clone();
         let wanted = derive(move || wanted(&state));

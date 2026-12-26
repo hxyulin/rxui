@@ -286,7 +286,7 @@ mod wgpu_program {
                         true => Color::rgba(0, 255, 0, 255),
                         false => Color::rgba(0, 0, 255, 255),
                     }))
-                    .on_click(|this, _| this.0.update(|on| *on = !*on))
+                    .on_click(|this, _| this.0.toggle())
                     .show(|_| {});
             });
         }

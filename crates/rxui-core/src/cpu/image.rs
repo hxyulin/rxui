@@ -432,7 +432,7 @@ mod tests {
             let [r, g, b, a] = i.wrapping_mul(0x9e37_79b9).rotate_left(9).to_ne_bytes();
             [r, g, b, if is_opaque { 255 } else { a }]
         });
-        Image::from_rgba8(width, height, pixels.collect::<Vec<_>>()).unwrap()
+        Image::from_rgba([width, height], pixels.collect::<Vec<_>>()).unwrap()
     }
     /// Images with their left, top, width, height and radius.
     type Page<'a> = [(&'a Image, [f32; 5])];

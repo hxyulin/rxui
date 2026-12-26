@@ -18,7 +18,7 @@ impl View for Channels {
                 ui.part(|_, c, ui| {
                     let log = |what: &str| {
                         let what = format!("{what} {}", c.name);
-                        ui.listener(move |this: &mut Self, (), _| this.1.add(&what))
+                        ui.listener(move |this, (), _| this.1.add(&what))
                     };
                     let more =
                         Menu::new("More").item(MenuItem::new("Remove").on_click(log("remove")));
@@ -64,8 +64,7 @@ struct Form {
 impl View for Form {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.dialog(&self.open, |this, (), ui| {
-            let log =
-                |what: &'static str| ui.listener(move |this: &mut Self, (), _| this.log.add(what));
+            let log = |what: &'static str| ui.listener(move |this, (), _| this.log.add(what));
             let file = Menu::new("File")
                 .item(MenuItem::new("Save").on_click(log("save")))
                 .submenu(Menu::new("Recent").item(MenuItem::new("Beta")));
