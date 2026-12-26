@@ -80,7 +80,7 @@ fn fitted(r: vec4f, size: vec2f) -> vec4f {
 struct Fragment {
     @builtin(position) position: vec4f,
     // From the center of a box or arc, from the left top of another shape, or in a glyph
-    // texture.
+    // texture. That is in texels if `border` is 1, and then no filter is needed.
     @location(0) local: vec2f,
     // For the shapes of a canvas, the pixels per unit, and the radius or the index.
     @location(1) @interpolate(flat) half_size: vec2f,
@@ -137,10 +137,12 @@ struct Fragment {
         if kind == GLYPH && all(abs(size - shape.zw) < vec2f(1.0 / 64.0)) {
             low = floor(low + 0.5 - 1.0 / 128.0);
             size = shape.zw;
+            out.border = 1.0;
         }
         let point = clipped(low + corner * size, space.clip);
         out.position = clip_position(point);
-        out.local = (shape.xy + (point - low) / size * shape.zw) / frame.texture;
+        out.local = shape.xy + (point - low) / size * shape.zw;
+        if out.border == 0.0 { out.local /= frame.texture; }
         return out;
     }
     let half_size = rect.zw * 0.5;
@@ -348,6 +350,11 @@ fn image_color(in: Fragment) -> vec4f {
 @fragment fn instance_fragment(in: Fragment) -> @location(0) vec4f {
     if in.kind >= LINE && in.kind < GRADIENT { return canvas_color(in); }
     if in.kind == GLYPH {
+        // Each pixel is in the middle of a texel. A filter has to round there, and a GPU does not
+        // round in the same way each time.
+        if in.border == 1.0 {
+            return premultiplied(in.color, textureLoad(first, vec2i(in.local), 0).r);
+        }
         return premultiplied(in.color, textureSampleLevel(first, linear_sampler, in.local, 0.0).r);
     }
     if in.kind == COLOR_GLYPH {

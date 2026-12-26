@@ -74,7 +74,7 @@ float4 fitted(float4 r, float2 size) {
 struct Fragment {
     float4 position [[position]];
     // From the center of a box or arc, from the left top of another shape, or in a glyph
-    // texture.
+    // texture. That is in texels if `border` is 1, and then no filter is needed.
     float2 local;
     // For the shapes of a canvas, the pixels per unit, and the radius or the index.
     float2 half_size [[flat]];
@@ -155,10 +155,12 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
         if (kind == GLYPH && all(abs(size - instance.shape.zw) < 1.0 / 64.0)) {
             low = floor(low + 0.5 - 1.0 / 128.0);
             size = instance.shape.zw;
+            out.border = 1.0;
         }
         float2 point = clipped(low + corner * size, space, frame);
         out.position = clip_position(point, frame);
-        out.local = (instance.shape.xy + (point - low) / size * instance.shape.zw) / frame.texture;
+        out.local = instance.shape.xy + (point - low) / size * instance.shape.zw;
+        if (out.border == 0.0) out.local /= frame.texture;
         return out;
     }
     float2 half_size = rect.zw * 0.5;
@@ -362,6 +364,9 @@ fragment float4 instance_fragment(Fragment in [[stage_in]],
     if (in.kind >= LINE && in.kind < GRADIENT) return canvas_color(in, numbers);
     constexpr sampler linear_sampler(filter::linear, address::clamp_to_edge);
     if (in.kind == GLYPH) {
+        // Each pixel is in the middle of a texel. A filter has to round there, and a GPU does not
+        // round in the same way each time.
+        if (in.border == 1.0) return premultiplied(in.color, mask.read(uint2(in.local)).r);
         return premultiplied(in.color, mask.sample(linear_sampler, in.local, level(0)).r);
     }
     if (in.kind == COLOR_GLYPH) {

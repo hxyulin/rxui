@@ -222,6 +222,11 @@ ones depended on whether the row and the column are even. Now all corners are th
 odd number of pixels. The CPU backend can therefore move the pixels of such boxes when a list scrolls, even if
 they start between two pixels, as the bars of a chart do.
 
+**Glyphs without a filter.** A glyph with one texel per pixel is on whole pixels, so each pixel is in the middle of
+a texel. A linear filter has to round exactly there. An Intel GPU did not always round in the same way: about one
+picture in several thousand had one glyph pixel that was one step darker or lighter, with the same input. So the
+shaders read the texel without a filter. Only scaled glyphs need one.
+
 **Dark shadows.** An Intel GPU also rounds a little differently when it blends dark shadows. One test therefore
 allows a few pixels more that are two steps away, on all systems but macOS.
 
