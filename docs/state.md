@@ -117,7 +117,8 @@ impl View for Window {
 
 - New content of `switch` starts without the focus, the scroll offset and the text selection of the old one. So
   an edit cannot get into the wrong item.
-- A `part` creates all its elements again. Keep it small, and use values for what changes often.
+- A `part` runs its whole function again, and then changes only the elements that differ. The others keep their focus,
+  their scroll offset and a drag that is going on. Use values for what changes often, because they run no such function.
 - `ui.on_mount(|this, cx| ..)` runs when the content around it appears, and `ui.on_unmount(..)` when it goes.
 
 ## Plain fields

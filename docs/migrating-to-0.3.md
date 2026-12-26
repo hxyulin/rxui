@@ -49,7 +49,8 @@ impl View for Meter {
 }
 ```
 
-The part runs again as a whole, as `view` did.
+The part runs again as a whole, as `view` did. Elements that stay the same keep their focus, their scroll offset and a
+drag that is going on.
 
 **One difference makes no error.** In 0.2, each listener and each `update` marked its view as changed. In 0.3, code that
 changes a plain field has to call `cx.notify()`, or the screen shows the old state. Debug builds log a warning if the
@@ -80,6 +81,19 @@ impl View for Meter {
 Now a change runs one function and creates no element. Lists become a `ListValue`, and inputs need a `Value<String>`
 already in the first pass.
 
+**Helper functions** get `ui` in place of `cx`, and return nothing:
+
+```rust
+use rxui::*;
+
+fn heading<V: 'static>(ui: &mut Ui<'_, V>, text: &str) {
+    ui.label(text).text_role(TextRole::Heading);
+}
+```
+
+A struct that made elements for several views, with a function to reach it, becomes a view of its own in an `Entity`.
+Each of them shows it with `ui.view(&entity)`.
+
 ## Names
 
 | 0.2 | 0.3 |
@@ -100,9 +114,18 @@ already in the first pass.
 | `on_change` that checks the text | `on_propose` |
 | `popover(anchor, content)` in an `if` | `ui.popup(&is_open, \|this, ui\| ..)`, right after its anchor |
 | `modal(..)` | `ui.dialog(&item, \|this, item, ui\| ..)` |
-| `CustomElement::paint` | `ui.canvas(\|this, c\| ..)` |
+| `CustomElement::paint` | `ui.canvas(\|this, c\| ..)`, see [below](#drawing-of-your-own) |
 | `image(source)`, `ImageFit::Stretch` | `ui.image(&image)`, `ImageFit::Fill` |
 | `font_weight(BOLD)` | `font_weight(700)` |
+| `rich_text([span(..), ..])` | `ui.text(\|this, out\| ..)` with `out.bold()` and others, see [Text](text.md) |
+| `variable_list` | `ui.list` with `RowHeight::measured(40.)` |
+| `input.local_position`, `input.bounds` | `e.local`, `cx.element_rect()` |
+| `on_pointer_cancel` | `on_pointer_up`. It runs after a cancelled press too |
+| `KeyboardKey::ArrowLeft`, `KeyCode::F2` | `Key::Left`, `KeyCode::Function(2)` |
+| `cx.set_keymap`, `Keymap` | `Command::new(..).with_shortcut(..)` |
+| `cx.request_animation_frame()` | An [animation](animation.md), or `cx.after` for a part that counts time |
+| `cx.request_wakeup_at(..)` | `cx.after(time, \|this, cx\| ..)`. Keep its `Task`, because dropping it cancels it |
+| `FileDropEvent` | `on_drop` and `on_drag_over` with `DragEvent<Files>` |
 | `t.click("save")?`, with a key | `t.click(Find::key("save"))` |
 | `TestUi::render` | `TestUi::picture` |
 
@@ -141,6 +164,16 @@ impl View for Items {
 - Filtering and sorting move into [`derive_list`](lists.md#searching-and-sorting).
 - A row has an ID of its own, so it needs no key.
 
+## Drawing of your own
+
+- **`prepare` and its cache go away.** The function of a canvas runs only if something that it read changes.
+- **Two canvases are better than one** if a part of the drawing moves. A mark at the pointer in a canvas of its own
+  does not draw the curves again. Put both into a `ui.stack()`.
+- **`polyline` takes at most 256 points.** Draw a longer line in parts that share a point. A `Series` has no such limit,
+  but its samples are at equal steps.
+- **The CPU draws now.** A chart that changes in each frame costs more time of the CPU than before, and one that stands
+  still costs nothing. Measure large ones with both kinds of `Rendering`.
+
 ## Layout
 
 0.2 followed the rules of CSS. 0.3 has [rules of its own](layout.md). These differences matter most:
@@ -148,6 +181,9 @@ impl View for Items {
 | 0.2 | 0.3 |
 | --- | --- |
 | `flex_shrink(0.)`, `min_width(0.)` | Delete them |
+| `width(300.).flex_shrink(1.)` | `fill_width().max_width(300.)` |
+| `flex_grow(1.)` inside of a scroll area | There is no space to share. Put `ui.sized` around the area, and set heights |
+| `text_align` on a text in a column | `align_self(Align::End, Align::Start)`, or a width for the text |
 | `fill_width` on a container in a column | Delete it. The container takes the whole width |
 | `fill_width` in a row, `fill_height` in a column | Keep it. It takes the space that is left |
 | `flex_grow(1.)` | `fill_width()` in a row, `fill_height()` in a column |
@@ -159,7 +195,10 @@ impl View for Items {
 The compiler does not find these. Compare pictures of both versions, from `TestUi::render` and `TestUi::picture`.
 
 Popups and dialogs have no background any more. Call `raised()` on their outermost element, and
-`backdrop(theme::SCRIM)` on a dialog.
+`backdrop(theme::SCRIM)` on a dialog. `controls::dialog_buttons()` puts its buttons in the order of the system.
+
+The theme of one window, `WindowOptions::theme(..)`, changes only its colors. `cx.set_themes(..)` changes the sizes
+too, for all windows.
 
 ## Features
 

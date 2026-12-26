@@ -107,6 +107,16 @@ impl Keyboard {
     /// Gives a key to the window, first as a raw key. A key counts from its press in this window
     /// until its release, or until the host lets go of it. Everything else is left out.
     pub fn key(&mut self, window: &mut Window, press: Press) {
+        let event = KeyEvent {
+            key: press.key,
+            modifiers: self.held,
+            is_repeat: press.repeat,
+        };
+        // Listeners for raw keys get nothing of a key for the inspector. Its release is unknown below.
+        #[cfg(feature = "devtools")]
+        if press.is_down && window.tool_key(event) {
+            return;
+        }
         let raw = RawKeyEvent {
             code: code(press.place),
             is_pressed: press.is_down,
@@ -135,11 +145,7 @@ impl Keyboard {
         if window.raw_key(raw) || !press.is_down {
             return;
         }
-        let used = window.key_pressed(KeyEvent {
-            key: press.key,
-            modifiers: self.held,
-            is_repeat: press.repeat,
-        });
+        let used = window.key_pressed(event);
         if used || self.held.control || self.held.meta {
             return;
         }

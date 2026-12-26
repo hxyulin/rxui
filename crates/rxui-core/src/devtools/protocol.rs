@@ -501,7 +501,7 @@ impl Element {
         self.value = match (input, state.number) {
             (Some((_, is_password)), _) if is_password || !values => None,
             (Some((value, _)), _) => Some(value.to_owned()),
-            (None, Some(number)) if state.value.is_none() => Some(number.to_string()),
+            (None, Some(number)) if state.value.is_none() => Some(shortest(number)),
             (None, _) => state.value.clone(),
         };
     }
@@ -708,5 +708,12 @@ impl From<&Record> for Update {
             more_effects: frame.more_effects,
             counts: (&frame.counts).into(),
         }
+    }
+}
+/// A number as text. Many come from an `f32`, and are not longer than it.
+pub(super) fn shortest(number: f64) -> String {
+    match number as f32 {
+        short if f64::from(short) == number => short.to_string(),
+        _ => number.to_string(),
     }
 }

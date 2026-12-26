@@ -356,16 +356,20 @@ pub(super) fn press(
             (wanted.meta, KeyCode::Other),
         ];
         let held = || held.iter().filter(|(is_held, _)| *is_held);
+        let event = KeyEvent {
+            key: press.key,
+            modifiers: wanted,
+            is_repeat: false,
+        };
+        if window.tool_key(event) {
+            continue;
+        }
         window.set_modifiers(wanted);
         for (_, code) in held() {
             window.raw_key(RawKeyEvent::new(*code, true));
         }
         if !window.raw_key(RawKeyEvent::new(press.code, true)) {
-            let used = window.key_pressed(KeyEvent {
-                key: press.key,
-                modifiers: wanted,
-                is_repeat: false,
-            });
+            let used = window.key_pressed(event);
             if let Some(text) = press.text.as_deref().filter(|_| !used) {
                 window.text_committed(text);
             }

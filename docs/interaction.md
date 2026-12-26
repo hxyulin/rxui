@@ -45,7 +45,7 @@ impl View for Pad {
 | --- | --- |
 | `on_click`, `on_double_click` | After a press and a release on the element, or after its keys |
 | `on_context_menu` | After the second button, or the key for menus |
-| `on_pointer_down`, `on_pointer_move`, `on_pointer_up` | `position` is in the window, and `local` is in the element |
+| `on_pointer_down`, `on_pointer_move`, `on_pointer_up` | `position` is in the window, and `local` is in the element. `cx.element_rect()` is the place of the element in the window |
 | `on_hover` | When the pointer comes and goes |
 | `on_wheel` | For each step of a wheel or a touchpad |
 
@@ -53,6 +53,7 @@ impl View for Pad {
   itself would do.
 - **A click on a button does not reach the row around it.** The same is true for all controls.
 - **`cx.capture_pointer()`** sends all events to this element until the release, also outside of it.
+  If the system cancels the press, `on_pointer_up` runs too.
 - **`pointer_events(false)`** lets the pointer go through an element.
 - `disabled(..)` takes all input from an element and its content, and makes it paler. `inert(..)` does the same
   without the look.

@@ -171,8 +171,8 @@ impl AnyBackend {
             }
             #[cfg(all(target_os = "linux", feature = "wgpu"))]
             (Self::Wgpu(gpu), Shot::Lent(lent)) => Ok(gpu.set_video_buffer(video, lent)?),
-            // `import` refuses such a buffer.
-            (_, Shot::Lent(_)) => Ok(()),
+            // `import` refuses such a buffer. The name counts as a use where no backend above has one.
+            (_, Shot::Lent(_lent)) => Ok(()),
         }
     }
     /// Leaves a hole for a video that a layer shows. Only the CPU backend has such layers.
