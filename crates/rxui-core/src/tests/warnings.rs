@@ -34,7 +34,8 @@ fn an_offset_needs_a_stack() {
 #[test]
 fn an_input_of_a_derived_value_is_reported() {
     let is_fast = Value::new(true);
-    let mut t = page(move |ui| _ = ui.text_input(&is_fast.derive(bool::to_string)));
+    let text = is_fast.derive(bool::to_string);
+    let mut t = page(move |ui| _ = ui.text_input(&text));
     t.click(Role::TextInput);
     assert_eq!(t.warnings(), []);
     t.write("a");
