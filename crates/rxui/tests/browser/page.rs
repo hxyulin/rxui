@@ -10,6 +10,17 @@ use std::{
     rc::Rc,
 };
 
+#[path = "access.rs"]
+mod access;
+// `controls_states.rs` has them as its own.
+use rxui::controls;
+#[path = "../../examples/shared/controls_states.rs"]
+#[allow(dead_code, reason = "another example uses the rest")]
+mod controls_states;
+#[path = "../../examples/shared/data_page.rs"]
+#[allow(dead_code, reason = "another example uses the rest")]
+mod data_page;
+
 /// Two inputs, a button and a list.
 struct Form {
     first: Value<String>,
@@ -172,7 +183,7 @@ impl View for Native {
 
 #[cfg(target_arch = "wasm32")]
 mod page {
-    use super::{Form, Grid, Native, Rows, Shapes};
+    use super::{Form, Grid, Native, Rows, Shapes, access, controls_states, data_page};
     use rxui::{
         ElementRef, Entity, ListValue, Rendering, Sender, Series, Value,
         web::{WebApp, WebCanvas, WebError, log_panics},
@@ -187,6 +198,7 @@ mod page {
         static LOG: Rc<RefCell<Vec<String>>> = Rc::default();
         static SERIES: RefCell<Option<Series>> = const { RefCell::new(None) };
         static SENDER: RefCell<Option<Sender<u32>>> = const { RefCell::new(None) };
+        static PARTS: RefCell<Option<Entity<access::Parts>>> = const { RefCell::new(None) };
         static LABELS: RefCell<Vec<Value<String>>> = const { RefCell::new(Vec::new()) };
     }
     fn rows() -> ListValue<String> {
@@ -196,13 +208,19 @@ mod page {
     }
     /// Shows a view in the canvas `rxui`. Returns what draws it.
     #[wasm_bindgen]
-    pub async fn mount(view: String, gpu: bool, above: bool) -> Result<String, JsError> {
+    pub async fn mount(
+        view: String,
+        gpu: bool,
+        above: bool,
+        silent: bool,
+    ) -> Result<String, JsError> {
         log_panics();
         let rendering = if gpu { Rendering::Gpu } else { Rendering::Auto };
         let mut canvas = WebCanvas::new("rxui")
             .font(include_bytes!("../fonts/SourceSans3-Regular.otf"))
             .theme_mode(rxui::ThemeMode::Dark)
             .background(rxui::Color::rgb(23, 26, 33))
+            .accessibility(!silent)
             .rendering(rendering);
         if above {
             canvas = canvas.above_page();
@@ -213,6 +231,22 @@ mod page {
                 LABELS.set(cells.clone());
                 canvas.mount(|| Entity::new(Grid(cells))).await
             }
+            "many" => {
+                let cells: Vec<_> = (0..1000).map(|i| Value::new(text(0, i))).collect();
+                LABELS.set(cells.clone());
+                canvas.mount(|| Entity::new(access::Many(cells))).await
+            }
+            "parts" => {
+                let parts = Entity::new(access::Parts::new());
+                PARTS.set(Some(parts.clone()));
+                canvas.mount(|| parts).await
+            }
+            "controls" => {
+                let page = controls_states::Page::default();
+                canvas.mount(|| Entity::new(page)).await
+            }
+            "data" => canvas.mount(data_page::Page::new).await,
+            "dock" => canvas.mount(|| Entity::new(access::Docks::new())).await,
             "list" => canvas.mount(|| Entity::new(Rows(rows()))).await,
             "shapes" => {
                 let series = Series::new(16);
@@ -266,6 +300,33 @@ mod page {
         });
         state.push(CLICKS.with(Value::get).to_string());
         state
+    }
+    /// The state of the view `parts`: saves, links, volume, name, secret, notes and the item.
+    #[wasm_bindgen]
+    pub fn parts() -> Vec<String> {
+        PARTS.with_borrow(|parts| {
+            let Some(parts) = parts else {
+                return Vec::new();
+            };
+            parts.read(|p| {
+                vec![
+                    p.saves.get().to_string(),
+                    p.links.get().to_string(),
+                    p.gain.get().to_string(),
+                    p.name.get(),
+                    p.secret.get(),
+                    p.notes.get(),
+                    p.bar.get().map_or("none".into(), |bar| bar.to_string()),
+                ]
+            })
+        })
+    }
+    /// The slider of `parts` refuses other values.
+    #[wasm_bindgen]
+    pub fn lock() {
+        PARTS.with_borrow(|parts| {
+            parts.iter().for_each(|p| p.read(|p| p.is_locked.set(true)));
+        });
     }
     /// What the view `native` heard since the last call.
     #[wasm_bindgen]

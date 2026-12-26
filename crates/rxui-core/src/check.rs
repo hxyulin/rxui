@@ -108,7 +108,11 @@ fn quietly<R>(f: impl FnOnce() -> R) -> Option<R> {
 fn quietly_as<R>(track: Track, f: impl FnOnce() -> R) -> Option<R> {
     // The real run has reported a panic already.
     let run = || follow::run(Follower::NOBODY, Follower::NOBODY, track, f).0;
-    catch_unwind(AssertUnwindSafe(run)).ok()
+    let run = || catch_unwind(AssertUnwindSafe(run)).ok();
+    #[cfg(target_arch = "wasm32")]
+    return crate::value::without_wake(run);
+    #[cfg(not(target_arch = "wasm32"))]
+    run()
 }
 
 /// Reports what was written but does nothing.

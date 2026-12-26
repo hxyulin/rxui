@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// The node of the window.
-const WINDOW: NodeId = NodeId(0);
+pub(crate) const WINDOW: NodeId = NodeId(0);
 
 /// What a node stands for. It is in the highest bits of its ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +142,23 @@ impl Window {
     pub fn has_accessibility(&self) -> bool {
         self.access.is_some()
     }
+    /// A node that the adapter has.
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    pub(crate) fn accessibility_node(&self, id: NodeId) -> Option<&Node> {
+        self.access.as_ref()?.node(id)
+    }
+    /// The node with the keyboard focus now, among those that the adapter has.
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    pub(crate) fn accessibility_focus(&self) -> NodeId {
+        (self.access.as_ref()).map_or(WINDOW, |tree| self.focus_id(tree))
+    }
+    /// Whether [`Self::accessibility_update`] has something to look at.
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    pub(crate) fn has_accessibility_changes(&self) -> bool {
+        let queue = self.tree.access.queue.as_ref();
+        queue.is_some_and(|queue| !queue.is_empty())
+            || (self.access.as_ref()).is_some_and(|tree| tree.focus != self.focus_id(tree))
+    }
     /// Gives what changed for assistive technology until the last [`Self::frame`]. Call it after
     /// each frame. It does nothing while nobody uses it.
     pub fn accessibility_update(&mut self) -> Option<TreeUpdate> {
@@ -261,7 +278,7 @@ impl Window {
             .filter(|id| *id != self.element_id(self.tree.root))
             .unwrap_or(WINDOW)
     }
-    pub(super) fn element_id(&self, e: u32) -> NodeId {
+    pub(crate) fn element_id(&self, e: u32) -> NodeId {
         id(Mark::Element, self.tree.heads[e as usize].birth, e)
     }
 

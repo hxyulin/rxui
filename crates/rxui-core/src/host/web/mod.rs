@@ -15,6 +15,12 @@
 //! animation frame. An idle page and a hidden tab draw nothing.
 //!
 //! The page decides how large the canvas is, with CSS. It should have no border or padding.
+//!
+//! A screen reader finds the elements of the view as invisible elements over the canvas. See
+//! `WebCanvas::accessibility`.
+// Other systems compile it only for its tests.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code, unreachable_pub))]
+mod aria;
 #[cfg(target_arch = "wasm32")]
 mod bitmap;
 #[cfg(target_arch = "wasm32")]
@@ -25,6 +31,8 @@ mod field;
 mod gpu;
 #[cfg(target_arch = "wasm32")]
 mod input;
+#[cfg(target_arch = "wasm32")]
+mod mirror;
 #[cfg(target_arch = "wasm32")]
 mod page;
 #[cfg(target_arch = "wasm32")]
