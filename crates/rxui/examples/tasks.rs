@@ -49,14 +49,13 @@ impl Tasks {
     }
 
     fn add(&mut self) {
-        if let Some(draft) = self.draft.get() {
+        if let Some(draft) = self.draft.take() {
             let name = draft.read(|draft| draft.name.get());
             self.tasks.push(Todo {
                 name,
                 is_done: false,
             });
         }
-        self.draft.set(None);
     }
 }
 

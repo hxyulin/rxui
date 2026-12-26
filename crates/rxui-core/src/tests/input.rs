@@ -115,7 +115,7 @@ impl View for Layers {
         ui.stack().width(400.).height(300.).show(|ui| {
             ui.button("below").on_click(move |this, _| below(this));
             // A layer without a look lets the pointer through.
-            ui.stack().fill_width().fill_height().show(|ui| {
+            ui.stack().fill().show(|ui| {
                 ui.button("above")
                     .offset([200., 0.])
                     .on_click(move |this, _| above(this));

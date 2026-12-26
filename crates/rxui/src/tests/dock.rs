@@ -31,12 +31,12 @@ impl View for Desk {
         let empty = ui.content(|_, ui| {
             ui.label("nothing is open");
         });
-        let commit = ui.listener(|this: &mut Self, layout: DockLayout, _| {
+        let commit = ui.listener(|this, layout: DockLayout, _| {
             this.log.add(layout.panels().concat());
         });
         let mut dock = dock(&self.state).empty(empty).on_commit(commit);
         if self.asks {
-            dock = dock.on_close(ui.listener(|this: &mut Self, name: String, _| {
+            dock = dock.on_close(ui.listener(|this, name: String, _| {
                 this.log.add(format!("?{name}"));
             }));
         }
@@ -566,7 +566,7 @@ fn the_application_changes_the_menu_and_adds_buttons() {
     struct Own(DockState, Value<String>);
     impl View for Own {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            let run = ui.listener(|this: &mut Self, (), _| this.1.update(|log| log.push('!')));
+            let run = ui.listener(|this, (), _| this.1.update(|log| log.push('!')));
             let pin = MenuItem::new("Pin").on_click(run.clone());
             let split = MenuItem::new("Split").icon(Icon::COLUMNS_2).on_click(run);
             ui.add(
@@ -755,8 +755,7 @@ impl View for Shell {
             cx.set_menus(crate::MenuBar::new().menu(file));
         });
         ui.column()
-            .fill_width()
-            .fill_height()
+            .fill()
             .on_command_when(&self.save, is_changed, |this, _| this.log.add("page"))
             .on_command(&self.wide, |_, cx| {
                 cx.window().expect("a key ran it").set_fullscreen(true);

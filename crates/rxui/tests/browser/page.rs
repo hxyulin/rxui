@@ -109,7 +109,7 @@ impl View for Shapes {
                 [0, 0, 255, 255],
                 [255; 4],
             ];
-            let image = Image::from_rgba8(2, 2, pixels.concat()).expect("it has four pixels");
+            let image = Image::from_rgba([2, 2], pixels.concat()).expect("it has four pixels");
             ui.image(image).width(10.).height(10.);
         });
         ui.canvas(|this, c: &mut Canvas| {

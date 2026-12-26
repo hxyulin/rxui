@@ -7,7 +7,7 @@ use crate::{
     hot,
     seal::{Core, Sealed, identity},
     trace,
-    value::{Derived, Source, derive},
+    value::{Derived, Source, change_in, derive, read_in},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -329,31 +329,34 @@ impl<T: 'static> ListValue<T> {
             request_sweep(self.0.clone());
         }
     }
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     fn change<R>(&self, f: impl FnOnce(&mut Rows<T>) -> R) -> R {
-        let result = f(&mut self.0.rows.borrow_mut());
+        let result = f(&mut change_in(&self.0.rows));
         count_set(&self.0.follow);
         self.0.follow.changed();
         result
     }
     /// Number of rows.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn len(&self) -> usize {
         self.follow();
-        self.0.rows.borrow().rows.len()
+        read_in(&self.0.rows).rows.len()
     }
     /// Whether there is no row.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
     /// Returns a row.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn get(&self, index: usize) -> Option<Row<T>> {
         self.follow();
-        self.0.rows.borrow().rows.get(index).cloned()
+        read_in(&self.0.rows).rows.get(index).cloned()
     }
     /// Reads all rows in place.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with<R>(&self, f: impl FnOnce(&[Row<T>]) -> R) -> R {
         self.follow();
-        f(&self.0.rows.borrow().rows)
+        f(&read_in(&self.0.rows).rows)
     }
     /// Computes a value from all rows, see [`derive()`](crate::derive()).
     #[track_caller]
@@ -400,9 +403,13 @@ impl<T: 'static> ListValue<T> {
     ///
     /// # Panics
     /// If `index` is larger than the length.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn insert(&self, index: usize, data: T) -> RowId {
-        assert!(index <= self.0.rows.borrow().rows.len());
+        let len = read_in(&self.0.rows).rows.len();
+        assert!(
+            index <= len,
+            "row {index} is after the end of a list with {len} rows"
+        );
         self.change(|all| {
             let row = Row {
                 id: all.new_id(),
@@ -415,13 +422,13 @@ impl<T: 'static> ListValue<T> {
         })
     }
     /// Appends a row and returns its ID.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn push(&self, data: T) -> RowId {
-        let end = self.0.rows.borrow().rows.len();
+        let end = read_in(&self.0.rows).rows.len();
         self.insert(end, data)
     }
     /// Appends rows.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn extend(&self, rows: impl IntoIterator<Item = T>) {
         for data in rows {
             self.push(data);
@@ -433,9 +440,13 @@ impl<T: 'static> ListValue<T> {
     ///
     /// # Panics
     /// If `index` is larger than the length.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn insert_row(&self, index: usize, row: Row<T>) -> RowId {
-        assert!(index <= self.0.rows.borrow().rows.len());
+        let len = read_in(&self.0.rows).rows.len();
+        assert!(
+            index <= len,
+            "row {index} is after the end of a list with {len} rows"
+        );
         self.change(|all| {
             let id = match all.take_slot(row.id.slot) {
                 true => row.id,
@@ -451,8 +462,13 @@ impl<T: 'static> ListValue<T> {
     ///
     /// # Panics
     /// If there is no such row.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn remove(&self, index: usize) -> Row<T> {
+        let len = read_in(&self.0.rows).rows.len();
+        assert!(
+            index < len,
+            "there is no row {index} in a list with {len} rows"
+        );
         self.change(|all| {
             let row = all.rows.remove(index);
             all.note_removed(&row);
@@ -461,16 +477,16 @@ impl<T: 'static> ListValue<T> {
         })
     }
     /// Removes the row with an ID, and returns it if it was in the list. This looks at all rows.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn take(&self, row: RowId) -> Option<Row<T>> {
         let index = self.place(row)?;
         Some(self.remove(index))
     }
     /// Removes the rows for which `f` returns `false`.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn retain(&self, mut f: impl FnMut(&T) -> bool) {
         // `f` may read the list.
-        let mut rows = self.0.rows.borrow().rows.clone();
+        let mut rows = read_in(&self.0.rows).rows.clone();
         rows.retain(|row| !f(row));
         if rows.is_empty() {
             return;
@@ -491,7 +507,7 @@ impl<T: 'static> ListValue<T> {
         drop(old);
     }
     /// Removes all rows.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn clear(&self) {
         let old = self.change(|all| {
             all.forget();
@@ -506,10 +522,12 @@ impl<T: 'static> ListValue<T> {
     ///
     /// # Panics
     /// If one of the rows does not exist.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn move_row(&self, from: usize, to: usize) {
-        let len = self.0.rows.borrow().rows.len();
-        assert!(from < len && to < len);
+        let len = read_in(&self.0.rows).rows.len();
+        for row in [from, to] {
+            assert!(row < len, "there is no row {row} in a list with {len} rows");
+        }
         if from != to {
             self.change(|all| {
                 let row = all.rows.remove(from);
@@ -530,13 +548,13 @@ impl<T: 'static> ListValue<T> {
     /// counts.update(id, |n| *n += 1);
     /// assert_eq!(**counts.find(id).as_ref().unwrap(), 4);
     /// ```
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn update<R>(&self, row: RowId, f: impl FnOnce(&mut T) -> R) -> Option<R>
     where
         T: Clone,
     {
         let index = self.place(row)?;
-        let mut data = T::clone(&self.0.rows.borrow().rows[index]);
+        let mut data = T::clone(&read_in(&self.0.rows).rows[index]);
         let result = f(&mut data);
         // `f` may have changed the list.
         if let Some(index) = self.place(row) {
@@ -546,15 +564,19 @@ impl<T: 'static> ListValue<T> {
     }
     /// The index of a row, without following the list.
     fn place(&self, row: RowId) -> Option<usize> {
-        self.0.rows.borrow().rows.iter().position(|r| r.id == row)
+        read_in(&self.0.rows).rows.iter().position(|r| r.id == row)
     }
     /// Replaces the data of a row, which stays the same row. All its bindings run again.
     ///
     /// # Panics
     /// If there is no such row.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn set(&self, index: usize, data: T) {
-        assert!(index < self.0.rows.borrow().rows.len());
+        let len = read_in(&self.0.rows).rows.len();
+        assert!(
+            index < len,
+            "there is no row {index} in a list with {len} rows"
+        );
         self.change(|all| {
             let old = std::mem::replace(&mut all.rows[index].data, Rc::new(data));
             let row = WeakRow::new(&all.rows[index]);
@@ -564,12 +586,12 @@ impl<T: 'static> ListValue<T> {
     }
     /// Replaces all rows. A row with the same key as an old one stays the same row, and counts
     /// as changed only if its data differs. Of rows with equal keys, only the first can stay.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn replace<K: Hash + Eq>(&self, rows: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K)
     where
         T: PartialEq,
     {
-        let mut next = self.0.rows.borrow().snapshot();
+        let mut next = read_in(&self.0.rows).snapshot();
         next.replace(rows, key);
         self.change(|all| all.commit(next));
     }
@@ -582,7 +604,7 @@ impl<T: 'static> ListValue<T> {
         new: &mut Vec<Option<Row<T>>>,
     ) -> Option<Vec<Step>> {
         self.follow();
-        let all = self.0.rows.borrow();
+        let all = read_in(&self.0.rows);
         let end = all.first + all.changes.len() as u64;
         let from = seen
             .replace(Some(end))
@@ -750,7 +772,7 @@ where
 {
     fn update(&self, list: &Inner<T>) {
         let next = self.slot.track(|| {
-            self.source.read(|new| {
+            self.source.with(|new| {
                 let mut next = {
                     let current = list.rows.borrow();
                     if current.rows.len() == new.len()

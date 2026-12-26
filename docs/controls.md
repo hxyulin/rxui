@@ -79,7 +79,7 @@ struct Sharing {
 
 impl View for Sharing {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let ask = ui.listener(|this: &mut Self, wants: bool, _| match wants {
+        let ask = ui.listener(|this, wants: bool, _| match wants {
             true => this.question.set(Some(())),
             false => this.is_shared.set(false),
         });
@@ -143,7 +143,7 @@ struct Page {
 
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let grid = ui.listener(|this: &mut Self, (), _| this.has_grid.update(|is_on| *is_on = !*is_on));
+        let grid = ui.listener(|this, (), _| this.has_grid.toggle());
         let file = Menu::new("File")
             .item(MenuItem::command(&self.save).icon(Icon::SAVE))
             .separator()

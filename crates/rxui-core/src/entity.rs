@@ -161,6 +161,7 @@ impl<V: 'static> Entity<V> {
     ///
     /// # Panics
     /// If the entity is being updated.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn read<R>(&self, f: impl FnOnce(&V) -> R) -> R {
         self.follow();
         self.peek(f)
@@ -169,6 +170,7 @@ impl<V: 'static> Entity<V> {
     ///
     /// # Panics
     /// If the entity is being read or updated.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn update<R>(&self, f: impl FnOnce(&mut V, &mut Cx<'_, V>) -> R) -> R {
         let result = self.update_for(None, f);
         #[cfg(debug_assertions)]
@@ -182,6 +184,7 @@ impl<V: 'static> Entity<V> {
     pub fn downgrade(&self) -> WeakEntity<V> {
         WeakEntity(Rc::downgrade(&self.0))
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn update_for<R>(
         &self,
         event: Option<&EventState>,
@@ -189,11 +192,12 @@ impl<V: 'static> Entity<V> {
     ) -> R {
         follow::touch();
         let _updating = Updating::start();
-        let mut value = self
-            .0
-            .value
-            .try_borrow_mut()
-            .expect("the entity is not used further up the call stack");
+        let Ok(mut value) = self.0.value.try_borrow_mut() else {
+            panic!(
+                "this updates an entity while a listener, `read` or `update` of the same one runs. \
+                 Use its `this`, or do it afterwards"
+            );
+        };
         f(
             &mut value,
             &mut Cx {
@@ -204,12 +208,16 @@ impl<V: 'static> Entity<V> {
     }
     /// Reads without following.
     #[inline]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn peek<R>(&self, f: impl FnOnce(&V) -> R) -> R {
-        let value = self.0.value.try_borrow();
-        if value.is_err() {
+        let Ok(value) = self.0.value.try_borrow() else {
             follow::leave_derive();
-        }
-        f(&value.expect("the entity is not updated further up the call stack"))
+            panic!(
+                "this reads an entity while a listener or `update` of the same one runs. Use its \
+                 `this`, or do it afterwards"
+            );
+        };
+        f(&value)
     }
     pub(crate) fn attach(&self, new: impl Attached + 'static) {
         let mut attached = self.0.attached.borrow_mut();

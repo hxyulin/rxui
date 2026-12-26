@@ -429,7 +429,8 @@ impl Tree {
                 at: caret,
                 is_end: input.is_end,
             };
-            lines.need(text, &shown, &input.written, &[caret.at]);
+            // An edit keeps the places of the other paragraphs until the view is known.
+            lines.need(text, &shown, &input.written, &[caret.at], false);
             let place = lines.place(caret).unwrap_or_default();
             let mut repaint = false;
             let scroll = match input.spec.area {
@@ -458,14 +459,16 @@ impl Tree {
                     };
                     let view = of(scroll, scroll + room);
                     if view.start < input.written.start || view.end > input.written.end {
-                        // Most steps of the wheel then write nothing.
-                        input.written = of(scroll - room, scroll + 2. * room);
+                        // Most steps of the wheel then write nothing. Another edit would write
+                        // all of it again, so there it is only the view.
+                        let more = if input.written.is_empty() { 0. } else { room };
+                        input.written = of(scroll - more, scroll + room + more);
                         repaint = true;
                     }
                     scroll
                 }
             };
-            lines.need(text, &shown, &input.written, &[caret.at]);
+            lines.need(text, &shown, &input.written, &[caret.at], true);
             input.lines = lines;
             input.follows = false;
             // The one line of an input is visible already, or the focus has scrolled to it.
@@ -880,7 +883,14 @@ impl Window {
             match (&spec.propose, &spec.write) {
                 (Some(propose), _) => propose(value.clone()),
                 (None, Some(write)) => write(&value),
-                (None, None) => {}
+                (None, None) => {
+                    #[cfg(debug_assertions)]
+                    self.report_input(
+                        e,
+                        "an input cannot change a derived value. Give the input an `on_propose`. \
+                         For a text that the user can only select, use `ui.label(..).selectable()`",
+                    );
+                }
             }
             run_deferred();
         });
@@ -918,18 +928,21 @@ impl Window {
         }
         self.run_requests();
     }
+    #[cfg(debug_assertions)]
+    fn report_input(&self, e: u32, message: &'static str) {
+        let extra = self.tree.extra(e);
+        if let Some(bind) = extra.and_then(|extra| extra.binds.first()) {
+            crate::record::report(bind.site, message);
+        }
+    }
     /// Warns about an `on_propose` that seems to wait for a change instead of making it.
     #[cfg(debug_assertions)]
     fn check_refusal(&mut self, e: u32, has_function: bool) {
-        let Some(extra) = self.tree.extra_mut(e).filter(|_| has_function) else {
-            return;
-        };
-        let site = extra.binds.first().map(|bind| bind.site);
-        if let (Some(input), Some(site)) = (extra.input_mut(), site) {
+        if let Some(input) = self.tree.input_mut(e).filter(|_| has_function) {
             input.refused = input.refused.saturating_add(1);
             if input.refused == 3 {
-                crate::record::report(
-                    site,
+                self.report_input(
+                    e,
                     "`on_propose` of this input got three texts and set none, so the input does not \
                      accept letters. It runs instead of a change: set the value there. To react \
                      after a change, use `cx.on_change`. If this is on purpose, ignore it",

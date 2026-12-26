@@ -116,7 +116,7 @@ pub enum KeyCode {
     /// A letter in upper case, or a digit of the main block.
     Char(char),
     /// F1 is 1.
-    Function(u8),
+    F(u8),
     Backquote,
     Enter,
     Escape,
@@ -147,12 +147,19 @@ pub struct RawKeyEvent {
     pub is_repeat: bool,
 }
 impl RawKeyEvent {
-    /// A key that is not held, for a host or a test. Its fields can be changed.
-    pub fn new(code: KeyCode, is_pressed: bool) -> Self {
+    /// A key goes down, for a host or a test. Its fields can be changed.
+    pub fn press(code: KeyCode) -> Self {
         Self {
             code,
-            is_pressed,
+            is_pressed: true,
             is_repeat: false,
+        }
+    }
+    /// A key goes up, like [`Self::press`].
+    pub fn release(code: KeyCode) -> Self {
+        Self {
+            is_pressed: false,
+            ..Self::press(code)
         }
     }
 }

@@ -75,8 +75,7 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Segmented<T> {
                     for (at, entry) in this.all.iter().enumerate() {
                         ui.stack()
                             .key(at)
-                            .fill_width()
-                            .fill_height()
+                            .fill()
                             .padding_x(theme::CONTROL_PADDING)
                             .radius(theme::RADIUS_SMALL)
                             .bind_border(move |this| {

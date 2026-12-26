@@ -439,7 +439,7 @@ impl<K: Clone + PartialEq + 'static> Header<K> {
         if let (Some(commit), Some(width)) = (&self.commit, self.heads[at].width.binding()) {
             let commit = commit.clone();
             // It gets the width after the application answered.
-            width.commit(&cx.listener(move |this: &mut Self, width, _| {
+            width.commit(&cx.listener(move |this, width, _| {
                 commit.call((this.heads[at].key.clone(), at_least(width)));
             }));
         }

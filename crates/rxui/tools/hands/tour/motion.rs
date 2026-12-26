@@ -33,7 +33,7 @@ impl Motion {
         });
         page.update(|_, cx| {
             let reduces = cx.system().reduce_motion;
-            cx.on_change(&reduces, |this: &mut Self, reduces, _| match reduces {
+            cx.on_change(&reduces, |this, reduces, _| match reduces {
                 true => this.less.see("the system asks for less motion"),
                 false => this.more.see("the system allows motion"),
             });
@@ -48,7 +48,7 @@ impl Motion {
     }
     fn wait(cx: &mut Cx<'_, Self>) {
         cx.after(TURN, |this, cx| {
-            this.is_right.update(|is| *is = !*is);
+            this.is_right.toggle();
             let width = if this.is_right.get() { WIDTH } else { BALL };
             this.width.animate_to(width, Spring::new(SPRING, 1.));
             Self::wait(cx);
@@ -59,7 +59,7 @@ impl Motion {
 impl View for Motion {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         let spring = Spring::new(SPRING, 0.7);
-        ui.column().fill_width().fill_height().gap(28.).show(|ui| {
+        ui.column().fill().gap(28.).show(|ui| {
             ui.button("Settings")
                 .leading_icon(Icon::SETTINGS)
                 .on_click(|_, _| open_settings("Accessibility"));

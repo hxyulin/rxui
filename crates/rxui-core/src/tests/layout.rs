@@ -200,7 +200,7 @@ fn children_that_fill_take_the_size_that_the_others_decide() {
                 .min_width(50.)
                 .min_height(40.)
                 .show(|ui| {
-                    ui.label("a").fill_width().fill_height();
+                    ui.label("a").fill();
                 });
         },
         &[("a", [0., 0., 50., 40.])],
@@ -222,7 +222,7 @@ fn children_that_fill_take_the_size_that_the_others_decide() {
                 .align_self(Align::Start, Align::Start)
                 .padding(2.)
                 .show(|ui| {
-                    ui.label("|").fill_width().fill_height();
+                    ui.label("|").fill();
                     ui.label("badge").margin(3.);
                     ui.label("_").fill_width().height(5.);
                 });

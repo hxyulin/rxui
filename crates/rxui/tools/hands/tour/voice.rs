@@ -93,15 +93,11 @@ impl Voice {
         let city = rxui::derive(move || city.get());
         let page = Entity::new(page);
         page.update(|_, cx| {
-            cx.on_change(&wraps, |this: &mut Self, _, _| {
+            cx.on_change(&wraps, |this, _, _| {
                 this.checkbox.see("the checkbox changed");
             });
-            cx.on_change(&name, |this: &mut Self, _, _| {
-                this.input.see("a letter came")
-            });
-            cx.on_change(&city, |this: &mut Self, _, _| {
-                this.list.see("a row was chosen")
-            });
+            cx.on_change(&name, |this, _, _| this.input.see("a letter came"));
+            cx.on_change(&city, |this, _, _| this.list.see("a row was chosen"));
         });
         page
     }
@@ -143,7 +139,7 @@ fn line(ui: &mut Ui<'_, Voice>, words: &str, control: impl FnOnce(&mut Ui<'_, Vo
 }
 impl View for Voice {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().gap(18.).show(|ui| {
+        ui.column().fill().gap(18.).show(|ui| {
             line(ui, "“Save, button”", |ui| {
                 ui.button("Save").on_click(|this, _| this.save());
             });

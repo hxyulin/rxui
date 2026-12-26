@@ -74,3 +74,39 @@ pub use tabs::{Tabs, tabs};
 pub use toast::{Toast, Toasts, toasts};
 pub use toolbar::{Toolbar, toolbar};
 pub use tree::{Tree, TreeState, tree};
+
+/// Lets the types that a function here returns be in a struct with `#[derive(Debug)]`. They hold
+/// functions and texts that follow a value, so only the name is there.
+macro_rules! named {
+    ($($name:ident $(<$($p:ident $(: $bound:path)?),+>)?;)+) => {$(
+        impl $(<$($p: $($bound +)? 'static),+>)? std::fmt::Debug for $name $(<$($p),+>)? {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($name)).finish_non_exhaustive()
+            }
+        }
+    )+};
+}
+named! {
+    Callout;
+    Checkbox<T>;
+    Combobox<I, T>;
+    Disclosure;
+    Dock;
+    Field;
+    IndeterminateProgress;
+    MenuPopup;
+    NumberField<T>;
+    Progress;
+    Radio<T>;
+    Segmented<T>;
+    Select<T>;
+    Slider<T>;
+    Spinner;
+    Split;
+    Switch;
+    Table<V, R: TableRows, K>;
+    Tabs<T>;
+    Toasts;
+    Toolbar;
+    Tree<V, T, K>;
+}

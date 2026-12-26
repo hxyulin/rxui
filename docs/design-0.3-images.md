@@ -8,7 +8,7 @@ An image is a picture in full color, such as a map, a photo or a logo. An icon i
 ## The API
 
 ```rust,ignore
-let map = Image::from_rgba8(width, height, pixels)?;   // sRGB, alpha not multiplied
+let map = Image::from_rgba([width, height], pixels)?;   // sRGB, alpha not multiplied
 let photo = Image::decode(&bytes)?;                    // PNG or JPEG, feature `image-decoding`
 
 ui.image(&self.map)                 // `Image`, `Option<Image>`, or a `Value` or `Derived` of one
@@ -31,7 +31,7 @@ c.image(&self.logo, [x, y, width, height], radius);    // in a canvas
 - **A list row** has the same two functions. The closure of `bind_image` gets the row too.
 - **Accessibility.** An image with a label is an image for a screen reader. Without one it is decoration, which
   a screen reader leaves out.
-- **Errors.** `from_rgba8` fails with `ImageError::InvalidSize` if the bytes do not fit the size. `decode` fails with
+- **Errors.** `from_rgba` fails with `ImageError::InvalidSize` if the bytes do not fit the size. `decode` fails with
   `ImageError::Decode`, or with `ImageError::TooLarge` if the image has more than 67 million pixels.
 
 ## How it is drawn
@@ -103,7 +103,7 @@ A small file can say that it holds a very large image. A PNG file of 10 KB can b
 
 An application that takes files from others should check the size of a file, and should not decode many at the same
 time. The limit counts pixels and not sides, so a long and narrow image is no error. A photo with 100 million pixels
-is above the limit. For such images, use a library of your choice and `from_rgba8`, which has no limit.
+is above the limit. For such images, use a library of your choice and `from_rgba`, which has no limit.
 
 ## Limits
 

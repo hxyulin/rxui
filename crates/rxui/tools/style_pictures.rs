@@ -210,15 +210,14 @@ mod contrast {
     impl View for Text {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             let (is_busy, below) = (self.is_busy, self.below);
-            ui.stack().fill_width().fill_height().show(|ui| {
+            ui.stack().fill().show(|ui| {
                 ui.canvas(move |_, c: &mut Canvas| match below {
                     Below::Black => {
                         c.fill_rect([0., 0., SIZE[0], SIZE[1]], 0., Color::rgba(0, 0, 0, 255))
                     }
                     _ => picture(c, SIZE, is_busy),
                 })
-                .fill_width()
-                .fill_height();
+                .fill();
                 let text = ui
                     .label("12 : 7 Channel 4")
                     .font_size(self.size)

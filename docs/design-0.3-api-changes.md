@@ -69,6 +69,12 @@ presses it. Space always presses the focused button. So a click on "+" and then 
 | `offset([x, y])` for poses, shadows and transforms | As for elements |
 | `MenuItem::disabled` | As for elements. There is no `enabled` |
 | `VideoError` | An error of `import` or `show`, and errors end with `Error` |
+| `Value::toggle`, `Value::take` | Half of all changes of a `bool` were `set(!get())`. `take` is the word of `Option` and `std::mem` |
+| `fill()` | `fill_width().fill_height()` stood on almost each page |
+| `Image::from_rgba([w, h], pixels)` | A size is one value everywhere. Two numbers can change places. The icon of an application is an `Image` too |
+| `KeyCode::F(2)` | As `Key::F(2)` |
+| `RawKeyEvent::press(code)` and `release(code)` | `new(code, true)` does not say what is true |
+| `Source::with` | As on each source. `read` is the word of an `Entity` |
 
 ### What the root contains
 

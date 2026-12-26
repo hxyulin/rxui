@@ -127,8 +127,7 @@ impl Document {
     }
     /// The answer to the question. The request goes on, and finds nothing left to ask.
     fn answer(&mut self) {
-        if let Some(request) = self.question.get() {
-            self.question.set(None);
+        if let Some(request) = self.question.take() {
             request.repeat();
         }
     }

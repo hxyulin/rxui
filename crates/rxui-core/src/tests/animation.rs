@@ -395,9 +395,9 @@ fn random_changes_leave_nothing_behind() {
     let mut r = Random(7);
     for step in 0..600 {
         t.read(|p| match r.below(8) {
-            0 => p.shown.update(|on| *on = !*on),
-            1 => p.is_on.update(|on| *on = !*on),
-            2 => p.is_off.update(|on| *on = !*on),
+            0 => p.shown.toggle(),
+            1 => p.is_on.toggle(),
+            2 => p.is_off.toggle(),
             3 => p
                 .fade
                 .animate_to(r.below(10) as f32 / 9., Spring::default()),

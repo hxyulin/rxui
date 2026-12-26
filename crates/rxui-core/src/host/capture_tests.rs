@@ -11,7 +11,7 @@ use crate::{
 use std::{cell::RefCell, rc::Rc};
 use winit::{
     event::{Ime, WindowEvent},
-    keyboard::{KeyCode as Place, ModifiersState, PhysicalKey},
+    keyboard::{KeyCode as Place, PhysicalKey},
 };
 
 /// What listeners and the system got, in one order.
@@ -591,6 +591,7 @@ fn macos_replaces_and_composes_elsewhere() {
 #[cfg(feature = "devtools")]
 #[test]
 fn the_keys_of_the_inspector_are_no_raw_keys() {
+    use winit::keyboard::ModifiersState;
     struct Nothing;
     impl crate::devtools::Tool for Nothing {
         fn toggle(&self, _: crate::WindowId) {}

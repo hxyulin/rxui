@@ -6,9 +6,13 @@ use crate::{
     each::Each,
     follow::{self, Follower, Track, touched},
     input::On,
-    record::{Bound, NO_PARENT, Node, NodeContent, Setting, Site, Target, found_mistake, report},
+    record::{
+        Bound, NO_PARENT, Node, NodeContent, OwnSpec, Setting, Site, Target, found_mistake, report,
+    },
+    refs::ElementRef,
     scene::Color,
-    style::Look,
+    scroll::ScrollAxes,
+    style::{Length, Look, Style},
     text::TextEngine,
     tree::{Kind, NONE, What},
     window::Window,
@@ -118,7 +122,18 @@ fn quietly_as<R>(track: Track, f: impl FnOnce() -> R) -> Option<R> {
 
 /// Reports what was written but does nothing.
 pub(crate) fn check_nodes(nodes: &[Node]) {
+    let mut named: Vec<&ElementRef> = Vec::new();
     for node in nodes {
+        for name in node.references.iter().flat_map(|r| &r.names) {
+            if named.contains(&name) {
+                report(
+                    node.site,
+                    "another element here has the same reference, so `cx.focus` and `cx.reveal` \
+                     find only one of them. Give each its own `ElementRef`",
+                );
+            }
+            named.push(name);
+        }
         let (look, layout) = (&node.style.look, &node.style.layout);
         let usual = node.kind.style();
         let is_bound = |target| node.binds.iter().any(|b| b.2 == target);
@@ -140,6 +155,28 @@ pub(crate) fn check_nodes(nodes: &[Node]) {
                 "`offset` only works for a child of a `stack`. Use `translate` to move the \
                  picture of an element, or a margin to move its place",
             );
+        }
+        let parent = nodes.get(node.parent as usize);
+        if let Some(parent) = parent.filter(|p| p.kind == Kind::Scroll) {
+            let axes = match parent.own.as_deref() {
+                Some(OwnSpec::Area(area)) => area.axes,
+                _ => ScrollAxes::default(),
+            };
+            let fills = |axis: usize| {
+                let kind = |style: &Style| style.layout.size[axis].kind;
+                axes.scrolls()[axis]
+                    && !is_bound([Target::Width, Target::Height][axis])
+                    && kind(&node.style) == Length::FILL
+                    && kind(&usual) != Length::FILL
+            };
+            if fills(0) || fills(1) {
+                report(
+                    node.site,
+                    "this cannot fill the direction in which the area around it scrolls, because \
+                     there is no end. It is as large as its content. Give it a size, or leave out \
+                     `fill_height()` or `fill_width()`",
+                );
+            }
         }
         let has_color = !matches!(look.border_color, Color::NONE)
             && look.border_color != usual.look.border_color
@@ -315,7 +352,7 @@ impl Window {
             }
             if let What::Canvas(draw, drawing) = &scope.what {
                 let size = self.tree.geometry[e as usize].size;
-                let mut canvas = Canvas::new(text, size, self.around().theme.clone());
+                let mut canvas = Canvas::new(text, size, self.around().theme.clone(), drawing);
                 let done = quietly_as(Track::Signature(0), || draw(&mut canvas));
                 if done.is_some() && !canvas.drawing.is_same(drawing) {
                     found.push((scope.site, DRAWN));

@@ -33,7 +33,7 @@ impl App {
     fn open(&mut self, cx: &mut Cx<'_, Self>) {
         let commands = [&self.light, &self.dark, &self.larger, &self.smaller];
         // The palette is a view of its own, and tells this one what to do.
-        let run = cx.listener(|this: &mut Self, command: Command, cx| {
+        let run = cx.listener(|this, command: Command, cx| {
             this.palette.set(None);
             cx.run_command(&command);
         });
@@ -45,8 +45,7 @@ impl App {
 impl View for App {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column()
-            .fill_width()
-            .fill_height()
+            .fill()
             .align(Align::Center)
             .justify(Justify::Center)
             .gap(16.)

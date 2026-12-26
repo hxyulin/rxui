@@ -279,8 +279,8 @@ fn any_order_of_changes_looks_like_a_new_window() {
                             ..SystemState::default()
                         });
                     }
-                    5 => p.open.update(|o| *o = !*o),
-                    6 => p.popup.update(|o| *o = !*o),
+                    5 => p.open.toggle(),
+                    6 => p.popup.toggle(),
                     7 => p.title.set("t".repeat(r.below(30) as usize)),
                     8 => p
                         .height

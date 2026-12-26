@@ -108,7 +108,7 @@ mod measure {
         ("nothing", true, |_, _, _| ()),
         ("one opacity of many", true, |page, _, t| {
             let row = page.rows.get(t % 12).expect("a row");
-            row.on.update(|on| *on = !*on);
+            row.on.toggle();
         }),
         ("one opacity beside many", true, |page, _, t| {
             page.fade.set((t % 7) as f32 / 8.);
