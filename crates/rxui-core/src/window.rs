@@ -577,6 +577,7 @@ impl Window {
             data: &scene.data,
             spaces: &scene.table.spaces,
             changed_spaces: scene.table.ranges(),
+            rounds: scene.table.rounds.as_deref(),
             colors: send_colors.then_some(&self.colors),
             draws: &self.draws,
         }

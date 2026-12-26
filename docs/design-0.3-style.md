@@ -445,6 +445,29 @@ ui.row().radii([8., 8., 0., 0.]);                       // from the top left, cl
 - **Corners:** `radii` sets each one.
 - Borders take no room in the layout, unlike in 0.2.
 
+### Round clips
+
+```rust,ignore
+ui.stack().radius(12.).clip().show(|ui| { ui.video(&camera); });
+ui.scroll().radius(8.).border(1.).show(|ui| ...);
+```
+
+An element that cuts its content cuts it at its round corners too. These are elements with `clip()`, scroll areas,
+lists and canvases, if they have a radius. The cut is at the inner edge of the border, so content never covers the
+border. This also holds for videos and images inside, for one round clip in another, and on all backends.
+
+- **Without a radius nothing changes.** A window without a round clip runs the same shaders and the same loops as
+  before. The core builds a table only if there is a clip whose round corner touches the visible part of it.
+- **What it costs.** The CPU draws what touches a corner, and then brings back the pixels outside of it. So only the
+  corners cost something. A list of a combobox, which has round corners, needs 0.05 million instructions more for a
+  frame that scrolls. On a GPU, all shapes of a window with a round clip look into the table, so they take
+  other pipelines. The first frame with one creates these. This took 0.2 ms with Metal and 2 ms with wgpu, and 0.19 s
+  with wgpu at the first start on a computer, before the system had kept the shaders.
+- **Limits.** The pointer still finds content in the part of a corner that does not show. An input cuts its text at a
+  rectangle. The scroll bars are not cut. With more than 15 round clips in each other, the inner 15 count.
+- **Rejected: a layer for each round clip.** It would need a texture of the size of the element, and a second pass.
+- **Rejected: radii in each space.** All windows would then send and read them.
+
 A line as an element is still the best way between the children of a row or column. It is a `ui.block()` with a
 height of 1. `ui.divider()` is not built yet.
 

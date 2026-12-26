@@ -1070,6 +1070,12 @@ impl Tree {
                 self.note_look(e, &before.look, &style.look);
             }
             let (a, b) = (&before.look, &style.look);
+            if a.radii != b.radii || a.radii != [0.; 4] && a.borders != b.borders {
+                // Content can end at the corners.
+                if self.spaces_of(e)[1] != NONE {
+                    self.queue_spaces(e);
+                }
+            }
             if a.grouped != b.grouped || a.clip != b.clip {
                 self.loosen_spaces(e);
                 self.update_spaces_of(e);

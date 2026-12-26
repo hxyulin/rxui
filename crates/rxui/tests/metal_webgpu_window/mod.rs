@@ -1,6 +1,7 @@
 //! From values to pixels: a window that changes has to look like a new one, on each backend.
 mod bars;
 mod images;
+mod rounds;
 
 use super::{ARABIC, COLOR, FAMILY, Plain, SOURCE_SANS, Screen, assert_close, save};
 use rxui::{
@@ -270,75 +271,85 @@ fn a_changed_window_has_the_pixels_of_a_new_one() {
 #[test]
 fn a_frame_of_the_cpu_draws_all_that_changed() {
     for (scale, targets, seed) in [(1., 1, 3), (1.5, 2, 5), (2., 3, 7), (1., 3, 11)] {
-        let size = SIZE.map(|v| (v * scale) as u32);
         let mut random = 1234 + seed;
         let r = &mut random;
         let view = random_panel(r);
-        let (mut window, mut text) = (window(&view, scale), engine());
-        let mut cpu = Cpu::new();
-        cpu.set_video(VideoId(1), &Plain::new([64, 32], [120, 90, 160]).nv12())
-            .unwrap();
-        let mut scene = CpuScene::default();
-        let stride = size[0] as usize * 4;
-        let mut all = vec![vec![0u32; stride / 4 * size[1] as usize]; targets];
-        for step in 0..150 {
+        check_cpu_frames(window(&view, scale), scale, targets, |window, step| {
             if step % 3 == 0 {
-                change(&view, &mut window, r, step);
+                change(&view, window, r, step);
             } else {
                 window.wheel([0., below(r, 60) as f32 - 25.]);
             }
-            window.frame(&mut text);
-            cpu.set_glyphs(text.texture_size(), &text.take_uploads())
-                .unwrap();
-            all.rotate_right(1);
-            let (target, others) = all.split_at_mut(1);
-            let frame = window.scene();
-            let target = CpuTarget {
-                pixels: bytemuck::cast_slice_mut(&mut target[0]),
-                stride,
-                format: Format::Bgra,
-                age: if step < targets as u64 { 0 } else { targets },
-                newest: others.first().map(|o| bytemuck::cast_slice(o)),
-                is_layer: false,
-            };
-            let before = target.newest.map(<[u8]>::to_vec);
-            cpu.draw(&mut scene, &frame, target).unwrap();
-            let damage = scene.damage();
-            // The same scene in a target of unknown content.
-            let mut full = vec![0u32; all[0].len()];
-            let again = Frame {
-                writes: &[],
-                data: &[],
-                changed_spaces: &[],
-                colors: None,
-                ..frame
-            };
-            let target = CpuTarget {
-                pixels: bytemuck::cast_slice_mut(&mut full),
-                stride,
-                format: Format::Bgra,
-                age: 0,
-                newest: None,
-                is_layer: false,
-            };
-            let mut copy = scene.clone();
-            cpu.draw(&mut copy, &again, target).unwrap();
-            assert!(copy.damage().is_empty());
-            for (i, (found, full)) in all[0].iter().zip(&full).enumerate() {
-                let at = [i % size[0] as usize, i / size[0] as usize];
-                assert_eq!(found, full, "step {step} at {at:?}, scale {scale}");
-                // All that differs from the frame before is in the damage.
-                if let Some(before) = &before
-                    && step > 0
-                    && before[i * 4..i * 4 + 4] != found.to_ne_bytes()
-                {
-                    let at = at.map(|v| v as i32);
-                    let is_inside = damage.iter().any(|a| {
-                        let [l, t, r, b] = a.0;
-                        (l..r).contains(&at[0]) && (t..b).contains(&at[1])
-                    });
-                    assert!(is_inside, "step {step}: {at:?} is not in {damage:?}");
-                }
+        });
+    }
+}
+fn check_cpu_frames(
+    mut window: Window,
+    scale: f32,
+    targets: usize,
+    mut change: impl FnMut(&mut Window, u64),
+) {
+    let size = SIZE.map(|v| (v * scale) as u32);
+    let mut text = engine();
+    let mut cpu = Cpu::new();
+    cpu.set_video(VideoId(1), &Plain::new([64, 32], [120, 90, 160]).nv12())
+        .unwrap();
+    let mut scene = CpuScene::default();
+    let stride = size[0] as usize * 4;
+    let mut all = vec![vec![0u32; stride / 4 * size[1] as usize]; targets];
+    for step in 0..150 {
+        change(&mut window, step);
+        window.frame(&mut text);
+        cpu.set_glyphs(text.texture_size(), &text.take_uploads())
+            .unwrap();
+        all.rotate_right(1);
+        let (target, others) = all.split_at_mut(1);
+        let frame = window.scene();
+        let target = CpuTarget {
+            pixels: bytemuck::cast_slice_mut(&mut target[0]),
+            stride,
+            format: Format::Bgra,
+            age: if step < targets as u64 { 0 } else { targets },
+            newest: others.first().map(|o| bytemuck::cast_slice(o)),
+            is_layer: false,
+        };
+        let before = target.newest.map(<[u8]>::to_vec);
+        cpu.draw(&mut scene, &frame, target).unwrap();
+        let damage = scene.damage();
+        // The same scene in a target of unknown content.
+        let mut full = vec![0u32; all[0].len()];
+        let again = Frame {
+            writes: &[],
+            data: &[],
+            changed_spaces: &[],
+            colors: None,
+            ..frame
+        };
+        let target = CpuTarget {
+            pixels: bytemuck::cast_slice_mut(&mut full),
+            stride,
+            format: Format::Bgra,
+            age: 0,
+            newest: None,
+            is_layer: false,
+        };
+        let mut copy = scene.clone();
+        cpu.draw(&mut copy, &again, target).unwrap();
+        assert!(copy.damage().is_empty());
+        for (i, (found, full)) in all[0].iter().zip(&full).enumerate() {
+            let at = [i % size[0] as usize, i / size[0] as usize];
+            assert_eq!(found, full, "step {step} at {at:?}, scale {scale}");
+            // All that differs from the frame before is in the damage.
+            if let Some(before) = &before
+                && step > 0
+                && before[i * 4..i * 4 + 4] != found.to_ne_bytes()
+            {
+                let at = at.map(|v| v as i32);
+                let is_inside = damage.iter().any(|a| {
+                    let [l, t, r, b] = a.0;
+                    (l..r).contains(&at[0]) && (t..b).contains(&at[1])
+                });
+                assert!(is_inside, "step {step}: {at:?} is not in {damage:?}");
             }
         }
     }

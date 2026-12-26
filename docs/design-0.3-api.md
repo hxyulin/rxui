@@ -252,7 +252,7 @@ a row takes its height. Along the direction it is as large as its content. `alig
 | `opacity(f)` | Yes | Of the element with its content |
 | `shadow(shadow)`, `text_shadow(shadow)` | | `Shadow::new(color).offset([x, y]).blur(n).spread(n)`, or `theme::POPOVER_SHADOW` |
 | `hover_background`, `pressed_background`, `focus_border_color` | | The look in a state |
-| `clip()` | | Cuts the content at the edge |
+| `clip()` | | Cuts the content at the edge, and at round corners |
 | `cursor(Cursor::Hand)` | | The pointer above the element |
 
 ### Text

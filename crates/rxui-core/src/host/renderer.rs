@@ -42,6 +42,8 @@ pub struct WindowCanvas {
     /// The last frame, to notice one that would be the same.
     draws: Vec<Draw>,
     new_draws: Vec<Draw>,
+    /// The version of the round clips there, or 0.
+    rounds: u64,
     size: [u32; 2],
     background: [f32; 4],
     /// The window had a frame that was not drawn, so its scene lacks changes.
@@ -269,18 +271,20 @@ impl Renderer {
         let frame = window.scene();
         let has_picture = self.take_videos(canvas, frame.draws, logical)?;
         self.forget_ended();
+        let rounds = frame.rounds.map_or(0, |r| r.version());
         let is_same = !has_picture
             && frame.writes.is_empty()
             && frame.changed_spaces.is_empty()
             && frame.colors.is_none()
             && frame.background == canvas.background
             && size == canvas.size
+            && rounds == canvas.rounds
             && canvas.new_draws == canvas.draws;
         if is_same {
             return Ok(None);
         }
         let mut target = target(self)?;
-        (canvas.size, canvas.background) = (size, frame.background);
+        (canvas.size, canvas.background, canvas.rounds) = (size, frame.background, rounds);
         std::mem::swap(&mut canvas.draws, &mut canvas.new_draws);
         let frame = Frame {
             draws: &canvas.draws,

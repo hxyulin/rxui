@@ -129,6 +129,8 @@ struct Pipelines {
     instances: Pipeline,
     /// Only a frame with a video creates it, because it can need as long as the other one.
     video: Option<Pipeline>,
+    /// Both again for frames with round clips, which create them.
+    round: [Option<Pipeline>; 2],
 }
 
 /// The buffers of one frame.
@@ -143,6 +145,8 @@ struct Slot {
     version: u64,
     /// Ranges of spaces that differ from those of the last frame.
     missed_spaces: Vec<Range<u32>>,
+    /// The round clips, and their version. Few windows have some.
+    rounds: Option<(SharedBuffer, u64)>,
     /// The last frame that uses these buffers, or zero.
     frame: u64,
 }
@@ -170,6 +174,8 @@ pub struct Metal {
     device: Retained<Device>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    /// The same shaders with round clips. The first frame with one creates it.
+    round_library: Option<Retained<ProtocolObject<dyn MTLLibrary>>>,
     pipelines: Vec<Pipelines>,
     error: Option<MetalError>,
     glyphs: [Option<Glyphs>; 2],
@@ -223,10 +229,7 @@ impl Metal {
     ///
     /// Fails if the device cannot run the shaders.
     pub fn with_device(device: Retained<Device>) -> Result<Self, MetalError> {
-        let source = NSString::from_str(include_str!("metal.metal"));
-        let library = device
-            .newLibraryWithSource_options_error(&source, None)
-            .map_err(shader_error)?;
+        let library = library(&device, "")?;
         let queue = device.newCommandQueue().ok_or(MetalError::OutOfMemory)?;
         let blank = Glyphs::new(&device, MTLPixelFormat::R8Unorm, 1)?;
         Ok(Self {
@@ -234,6 +237,7 @@ impl Metal {
             device,
             queue,
             library,
+            round_library: None,
             pipelines: Vec::new(),
             error: None,
             glyphs: [None, None],
@@ -254,13 +258,13 @@ impl Metal {
         &self.device
     }
     /// Creates the pipeline for a format, which the first frame would do otherwise. The first
-    /// frame with a video creates another one.
+    /// frame with a video creates another one, and so does the first one with a round clip.
     ///
     /// # Errors
     ///
     /// Fails if the format cannot be a target or if Metal cannot create the pipeline.
     pub fn prepare(&mut self, format: MTLPixelFormat) -> Result<(), MetalError> {
-        self.pipelines(format, false)
+        self.pipelines(format, false, false)
     }
     /// GPU time of all frames that are known to have ended, in seconds.
     pub fn gpu_seconds(&mut self) -> f64 {
@@ -354,16 +358,17 @@ impl Metal {
         }
         self.collect();
     }
-    fn pipelines(&mut self, format: MTLPixelFormat, has_video: bool) -> Result<(), MetalError> {
-        let create = |vertex, fragment, buffers| {
-            pipeline(
-                &self.device,
-                &self.library,
-                format,
-                vertex,
-                fragment,
-                buffers,
-            )
+    fn pipelines(
+        &mut self,
+        format: MTLPixelFormat,
+        has_video: bool,
+        has_rounds: bool,
+    ) -> Result<(), MetalError> {
+        if has_rounds && self.round_library.is_none() {
+            self.round_library = Some(library(&self.device, "#define ROUND_CLIPS\n")?);
+        }
+        let create = |library, vertex, fragment, buffers| {
+            pipeline(&self.device, library, format, vertex, fragment, buffers)
         };
         let index = match self.pipelines.iter().position(|p| p.format == format) {
             Some(index) => index,
@@ -375,16 +380,26 @@ impl Metal {
                 }
                 let pipelines = Pipelines {
                     format,
-                    instances: create("instance_vertex", "instance_fragment", 4)?,
+                    instances: create(&self.library, "instance_vertex", "instance_fragment", 4)?,
                     video: None,
+                    round: [None, None],
                 };
                 self.pipelines.push(pipelines);
                 self.pipelines.len() - 1
             }
         };
-        let video = &mut self.pipelines[index].video;
-        if has_video && video.is_none() {
-            *video = Some(create("video_vertex", "video_fragment", 3)?);
+        let pipelines = &mut self.pipelines[index];
+        if let Some(library) = self.round_library.as_ref().filter(|_| has_rounds) {
+            let [instances, video] = &mut pipelines.round;
+            if instances.is_none() {
+                *instances = Some(create(library, "instance_vertex", "instance_fragment", 5)?);
+            }
+            if has_video && video.is_none() {
+                *video = Some(create(library, "video_vertex", "video_fragment", 5)?);
+            }
+        } else if has_video && pipelines.video.is_none() {
+            let new = create(&self.library, "video_vertex", "video_fragment", 3)?;
+            pipelines.video = Some(new);
         }
         Ok(())
     }
@@ -412,7 +427,8 @@ impl Metal {
             };
         }
         let has_video = (frame.draws.iter()).any(|draw| matches!(draw, Draw::Video { .. }));
-        self.pipelines(target.texture.pixelFormat(), has_video)?;
+        let format = target.texture.pixelFormat();
+        self.pipelines(format, has_video, frame.rounds.is_some())?;
         let next = scene.next();
         if scene.slots[next].frame > self.finished {
             // The caller did not ask `ready`.
@@ -555,6 +571,26 @@ impl Metal {
         }
         slot.version = scene.version;
         slot.missed_spaces.clear();
+        match frame.rounds {
+            None => slot.rounds = None,
+            Some(rounds) => {
+                let is_known = |(_, version): &(_, u64)| *version == rounds.version();
+                if !slot.rounds.as_ref().is_some_and(is_known) {
+                    let table = rounds.table();
+                    let table: &[u8] = bytemuck::cast_slice(&table);
+                    let old = slot.rounds.take().map(|(buffer, _)| buffer);
+                    let mut buffer = match old.filter(|b| b.len() >= table.len()) {
+                        Some(buffer) => buffer,
+                        None => SharedBuffer::new(&self.device, table.len())?,
+                    };
+                    // SAFETY: As in `write_instances`.
+                    let to = unsafe { buffer.bytes_mut() };
+                    to[..table.len()].copy_from_slice(table);
+                    counts.bytes += table.len() as u64;
+                    slot.rounds = Some((buffer, rounds.version()));
+                }
+            }
+        }
         for (index, slot) in scene.slots.iter_mut().enumerate() {
             if index != next && slot.tables.is_some() {
                 slot.missed_spaces.extend_from_slice(frame.changed_spaces);
@@ -599,6 +635,10 @@ impl Metal {
         let pipelines = self.pipelines.iter().find(|p| p.format == format);
         let pipelines = pipelines.ok_or(MetalError::InvalidTarget)?;
         let slot = &scene.slots[next];
+        let (instances_pipeline, video_pipeline) = match (&slot.rounds, &pipelines.round) {
+            (Some(_), [Some(instances), video]) => (instances, video),
+            _ => (&pipelines.instances, &pipelines.video),
+        };
         let (Some(instances), Some(tables)) = (&slot.instances, &slot.tables) else {
             return Err(MetalError::IncompleteFrame);
         };
@@ -643,6 +683,13 @@ impl Metal {
             encoder.setVertexBuffer_offset_atIndex(Some(tables.raw()), colors, 2);
             encoder.setVertexBuffer_offset_atIndex(Some(tables.raw()), 0, 3);
         }
+        if let Some((rounds, _)) = &slot.rounds {
+            // SAFETY: As above. The table has a list for each space, and all clips of the lists.
+            unsafe {
+                encoder.setVertexBuffer_offset_atIndex(Some(rounds.raw()), 0, 4);
+                encoder.setFragmentBuffer_offset_atIndex(Some(rounds.raw()), 0, 1);
+            }
+        }
         let mut bound = None;
         let mut images = scene.images.iter();
         let mut has_glyphs = false;
@@ -658,7 +705,7 @@ impl Metal {
                         continue;
                     }
                     if bound != Some(false) {
-                        encoder.setRenderPipelineState(&pipelines.instances);
+                        encoder.setRenderPipelineState(instances_pipeline);
                         let [mask, _] = &self.glyphs;
                         let mask = mask.as_ref().unwrap_or(&self.blank).texture();
                         // SAFETY: As above. The texture can be sampled as floats. The
@@ -699,7 +746,7 @@ impl Metal {
                 }
                 Draw::Video { video, rect, space } => {
                     let (Some(video), Some(pipeline)) =
-                        (self.videos.get_mut(video), &pipelines.video)
+                        (self.videos.get_mut(video), video_pipeline)
                     else {
                         continue;
                     };
@@ -912,6 +959,16 @@ fn linear_texture(
         .ok_or(MetalError::OutOfMemory)
 }
 
+/// Compiles the shaders after some first lines.
+fn library(
+    device: &Device,
+    first: &str,
+) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, MetalError> {
+    let source = NSString::from_str(&[first, include_str!("metal.metal")].concat());
+    device
+        .newLibraryWithSource_options_error(&source, None)
+        .map_err(shader_error)
+}
 fn pipeline(
     device: &Device,
     library: &ProtocolObject<dyn MTLLibrary>,
@@ -998,6 +1055,7 @@ fn backend_drop_finishes_outstanding_decoder_reads() {
         }],
         changed_spaces: std::slice::from_ref(&(0..1)),
         colors: Some(&[]),
+        rounds: None,
         draws: &[Draw::Instances(0..200)],
     };
     metal.draw(&mut scene, &frame, target.target()).unwrap();

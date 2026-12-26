@@ -1,4 +1,6 @@
 // The shaders of the Metal backend. `webgpu.wgsl` has the same maths; a test compares the pixels.
+//
+// A frame with round clips uses a second library, which has `ROUND_CLIPS`. So others pay nothing.
 #include <metal_stdlib>
 using namespace metal;
 
@@ -71,6 +73,28 @@ float4 fitted(float4 r, float2 size) {
     return min(r * factor, min(size.x, size.y) * 0.5);
 }
 
+#ifdef ROUND_CLIPS
+// The first clip of a space times 16, and their number. `Rounds::table` tells what is where.
+uint round_list(uint space, constant float4 *rounds) {
+    return uint(rounds[uint(rounds[0].x) + space / 4][space % 4]);
+}
+// The share of a pixel that the clips leave.
+float round_cover(float2 point, uint list, constant float4 *rounds) {
+    float cover = 1.0;
+    for (uint i = list / 16; i < list / 16 + list % 16; i++) {
+        float4 rect = rounds[1 + i * 2], radii = rounds[2 + i * 2];
+        float2 p = point - (rect.xy + rect.zw) * 0.5;
+        float2 side = p.x > 0.0 ? radii.yz : radii.xw;
+        float radius = p.y > 0.0 ? side.y : side.x;
+        float2 q = abs(p) - (rect.zw - rect.xy) * 0.5 + radius;
+        if (q.x <= 0.0 || q.y <= 0.0) continue;
+        float size = length(q);
+        cover *= saturate(0.5 - (size - radius) * size / (q.x + q.y));
+    }
+    return cover;
+}
+#endif
+
 struct Fragment {
     float4 position [[position]];
     // From the center of a box or arc, from the left top of another shape, or in a glyph
@@ -83,6 +107,9 @@ struct Fragment {
     float4 border_color [[flat]];
     float border [[flat]];
     uint kind [[flat]];
+#ifdef ROUND_CLIPS
+    uint rounds [[flat]];
+#endif
 };
 
 // The shapes of a canvas. Distances are in units of the canvas until they become a coverage.
@@ -107,7 +134,11 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
                                 constant Uniforms &frame [[buffer(0)]],
                                 const device Instance *instances [[buffer(1)]],
                                 constant Space *spaces [[buffer(2)]],
-                                constant float4 *colors [[buffer(3)]]) {
+                                constant float4 *colors [[buffer(3)]]
+#ifdef ROUND_CLIPS
+                                , constant float4 *rounds [[buffer(4)]]
+#endif
+                                ) {
     Fragment out = {};
     const device Instance &instance = instances[index];
     uint kind = instance.space_kind >> 24;
@@ -119,6 +150,9 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
     float4 rect = instance.rect;
     float2 low = (space.offset + rect.xy * space.scale) * frame.scale;
     out.kind = kind;
+#ifdef ROUND_CLIPS
+    out.rounds = round_list(space_index, rounds);
+#endif
     out.color = paint_color(instance.color, frame, colors);
     out.color.a *= space.opacity;
     if (kind >= LINE && kind < GRADIENT) {
@@ -357,10 +391,8 @@ float4 image_color(Fragment in, texture2d<float> image) {
     return image.sample(smooth, texel / size, level(max(at, 0.0))) * in.color.a;
 }
 
-fragment float4 instance_fragment(Fragment in [[stage_in]],
-                                  const device float *numbers [[buffer(0)]],
-                                  texture2d<float> mask [[texture(0)]],
-                                  texture2d<float> color_glyphs [[texture(1)]]) {
+float4 instance_color(Fragment in, const device float *numbers, texture2d<float> mask,
+                      texture2d<float> color_glyphs) {
     if (in.kind >= LINE && in.kind < GRADIENT) return canvas_color(in, numbers);
     constexpr sampler linear_sampler(filter::linear, address::clamp_to_edge);
     if (in.kind == GLYPH) {
@@ -394,18 +426,41 @@ fragment float4 instance_fragment(Fragment in [[stage_in]],
     float4 border = premultiplied(in.border_color, max(outer - inner, 0.0));
     return border + fill * (1.0 - border.a);
 }
+fragment float4 instance_fragment(Fragment in [[stage_in]],
+                                  const device float *numbers [[buffer(0)]],
+#ifdef ROUND_CLIPS
+                                  constant float4 *rounds [[buffer(1)]],
+#endif
+                                  texture2d<float> mask [[texture(0)]],
+                                  texture2d<float> color_glyphs [[texture(1)]]) {
+    float4 color = instance_color(in, numbers, mask, color_glyphs);
+#ifdef ROUND_CLIPS
+    color *= round_cover(in.position.xy, in.rounds, rounds);
+#endif
+    return color;
+}
 
 struct VideoFragment {
     float4 position [[position]];
     float2 uv;
     float opacity [[flat]];
+#ifdef ROUND_CLIPS
+    uint rounds [[flat]];
+#endif
 };
 vertex VideoFragment video_vertex(uint vertex_index [[vertex_id]],
                                   constant Uniforms &frame [[buffer(0)]],
                                   constant Video &video [[buffer(1)]],
-                                  constant Space *spaces [[buffer(2)]]) {
+                                  constant Space *spaces [[buffer(2)]]
+#ifdef ROUND_CLIPS
+                                  , constant float4 *rounds [[buffer(4)]]
+#endif
+                                  ) {
     VideoFragment out = {};
     if (video.space >= frame.spaces) return out;
+#ifdef ROUND_CLIPS
+    out.rounds = round_list(video.space, rounds);
+#endif
     Space space = spaces[video.space];
     float2 corner = float2(vertex_index & 1, vertex_index >> 1);
     float fit = min(video.rect.z / video.size.x, video.rect.w / video.size.y);
@@ -421,6 +476,9 @@ vertex VideoFragment video_vertex(uint vertex_index [[vertex_id]],
     return out;
 }
 fragment float4 video_fragment(VideoFragment in [[stage_in]],
+#ifdef ROUND_CLIPS
+                               constant float4 *rounds [[buffer(1)]],
+#endif
                                texture2d<float> luma [[texture(0)]],
                                texture2d<float> chroma [[texture(1)]]) {
     constexpr sampler linear_sampler(filter::linear, address::clamp_to_edge);
@@ -429,5 +487,9 @@ fragment float4 video_fragment(VideoFragment in [[stage_in]],
     float2 c = (chroma.sample(linear_sampler, in.uv, level(0)).rg * 255.0 - 128.0) / 224.0;
     float3 color = saturate(float3(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y,
                                    y + 1.8556 * c.x));
-    return float4(linear_from_srgb(color) * in.opacity, in.opacity);
+    float cover = in.opacity;
+#ifdef ROUND_CLIPS
+    cover *= round_cover(in.position.xy, in.rounds, rounds);
+#endif
+    return float4(linear_from_srgb(color) * cover, cover);
 }

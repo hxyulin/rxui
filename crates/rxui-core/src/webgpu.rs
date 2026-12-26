@@ -90,6 +90,23 @@ struct Pipelines {
     instances: wgpu::RenderPipeline,
     /// Only a frame with a video creates it, because it can need as long as the other one.
     video: Option<wgpu::RenderPipeline>,
+    /// Both again for frames with round clips, which create them.
+    round: [Option<wgpu::RenderPipeline>; 2],
+}
+/// What only frames with round clips need.
+#[derive(Debug)]
+struct RoundShader {
+    module: wgpu::ShaderModule,
+    /// For the table.
+    group: wgpu::BindGroupLayout,
+    layout: wgpu::PipelineLayout,
+}
+/// The table of the round clips of a scene.
+#[derive(Debug)]
+struct RoundTable {
+    table: Table,
+    group: wgpu::BindGroup,
+    version: u64,
 }
 #[derive(Debug)]
 struct Video {
@@ -277,6 +294,7 @@ pub struct WebGpuScene {
     written_video_draws: Vec<VideoDraw>,
     video_buffer: Option<wgpu::Buffer>,
     images: Vec<Rc<wgpu::BindGroup>>,
+    rounds: Option<RoundTable>,
 }
 
 /// Draws frames with wgpu.
@@ -285,6 +303,8 @@ pub struct WebGpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     shader: wgpu::ShaderModule,
+    /// The first frame with a round clip creates it.
+    round: Option<RoundShader>,
     /// For the tables, and for two textures.
     layouts: [wgpu::BindGroupLayout; 2],
     pipeline_layout: wgpu::PipelineLayout,
@@ -394,21 +414,7 @@ impl WebGpu {
     }
     fn create(device: &wgpu::Device, queue: &wgpu::Queue, reports: Arc<Reports>) -> Self {
         let has_table_textures = device.limits().max_storage_buffers_per_shader_stage < 2;
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("webgpu.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(match has_table_textures {
-                false => concat!(
-                    include_str!("webgpu.wgsl"),
-                    include_str!("webgpu_buffers.wgsl")
-                )
-                .into(),
-                true => concat!(
-                    include_str!("webgpu.wgsl"),
-                    include_str!("webgpu_textures.wgsl")
-                )
-                .into(),
-            }),
-        });
+        let shader = shader(device, has_table_textures, "");
         let buffer = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility,
@@ -468,6 +474,7 @@ impl WebGpu {
         });
         Self {
             shader,
+            round: None,
             pipeline_layout,
             has_table_textures,
             layouts,
@@ -495,13 +502,13 @@ impl WebGpu {
         }
     }
     /// Creates the pipeline for a format, which the first frame would do otherwise. The first
-    /// frame with a video creates another one.
+    /// frame with a video creates another one, and so does the first one with a round clip.
     ///
     /// # Errors
     ///
     /// Fails if the format cannot be a target.
     pub fn prepare(&mut self, format: wgpu::TextureFormat) -> Result<(), WebGpuError> {
-        self.pipelines(format, false).map(drop)
+        self.pipelines(format, false, false).map(drop)
     }
     /// Waits for all frames. Tests and measurements need it, a window does not.
     pub fn wait(&mut self) {
@@ -522,9 +529,16 @@ impl WebGpu {
         &mut self,
         format: wgpu::TextureFormat,
         has_video: bool,
+        has_rounds: bool,
     ) -> Result<usize, WebGpuError> {
         let known = self.pipelines.iter().position(|p| p.format == format);
-        if let Some(index) = known.filter(|i| !has_video || self.pipelines[*i].video.is_some()) {
+        let is_complete = |i: &usize| match (&self.pipelines[*i], has_rounds) {
+            (Pipelines { video, .. }, false) => !has_video || video.is_some(),
+            (Pipelines { round, .. }, true) => {
+                round[0].is_some() && (!has_video || round[1].is_some())
+            }
+        };
+        if let Some(index) = known.filter(is_complete) {
             return Ok(index);
         }
         if !matches!(
@@ -533,65 +547,150 @@ impl WebGpu {
         ) {
             return Err(WebGpuError::InvalidTarget);
         }
-        let create = |vertex, fragment, stride, attributes: &[wgpu::VertexAttribute]| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(vertex),
-                    layout: Some(&self.pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &self.shader,
-                        entry_point: Some(vertex),
-                        compilation_options: Default::default(),
-                        buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: stride,
-                            step_mode: wgpu::VertexStepMode::Instance,
-                            attributes,
-                        })],
-                    },
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleStrip,
-                        ..Default::default()
-                    },
-                    depth_stencil: None,
-                    multisample: Default::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: &self.shader,
-                        entry_point: Some(fragment),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format,
-                            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                })
+        if has_rounds && self.round.is_none() {
+            self.round = Some(self.round_shader());
+        }
+        let device = &self.device;
+        type Program<'a> = (&'a wgpu::ShaderModule, &'a wgpu::PipelineLayout);
+        let plain: Program<'_> = (&self.shader, &self.pipeline_layout);
+        let create = |(module, layout): Program<'_>, vertex, fragment, is_video: bool| {
+            let instance = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4,
+                2 => Uint32x2, 3 => Float32, 4 => Uint32];
+            let video = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Uint32];
+            let (stride, attributes) = match is_video {
+                false => (INSTANCE, &instance[..]),
+                true => (VIDEO_DRAW, &video[..]),
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(vertex),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: stride,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes,
+                    })],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
         };
         let index = known.unwrap_or_else(|| {
-            let instances = create(
-                "instance_vertex",
-                "instance_fragment",
-                INSTANCE,
-                &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Uint32x2,
-                    3 => Float32, 4 => Uint32],
-            );
             self.pipelines.push(Pipelines {
                 format,
-                instances,
+                instances: create(plain, "instance_vertex", "instance_fragment", false),
                 video: None,
+                round: [None, None],
             });
             self.pipelines.len() - 1
         });
-        if has_video {
-            self.pipelines[index].video = Some(create(
-                "video_vertex",
-                "video_fragment",
-                VIDEO_DRAW,
-                &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Uint32],
-            ));
+        let pipelines = &mut self.pipelines[index];
+        if let Some(round) = self.round.as_ref().filter(|_| has_rounds) {
+            let program = (&round.module, &round.layout);
+            let [instances, video] = &mut pipelines.round;
+            instances
+                .get_or_insert_with(|| create(program, "round_vertex", "round_fragment", false));
+            if has_video {
+                let new = || create(program, "round_video_vertex", "round_video_fragment", true);
+                video.get_or_insert_with(new);
+            }
+        } else if has_video {
+            let new = || create(plain, "video_vertex", "video_fragment", true);
+            pipelines.video.get_or_insert_with(new);
         }
         Ok(index)
+    }
+
+    fn round_shader(&self) -> RoundShader {
+        let device = &self.device;
+        let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("RXUI round clips"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let [tables, textures] = &self.layouts;
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("RXUI round clips"),
+            bind_group_layouts: &[Some(tables), Some(textures), Some(&group)],
+            immediate_size: 0,
+        });
+        RoundShader {
+            module: shader(
+                device,
+                self.has_table_textures,
+                include_str!("webgpu_rounds.wgsl"),
+            ),
+            group,
+            layout,
+        }
+    }
+    /// Writes the table of the round clips if it differs.
+    fn write_rounds(
+        &self,
+        scene: &mut WebGpuScene,
+        frame: &Frame<'_>,
+        writer: &mut Writer<'_>,
+        counts: &mut Counts,
+    ) {
+        let (Some(rounds), Some(shader)) = (frame.rounds, &self.round) else {
+            scene.rounds = None;
+            return;
+        };
+        if (scene.rounds.as_ref()).is_some_and(|r| r.version == rounds.version()) {
+            return;
+        }
+        let table = rounds.table();
+        let bytes: &[u8] = bytemuck::cast_slice(&table);
+        let size = bytes.len() as u64;
+        let old = scene.rounds.take().filter(|r| r.table.size() >= size);
+        let mut rounds_table = old.unwrap_or_else(|| {
+            // A texture works everywhere, and does not count as one of the few storage buffers.
+            let table = Table::new(&self.device, size, true);
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("RXUI round clips"),
+                layout: &shader.group,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: table.resource(),
+                }],
+            });
+            RoundTable {
+                table,
+                group,
+                version: 0,
+            }
+        });
+        rounds_table.table.write(writer, 0, bytes);
+        rounds_table.version = rounds.version();
+        counts.bytes += size;
+        scene.rounds = Some(rounds_table);
     }
 
     fn try_draw(
@@ -624,7 +723,7 @@ impl WebGpu {
         #[cfg(not(target_arch = "wasm32"))]
         let format = texture.format();
         let has_video = (frame.draws.iter()).any(|draw| matches!(draw, Draw::Video { .. }));
-        let pipelines = self.pipelines(format, has_video)?;
+        let pipelines = self.pipelines(format, has_video, frame.rounds.is_some())?;
         let mut counts = Counts::default();
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let mut uploads = std::mem::take(&mut self.uploads);
@@ -639,6 +738,7 @@ impl WebGpu {
             self.write_numbers(scene, frame);
         }
         self.write_tables(scene, frame, writer, &mut counts);
+        self.write_rounds(scene, frame, writer, &mut counts);
         self.write_video_draws(scene, frame, writer, &mut counts);
         self.take_images(scene, frame, &mut counts)?;
         self.uploads = uploads;
@@ -939,6 +1039,10 @@ impl WebGpu {
             self.glyph_group = Some(bind_textures(&self.device, &self.layouts[1], textures));
         }
         let pipelines = &self.pipelines[pipelines];
+        let (instances_pipeline, video_pipeline) = match (&scene.rounds, &pipelines.round) {
+            (Some(_), [Some(instances), video]) => (instances, video),
+            _ => (&pipelines.instances, &pipelines.video),
+        };
         if let (Some(numbers), Some(instances)) = (&mut scene.numbers, &scene.instances) {
             numbers.update(&mut encoder, instances);
         }
@@ -959,6 +1063,9 @@ impl WebGpu {
                 ..Default::default()
             });
             pass.set_bind_group(0, scene.tables.as_ref(), &[]);
+            if let Some(rounds) = &scene.rounds {
+                pass.set_bind_group(2, &rounds.group, &[]);
+            }
             let mut bound = None;
             let mut videos = 0;
             let mut images = scene.images.iter();
@@ -972,7 +1079,7 @@ impl WebGpu {
                             continue;
                         };
                         if bound != Some(false) {
-                            pass.set_pipeline(&pipelines.instances);
+                            pass.set_pipeline(instances_pipeline);
                             pass.set_vertex_buffer(0, instances.slice(..));
                             bound = Some(false);
                         }
@@ -987,7 +1094,7 @@ impl WebGpu {
                             continue;
                         };
                         if bound != Some(false) {
-                            pass.set_pipeline(&pipelines.instances);
+                            pass.set_pipeline(instances_pipeline);
                             pass.set_vertex_buffer(0, instances.slice(..));
                             bound = Some(false);
                         }
@@ -996,11 +1103,9 @@ impl WebGpu {
                         pass.draw(0..4, *at..at + 1);
                     }
                     Draw::Video { video, .. } => {
-                        let (Some(video), Some(draws), Some(pipeline)) = (
-                            self.videos.get(video),
-                            &scene.video_buffer,
-                            &pipelines.video,
-                        ) else {
+                        let (Some(video), Some(draws), Some(pipeline)) =
+                            (self.videos.get(video), &scene.video_buffer, video_pipeline)
+                        else {
                             continue;
                         };
                         if bound != Some(true) {
@@ -1146,6 +1251,18 @@ impl Backend for WebGpu {
     }
 }
 
+/// The shaders, with those of round clips or without.
+fn shader(device: &wgpu::Device, has_table_textures: bool, rounds: &str) -> wgpu::ShaderModule {
+    let tables = match has_table_textures {
+        false => include_str!("webgpu_buffers.wgsl"),
+        true => include_str!("webgpu_textures.wgsl"),
+    };
+    let source = [include_str!("webgpu.wgsl"), tables, rounds].concat();
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("webgpu.wgsl"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    })
+}
 /// The background as premultiplied linear light.
 fn clear_color(background: [f32; 4]) -> [f64; 4] {
     let [r, g, b, a] = background.map(f64::from);

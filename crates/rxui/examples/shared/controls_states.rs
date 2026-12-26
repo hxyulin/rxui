@@ -113,12 +113,14 @@ impl Page {
                 .accessibility_label("Fixed");
         });
         ui.row().gap(20.).align(Align::Center).show(|ui| {
-            ui.add(progress(&self.gain)).accessibility_label("Upload");
+            ui.add(progress(&self.gain))
+                .width(120.)
+                .accessibility_label("Upload");
             ui.when(
                 |this| this.goes_on.get(),
                 |_, ui| {
                     ui.add(spinner());
-                    ui.add(indeterminate_progress()).width(100.);
+                    ui.add(indeterminate_progress()).width(60.);
                 },
             );
             ui.add(slider(&self.zero))

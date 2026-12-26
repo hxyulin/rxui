@@ -973,7 +973,8 @@ impl<'u, U: AnyUi, K> Element<'u, U, K> {
         color Color, Color;
         /// Moves the element from its place in a stack, which lays the stack out again.
         offset [f32; 2], Offset;
-        /// Radius of the corners.
+        /// Radius of the corners. An element that cuts its content, such as a scroll area, cuts at
+        /// these too.
         radius Size, Radius;
     }
     /// Width of the border, inside the element.
@@ -1264,7 +1265,9 @@ impl<'u, U: AnyUi, K> Element<'u, U, K> {
         pressed_background(color: Color) node { node.style.look.pressed_background = color; }
         /// Color of the border when a key gave the focus to the element.
         focus_border_color(color: Color) node { node.style.look.focus_border = color; }
-        /// Cuts content outside of the element.
+        /// Cuts content outside of the element. With a [`radius`](Self::radius), this cuts at the
+        /// round corners, inside of the border. The pointer still finds content in the part of a
+        /// corner that does not show.
         clip() node { node.style.look.clip = 1; }
     }
 }

@@ -6,13 +6,13 @@ use super::{
     kernel,
     light::{Ink, Light, ONE, part, share},
     ready::Ready,
-    scene::{CpuScene, Found},
+    scene::{CpuScene, Found, corners, is_cut},
     series::Near,
     shape::{CornerKey, Corners, Image, Shape, kind, space},
     stroke::{Field, Shares},
     video::{VideoPlace, VideoRows},
 };
-use crate::scene::{Color, Kind, VideoId};
+use crate::scene::{Color, Kind, RoundClip, VideoId};
 
 /// Rows of a target.
 pub(super) struct Canvas<'a> {
@@ -100,11 +100,19 @@ pub(super) struct Painter {
     image: ImageRows,
     field: Field,
     near: Vec<Near>,
+    /// Pixels in round corners, as they were before something that a corner cuts.
+    kept: Vec<u32>,
 }
 #[derive(Clone, Copy, Debug)]
 enum Hit {
     Instance(usize, Area),
-    Video(VideoId, VideoPlace),
+    Video(VideoId, VideoPlace, u32),
+}
+
+/// The round corners that cut an instance.
+fn rounds_of(scene: &CpuScene, index: usize) -> &[RoundClip] {
+    let rounds = scene.rounds.as_ref();
+    rounds.map_or(&[], |r| r.of(space(&scene.instances[index])))
 }
 
 impl Painter {
@@ -131,7 +139,7 @@ impl Painter {
                 }
                 hits.push(Hit::Instance(i, own));
             }
-            Found::Video(id, place) => hits.push(Hit::Video(id, *place)),
+            Found::Video(id, place, space) => hits.push(Hit::Video(id, *place, space)),
         });
         if !is_hidden {
             let back = Light::of_theme(scene.background);
@@ -141,6 +149,9 @@ impl Painter {
             }
         }
         for (at, hit) in hits.iter().enumerate() {
+            if scene.rounds.is_some() && self.cut(scene, stock, hit, area, canvas) {
+                continue;
+            }
             match hit {
                 // Most entries are glyphs, so they take the shortest way.
                 Hit::Instance(i, area) if kind(&scene.instances[*i]) == Kind::Glyph => {
@@ -159,16 +170,8 @@ impl Painter {
                         self.instance(scene, stock, *i, *area, canvas);
                     }
                 }
-                Hit::Video(id, place) => {
-                    if let Some(picture) = stock.videos.get(id) {
-                        let area = place.area.and(area);
-                        if picture.is_below {
-                            place.punch(light, area, canvas);
-                            continue;
-                        }
-                        self.video
-                            .paint(&picture.planes(), place, light, area, canvas);
-                    }
+                Hit::Video(id, place, _) => {
+                    self.video(stock, *id, place, place.area.and(area), canvas);
                 }
             }
         }
@@ -177,6 +180,81 @@ impl Painter {
             for y in area.0[1]..area.0[3] {
                 kernel::each_run(canvas.row(y, area.0[0], area.0[2]), |v| light.layer(v));
             }
+        }
+    }
+    /// Draws something if a round corner cuts it, and returns whether one does. This draws all of
+    /// it, and then brings back what was in the corners.
+    #[cold]
+    fn cut(
+        &mut self,
+        scene: &CpuScene,
+        stock: &Stock,
+        hit: &Hit,
+        area: Area,
+        canvas: &mut Canvas<'_>,
+    ) -> bool {
+        let Some(rounds) = &scene.rounds else {
+            return false;
+        };
+        let (clips, own) = match hit {
+            Hit::Instance(i, own) => (rounds.of(space(&scene.instances[*i])), *own),
+            Hit::Video(_, place, space) => (rounds.of(*space as usize), place.area.and(area)),
+        };
+        if own.is_empty() || !is_cut(clips, own) {
+            return false;
+        }
+        // Two clips can have corners at the same place. So all of them count for a pixel.
+        let mut kept = std::mem::take(&mut self.kept);
+        kept.clear();
+        for (_, part) in corners(clips, own) {
+            for y in part.0[1]..part.0[3] {
+                kept.extend_from_slice(canvas.row(y, part.0[0], part.0[2]));
+            }
+        }
+        match hit {
+            Hit::Instance(i, area) => self.instance(scene, stock, *i, *area, canvas),
+            Hit::Video(id, place, _) => self.video(stock, *id, place, own, canvas),
+        }
+        let mut before = kept.iter();
+        for (at, (clip, part)) in corners(clips, own).enumerate() {
+            for y in part.0[1]..part.0[3] {
+                for x in part.0[0]..part.0[2] {
+                    let before = *before.next().expect("kept above");
+                    let is_first = !(corners(clips, own).take(at))
+                        .any(|(_, other)| other.contains(Area([x, y, x + 1, y + 1])));
+                    if !is_first {
+                        continue;
+                    }
+                    let cover = match clips {
+                        [_] => clip.cover(x, y),
+                        _ => clips.iter().map(|c| c.cover(x, y)).product(),
+                    };
+                    let cover = share(cover);
+                    if cover < ONE {
+                        let pixel = &mut canvas.row(y, x, x + 1)[0];
+                        *pixel = stock.light.between(before, *pixel, cover);
+                    }
+                }
+            }
+        }
+        self.kept = kept;
+        true
+    }
+    fn video(
+        &mut self,
+        stock: &Stock,
+        id: VideoId,
+        place: &VideoPlace,
+        area: Area,
+        canvas: &mut Canvas<'_>,
+    ) {
+        let Some(picture) = stock.videos.get(&id) else {
+            return;
+        };
+        if picture.is_below {
+            place.punch(&stock.light, area, canvas);
+        } else {
+            (self.video).paint(&picture.planes(), place, &stock.light, area, canvas);
         }
     }
     fn instance(
@@ -748,10 +826,15 @@ fn cover_of(scene: &CpuScene, light: &Light, index: usize) -> Option<Shape> {
 /// Whether an instance gives all pixels of an area one color that hides all below it.
 fn hides(scene: &CpuScene, light: &Light, index: usize, area: Area) -> bool {
     cover_of(scene, light, index).is_some_and(|s| s.is_flat_in(area))
+        && !is_cut(rounds_of(scene, index), area)
 }
 /// An area in which an instance hides all below it.
 fn hidden_by(scene: &CpuScene, light: &Light, index: usize) -> Area {
-    cover_of(scene, light, index).map_or(Area::NONE, |s| s.flat())
+    let flat = cover_of(scene, light, index).map_or(Area::NONE, |s| s.flat());
+    match is_cut(rounds_of(scene, index), flat) {
+        true => Area::NONE,
+        false => flat,
+    }
 }
 
 /// A part of a glyph texture with another size than its pixels, filtered as a GPU does it.

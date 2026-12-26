@@ -34,7 +34,7 @@ both crates or beside the others of its topic. "Missing" is described below the 
 | Topic | Tests | In 0.3 | Changed on purpose | Added | Missing |
 | --- | ---: | --- | --- | --- | --- |
 | State, parts and updates | 62 | Covered | Values in place of dependencies of a view. A plain field needs `cx.notify()` | A new size of the window runs no part | |
-| Elements and drawing | 103 | Covered, with other tests for pixels | Opacity goes to each element, not to a group. No own pipelines inside of a view | A press on an element that goes | Round clips |
+| Elements and drawing | 103 | Covered, with other tests for pixels | Opacity goes to each element, not to a group. No own pipelines inside of a view | A press on an element that goes | |
 | Tasks | 33 | Covered | One queue with a limit of time | | |
 | Layout and containers | 64 | Covered where it is not flexbox | No flexbox, no borders in the layout | | `grid` |
 | Pointer, focus and dragging | 63 | Covered | A click ends at its control. A disabled element can keep the focus. No pinch | The other buttons, double clicks, order of the focus, rings, held keys | |
@@ -64,7 +64,6 @@ What is missing, and not designed on another page:
 
 | Missing | Today |
 | --- | --- |
-| `clip()` and scroll areas that cut at round corners | They cut at a rectangle. A picture in a round box covers its corners |
 | A part of an image | The application makes another image |
 
 ## Examples

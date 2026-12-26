@@ -2,8 +2,8 @@
 //! after each frame of each test. The tests here change what it depends on.
 use super::{Test, docking::Desk, layout::Random};
 use crate::{
-    Entity, Key, ListValue, Movable, Ui, Value, View,
-    scene::{Color, VideoId},
+    Entity, Key, ListValue, Movable, TestUi, Ui, Value, View,
+    scene::{Color, RoundClip, VideoId},
 };
 use std::{fmt::Write, rc::Rc};
 
@@ -291,4 +291,87 @@ fn a_style_can_move_the_content_without_another_size() {
     t.frame();
     assert_ne!(first, t.screen.shown());
     t.compare_with_new("another line height and canvas");
+}
+
+/// Round corners that cut, alone and in each other.
+struct Corners {
+    radius: Value<f32>,
+    height: Value<f32>,
+    shows: Value<bool>,
+}
+impl View for Corners {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().show(|ui| {
+            ui.block().height(16.).radius(9.);
+            ui.when(
+                |this| this.shows.get(),
+                |this, ui| {
+                    // It has two spaces of its own.
+                    ui.stack()
+                        .width(100.)
+                        .height(80.)
+                        .radii([30., 0., 14., 5.])
+                        .border(2.)
+                        .clip()
+                        .opacity(0.5)
+                        .show(|ui| {
+                            ui.scroll()
+                                .offset([0., 40.])
+                                .width(50.)
+                                .height(&this.height)
+                                .radius(&this.radius)
+                                .show(|ui| {
+                                    ui.label("inside").opacity(0.5);
+                                });
+                        });
+                },
+            );
+        });
+    }
+}
+#[test]
+fn round_corners_cut_what_is_inside() {
+    let view = Entity::new(Corners {
+        radius: Value::new(0.),
+        height: Value::new(20.),
+        shows: Value::new(false),
+    });
+    let mut t = TestUi::of(&view, [300., 200.]);
+    let lists = |t: &mut TestUi<Corners>| -> Option<Vec<Vec<RoundClip>>> {
+        let table = &t.window().tree.scene.table;
+        let rounds = table.rounds.as_ref()?;
+        let mut lists: Vec<_> = (0..rounds.spaces())
+            .map(|s| rounds.of(s).to_vec())
+            .collect();
+        lists.sort_by_key(Vec::len);
+        lists.retain(|l| !l.is_empty());
+        Some(lists)
+    };
+    let top = 16.;
+    // A block with a radius cuts nothing.
+    assert_eq!(lists(&mut t), None);
+    view.read(|v| v.shows.set(true));
+    t.frame();
+    // Inside of the border.
+    let outer = RoundClip {
+        rect: [2., top + 2., 98., top + 78.],
+        radii: [28., 0., 12., 3.],
+    };
+    // The scroll area ends above the lowest corners, and is below the first one.
+    assert_eq!(lists(&mut t), Some(vec![vec![outer]]));
+    view.read(|v| v.height.set(60.));
+    t.frame();
+    // Now it, and the label in it, are in the left one.
+    assert_eq!(lists(&mut t), Some(vec![vec![outer]; 3]));
+    view.read(|v| v.radius.set(6.));
+    t.frame();
+    let inner = RoundClip {
+        rect: [0., top + 40., 50., top + 100.],
+        radii: [6.; 4],
+    };
+    let both = vec![outer, inner];
+    assert_eq!(lists(&mut t), Some(vec![vec![outer], both.clone(), both]));
+    view.read(|v| v.shows.set(false));
+    t.frame();
+    assert_eq!(lists(&mut t), None);
 }

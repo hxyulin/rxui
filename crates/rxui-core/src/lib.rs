@@ -73,6 +73,7 @@ mod record;
 mod refs;
 pub mod render;
 mod rich;
+mod rounds;
 mod rows;
 mod scene;
 mod scroll;
