@@ -399,6 +399,11 @@ impl Renderer {
         window.frame(&mut self.engine);
         canvas.is_ahead = true;
     }
+    /// All pixels of a window, for the tools.
+    #[cfg(feature = "devtools")]
+    pub(super) fn picture(&mut self, window: &mut Window) -> Vec<u8> {
+        crate::devtools::picture(window, &mut self.engine)
+    }
     /// Gives buffers of a decoder back that only ended frames read. The host calls this when its
     /// thread wakes, because the GPU does not say when it has finished.
     #[cfg(any(target_os = "macos", feature = "wgpu"))]

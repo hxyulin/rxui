@@ -428,6 +428,8 @@ impl Window {
         let title = self.native.new_title.take()?;
         #[cfg(feature = "accessibility")]
         self.name_accessibility(&title);
+        #[cfg(feature = "devtools")]
+        self.title_text.clone_from(&title);
         Some(title)
     }
     /// The mouse moved while the pointer is locked. The elements get it that also get raw keys.

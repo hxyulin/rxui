@@ -2403,6 +2403,7 @@ dependencies = [
  "rustix 1.1.7",
  "rxui-core",
  "rxui-draw",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -2412,7 +2413,7 @@ dependencies = [
 
 [[package]]
 name = "rxui-cli"
-version = "0.2.0"
+version = "0.3.0-dev"
 dependencies = [
  "gimli",
  "object",
@@ -2452,6 +2453,8 @@ dependencies = [
  "rustc-hash 2.1.5",
  "rustix 1.1.7",
  "rxui-text",
+ "serde",
+ "serde_json",
  "smithay-clipboard",
  "softbuffer",
  "subsecond",

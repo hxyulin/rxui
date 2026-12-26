@@ -4,6 +4,7 @@
 //! queues of the windows and movables where it was shown. So all costs are in the frame after a call.
 use crate::{
     follow::{CONDITION, Follower, NOTIFIED},
+    trace,
     tree::{Kind, NONE, What},
     window::Window,
 };
@@ -66,18 +67,22 @@ impl Window {
     }
     fn queue_place(&self, window: u16, e: u32, owners: &[u32], queue: &mut Vec<Follower>) {
         let is_notified = |owner: u32| owners.binary_search(&owner).is_ok();
-        let follower = |element, binding, birth| Follower {
-            element,
-            binding,
-            window,
-            birth,
+        let mut add = |owner, element, binding, birth| {
+            let follower = Follower {
+                element,
+                binding,
+                window,
+                birth,
+            };
+            trace::notified(owner, &follower);
+            queue.push(follower);
         };
         let Some(extra) = self.tree.extra(e) else {
             return;
         };
         for (n, bind) in extra.binds.iter().enumerate() {
             if is_notified(bind.run.owner()) {
-                queue.push(follower(e, n as u16, bind.birth));
+                add(bind.run.owner(), e, n as u16, bind.birth);
             }
         }
         let Some(scope) = &extra.scope else {
@@ -86,7 +91,7 @@ impl Window {
         if let Some(condition) = &scope.condition
             && is_notified(condition.owner)
         {
-            queue.push(follower(e, CONDITION, condition.birth));
+            add(condition.owner, e, CONDITION, condition.birth);
         }
         if let What::Each(each) = &scope.what
             && is_notified(each.rows.owner())
@@ -98,7 +103,7 @@ impl Window {
                 for n in 0..template.binds.len() as u16 {
                     if each.rows.reads_view(template.first_bind + n) {
                         let own = each.rebound.get(&(record, n));
-                        queue.push(follower(base, n, *own.unwrap_or(&birth)));
+                        add(each.rows.owner(), base, n, *own.unwrap_or(&birth));
                     }
                 }
             }

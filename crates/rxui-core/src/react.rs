@@ -5,6 +5,7 @@ use crate::{
     hot,
     record::Site,
     timer::Task,
+    trace,
     value::Source,
 };
 use rustc_hash::FxHashMap;
@@ -187,7 +188,10 @@ pub(crate) fn settle() {
         }
         *count += 1;
         if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            node.run();
+            {
+                let _because = trace::Because::of(&follower_of(key));
+                node.run();
+            }
             run_derives();
         })) {
             for key in waiting {

@@ -13,6 +13,8 @@
 mod access;
 mod app;
 mod capture;
+#[cfg(feature = "devtools")]
+mod devtools;
 mod drag;
 mod files;
 mod graphics;
@@ -212,6 +214,9 @@ struct Shell {
     report: Option<Reporter>,
     failure: Option<AppError>,
     proxy: EventLoopProxy<Message>,
+    /// The connection for the `rxui` command.
+    #[cfg(feature = "devtools")]
+    devtools: Option<Box<crate::devtools::Devtools>>,
     #[cfg(feature = "hot-reload")]
     patches: hot_reload::Patches,
 }
@@ -275,7 +280,8 @@ impl Host {
         State::prepare(&mut builder);
         let event_loop = builder.build().map_err(AppError::EventLoop)?;
         set_waker(waker(event_loop.create_proxy()));
-        let shell = Shell {
+        #[cfg_attr(not(feature = "devtools"), allow(unused_mut))]
+        let mut shell = Shell {
             renderer: renderer()?,
             contents: Contents::default(),
             start: None,
@@ -291,9 +297,13 @@ impl Host {
             report: None,
             failure: None,
             proxy: event_loop.create_proxy(),
+            #[cfg(feature = "devtools")]
+            devtools: None,
             #[cfg(feature = "hot-reload")]
             patches: hot_reload::Patches::default(),
         };
+        #[cfg(feature = "devtools")]
+        devtools::listen(&mut shell);
         crate::app::set_rendering(shell.renderer.rendering());
         let mut state = State::new(shell, &event_loop)?;
         let proxy = event_loop.create_proxy();
@@ -379,6 +389,11 @@ fn sleep<'a>(
             .into_iter()
             .flatten()
             .min();
+    }
+    #[cfg(feature = "devtools")]
+    if let Some(at) = crate::devtools::wakes_at() {
+        let at = time() + at.saturating_duration_since(std::time::Instant::now());
+        next = Some(next.map_or(at, |next| next.min(at)));
     }
     event_loop.set_control_flow(match next {
         Some(at) => ControlFlow::wait_duration(at.saturating_sub(time())),

@@ -17,6 +17,8 @@
 pub mod controls;
 #[cfg(doctest)]
 mod documents;
+#[cfg(feature = "devtools")]
+pub mod inspector;
 #[cfg(test)]
 mod tests;
 

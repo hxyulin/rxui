@@ -335,6 +335,11 @@ impl State {
                 return Ok(true);
             }
         };
+        #[cfg(feature = "devtools")]
+        if counts.is_some() {
+            let interval = shown.pace.interval();
+            crate::trace::drawn(window.identity, interval);
+        }
         if counts.is_some() {
             shown.layer.set_background(shown.canvas.background());
         }
@@ -496,6 +501,25 @@ impl Screens for State {
     }
     fn position(&self, at: usize) -> Option<[f64; 2]> {
         position(&self.windows[at].native)
+    }
+    #[cfg(feature = "devtools")]
+    fn is_hidden(&self, at: usize) -> bool {
+        !self.windows[at].is_visible()
+    }
+    #[cfg(feature = "devtools")]
+    fn interval(&self, at: usize) -> f64 {
+        self.windows[at].pace.interval()
+    }
+    #[cfg(feature = "devtools")]
+    fn advance(&mut self, at: usize) {
+        let shown = &mut self.windows[at];
+        let window = self.shell.contents.get(shown.content);
+        (self.shell.renderer).frame_without_drawing(&mut shown.canvas, window);
+    }
+    #[cfg(feature = "devtools")]
+    fn resized(&mut self, at: usize, size: PhysicalSize<u32>) {
+        let id = self.windows[at].native.id();
+        self.event(id, &WindowEvent::Resized(size));
     }
     fn end(&mut self, event_loop: &ActiveEventLoop) {
         if quit::is_waiting() {

@@ -391,6 +391,29 @@ impl Tree {
         let above = self.hit_in(self.layer, position);
         above.or_else(|| self.hit_in(self.root, position))
     }
+    /// The smallest element at a position, also one that does not stop the pointer.
+    #[cfg(feature = "devtools")]
+    pub(crate) fn hit_any(&self, at: [f32; 2]) -> Option<u32> {
+        fn inside(tree: &Tree, e: u32, at: [f32; 2]) -> Option<u32> {
+            let is_group = tree.heads[e as usize].kind == Kind::Group;
+            let [x, y, w, h] = tree.window_rect(e);
+            let is_in = (x..x + w).contains(&at[0]) && (y..y + h).contains(&at[1]);
+            if !is_group && !is_in {
+                return None;
+            }
+            let mut child = tree.links[e as usize].last;
+            while child != NONE {
+                let found = inside(tree, child, at);
+                if found.is_some() {
+                    return found;
+                }
+                child = tree.links[child as usize].previous;
+            }
+            (!is_group).then_some(e)
+        }
+        // What stops the pointer hides what is below it.
+        inside(self, self.hit(at).unwrap_or(self.root), at)
+    }
     /// `at` is relative to the content of the parent.
     fn hit_in(&self, e: u32, at: [f32; 2]) -> Option<u32> {
         let head = &self.heads[e as usize];
@@ -589,6 +612,8 @@ impl Window {
         capture: bool,
         event: &EventState,
     ) -> bool {
+        #[cfg(feature = "devtools")]
+        let _quiet = crate::trace::Quiet::when(self.is_tool);
         if !self.tree.is_live(e, birth) {
             return false;
         }
@@ -631,6 +656,9 @@ impl Window {
     }
     /// Runs a listener of an element.
     fn listen(&self, e: u32, site: Site, f: impl FnOnce()) {
+        // A listener of the inspector can ask for something else.
+        #[cfg(feature = "devtools")]
+        self.note_input();
         let window = self.acts_for;
         let place = match self.tree.queue_of(e) {
             place if place == self.id => window,
@@ -804,6 +832,10 @@ impl Window {
     /// The pointer moved to a position in logical pixels.
     pub fn pointer_moved(&mut self, position: [f32; 2]) {
         self.pointer.position = Some(position);
+        #[cfg(feature = "devtools")]
+        if self.tool_pointer(position, None) {
+            return;
+        }
         if self.is_drag_source() {
             drag::note_pointer(position);
             return self.drag_to(Some(position));
@@ -834,6 +866,10 @@ impl Window {
         let Some(position) = self.pointer.position else {
             return;
         };
+        #[cfg(feature = "devtools")]
+        if self.tool_pointer(position, Some(button)) {
+            return;
+        }
         if self.pointer.captured.is_none() {
             self.pointer.pressed_at = position;
         }
@@ -906,6 +942,8 @@ impl Window {
     }
     /// A button was released at the last position.
     pub fn pointer_released(&mut self, button: PointerButton) {
+        #[cfg(feature = "devtools")]
+        self.note_input();
         let Some(position) = self.pointer.position else {
             return;
         };

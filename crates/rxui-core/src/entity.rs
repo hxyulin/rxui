@@ -15,6 +15,7 @@ use crate::{
     tasks::{self, TaskResult},
     theme::{self, Density, ThemeMode, Themes},
     timer::{self, Task},
+    trace,
     value::Source,
 };
 use std::{
@@ -86,6 +87,7 @@ impl<V> fmt::Debug for Entity<V> {
 }
 impl<V: 'static> Entity<V> {
     /// Makes an entity.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn new(value: V) -> Self {
         let follow = Follow::new();
         let place = KeyId::of_id(follow.id);
@@ -111,6 +113,7 @@ impl<V: 'static> Entity<V> {
     ///     }
     /// });
     /// ```
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn new_with(f: impl FnOnce(&mut Setup<V>) -> V) -> Self {
         Self(Rc::new_cyclic(|entity| {
             let follow = Follow::new();
@@ -130,6 +133,7 @@ impl<V: 'static> Entity<V> {
         }))
     }
     /// Makes the state of a control for its place.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub(crate) fn of_control(value: V, place: KeyId) -> Self {
         Self::with_place(value, Follow::new(), place)
     }
@@ -326,8 +330,9 @@ impl<V: 'static> Cx<'_, V> {
     ///
     /// The frame looks at all elements of the windows that show the view. So for something that changes
     /// in each frame, a [`Value`](crate::Value) is better.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn notify(&mut self) {
-        self.entity.0.follow.changed();
+        trace::notifies(self.entity.id(), self.entity.0.follow.changed());
         follow::notify(self.entity.id(), self.entity.0.shown.get());
     }
     /// A handle to the view.

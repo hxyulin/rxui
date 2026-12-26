@@ -6,18 +6,18 @@ and 0.3 does not have yet. All paths of code are on the branch `main`, and
 
 ## Tools
 
-They are [designed](design-0.3-tools.md) and not built. Each of them comes back with its feature. [Hot
-reload](hot-reload.md) is back, except for edits without a compiler. Those wait for the macro `ui!`.
+[Hot reload](hot-reload.md), the [inspector](inspector.md) and the [command](devtools-cli.md) are back. These parts of
+the [design](design-0.3-tools.md) are missing:
 
-| Tool | Code on `main` | What can move |
-| --- | --- | --- |
-| Inspector in the window (`devtools`) | `crates/rxui/src/inspector.rs`, `inspector_panel.rs`, `inspector_panel/`, `inspection.rs`, with `inspector_tests.rs` and `inspection_tests.rs` | The questions it answers. The panel is a view of 0.2 |
-| Connection for the command (`devtools`) | `crates/rxui/src/native/devtools.rs`, `native/devtools/`, `tests/native_devtools.rs` | Protocol, sessions and server, almost unchanged |
-| Cost of the inspector | `crates/rxui/benches/inspector.rs` | The question |
-
-`crates/rxui-cli` is still in the workspace, with its version 0.2.0. It compiles alone and its tests run. `rxui dev`
-works with applications that use RXUI 0.3. The other commands work with 0.2, and an application with 0.3 has
-nothing that they can connect to.
+| Missing | Why |
+| --- | --- |
+| Edits without a compiler | They wait for the macro `ui!` |
+| Pages for the scene and the memory, `rxui memory` | They come after 0.3.0 |
+| `rxui profile`, and a value or view that took the time of a frame | They come after 0.3.0 |
+| Changing a value from the inspector or with `rxui set` | A value has no way to read its type from text yet |
+| A button that opens the editor | The inspector does not know the editor |
+| Parts that ran often without a difference, and rows made again because their keys change, as problems | The details of an element count such runs already |
+| Less cost of the feature while nothing is connected | The goal is 1% per frame. It is 3 to 8% |
 
 ## Systems
 
@@ -51,7 +51,7 @@ both crates or beside the others of its topic. "Missing" is described below the 
 | Windows and system | 51 | Covered on macOS and Linux | Requests go through `WindowHandle` and `Cx` | | Windows |
 | Browser | 22 | Covered, with the browser check | | | |
 | Helper for tests | 12 | Covered | | | A search for controls that no scrolling can show |
-| Inspector, connection, hot reload | 54 | Hot reload covered | | | The [tools](#tools) |
+| Inspector, connection, hot reload | 54 | Covered | The inspector is a window of its own, and no overlay | | Its keys F6 and Escape between the panel and the content |
 
 The comparison found three mistakes, which are corrected:
 
@@ -72,5 +72,4 @@ What is missing, and not designed on another page:
 
 ## Documents
 
-- `inspector.md` and `devtools-cli.md` describe 0.2 until the [tools](#tools) move.
 - The README has no comparison with other frameworks. Nobody measured one with 0.3.

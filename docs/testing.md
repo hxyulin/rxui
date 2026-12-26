@@ -74,6 +74,35 @@ A click goes to the middle of the element. It fails if something else is above i
 `warnings()` lists mistakes that debug builds find, such as a forgotten `cx.notify()`. End each test with
 `assert_eq!(t.warnings(), [])`.
 
+## The work of a change
+
+`frame()` runs one frame and counts its work. The counts are the same on each computer, so a test can keep a change
+cheap:
+
+```rust
+use rxui::*;
+
+struct Panel {
+    voltage: Value<f32>,
+}
+
+impl View for Panel {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.text(|this, out| write!(out, "{:.1} V", this.voltage.get()))
+            .width(80.);
+    }
+}
+
+let mut t = TestUi::new(Panel { voltage: Value::new(3.) }, [200., 100.]);
+t.settle();
+t.read(|panel| panel.voltage.set(3.2));
+let frame = t.frame();
+assert_eq!((frame.bindings, frame.laid_out, frame.draws), (1, 0, 1));
+```
+
+[`FrameCounts`](https://docs.rs/rxui/latest/rxui/embed/struct.FrameCounts.html) lists all counts. The
+[inspector](inspector.md) shows them for a running application.
+
 ## Pictures
 
 `TestUi::new` uses no fonts. Each letter has the same width, so a test gives the same sizes on each computer, and texts

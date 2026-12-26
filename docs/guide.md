@@ -257,6 +257,8 @@ fn a_note_can_be_added() {
 | Screen readers | [Accessibility](accessibility.md) |
 | Tests | [Testing](testing.md) |
 | Edits in a running application | [Hot reload](hot-reload.md) |
+| Why something looks as it does, or is slow | [Inspector](inspector.md) |
+| Driving an application from a shell or an agent | [The `rxui` command](devtools-cli.md) |
 | A canvas of a page | [Browsers](web.md) |
 | A view inside of another program | [Embedding](embedding.md) |
 

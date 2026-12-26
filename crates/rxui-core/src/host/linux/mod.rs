@@ -581,6 +581,8 @@ impl State {
             shown.native.request_redraw();
         }
         shown.needs_commit = false;
+        #[cfg(feature = "devtools")]
+        crate::trace::drawn(shown.content, shown.pace.interval());
         let refresh = shown.pace.refresh(start);
         shown.pace.drew(start);
         self.shell.report(Report::Frame {
@@ -742,6 +744,26 @@ impl Screens for State {
             System::X11(window) => window.position(),
             System::Wayland(_) => None,
         }
+    }
+    #[cfg(feature = "devtools")]
+    fn is_hidden(&self, at: usize) -> bool {
+        let shown = &self.windows[at];
+        shown.is_hidden || shown.size.contains(&0) || shown.pace.is_unseen(now())
+    }
+    #[cfg(feature = "devtools")]
+    fn interval(&self, at: usize) -> f64 {
+        self.windows[at].pace.interval()
+    }
+    #[cfg(feature = "devtools")]
+    fn advance(&mut self, at: usize) {
+        let shown = &mut self.windows[at];
+        let window = self.shell.contents.get(shown.content);
+        (self.shell.renderer).frame_without_drawing(&mut shown.canvas, window);
+    }
+    #[cfg(feature = "devtools")]
+    fn resized(&mut self, at: usize, size: PhysicalSize<u32>) {
+        let id = self.windows[at].native.id();
+        self.event(id, &WindowEvent::Resized(size));
     }
     fn kept(&self, at: usize) -> Arc<Window> {
         self.windows[at].native.clone()

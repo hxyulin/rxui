@@ -121,7 +121,7 @@ fn click_with<S: AnySelection + 'static>(t: &mut TestUi<Files<S>>, n: u32, held:
 #[test]
 fn a_click_and_the_keys_choose_a_row() {
     let mut t = one(100);
-    assert_eq!(chosen(&t), []);
+    assert!(chosen(&t).is_empty());
     t.click("file2");
     assert_eq!(chosen(&t), [2]);
     assert!(t.find(Role::ListBox).has_focus);
@@ -164,7 +164,7 @@ fn the_list_is_one_stop_of_tab() {
     t.key(Key::Up);
     assert_eq!(chosen(&t), [2]);
     t.update(|v, _| v.selection.clear());
-    assert_eq!(chosen(&t), []);
+    assert!(chosen(&t).is_empty());
     t.key(Key::Down);
     assert_eq!(chosen(&t), [0]);
 }
@@ -206,7 +206,7 @@ fn the_row_after_a_removed_one_is_chosen() {
     t.update(|v, _| v.all.replace([], |n| *n));
     assert_eq!(t.read(|v| v.selection.get()), None);
     t.update(|v, _| _ = v.all.push(1));
-    assert_eq!(chosen(&t), []);
+    assert!(chosen(&t).is_empty());
 }
 #[test]
 fn the_application_can_choose() {
@@ -222,7 +222,7 @@ fn the_application_can_choose() {
     t.key(Key::Down);
     assert_eq!(chosen(&t), [1]);
     t.update(|v, _| v.selection.select(&v.all.get(80).unwrap()));
-    assert_eq!(chosen(&t), []);
+    assert!(chosen(&t).is_empty());
     t.key(Key::Down);
     assert_eq!(chosen(&t), [80]);
     assert!(is_visible(&t, 80));

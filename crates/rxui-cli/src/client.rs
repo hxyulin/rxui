@@ -8,7 +8,8 @@ use std::{
     time::Duration,
 };
 
-const PROTOCOL: u32 = 1;
+/// Applications with RXUI 0.2 speak 1.
+const PROTOCOL: u32 = 2;
 /// More than any window has, so that a wrong size cannot use up the memory.
 const MAX_BYTES: u64 = 1 << 30;
 

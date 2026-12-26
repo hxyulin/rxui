@@ -470,6 +470,11 @@ impl Window {
     }
     /// This window got an event of the user, so its focus decides about commands from now on.
     pub(crate) fn make_active(&mut self) {
+        // Otherwise, a look at the application would disable its commands.
+        #[cfg(feature = "devtools")]
+        if self.is_tool {
+            return;
+        }
         if ACTIVE.replace(self.id) != self.id {
             OUTER.set(self.outer.clone());
             self.note_commands();

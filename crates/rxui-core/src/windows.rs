@@ -24,6 +24,13 @@ impl WindowId {
     }
 }
 
+#[cfg(feature = "devtools")]
+impl WindowId {
+    pub(crate) fn number(self) -> u64 {
+        self.0
+    }
+}
+
 /// Windows that share their elements, so that a [`Movable`](crate::Movable) can go from one to
 /// another.
 ///
@@ -89,6 +96,16 @@ impl Windows {
         let window = &mut self.all[at];
         window.come_back();
         Some(window)
+    }
+    /// Whether a window is open, beside that of the inspector.
+    #[cfg(not(feature = "devtools"))]
+    pub(crate) fn has_app_window(&self) -> bool {
+        !self.all.is_empty()
+    }
+    /// Whether a window is open, beside that of the inspector.
+    #[cfg(feature = "devtools")]
+    pub(crate) fn has_app_window(&self) -> bool {
+        self.all.iter().any(|window| !window.is_tool)
     }
     /// The window from the last [`Self::get`] or [`Self::open`], if it is still open.
     pub(crate) fn last(&self) -> Option<&Window> {

@@ -1,180 +1,123 @@
 # Inspector
 
-The inspector is an overlay inside a running window. It shows why something is laid
-out, cut off, focused or slow. It needs the `devtools` feature, which is off by
-default.
+The inspector is a window beside your application. It shows why an element has its size, its
+text and its colors, what changed it last, and which value caused a frame. It needs the feature
+`devtools`, which is off by default. Use it only for development.
 
 ## Opening it
 
-Add a feature to the application that turns on `rxui/devtools`, and enable the
-inspector for every window:
+Give your application a feature that turns on `rxui/devtools`:
 
 ```toml
 [features]
 devtools = ["rxui/devtools"]
 ```
 
+Then install the inspector at the start of `main`:
+
 ```rust,ignore
-let application = Application::new();
-#[cfg(feature = "devtools")]
-let application = application.inspector();
-application.run(|cx| {
-    // ...
-})
+fn main() -> Result<(), AppError> {
+    #[cfg(feature = "devtools")]
+    rxui::inspector::install();
+    App::new("org.example.app").run(|cx| {
+        // ...
+    })
+}
 ```
 
-Command+Shift+I on macOS and Ctrl+Shift+I elsewhere open and close it in the window
-with focus. Try it in the gallery:
+Call it before the first value and window exist, because it knows only what was made later.
+
+Command+Shift+I on macOS and Ctrl+Shift+I on Linux open it for the window with the keyboard, and
+close it. The application does not get these keys. Try it in the gallery:
 
 ```sh
-cargo run -p rxui --example gallery --features native,devtools
+cargo run -p rxui --example gallery --features devtools
 ```
 
-The shortcut runs the command `standard_commands::ToggleInspector`. Bind the command
-in the [keymap](overlays-and-commands.md#key-bindings) to use other keys:
+The [`rxui` command](devtools-cli.md) reads the same data from a shell.
 
-```rust,ignore
-let keymap = keymap.bind::<ToggleInspector>(Shortcut::new(KeyboardKey::Function(12), Modifiers::default()));
-```
+## Elements
 
-The default keys work only while the keymap has no binding for the command. They come
-last: a key listener, a control or a binding of the application that uses the same
-keys wins. They do nothing while a `raw_keyboard` element has focus. Menus and
-buttons can invoke the command like any other.
+The tree has every element of the window. A name behind a row, such as `Gallery`, is the view that starts
+there. An element is called by its role and its key, such as `button #save`. Without a key, its
+name follows. A sign marks a row with a problem.
 
-Custom hosts call `Ui::enable_inspector` once per placement. `UiPainter` paints the
-inspector with the placement.
+**Pick element** chooses the next element that you click in the application. The application does
+not get this click, and Escape cancels. The other way round, the application marks the element of the
+row below the pointer, or else the chosen one. The mark is blue, with the padding in green and the
+margin in orange.
 
-The [`rxui` command](devtools-cli.md) reads the same data from a shell, and drives and
-measures the application.
+The right side answers these questions about the chosen element:
 
-## The panel
-
-The panel covers one edge of the window. The buttons in its header move it to the left,
-the bottom or the right, and dragging its inner edge resizes it. The content keeps its
-size and stays under the panel. The panel opens again where it was closed.
-
-**Pick element** hides the panel and selects the next element you click. The click does
-not reach the application, and Escape cancels. The panel then shows the element in its
-tree. Rows work the other way round: the element of the row under the pointer is
-highlighted in the content, and a click selects it.
-
-An element is named by its kind and key, such as `Button #save`. Without a key, the
-caption takes its place. The value of a text input is never shown.
-
-The panel opens with the problems, or with the elements if there are none. The element
-with focus and the one that receives a click at the pointer are always at its lower
-edge.
-
-### Problems
-
-Problems that cause others come first:
-
-- *cannot scroll*: a scroll area has nothing to scroll and reaches past an ancestor or
-  the window. It has a fixed size or `flex_shrink(0.)`, or its parent grew to its
-  content. See [scroll areas](layout.md#scroll-areas-and-split-panes).
-- *no width* or *no height*: a `container_width` or `container_size` element has a zero
-  size, so its content cannot be seen.
-- *right 11.1 px hidden* or *fully hidden*: a control is cut off where no scrolling can
-  reveal it. It is the result of
-  [`Ui::clipped_controls`](application.md#headless-testing).
-
-Select a problem to see which parent cuts the element off. Click that parent to select
-it. The list shows up to 200 problems, and the number in the tab counts all of them.
-
-### Elements
-
-The tree has every element of the window. Colored squares mark the rows with a problem,
-the focus or the pointer. The selected element shows its margin, border and padding
-around the size of its content, then its outer size and its position in logical pixels.
-
-### Marks in the content
-
-| Mark | Meaning |
+| Part | Answer |
 | --- | --- |
-| Blue outline | The selected or highlighted element, with padding in green and margin in orange |
-| Purple outline | The element with focus |
-| Teal corners | The element that receives a click at the pointer |
-| Red tint and bar | The hidden part of a control, and the edge where it is cut off |
-| Orange dashes | A scroll area that cannot scroll |
-| Orange line | A container without a width or height |
+| Below the name | The line that made it. For a ready-made control, it is the line that adds the control |
+| Size | Its width and height with the reason, such as `212: fills its share of 212`. Also how much of it is visible |
+| Properties | Those that differ from the usual ones. If one can change, its source follows: the value, or the place of the function |
+| Last changes | Who set a value, and what followed, such as `voltage.set at src/link.rs:88 -> text -> painted` |
+| Cost | Elements inside of it, instances in the scene, and how often its functions ran. "Without a difference" counts runs that changed nothing |
 
-Tags name up to 24 marks. An element that is out of view or under the panel has no tag,
-and a tag that would cover another one is left out.
+The names of values come from your source files. If the program does not find them, it shows only the
+place.
 
-### Frames
+## Problems
 
-The graph shows the last frames, up to 240, as far as they fit. The newest is at the
-right. The line marks one display interval, a red cap marks dropped frames, and a
-frame longer than four intervals fills the graph with its phases in proportion.
-
-Below the graph are the phases of the slowest frame. Move the pointer over the graph to
-see another frame: the graph then stands still. Click to keep that frame, and click
-again to let go.
-
-- **Evaluation**: running `View::view` and matching the result with the old elements.
-- **Layout**: measuring and placing elements.
-- **Preparation**: shaping text and preparing resources for the GPU.
-- **Painting**: recording draw commands. GPU time is not included.
-
-A frame counts as dropped the display intervals that its CPU work filled, or that passed
-after a frame that asked for another at once, whichever is more. A gap of a second or
-longer counts as a pause. The native host uses the refresh rate of the monitor. Other
-hosts use 60 Hz.
-
-**Containers and parts** lists the elements from `container_width`, `container_size` and
-`cx.memo` with how often their content was built. The most built come first. Debug builds
-build a [part](declarative-core.md#parts-content-that-follows-a-value) each time its view
-is evaluated, so only a release build shows how often it skips one.
-
-The inspector leaves out its own work and the frames that only it asked for. While the
-graph is open, it asks for one more frame after each frame, to show the finished times.
-It records times from the moment it is enabled, so opening it shows the frames before.
-
-## Keyboard
-
-The application keeps the keyboard until you click in the panel or press F6. The panel
-has a blue edge while it has the keyboard. F6, Escape or a click in the content give it
-back. F6 reaches the panel only if the application does not use it.
-
-| Key | Action |
+| Problem | Meaning |
 | --- | --- |
-| Up, Down, Page Up, Page Down, Home, End | Move the selection in the list |
-| Right, Left | Unfold or fold an element, or go to its first child or its parent |
-| Left, Right, Home, End in the graph | Choose a frame; Escape lets go of it |
-| Tab, Shift+Tab | Move between the parts of the panel |
+| cannot scroll | A scroll area has nothing to scroll, and reaches past what is around it |
+| no width or no height | The content of `ui.sized` has no room, so nobody sees it |
+| cut off | A part of a control is out of view, and no scrolling can show it |
+| many rows | `ui.each` made 100 or more rows, and most of them are out of view. `ui.list` makes only those that show |
+| set too often | A value was set 10 times or more for each frame that shows it. A [`Writer`](tasks.md) sets it once |
+| a warning | What a debug build reports, such as a field that `build` reads and that changed without `cx.notify()` |
 
-Shortcuts with Command, Control or Alt still reach the application.
+A click on a problem shows its element.
+
+## Values
+
+The table has each value of the application, with the place that made it. Values from the same place share a row, and
+**Count** says how many there are. **Followers** counts what runs when the value changes. **Set** and
+**In frames** show how often it was set, and how many frames it changed.
+
+The inspector does not show what is in a value.
+
+## Updates
+
+This page lists the last 240 frames with their causes. The chosen frame shows its times, its work and
+the elements that it changed. Choosing a frame stops the list, and so does the button beside the graph.
+
+The graph has one bar for each frame, with the newest at the right. A line marks the time between two
+frames of the display, if the longest frame reaches it. The phases are these:
+
+- **Evaluation**: functions of the views, such as `build`, parts and the functions of properties.
+- **Layout**: sizes and places of elements, with measuring text.
+- **Preparation**: writing the scene, with shaping text.
+- **Painting**: drawing with the CPU, or giving the work to the GPU. The time on the GPU is not in it.
+
+A debug build is several times slower than a release build. Measure times with a release build.
 
 ## Effect on the application
 
-The inspector is a separate tree over the content. It does not change the layout of
-the content, its focus or its accessibility tree. The panel takes the pointer where it
-covers the content, and the keys while it has the keyboard.
+Without the feature, nothing of the inspector is in the program. The numbers below are instructions in the core, for 400 texts that
+follow a value each. They were counted with `core_cost` on an Apple M5 Max.
 
-Without the `devtools` feature, none of its code is compiled. See the
-[measured cost](performance/inspector.md).
+| | One value changes | All 400 change |
+| --- | ---: | ---: |
+| Without the feature | 9,900 | 699,000 |
+| With the feature, not installed | 10,300 | 752,000 |
+| Installed and closed, or `RXUI_DEVTOOLS=1` | 14,100 | 1,386,000 |
 
-## The same data in code
+An open inspector looks at the application after its frames, at most 10 times in a second. A look visits every
+element. It took 0.6 ms with 1,000 elements and 14 ms with 25,000, on the same computer.
 
-`Ui::inspect` returns what the panel shows as an `Inspection`, whether the inspector is
-open or not. It holds the elements with their keys, roles, names, bounds and edges, the
-focus, the target at a point, the layout problems, the container builds and the frame
-times. It owns its data, so it can outlive the `Ui` or move to another thread.
-
-`TestUi::inspect` does the same in a test, without a GPU:
-
-```rust,ignore
-let inspection = test.inspect(None)?;
-assert_eq!(inspection.problems, []);
-```
-
-An inspection visits every element, so collect it on request and not in every frame.
-Frame times need `Ui::enable_inspector` and a host that paints, such as
-`TestUi::render`. `TestUi::render` includes the overlay while it is open.
+- Its window, its values and its frames are not in its own lists and numbers. The mark is not in the counts of a frame.
+- It does not keep the application running. If the last window of the application closes, the inspector closes too.
+- The commands of the application stay enabled while you use the inspector.
+- The focus of the keyboard moves to its window, as with any other window.
 
 ## Limits
 
-- The browser host has no way to enable it yet.
-- A screen reader cannot reach the panel.
-- Popups of the operating system, such as native menus, are not part of the tree.
+- It does not work in browsers.
+- It cannot open your editor, and it cannot change a value.
+- There are no pages for the scene and for memory yet.
+- A view in an application with its own event loop, as in [embedding](embedding.md), has no inspector.

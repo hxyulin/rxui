@@ -384,7 +384,8 @@ impl Window {
     /// The input that gets text. It is another one after the input was replaced.
     #[cfg(any(
         all(any(target_os = "macos", target_os = "linux"), feature = "native"),
-        all(target_arch = "wasm32", feature = "web")
+        all(target_arch = "wasm32", feature = "web"),
+        feature = "devtools"
     ))]
     pub(crate) fn focused_input(&self) -> Option<Named> {
         let e = self.focused()?;
@@ -628,6 +629,10 @@ impl Window {
     /// not pass the keys that the input method uses.
     pub fn key_pressed(&mut self, event: impl Into<KeyEvent>) -> bool {
         let event = event.into();
+        #[cfg(feature = "devtools")]
+        if self.tool_key(event) {
+            return true;
+        }
         self.dismiss_tooltip();
         self.make_active();
         self.used_key = true;

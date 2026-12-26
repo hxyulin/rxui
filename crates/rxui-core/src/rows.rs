@@ -2,6 +2,7 @@
 use crate::{
     follow::{Follow, Followed, count_set, request_sweep},
     list::{DerivedList, ListValue, Row, RowId},
+    trace,
     value::Source,
 };
 use rustc_hash::FxHashMap;
@@ -88,18 +89,22 @@ impl<S> fmt::Debug for LazyList<S> {
 }
 impl<S: RowSource> LazyList<S> {
     /// Makes a handle.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn new(source: S) -> Self {
-        Self(Rc::new(Inner {
+        let inner = Rc::new(Inner {
             follow: Follow::new(),
             source: RefCell::new(source),
             version: Cell::new(0),
-        }))
+        });
+        trace::note_source::<Self>(&inner);
+        Self(inner)
     }
     /// Changes the source. Lists then ask again for the rows that they show.
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn update<R>(&self, f: impl FnOnce(&mut S) -> R) -> R {
         let result = f(&mut self.0.source.borrow_mut());
         self.0.version.set(self.0.version.get() + 1);
-        count_set();
+        count_set(&self.0.follow);
         self.0.follow.changed();
         result
     }

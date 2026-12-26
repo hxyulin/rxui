@@ -171,6 +171,7 @@ Popups and dialogs have no background any more. Call `raised()` on their outermo
 | `gles` | Delete it. The CPU draws without a GPU |
 | `accessibility`, `image-decoding` | The same. `native` includes `accessibility` |
 | `hot-reload` | The same. [`rxui dev`](hot-reload.md) turns it on |
+| `devtools` | The same. `Application::inspector()` is `rxui::inspector::install()`, see the [inspector](inspector.md) |
 | `web` | The same, with `default-features = false`. `webgl` adds WebGL2 |
 | | `wgpu`: the GPU on Linux, WebGPU, and [embedding](embedding.md) |
 

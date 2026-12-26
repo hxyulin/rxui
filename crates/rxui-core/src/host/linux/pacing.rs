@@ -35,6 +35,10 @@ pub(super) struct Pace {
 /// Seconds without a callback after which nobody can see the window.
 const UNSEEN: f64 = 0.25;
 impl Pace {
+    #[cfg(feature = "devtools")]
+    pub fn interval(&self) -> f64 {
+        self.interval
+    }
     pub fn with_callbacks(interval: f64) -> Self {
         Self::new(Signal::Callback { is_due: false }, interval)
     }

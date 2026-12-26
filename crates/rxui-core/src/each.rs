@@ -478,6 +478,8 @@ pub(crate) struct Part {
 pub(crate) struct PartBind {
     pub part: u32,
     pub site: Site,
+    #[cfg(feature = "devtools")]
+    pub target: Target,
     /// It has read a selection.
     pub reads_selection: bool,
 }

@@ -390,7 +390,7 @@ with the feature `wgpu`. `rxui::accesskit` can go when `Role` is a type of RXUI.
 | `image-decoding` | Stays | It brings decoders |
 | `native-dialogs`, `desktop-services`, `native-menus`, `native-docking` | Go away; `native` has them | Without them, a program would have one or two crates less, and a dialog that does not open |
 | `hot-reload` | Stays; `rxui dev` turns it on | [Hot reload](hot-reload.md) |
-| `devtools` | Comes back with the inspector | See [what is open](design-0.3-open.md) |
+| `devtools` | Stays | `Application::inspector()` is `rxui::inspector::install()`. See the [inspector](inspector.md) |
 
 **The Rust version stays 1.98.1.** 0.3 also compiles with 1.97.1, but not with 1.89, because it uses three
 newer functions of the standard library. The highest version that a dependency needs is 1.92. So a lower

@@ -13,6 +13,9 @@ pub(crate) fn reply(command: &str, reply: &Value) -> String {
         "windows" => windows(&mut out, reply),
         "tree" => tree(&mut out, reply),
         "inspect" => inspect(&mut out, reply),
+        "why" => why(&mut out, reply),
+        "values" => values(&mut out, reply),
+        "updates" => updates(&mut out, reply),
         "problems" => problems(&mut out, reply),
         "screenshot" => writeln!(
             out,
@@ -24,9 +27,6 @@ pub(crate) fn reply(command: &str, reply: &Value) -> String {
         ),
         "click" => pointer(&mut out, "clicked", reply),
         "type" => writeln!(out, "typed {} characters", reply["characters"]),
-        "key" if reply["inspector"] == true => {
-            writeln!(out, "pressed; the inspector has the keyboard")
-        }
         "key" => writeln!(out, "pressed"),
         "scroll" => scroll(&mut out, reply),
         "drag" => pointer(&mut out, "dragged", reply),
@@ -103,7 +103,6 @@ fn line(element: &Value) -> String {
         ("disabled", "disabled"),
         ("selected", "selected"),
         ("out_of_view", "out of view"),
-        ("hidden_from_accessibility", "hidden from accessibility"),
     ] {
         if element[name] == true {
             add(format!(", {shown}"));
@@ -171,10 +170,11 @@ fn tree(out: &mut String, elements: &Value) -> Written {
 fn inspect(out: &mut String, element: &Value) -> Written {
     writeln!(out, "{}", line(element))?;
     writeln!(out, "kind      {}", text(element, "kind"))?;
-    for (name, shown) in [("description", "about    "), ("placeholder", "hint     ")] {
-        if let Some(value) = element[name].as_str() {
-            writeln!(out, "{shown} {}", quoted(value))?;
-        }
+    if let Some(place) = element["place"].as_str() {
+        writeln!(out, "from      {}", plain(place))?;
+    }
+    if let Some(value) = element["description"].as_str() {
+        writeln!(out, "about     {}", quoted(value))?;
     }
     let visible = &element["visible_bounds"];
     if !visible.is_null() && *visible != element["bounds"] {
@@ -186,17 +186,12 @@ fn inspect(out: &mut String, element: &Value) -> Written {
         if lengths.iter().any(|length| length != "0") {
             writeln!(
                 out,
-                "{edge:<9} {} (top right bottom left)",
+                "{edge:<9} {} (left top right bottom)",
                 lengths.join(" ")
             )?;
         }
     }
-    if let Some(builds) = element["container_builds"].as_u64() {
-        writeln!(out, "built     {builds} times from its size")?;
-    }
-    if let Some(builds) = element["part_builds"].as_u64() {
-        writeln!(out, "built     {builds} times as a part")?;
-    }
+    ran(out, element)?;
     for problem in items(&element["problems"]) {
         writeln!(out, "problem   {}", problem.as_str().unwrap_or("?"))?;
     }
@@ -207,13 +202,121 @@ fn inspect(out: &mut String, element: &Value) -> Written {
 }
 fn problems(out: &mut String, problems: &Value) -> Written {
     if items(problems).is_empty() {
-        return writeln!(out, "no layout problems");
+        return writeln!(out, "no problems");
     }
     for problem in items(problems) {
-        let (what, message) = (text(problem, "problem"), text(problem, "message"));
-        writeln!(out, "{what}: {}\n  {message}", line(&problem["element"]))?;
+        let (what, message) = (text(problem, "problem"), plain(text(problem, "message")));
+        let place = problem["place"].as_str().map(plain);
+        match (&problem["element"], &place) {
+            (Value::Null, Some(place)) => writeln!(out, "{what}: {place}\n  {message}")?,
+            (Value::Null, None) => writeln!(out, "{what}: {message}")?,
+            (element, place) => {
+                writeln!(out, "{what}: {}\n  {message}", line(element))?;
+                if let Some(place) = place {
+                    writeln!(out, "  {place}")?;
+                }
+            }
+        }
     }
     Ok(())
+}
+/// How often something in an element ran again.
+fn ran(out: &mut String, element: &Value) -> Written {
+    let count = |name: &str| element[name].as_u64().unwrap_or(0);
+    match (count("runs"), count("idle_runs")) {
+        (0, _) => Ok(()),
+        (runs, 0) => writeln!(out, "ran       {runs} times"),
+        (runs, idle) => writeln!(out, "ran       {runs} times, {idle} without a difference"),
+    }
+}
+fn why(out: &mut String, reply: &Value) -> Written {
+    writeln!(out, "{}", line(&reply["element"]))?;
+    if let Some(place) = reply["place"].as_str() {
+        writeln!(out, "from      {}", plain(place))?;
+    }
+    for side in ["width", "height"] {
+        writeln!(out, "{side:<9} {}", plain(text(reply, side)))?;
+    }
+    for property in items(&reply["properties"]) {
+        let (name, value) = (text(property, "name"), plain(text(property, "value")));
+        match property["source"].as_str() {
+            Some(source) => writeln!(out, "{name:<13} {value}, from {}", plain(source))?,
+            None => writeln!(out, "{name:<13} {value}")?,
+        }
+    }
+    for change in items(&reply["changes"]) {
+        let ago = number(&change["seconds_ago"]);
+        writeln!(out, "{ago} s ago: {}", plain(text(change, "change")))?;
+    }
+    ran(out, reply)?;
+    let (elements, instances) = (&reply["elements"], &reply["instances"]);
+    writeln!(
+        out,
+        "costs     {elements} elements, {instances} instances in the scene"
+    )
+}
+fn values(out: &mut String, reply: &Value) -> Written {
+    if items(reply).is_empty() {
+        return writeln!(out, "no such value");
+    }
+    for value in items(reply) {
+        let name = value["name"].as_str().unwrap_or("?");
+        write!(out, "{}: {}", plain(name), plain(text(value, "type")))?;
+        if value["count"].as_u64() > Some(1) {
+            write!(out, ", {} of them", value["count"])?;
+        }
+        write!(out, ", set {} times", value["sets"])?;
+        write!(out, " in {} frames", value["frames"])?;
+        writeln!(out, ", {} followers", value["followers"])?;
+        writeln!(out, "  made at {}", plain(text(value, "place")))?;
+        if let Some(place) = value["set_at"].as_str() {
+            writeln!(out, "  last set at {}", plain(place))?;
+        }
+    }
+    Ok(())
+}
+fn updates(out: &mut String, reply: &Value) -> Written {
+    if items(reply).is_empty() {
+        return writeln!(out, "no frames; nothing changed");
+    }
+    for frame in items(reply) {
+        let count = |name: &str| frame[name].as_u64().unwrap_or(0);
+        writeln!(
+            out,
+            "frame {}: {} ms, {} values, {} bindings, {} laid out, {} texts, {} instances",
+            frame["number"],
+            number(&frame["total"]),
+            count("values"),
+            count("bindings"),
+            count("laid_out"),
+            count("texts"),
+            count("instances"),
+        )?;
+        for name in ["reasons", "causes"] {
+            for cause in items(&frame[name]) {
+                writeln!(out, "  because of {}", plain(cause.as_str().unwrap_or("?")))?;
+            }
+        }
+        for effect in items(&frame["effects"]) {
+            let (element, change) = (text(effect, "element"), text(effect, "change"));
+            writeln!(out, "  {element}: {}", plain(change))?;
+        }
+        if let Some(more) = frame["more_effects"].as_u64() {
+            writeln!(out, "  and {more} more")?;
+        }
+    }
+    Ok(())
+}
+/// Text of the application without control characters.
+fn plain(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c.is_control() {
+            true => out.extend(c.escape_default()),
+            false => out.push(c),
+        }
+    }
+    out
 }
 fn pointer(out: &mut String, done: &str, reply: &Value) -> Written {
     let at = position(&reply["at"]);
@@ -225,7 +328,6 @@ fn pointer(out: &mut String, done: &str, reply: &Value) -> Written {
         write!(out, " to {}", position(&reply["to"]))?;
     }
     match &reply["receives"] {
-        _ if reply["inspector"] == true => writeln!(out, "; the inspector receives it"),
         Value::Null => writeln!(out, "; nothing there takes the pointer"),
         receiver if receiver["id"] == reply["element"]["id"] => writeln!(out),
         receiver => writeln!(out, "; {} receives it", short(receiver)),
@@ -258,12 +360,8 @@ fn wait(out: &mut String, reply: &Value) -> Written {
             "background tasks still running: {count} (--tasks waits for them)"
         )?,
     }
-    for view in items(&reply["endless_animations"]) {
-        writeln!(
-            out,
-            "animates without an end: {}",
-            view.as_str().unwrap_or("?")
-        )?;
+    for window in items(&reply["endless_animations"]) {
+        writeln!(out, "animates without an end: window {window}")?;
     }
     Ok(())
 }
@@ -294,19 +392,27 @@ fn frames(out: &mut String, reply: &Value) -> Written {
         "layout",
         "preparation",
         "painting",
-        "views",
+        "bindings",
+        "laid_out",
     ];
     writeln!(
         out,
-        "ms        {:>8}{:>12}{:>8}{:>13}{:>10}{:>7}",
-        phases[0], phases[1], phases[2], phases[3], phases[4], phases[5]
+        "ms        {:>8}{:>12}{:>8}{:>13}{:>10}{:>10}{:>10}",
+        phases[0], phases[1], phases[2], phases[3], phases[4], phases[5], "laid out"
     )?;
     let mut row = |name: &str, frame: &Value| {
-        let [total, evaluation, layout, preparation, painting, views] =
-            phases.map(|phase| number(&frame[phase]));
+        let [
+            total,
+            evaluation,
+            layout,
+            preparation,
+            painting,
+            bindings,
+            laid_out,
+        ] = phases.map(|phase| number(&frame[phase]));
         writeln!(
             out,
-            "{name:<10}{total:>8}{evaluation:>12}{layout:>8}{preparation:>13}{painting:>10}{views:>7}"
+            "{name:<10}{total:>8}{evaluation:>12}{layout:>8}{preparation:>13}{painting:>10}{bindings:>10}{laid_out:>10}"
         )
     };
     row("mean", &reply["mean"])?;
@@ -354,11 +460,15 @@ mod tests {
             "resize",
             "wait",
             "frames",
+            "why",
+            "values",
+            "updates",
         ] {
             for value in [
                 json!(null),
                 json!([null, 1]),
                 json!({ "frames": [1] }),
+                json!([{ "effects": [1], "causes": [2] }]),
                 json!("x"),
             ] {
                 reply(command, &value);

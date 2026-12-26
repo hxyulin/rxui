@@ -58,6 +58,8 @@ native = [
     "objc2-foundation/NSRunLoop",
 ]
 
+# The connection for the `rxui` command, and what the inspector shows. Only for development.
+devtools = ["dep:serde", "dep:serde_json"]
 # Loads changed code while an application runs. `rxui dev` turns it on. It exists only on macOS and Linux.
 hot-reload = ["native", "dep:subsecond"]
 # Reads images from files in the formats PNG and JPEG.
@@ -75,6 +77,8 @@ image_codec = { package = "image", version = "0.25.10", default-features = false
 log = "0.4.29"
 rustc-hash = "2.1.5"
 rxui-text.workspace = true
+serde = { version = "1.0.228", features = ["derive"], optional = true }
+serde_json = { version = "1.0.140", optional = true }
 swash = { version = "0.2.10", default-features = false, features = ["std", "scale", "render"] }
 unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.13.3"

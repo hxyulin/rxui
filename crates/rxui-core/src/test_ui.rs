@@ -550,6 +550,31 @@ impl<V: View, E: TextEngine> Stage for TestUi<V, E> {
         self.opened.push(what);
     }
 }
+#[cfg(feature = "devtools")]
+impl<V: View, E: TextEngine> crate::devtools::Access for TestUi<V, E> {
+    fn contents(&mut self) -> &mut Windows {
+        &mut self.windows
+    }
+    fn is_hidden(&mut self, _: WindowId) -> bool {
+        false
+    }
+    fn interval(&mut self, _: WindowId) -> Duration {
+        crate::devtools::USUAL_INTERVAL
+    }
+    fn resize(&mut self, id: WindowId, size: [f32; 2]) {
+        self.on(id).resize(size, 1.);
+    }
+    fn time(&self) -> Duration {
+        self.time
+    }
+    fn advance(&mut self, id: WindowId) {
+        self.frame_of(id);
+    }
+    fn picture(&mut self, id: WindowId) -> Vec<u8> {
+        let window = self.windows.get(id).expect("the window is open");
+        crate::devtools::picture(window, &mut self.engine)
+    }
+}
 impl<V: View, E: TextEngine> TestUi<V, E> {
     /// Uses other texts than [`FixedText`], such as an [`Engine`](crate::engine::Engine) with the
     /// fonts of the application.
@@ -928,6 +953,10 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
                     is_idle = false;
                     self.frame_of(id);
                 }
+            }
+            #[cfg(feature = "devtools")]
+            if is_idle && !self.has_quit() && crate::devtools::serve(self, true) {
+                is_idle = false;
             }
             if is_idle {
                 if !self.has_quit() {

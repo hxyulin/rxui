@@ -34,23 +34,29 @@ use std::{
     rc::Rc,
 };
 
-/// Where something was written. Only debug builds store it.
+/// Where something was written. Only debug builds and the feature `devtools` store it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Site(#[cfg(debug_assertions)] &'static std::panic::Location<'static>);
+pub(crate) struct Site(
+    #[cfg(any(debug_assertions, feature = "devtools"))] &'static std::panic::Location<'static>,
+);
 impl Site {
     #[track_caller]
     pub fn here() -> Self {
         Self(
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature = "devtools"))]
             std::panic::Location::caller(),
         )
+    }
+    #[cfg(feature = "devtools")]
+    pub fn location(self) -> &'static Location<'static> {
+        self.0
     }
 }
 impl fmt::Display for Site {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "devtools"))]
         return self.0.fmt(f);
-        #[cfg(not(debug_assertions))]
+        #[cfg(not(any(debug_assertions, feature = "devtools")))]
         f.write_str("unknown place")
     }
 }
@@ -87,6 +93,11 @@ pub(crate) fn report(site: Site, message: &'static str) {
 /// Logs a mistake and keeps it for [`TestUi::warnings`](crate::TestUi::warnings).
 pub(crate) fn found_mistake(site: Site, level: log::Level, message: &str) {
     log::log!(level, "{site}: {message}");
+    // The inspector does not show its own mistakes as those of the application.
+    #[cfg(feature = "devtools")]
+    if crate::trace::is_quiet() {
+        return;
+    }
     #[cfg(debug_assertions)]
     WARNINGS.with_borrow_mut(|all| {
         all.push(Warning {
@@ -126,6 +137,30 @@ pub enum Setting {
     Image,
 }
 impl Setting {
+    #[cfg(feature = "devtools")]
+    pub(crate) fn target(&self) -> Target {
+        match self {
+            Self::Nothing => Target::Nothing,
+            Self::Text | Self::Image => Target::Text,
+            Self::Width(_) | Self::WidthFraction(_) => Target::Width,
+            Self::Height(_) | Self::HeightFraction(_) => Target::Height,
+            Self::Background(_) => Target::Background,
+            Self::Color(_) => Target::Color,
+            Self::BorderColor(_) => Target::BorderColor,
+            Self::Opacity(_) => Target::Opacity,
+            Self::Translate(_) => Target::Translate,
+            Self::Offset(_) => Target::Offset,
+            Self::Disabled(_) => Target::Disabled,
+            Self::Inert(_) => Target::Inert,
+            Self::FontSize(_) => Target::FontSize,
+            Self::LineHeight(_) => Target::LineHeight,
+            Self::Radius(_) => Target::Radius,
+            Self::Border(_) => Target::Border,
+            Self::LeadingIcon(_) => Target::LeadingIcon,
+            Self::TrailingIcon(_) => Target::TrailingIcon,
+            Self::IconSize(_) => Target::IconSize,
+        }
+    }
     /// Writes everything but a text and an image.
     pub(crate) fn apply(self, style: &mut Style) {
         use crate::style::{Length, clean};
@@ -168,7 +203,7 @@ impl Setting {
 }
 /// What a [`Setting`] changes. If an element gets the same one twice, the last one counts, also if
 /// the first one follows something.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
     Nothing,
     /// Also the image of an element.

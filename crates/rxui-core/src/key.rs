@@ -29,7 +29,9 @@ impl KeyId {
     pub fn of(key: impl Hash) -> Self {
         let [a, b] = START.with(|start| start.states.each_ref().map(|start| start.hash_one(&key)));
         // One number of 2^64 has to stand for another one.
-        Self(NonZeroU64::new(a).unwrap_or(NonZeroU64::MIN), b)
+        let id = Self(NonZeroU64::new(a).unwrap_or(NonZeroU64::MIN), b);
+        crate::trace::note_key(id, &key);
+        id
     }
     /// For something that has a number already, such as a view.
     pub fn of_id(id: u32) -> Self {

@@ -29,6 +29,7 @@ use crate::{
     text::TextEngine,
     theme::{self, Theme},
     tooltip::Tooltip,
+    trace::{self, Phase},
     tree::{
         Condition, Kind, MOST_DEPTH, NONE, Own, Scope, Tree, ViewBind, What, check_depth,
         scope_follower,
@@ -108,6 +109,14 @@ pub struct Window {
     queue: Vec<Follower>,
     /// How often an element was left for the next frame since the layout was complete.
     rests: FxHashMap<u32, u8>,
+    /// It belongs to the inspector, which does not show itself.
+    #[cfg(feature = "devtools")]
+    pub(crate) is_tool: bool,
+    /// What the title bar shows.
+    #[cfg(feature = "devtools")]
+    pub(crate) title_text: String,
+    #[cfg(feature = "devtools")]
+    pub(crate) tools: crate::devtools::Tools,
     /// How many views and parts run inside of each other now.
     nested: usize,
     /// `build` of all views runs again.
@@ -170,6 +179,7 @@ impl fmt::Debug for Window {
 }
 impl Drop for Window {
     fn drop(&mut self) {
+        trace::forget(self.identity);
         self.leave_commands();
         self.drop_source();
         follow::close_queue(self.id);
@@ -242,6 +252,12 @@ impl Window {
             out: Out::default(),
             queue: Vec::new(),
             rests: Default::default(),
+            #[cfg(feature = "devtools")]
+            is_tool: trace::is_quiet(),
+            #[cfg(feature = "devtools")]
+            title_text: String::new(),
+            #[cfg(feature = "devtools")]
+            tools: crate::devtools::Tools::default(),
             nested: 0,
             rebuilding: false,
             came_with_focus: None,
@@ -395,6 +411,10 @@ impl Window {
         if self.checks.is_needed() {
             return true;
         }
+        #[cfg(feature = "devtools")]
+        if self.tools.is_stale {
+            return true;
+        }
         self.has_queued()
             || homes.has_ended()
             || scene.has_dead()
@@ -426,6 +446,40 @@ impl Window {
             || self.tree.layout_queue.iter().any(|q| !q.is_empty())
     }
 
+    /// What asks for a frame, beside the values that follow a change.
+    #[cfg(feature = "devtools")]
+    pub(crate) fn frame_reasons(&self) -> Vec<&'static str> {
+        let (tree, scene) = (&self.tree, &self.tree.scene);
+        let is_first = tree.geometry[tree.root as usize].size == [0.; 2];
+        let reasons = [
+            (is_first, "first frame"),
+            (self.send_colors && !is_first, "theme"),
+            (
+                tree.has(tree.root, crate::tree::flag::LAYOUT) && !is_first,
+                "size of the window",
+            ),
+            (self.has_motion(), "animation"),
+            (scene.blinking.is_some(), "caret"),
+            (
+                !scene.bars.is_empty() || tree.bars_end().is_some(),
+                "scroll bar",
+            ),
+            (self.tooltip.is_due(self.time), "tooltip"),
+            (!self.reveals.is_empty(), "scroll to an element"),
+            (has_requests(self.id), "request"),
+            (!scene.queue.is_empty(), "pointer or keyboard"),
+            (self.has_new_commands(), "commands"),
+            (self.has_new_selection(), "selected text"),
+            (self.has_old_drag() || self.needs_edge_scroll(), "drag"),
+            (scene.moved || scene.table.is_stale, "scrolling"),
+            (
+                tree.layout_queue.iter().any(|queue| !queue.is_empty()) && !is_first,
+                "layout",
+            ),
+        ];
+        let reasons = reasons.into_iter().filter(|reason| reason.0);
+        reasons.map(|reason| reason.1).collect()
+    }
     /// Whether something follows a change and did not run yet, here or in a movable of this window.
     pub(crate) fn has_queued(&self) -> bool {
         let mut homes = self.tree.homes.shown(self.id);
@@ -441,7 +495,10 @@ impl Window {
         receive(FRAME_BUDGET);
         self.tree.end_movables();
         self.update_look(text);
-        self.counts.values = follow::take_values_set();
+        #[cfg(feature = "devtools")]
+        let _quiet = trace::Quiet::when(self.is_tool);
+        let mut clock = trace::Clock::start(self);
+        self.counts.values = trace::unless_quiet(follow::take_values_set);
         self.flush();
         self.close_disabled();
         self.run_hooks();
@@ -461,12 +518,14 @@ impl Window {
         // How many of the changed scroll areas have told their handles.
         let mut told = 0;
         let mut rounds = 0;
+        clock.add(Phase::Evaluation);
         for all in 0.. {
             let has_new_range = self.take_handles();
             self.tree.run_layout(text);
             self.tree.place_popups(text);
             // Only marks are left.
             self.tree.run_layout(text);
+            clock.add(Phase::Layout);
             let resized = std::mem::take(&mut self.tree.resized);
             let moved = resized.is_empty() && self.run_reveals();
             let changed = self.tree.changed_areas.len();
@@ -503,6 +562,7 @@ impl Window {
             self.run_hooks();
             self.run_requests();
             self.check_focus();
+            clock.add(Phase::Evaluation);
         }
         resolve_waiting(self.id, true);
         self.tree.settle_areas();
@@ -514,6 +574,7 @@ impl Window {
         if self.text_selection.is_some() {
             self.update_text_selection(text);
         }
+        clock.add(Phase::Evaluation);
         self.tree.prepare_inputs(text);
         self.tree.paint(text);
         self.tree.draws(&mut self.draws);
@@ -526,6 +587,10 @@ impl Window {
         counts.texts = std::mem::take(&mut self.tree.shaped);
         counts.instances = self.tree.scene.data.len() as u32;
         counts.draws = self.draws.len() as u32;
+        clock.add(Phase::Preparation);
+        clock.end(self, counts);
+        #[cfg(feature = "devtools")]
+        self.draw_mark();
         #[cfg(debug_assertions)]
         {
             self.check();
@@ -583,6 +648,11 @@ impl Window {
         }
     }
 
+    /// Draws instances of the tools above everything else.
+    #[cfg(feature = "devtools")]
+    pub(crate) fn show_mark(&mut self, instances: std::ops::Range<u32>) {
+        self.draws.push(Draw::Instances(instances));
+    }
     pub(crate) fn recorder(&self, states: Vec<crate::record::State>) -> Recorder {
         Recorder::new(states, self.around().clone(), self.home)
     }
@@ -626,6 +696,8 @@ impl Window {
                 continue;
             }
             self.home = f.window;
+            let run = trace::Run::start();
+            let because = trace::Because::of(&f);
             match f.binding {
                 SCOPE if self.tree.each(f.element).is_some() => self.sync_list(f.element, false),
                 SCOPE => {
@@ -644,6 +716,8 @@ impl Window {
                 }
                 _ => self.sync_selection(f.element),
             }
+            run.end(&self.tree, &f);
+            because.end();
         }
         // Only a part can take a movable away, so this is not needed for each binding.
         if !self.tree.homes.list.is_empty() {
@@ -658,11 +732,13 @@ impl Window {
             if let Some(birth) = bind_birth(&self.tree, *f) {
                 if birth == f.birth {
                     self.home = f.window;
+                    let _because = trace::Because::of(f);
                     self.run_view_bind(f.element, f.binding);
                 }
             } else if let Some(record) = live_row(&self.tree, *f) {
                 self.home = f.window;
                 let list = self.tree.links[f.element as usize].parent;
+                let _because = trace::Because::of(f);
                 self.with_each(list, |window, each| {
                     window.run_row_bind(list, each, record, f.binding, false);
                 });
@@ -724,6 +800,7 @@ impl Window {
         result.ok()
     }
     fn put(&mut self, e: u32, setting: Setting) {
+        let run = trace::Run::start();
         if let Setting::Text = setting {
             match self.out.spans.is_empty() {
                 true => self.tree.set_text(e, self.out.as_str()),
@@ -736,6 +813,7 @@ impl Window {
             setting.apply(&mut style);
             self.tree.set_style(e, &style);
         }
+        run.set(&self.tree, e, &setting);
     }
     fn run_view_bind(&mut self, e: u32, n: u16) {
         let Some(extra) = self.tree.extra(e) else {
@@ -856,7 +934,7 @@ impl Window {
     /// Runs the bindings of a node for the first time.
     fn first_binds(&mut self, e: u32, node: &mut Node) -> Vec<ViewBind> {
         let mut binds = Vec::with_capacity(node.binds.len());
-        for (n, (bound, site, _)) in std::mem::take(&mut node.binds).into_iter().enumerate() {
+        for (n, (bound, site, _target)) in std::mem::take(&mut node.binds).into_iter().enumerate() {
             let Bound::View(run) = bound else {
                 unreachable!("rows have no bindings of this kind")
             };
@@ -879,6 +957,8 @@ impl Window {
                 birth,
                 signature,
                 site,
+                #[cfg(feature = "devtools")]
+                target: _target,
             });
         }
         binds
@@ -896,6 +976,7 @@ impl Window {
             style,
             std::mem::replace(&mut node.text, Words::EMPTY),
         );
+        trace::entered(&self.tree, e, node.site);
         if let Some(references) = &node.references {
             self.set_motion(e, references);
         }
@@ -951,6 +1032,7 @@ impl Window {
     }
     fn update(&mut self, e: u32, node: &mut Node, has_content: bool) {
         let binds = self.first_binds(e, node);
+        trace::entered(&self.tree, e, node.site);
         if !self.tree.motions.is_empty() {
             self.tree.motions.remove(&e);
         }
@@ -1145,6 +1227,7 @@ impl Window {
                 }
             });
         }));
+        trace::built(&self.tree, e);
         if result.is_err() {
             // On the first failure only the partial run has subscriptions.
             if scope.birth == 0 {
@@ -1389,10 +1472,12 @@ impl Window {
                     _ => None,
                 },
             });
-            for (_, site, _) in &node.binds {
+            for (_, site, _target) in &node.binds {
                 template.binds.push(PartBind {
                     part: part as u32,
                     site: *site,
+                    #[cfg(feature = "devtools")]
+                    target: *_target,
                     reads_selection: false,
                 });
             }
