@@ -52,6 +52,43 @@ The core alone, with a stand-in for text and without a backend:
 | One label changes | 0.010 |
 | A pointer moves over 10,000 rows | 0.34 |
 
+## Checking the desktop changes on Axiom
+
+On 2026-12-27, Axiom (M5 Max) ran the same tests at `0b8666fe` and `dc7b1946`.
+These are medians of three process medians in millions of instructions. The middle run
+reversed the order of the two builds. Each `whole_frame` case uses a fixed backend, draws
+offscreen and counts through the wait for the GPU. [Live switches](cpu-and-gpu-0.3.md#checking-a-live-switch)
+have a separate test.
+
+| Whole frame | CPU before | CPU after | Metal before | Metal after |
+| --- | ---: | ---: | ---: | ---: |
+| One of 400 labels changes | 0.054 | 0.054 | 0.314 | 0.315 |
+| All 400 labels change | 4.653 | 4.661 | 2.214 | 2.223 |
+| One key in an input | 0.068 | 0.069 | 0.332 | 0.332 |
+| The caret blinks | 0.044 | 0.044 | 0.310 | 0.309 |
+| One dashboard number changes | 0.063 | 0.063 | 0.316 | 0.318 |
+| A dashboard chart changes | 1.038 | 1.039 | 0.782 | 0.782 |
+
+Updating every label costs about 0.2% more on the CPU and 0.4% more with Metal.
+Only Metal meets the target of three million instructions for this case. The other differences
+are within the noise noted above. With the stand-in for text in `core_cost`, updating all 400
+labels rose from 0.701 to 0.709 million instructions. Creating them rose from 1.688 to 1.701 million.
+Separating the code for inherited colors into another function saved only about 0.001 million
+instructions per full update in a follow-up trial, so the implementation keeps one function.
+
+To reproduce the comparison, run the following in each checkout on macOS, three times.
+The indices select the rows of the table in order. Use the default font and frame counts.
+
+```sh
+CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo build -p rxui --locked --release --example core_cost --example whole_frame
+target/release/examples/core_cost
+for backend in CPU Metal; do
+    for index in 1 2 12 13 18 19; do
+        target/release/examples/whole_frame "$index" "$backend"
+    done
+done
+```
+
 ## Where 400 changed labels go
 
 With the CPU this frame needs 4.46 million instructions, and the target is 3. Nothing is laid out, because
@@ -115,6 +152,17 @@ character.
 It draws no frame, has no timer and wakes no thread. Tests check this for each ready-made control, at
 rest and after its use, after an animation, and with an open tooltip. Only `spinner()` and the
 caret of an input with the focus go on.
+
+On Axiom (M5 Max), an isolated redraw used to leave the display link running for eight more
+refreshes. This made a blinking caret exceed the idle limit. As of `494052e0`, a single change
+after a pause needs no further callbacks. A burst of frames or a video still keeps the link active
+across short gaps.
+
+The `wakes` test counts event loop wake-ups for two seconds before and after changing a label at
+20 Hz for two seconds. In one run with the old pacing it counted 115 and 94 in the quiet periods.
+With the change it counted 11 and 15. The limit stayed at 60 per quiet period. Both runs drew
+44 frames during the updates. This is a check of a visible window with a focused input.
+Repeat it with `RXUI_TEST_NATIVE_WINDOW=1 cargo test -p rxui --features devtools --test wakes`.
 
 A window, a dialog and a popup with 15 controls were opened and closed 1,000 times each. After the first
 100 rounds, the memory of the core and of the text engine grew by 144 bytes in each case.

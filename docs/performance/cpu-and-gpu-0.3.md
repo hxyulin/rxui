@@ -15,12 +15,28 @@ At 120 frames per second a frame has 8.33 ms.
 all desktop windows. Two successive half-second samples must each have at least five frames and a rate
 of at least 100 million pixels per second. On the GPU there is no damage map. Five seconds without
 a sample reaching eight frames per second returns the application to the CPU. Occasional caret blinks
-can still let it switch back. These are initial heuristics. The measurements below predate this policy.
+can still let it switch back. These are initial heuristics. The original dashboard measurements predate this policy.
 
 To try it, run the [dashboard](../../crates/rxui/examples/dashboard.rs) with `cargo run -p rxui --release
 --example dashboard` and add `--features wgpu` on Linux and Windows. Increase the window size and set
 the rate to 60. The active renderer appears beside the selector. Pause to let it return to the CPU.
 A manual selection disables the policy.
+
+### Checking a live switch
+
+Run `RXUI_TEST_SWITCH=gpu cargo test -p rxui --features wgpu --test switching` on a desktop.
+On Linux, prefix the Cargo command with `crates/rxui/tests/in_kwin.sh` for a virtual Wayland
+session. Set `RXUI_TEST_SWITCH=cpu RXUI_GPU=rxui-no-such-adapter` for the failed-device case on Linux.
+The test opens two windows, changes renderer twice in each direction, then leaves adaptive mode
+on the GPU to check its quiet deadline. It checks that both windows draw again without remounting.
+
+The time printed by this test ends when the application receives the renderer change. It includes
+device preparation, during which the CPU can draw. It excludes presentation of the first new frame.
+On Talos (RTX 5090, virtual Wayland), returning to the CPU took about 28 ms when the UI thread
+released the device. Moving final device release to a worker brought the two return times in
+a later run to 3.8 and 3.5 ms. The GPU requests took 123 and 146 ms. The X11 path under XWayland
+still took 23 to 25 ms to return to the CPU. These debug runs show why a switch is not guaranteed
+to fit in one refresh. They do not measure lost frames or driver memory after a switch.
 
 ## The rule
 
