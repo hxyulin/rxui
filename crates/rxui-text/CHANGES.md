@@ -1,0 +1,44 @@
+# Differences from cosmic-text
+
+This crate is a copy of parts of [cosmic-text](https://github.com/pop-os/cosmic-text) 0.19.0, commit
+`c24886c2471e5606587c46090cd25dbbf209186b`. Its authors license it under MIT or Apache-2.0, and the
+license files here are theirs. Each file names the file that it comes from.
+
+The first commit of this crate has the source as it was published. Compare with that to see every
+change.
+
+## Left out
+
+- The editor: `edit`, `buffer`, `buffer_line`, `cursor`, `bidi_para` and `cached`.
+- Drawing: `render`, `swash` and `glyph_cache`. RXUI draws glyphs itself.
+- Shaping without fallback (`Shaping::Basic`), and the cache for shaped runs.
+- Colors, underlines, letter spacing, and a size or a line height for each span.
+- Wrapping inside of words (`Wrap::Glyph`, `Wrap::WordOrGlyph`), alignment, justified lines, glyphs on whole
+  pixels, and glyphs that are made as wide as those of a monospace font.
+- The search for a monospace font that has a character, which was off by default.
+- Lists of fallback fonts from the application, and the search for the language of the system.
+- An ellipsis for a height instead of a number of lines.
+- `no_std`.
+- The packages `bitflags`, `linebender_resource_handle`, `rangemap`, `smol_str` and `sys-locale`.
+
+## Changed
+
+- `ShapeLine::new` does not shape an ellipsis for each paragraph. `ShapeLine::with_ellipsis` does it.
+- `AttrsList::add_span` takes the spans in the order of the text.
+- `ShapeBuffer` is split. The part for lines is `LayoutBuffer`.
+- `FontSystem` finds the fonts of a style without copying the name of the family.
+- A slanted glyph has a field `fake_italic` instead of flags.
+
+## Tests
+
+- The pictures are those of cosmic-text. The tests for what is left out are gone.
+- `same_as_original` compares every glyph with cosmic-text itself.
+- The sample texts are new. Some of those in cosmic-text come from Wikipedia and Wiktionary, which have
+  another license.
+- The fonts in `fonts` are under the SIL Open Font License 1.1, which is next to them.
+
+## Looking at new versions
+
+The maintainers of cosmic-text do not accept content that an AI has made. Do not send them changes,
+issues or comments from this crate. Their fixes to `shape.rs`, `font` and `attrs.rs` are worth reading at
+each release.

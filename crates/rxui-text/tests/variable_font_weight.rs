@@ -1,50 +1,34 @@
-use std::path::PathBuf;
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// From cosmic-text 0.19.0, tests/variable_font_weight.rs. Copyright (c) 2022 System76. Changed; see CHANGES.md.
 
-use cosmic_text::{fontdb, Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
+//! A variable font is used for all of its weights.
+use rxui_text::{
+    Attrs, AttrsList, ShapeLine,
+    fontdb::{Family, Weight},
+};
+
+mod common;
 
 /// Variable fonts must be matched at all weights within their `wght` axis
 /// range, not just the default weight they register at in fontdb, otherwise
-/// they will fall back to a system font despite being able to provide the
+/// they will fall back to another font despite being able to provide the
 /// requested weight.
 #[test]
 fn variable_font_all_weights_match() {
-    let repo_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-    let fonts_path = PathBuf::from(&repo_dir).join("fonts");
-
-    let mut font_system = FontSystem::new();
-    font_system
-        .db_mut()
-        .load_font_data(std::fs::read(fonts_path.join("InterVariable.ttf")).unwrap());
-
+    let mut font_system = common::font_system(&["NotoSans-Regular.ttf", "InterVariable.ttf"]);
+    let mut advances = Vec::new();
     for w in [100, 200, 300, 400, 500, 600, 700, 800, 900] {
-        let metrics = Metrics::new(16.0, 20.0);
-        let mut buffer = Buffer::new(&mut font_system, metrics);
-
-        let glyph_font_ids: Vec<fontdb::ID>;
-        {
-            let mut buffer = buffer.borrow_with(&mut font_system);
-            let attrs = Attrs::new()
-                .family(Family::Name("Inter Variable"))
-                .weight(Weight(w));
-            buffer.set_size(Some(300.0), Some(100.0));
-            buffer.set_text("Hello world", &attrs, Shaping::Advanced, None);
-            buffer.shape_until_scroll(true);
-
-            glyph_font_ids = buffer
-                .layout_runs()
-                .flat_map(|run| run.glyphs.iter().map(|g| g.font_id))
-                .collect();
+        let attrs = Attrs::new()
+            .family(Family::Name("Inter Variable"))
+            .weight(Weight(w));
+        let line = ShapeLine::new(&mut font_system, "Hello", &AttrsList::new(&attrs), 8);
+        let glyphs = &line.spans[0].words[0].glyphs;
+        assert_eq!(glyphs.len(), 5, "Weight {w}");
+        for glyph in glyphs {
+            let family = &font_system.db().face(glyph.font_id).unwrap().families[0].0;
+            assert_eq!(family, "Inter Variable", "Weight {w}");
         }
-
-        assert!(!glyph_font_ids.is_empty(), "Weight {w}: no glyphs produced");
-
-        for id in &glyph_font_ids {
-            let face = font_system.db().face(*id).unwrap();
-            let family = &face.families[0].0;
-            assert!(
-                family.contains("Inter"),
-                "Weight {w}: expected Inter, got \"{family}\""
-            );
-        }
+        advances.push(glyphs[0].x_advance);
     }
+    assert!(advances.is_sorted_by(|a, b| a < b), "{advances:?}");
 }

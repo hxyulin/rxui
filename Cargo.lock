@@ -2744,6 +2744,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rxui-text"
+version = "0.2.0"
+dependencies = [
+ "cosmic-text",
+ "fontdb",
+ "harfrust",
+ "log",
+ "png",
+ "rustc-hash 2.1.5",
+ "self_cell",
+ "skrifa 0.40.0",
+ "swash",
+ "unicode-bidi",
+ "unicode-linebreak",
+ "unicode-script",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,4 +1,8 @@
-use core::ops::Range;
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// From cosmic-text 0.19.0, src/line_ending.rs. Copyright (c) 2022 System76. Changed; see CHANGES.md.
+
+//! Splits a text into paragraphs.
+use std::ops::Range;
 
 /// Line ending
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

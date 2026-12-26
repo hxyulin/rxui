@@ -1,0 +1,29 @@
+The quick brown fox jumps over the lazy dog, twice: 12.5 V (50 %) and "AV To".
+Office fi ffi fl waffle; café café naïve Œuvre — “quoted” … 3 € ™
+Привет, мир! Быстрая лиса прыгает через ленивую собаку.
+Γειά σου Κόσμε, η γρήγορη αλεπού πηδάει.
+مرحبا بالعالم، الثعلب السريع يقفز فوق الكلب الكسول 123.
+123 45 مرحبا بالعالم
+45.6 % من النص
+שלום עולם, השועל המהיר קופץ מעל הכלב העצלן 789 פעמים
+2024 שלום (עולם) abc
+abc שלום 12 def
+Some English with العربية and עברית in one line, 5 of 7
+مرحبا hello world بالعالم 12 34 again
+(مرحبا) [world] <שלום>
+سَلَامٌ عَلَيْكُمْ
+漢字とひらがなとカタカナ、句読点。中文字符没有空格
+한국어 문장은 띄어쓰기가 있습니다
+नमस्ते दुनिया, क्षत्रिय ज्ञान
+ওহে বিশ্ব, স্বাধীন মানুষ
+สวัสดีชาวโลก นี่คือข้อความ
+வணக்கம் உலகம்
+ሰላም ልዑል
+Emoji 😀 👨‍👩‍👧 🐕‍🦺 ❤️ 🇩🇪 done
+a_long_identifier::with(punctuation)->and!=arrows |> x++ // --flag
+https://example.com/a/very/long/path?with=query&and=more#fragment
+	one	two			tabs	here
+  leading and   inner    spaces and trailing   
+no-break space and thin space and em space and zero​width​space
+soft­hyphen­ated­word with-hyphens
+averyveryverylongwordwithoutanybreaksthatdoesnotfit
