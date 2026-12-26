@@ -18,7 +18,7 @@ use crate::{
         Around, Bound, Fill, NO_PARENT, Node, NodeContent, OwnSpec, Recorder, References, Setting,
         Shows, Site, Target, is_same_variant,
     },
-    refs::{has_requests, in_window, resolve_waiting, take_requests},
+    refs::{ElementRef, has_requests, in_window, resolve_waiting, take_requests},
     scene::{Color, Draw, Frame},
     scroll::Area,
     select::TextSelection,
@@ -139,6 +139,12 @@ pub struct Window {
     pub(crate) moved_at: Duration,
     /// Another element can handle commands now, and something shows which are enabled.
     pub(crate) commands_differ: bool,
+    /// An element of another window that gets commands after those of this window.
+    pub(crate) outer: Option<ElementRef>,
+    /// What the elements here last answered about commands for the window that the user uses.
+    pub(crate) told_commands: Vec<Option<bool>>,
+    /// The window whose listeners run: this one, unless a command goes to another one.
+    pub(crate) acts_for: u16,
     /// The list and the row that assistive technology used last. The row stays.
     pub(crate) kept_row: Option<(Named, RowId)>,
     #[cfg(feature = "accessibility")]
@@ -252,6 +258,9 @@ impl Window {
             edge_scroll: None,
             moved_at: Duration::ZERO,
             commands_differ: false,
+            outer: None,
+            told_commands: Vec::new(),
+            acts_for: id,
             kept_row: None,
             #[cfg(feature = "accessibility")]
             access: None,
@@ -390,7 +399,7 @@ impl Window {
             || !self.tree.hooks.is_empty()
             || !self.reveals.is_empty()
             || self.tooltip.is_due(self.time)
-            || self.commands_differ
+            || self.has_new_commands()
             || self.has_new_selection()
             || self.has_old_drag()
             || self.needs_edge_scroll()
@@ -424,6 +433,7 @@ impl Window {
     pub fn frame(&mut self, text: &mut dyn TextEngine) -> FrameCounts {
         // A panic can have ended the last frame.
         self.nested = 0;
+        self.acts_for = self.id;
         run_deferred();
         receive(FRAME_BUDGET);
         self.tree.end_movables();

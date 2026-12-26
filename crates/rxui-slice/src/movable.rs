@@ -210,7 +210,7 @@ impl Tree {
     }
 
     /// The parent, and for a popup the element that holds it.
-    fn around(&self, e: u32) -> u32 {
+    pub(crate) fn around(&self, e: u32) -> u32 {
         match self.heads[e as usize].kind {
             Kind::Popup | Kind::Dialog => {
                 let popup = self.popups.iter().find(|p| p.element == e);

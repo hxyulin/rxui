@@ -625,13 +625,17 @@ impl Window {
     }
     /// Runs a listener of an element.
     fn listen(&self, e: u32, site: Site, f: impl FnOnce()) {
-        let place = self.tree.queue_of(e);
+        let window = self.acts_for;
+        let place = match self.tree.queue_of(e) {
+            place if place == self.id => window,
+            place => place,
+        };
         #[cfg(debug_assertions)]
-        self.checks.listen(site, || in_window(self.id, place, f));
+        self.checks.listen(site, || in_window(window, place, f));
         #[cfg(not(debug_assertions))]
         {
             let _ = site;
-            in_window(self.id, place, f);
+            in_window(window, place, f);
         }
     }
     /// Gives an event to a single element.

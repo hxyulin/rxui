@@ -645,6 +645,11 @@ impl Window {
                 }
             }
             self.dispatch_part(&path, On::Key, &state, Reach::Around);
+            // A dialog keeps the keys.
+            let reaches_root = path.last().is_none_or(|e| e.0 == self.tree.root);
+            if reaches_root && !state.stopped.get() && self.outer_command_key(event) {
+                state.prevented.set(true);
+            }
         }
         self.run_requests();
         if state.prevented.get() {

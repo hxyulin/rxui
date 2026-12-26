@@ -6,8 +6,8 @@ use super::{
     state::{Area, DockState, Group, Name, Split, To},
 };
 use crate::{
-    Align, Binding, Color, Content, Cursor, Cx, Derived, DragEvent, Entity, Key, KeyEvent,
-    Listener, Menu, MenuItem, PointerButton, Role, ScrollAxes, ScrollBars, Sender, Side,
+    Align, Binding, Color, Content, Cursor, Cx, Derived, DragEvent, ElementRef, Entity, Key,
+    KeyEvent, Listener, Menu, MenuItem, PointerButton, Role, ScrollAxes, ScrollBars, Sender, Side,
     StandardText, Ui, Value, View, WindowHandle, WindowOptions, derive, theme,
 };
 use std::{
@@ -72,6 +72,8 @@ pub(super) struct Parts {
     before: Rc<RefCell<Vec<Rc<Group>>>>,
     /// The window of this area.
     window: Rc<RefCell<Option<WindowHandle>>>,
+    /// The outermost element. The other windows continue with commands there.
+    dock: ElementRef,
     /// The windows that the main area has opened, and how they tell their end.
     opened: Rc<RefCell<Vec<Rc<Area>>>>,
     ended: Rc<RefCell<Option<Sender<u32>>>>,
@@ -100,6 +102,7 @@ impl Parts {
             menu_at: Value::default(),
             menu_for: Value::default(),
             before: Rc::default(),
+            dock: ElementRef::new(),
             window: Rc::default(),
             opened: Rc::default(),
             ended: Rc::default(),
@@ -147,7 +150,8 @@ impl AreaView {
         if self.is_main() {
             ui.on_unmount(|this, _| this.close_windows(|_| false));
         }
-        ui.stack().fill_width().fill_height().clip().show(|ui| {
+        let dock = ui.stack().reference(&self.parts.dock);
+        dock.fill_width().fill_height().clip().show(|ui| {
             // It only tells the size of the dock. The panels are not inside, because a scroll area
             // prepares what is outside of its view.
             ui.scroll()
@@ -737,19 +741,31 @@ impl AreaView {
             }
             let mut view = Self::new(self.set.clone(), area.clone(), Parts::new(&self.set, &area));
             view.end = self.parts.ended.borrow().clone();
+            let first = derive({
+                let groups = view.parts.groups.clone();
+                move || groups.with(|all| all.first().and_then(|g| g.active.get()))
+            });
             let title = derive({
-                let (state, groups) = (self.state.clone(), view.parts.groups.clone());
+                let (state, first) = (self.state.clone(), first.clone());
                 move || {
-                    let first = groups.with(|all| all.first().and_then(|g| g.active.get()));
-                    first.map_or(String::new(), |name| state.title(&name))
+                    let name = first.get();
+                    name.map_or(String::new(), |name| state.window_title(&name))
                 }
             });
             let mut options = WindowOptions::new(title)
                 .size(area.size())
                 .min_size(self.set.least);
+            let panel = first.get().and_then(|name| self.state.panel(&name));
+            if let Some(change) = panel.as_ref().and_then(|panel| panel.window.as_ref()) {
+                options = change(options);
+            }
+            if !area.is_new.get() {
+                options = options.size(area.size());
+            }
             if let Some(position) = area.position() {
                 options = options.position(position);
             }
+            let options = options.commands_from(&self.parts.dock);
             let window = cx.open_window(options, &Entity::new(view));
             *area.handle.borrow_mut() = Some(window);
             self.parts.opened.borrow_mut().push(area);

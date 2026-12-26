@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     Derived, ElementRef, Entity, Icon, Movable, Prop, ScrollHandle, Side, Text, Value, View,
-    WindowHandle, derive,
+    WindowHandle, WindowOptions, derive,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -18,6 +18,7 @@ use std::{
 pub(super) type Name = Rc<str>;
 /// The size of a window that no drag decided.
 const WINDOW: [f32; 2] = [480., 360.];
+type ChangeOptions = Box<dyn Fn(WindowOptions) -> WindowOptions>;
 
 /// A panel of a [`DockState`]: its content, and what its tab shows.
 #[must_use = "`DockState::add` takes it"]
@@ -28,6 +29,8 @@ pub struct DockPanel {
     pub(super) closable: Prop<bool>,
     pub(super) movable: Prop<bool>,
     pub(super) detachable: Prop<bool>,
+    pub(super) window: Option<ChangeOptions>,
+    window_title: Option<Text>,
     keeps_hidden: bool,
     make: Box<dyn Fn() -> Movable>,
     /// A value, because a panel can hide and show again between two frames. Then only this changes.
@@ -62,6 +65,8 @@ impl DockPanel {
             closable: true.into(),
             movable: true.into(),
             detachable: true.into(),
+            window: None,
+            window_title: None,
             keeps_hidden: true,
             content: Value::new(make()),
             make,
@@ -92,6 +97,35 @@ impl DockPanel {
     /// Whether the user can move it into a window of its own. The default is `true`.
     pub fn detachable(mut self, is_detachable: impl Into<Prop<bool>>) -> Self {
         self.detachable = is_detachable.into();
+        self
+    }
+    /// Changes the options of a window that the dock opens for this panel, such as its first size or
+    /// its least one:
+    ///
+    /// ```
+    /// # use rxui_slice::{Entity, Ui, View, controls::DockPanel};
+    /// # struct Log;
+    /// # impl View for Log {
+    /// #     fn build(&self, _: &mut Ui<'_, Self>) {}
+    /// # }
+    /// # let log = Entity::new(Log);
+    /// DockPanel::new("Log", &log).window(|options| {
+    ///     options.size([900., 500.]).min_size([400., 200.]).saved_as("log")
+    /// });
+    /// ```
+    ///
+    /// `f` gets the usual options, with the size that the panel had. A size and a place from
+    /// [`DockState::set_layout`] count more than those from `f`, and so does the place where the user
+    /// drops the panel. Those of [`WindowOptions::saved_as`] count most. If several panels are in the
+    /// window at its start, `f` belongs to the one that shows first there.
+    pub fn window(mut self, f: impl Fn(WindowOptions) -> WindowOptions + 'static) -> Self {
+        self.window = Some(Box::new(f));
+        self
+    }
+    /// The title of a window of the dock while this panel is the first that shows there. Without it,
+    /// that is the title of the panel.
+    pub fn window_title(mut self, title: impl Into<Text>) -> Self {
+        self.window_title = Some(title.into());
         self
     }
     /// Whether it keeps its elements while another tab shows. The default is `true`. Without them it
@@ -310,6 +344,8 @@ pub(super) struct Area {
     pub view: ScrollHandle,
     size: Cell<[f32; 2]>,
     position: Cell<Option<[f32; 2]>>,
+    /// The size is only a proposal, because no window had it yet.
+    pub is_new: Cell<bool>,
     /// The window, while it is open.
     pub handle: RefCell<Option<WindowHandle>>,
 }
@@ -321,6 +357,7 @@ impl Area {
             view: ScrollHandle::new(),
             size: Cell::new(size),
             position: Cell::new(position),
+            is_new: Cell::new(false),
             handle: RefCell::default(),
         })
     }
@@ -340,6 +377,7 @@ impl Area {
     pub fn take_window(&self) -> Option<WindowHandle> {
         self.size.set(self.size());
         self.position.set(self.position());
+        self.is_new.set(false);
         self.handle.take()
     }
 }
@@ -590,6 +628,7 @@ impl DockState {
             To::Window(size, position) => {
                 let node = Node::Group(self.group(vec![name.clone()], None));
                 let area = Area::new(self.id(), node, size, position);
+                area.is_new.set(true);
                 self.0.windows.update(|all| all.push(area));
             }
         }
@@ -804,6 +843,11 @@ impl DockState {
     pub(super) fn title(&self, name: &str) -> String {
         let panel = self.panel(name);
         panel.map_or(String::new(), |panel| panel.title.get())
+    }
+    pub(super) fn window_title(&self, name: &str) -> String {
+        let panel = self.panel(name);
+        let title = |panel: &DockPanel| panel.window_title.as_ref().unwrap_or(&panel.title).get();
+        panel.map_or(String::new(), |panel| title(&panel))
     }
     /// What an area shows.
     pub(super) fn shown(&self, area: &Area) -> Option<Shown> {
