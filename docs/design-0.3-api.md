@@ -159,8 +159,8 @@ Sizes and positions are `f32` in logical pixels. A size is `[width, height]`, a 
 `[x, y, width, height]`.
 
 **What can grow.** Keys, pointer buttons, cursors, roles, changes of a window and errors can get more variants, so
-a `match` needs a last arm for the others. Events can get more fields. `RawKeyEvent::new` and `MotionEvent::new`
-create one for a host or a test. All other enums, such as `Side` and `Align`, are complete.
+a `match` needs a last arm for the others. Events can get more fields. `RawKeyEvent::press`, `RawKeyEvent::release`
+and `MotionEvent::new` create one for a host or a test. All other enums, such as `Side` and `Align`, are complete.
 
 **What only RXUI implements.** `Source`, `Sources`, `AnyList`, `StoredList`, `AnySelection`, `OpenState`,
 `DialogState` and `AnyUi` are closed. A control can name them for what it accepts. Own types go through a `Value` or a

@@ -123,7 +123,8 @@ Each of them shows it with `ui.view(&entity)`.
 | `variable_list` | `ui.list` with `RowHeight::measured(40.)` |
 | `input.local_position`, `input.bounds` | `e.local`, `cx.element_rect()` |
 | `on_pointer_cancel` | `on_pointer_up`. It runs after a cancelled press too |
-| `KeyboardKey::ArrowLeft`, `KeyCode::F2` | `Key::Left`, `KeyCode::Function(2)` |
+| `WindowOptions::icon` | `App::icon(image)`, with an `Image` |
+| `KeyboardKey::ArrowLeft`, `KeyCode::F2` | `Key::Left`, `KeyCode::F(2)` |
 | `cx.set_keymap`, `Keymap` | `Command::new(..).with_shortcut(..)` |
 | `cx.request_animation_frame()` | An [animation](animation.md), or `cx.after` for a part that counts time |
 | `cx.request_wakeup_at(..)` | `cx.after(time, \|this, cx\| ..)`. Keep its `Task`, because dropping it cancels it |
