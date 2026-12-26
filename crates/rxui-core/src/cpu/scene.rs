@@ -18,7 +18,7 @@ use std::ops::Range;
 
 /// Instances that share an entry for looking them up. One look reads all entries and the
 /// instances of a few, so this is near the root of the largest numbers of instances.
-const CHUNK: usize = 256;
+const CHUNK: usize = 64;
 /// Frames whose damage is kept. A window has at most one image more.
 const HISTORY: usize = 3;
 
@@ -316,7 +316,13 @@ impl CpuScene {
         let at = (self.images).binary_search_by_key(&(index as u32), |shown| shown.at);
         at.ok().map(|at| &self.images[at])
     }
+    #[inline(always)]
     fn area_of(&self, instance: &Instance) -> Area {
+        if kind(instance) == Kind::Glyph
+            && let Some(place) = self.places.get(space(instance))
+        {
+            return Image::new(instance, place).area().and(place.clip);
+        }
         self.area_after(instance, [0; 2]).0
     }
     /// The pixels that an instance can change, and whether its picture only moved if its space
@@ -465,6 +471,8 @@ impl CpuScene {
             // The last chunk can have lost instances.
             self.update_chunks(count.saturating_sub(1)..count);
         }
+        let mut changed_space = false;
+        let mut touched = None::<Range<usize>>;
         for write in frame.writes {
             let data = &frame.data[write.data.start as usize..write.data.end as usize];
             let mut any = false;
@@ -490,7 +498,10 @@ impl CpuScene {
                 let mut area = self.area_of(new);
                 let before = std::mem::replace(&mut self.areas[i], area);
                 self.instances[i] = *new;
-                self.note_home(i, &mut known);
+                if old.space_kind != new.space_kind {
+                    changed_space |= space(&old) != space(new);
+                    self.note_home(i, &mut known);
+                }
                 if is_glyph && shift.is_none() && before.meets(area) {
                     // Often another letter at the same place.
                     area = area.around(before);
@@ -511,11 +522,24 @@ impl CpuScene {
             if any {
                 left(&mut damage, gone, gone_moves);
                 damage.add(come);
-                self.update_chunks(write.at as usize..write.at as usize + data.len());
+                let start = write.at as usize;
+                let end = start + data.len();
+                // Several small writes often land in the same chunk.
+                if let Some(run) = &mut touched
+                    && start >= run.start
+                    && start / CHUNK <= run.end / CHUNK
+                {
+                    run.end = run.end.max(end);
+                } else if let Some(run) = touched.replace(start..end) {
+                    self.update_chunks(run);
+                }
             }
             self.change_numbers(&numbers, &mut damage);
         }
-        if frame.data.len() >= count {
+        if let Some(run) = touched {
+            self.update_chunks(run);
+        }
+        if frame.data.len() >= count && (changed_space || resized) {
             // A full write puts most instances at another place.
             self.find_homes();
         }
@@ -858,7 +882,7 @@ impl Bounds {
 #[inline]
 fn join(area: &mut Area, other: Area) -> bool {
     let both = area.around(other);
-    let is_near = both.pixels() <= area.pixels() + other.pixels() + 200;
+    let is_near = both.pixels() <= area.pixels() + other.pixels() + Damage::EXTRA;
     if is_near {
         *area = both;
     }

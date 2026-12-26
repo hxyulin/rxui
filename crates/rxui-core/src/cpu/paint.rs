@@ -141,21 +141,41 @@ impl Painter {
             }
             Found::Video(id, place, space) => hits.push(Hit::Video(id, *place, space)),
         });
+        let mut background = 0;
         if !is_hidden {
             let back = Light::of_theme(scene.background);
             let back = light.mix(0, &canvas.ordered(back.light), back.alpha);
+            background = back;
             for y in area.0[1]..area.0[3] {
                 canvas.row(y, area.0[0], area.0[2]).fill(back);
             }
         }
+        // To the right of every hit so far the background is still untouched.
+        // Text usually advances in this direction without overlapping.
+        let mut right = if is_hidden { area.0[2] } else { area.0[0] };
         for (at, hit) in hits.iter().enumerate() {
+            let clear = match hit {
+                Hit::Instance(_, rect) => {
+                    let clear = rect.0[0] >= right;
+                    right = right.max(rect.0[2]);
+                    clear
+                }
+                Hit::Video(..) => {
+                    right = area.0[2];
+                    false
+                }
+            };
             if scene.rounds.is_some() && self.cut(scene, stock, hit, area, canvas) {
                 continue;
             }
             match hit {
                 // Most entries are glyphs, so they take the shortest way.
                 Hit::Instance(i, area) if kind(&scene.instances[*i]) == Kind::Glyph => {
-                    self.glyph(scene, stock, *i, *area, canvas);
+                    if clear && self.copy_on_background(scene, stock, *i, *area, canvas, background)
+                    {
+                        continue;
+                    }
+                    self.glyph(scene, stock, *i, *area, canvas, clear);
                 }
                 Hit::Instance(i, area) => {
                     if let Some(Hit::Instance(next, own)) = hits.get(at + 1)
@@ -273,7 +293,7 @@ impl Painter {
         let fill = ink(instance.color);
         match kind(instance) {
             Kind::Empty => {}
-            Kind::Glyph => self.glyph(scene, stock, index, area, canvas),
+            Kind::Glyph => self.glyph(scene, stock, index, area, canvas, false),
             Kind::ColorGlyph => {
                 if glyphs.color.is_empty() {
                     return;
@@ -598,6 +618,52 @@ impl Painter {
         let middle = Area([start, top.max(rows[0]), end, bottom.min(rows[1])]);
         even(light, fill, fill.alpha, middle, canvas);
     }
+    /// Try the last color table for a whole glyph on an untouched background.
+    /// No need to examine destination pixels or compute clipping offsets.
+    #[inline(always)]
+    fn copy_on_background(
+        &mut self,
+        scene: &CpuScene,
+        stock: &Stock,
+        index: usize,
+        area: Area,
+        canvas: &mut Canvas<'_>,
+        background: u32,
+    ) -> bool {
+        let instance = &scene.instances[index];
+        let place = &scene.places[space(instance)];
+        let Some(table) = self.tables.get(self.last) else {
+            return false;
+        };
+        let [l, t, r, b] = area.0;
+        let [x, y, w, h] = instance.shape;
+        if w != (r - l) as f32
+            || h != (b - t) as f32
+            || x < 0.
+            || y < 0.
+            || table.under != background
+            || table.ink != ink_of(scene, &stock.light, instance.color, place.opacity, canvas)
+            || !Image::one_to_one(
+                [
+                    instance.rect[2] * place.scale,
+                    instance.rect[3] * place.scale,
+                ],
+                [w, h],
+            )
+        {
+            return false;
+        }
+        let Some(data) = self
+            .ready
+            .known(table.number, instance.shape.map(|v| v as u16))
+        else {
+            return false;
+        };
+        let stride = canvas.stride;
+        let size = [(r - l) as usize, (b - t) as usize];
+        kernel::copy_glyph(canvas.column(l, t), stride, data, size[0], size);
+        true
+    }
     #[inline(never)]
     fn glyph(
         &mut self,
@@ -606,6 +672,7 @@ impl Painter {
         index: usize,
         area: Area,
         canvas: &mut Canvas<'_>,
+        clear: bool,
     ) {
         let Stock { light, glyphs, .. } = stock;
         let instance = &scene.instances[index];
@@ -654,6 +721,10 @@ impl Painter {
             let table = (table.number, &*table.pixels);
             let all = self.ready.get(table, texels, (cover, glyphs.size));
             ready = all.map(|all| (under, &all[skip_y * whole[0] + skip_x..]));
+        }
+        if clear && let Some((_, all)) = ready {
+            kernel::copy_glyph(pixels, stride, all, whole[0], size);
+            return;
         }
         let mut row = 0;
         while row < size[1] {

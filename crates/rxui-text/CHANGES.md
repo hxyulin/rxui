@@ -36,7 +36,8 @@ change.
 - `ShapeLine::measure` gives the size of a text without making glyphs.
 - `table.rs` and `table/font_rules.rs` are new. Words in Latin letters take their glyphs from a table that the
   shaper fills. Text with only characters from left to right skips the rules for both directions, and simple
-  text skips the rules for line breaks.
+  text skips the rules for line breaks. A single plain ASCII word with known pairs also skips the
+  paragraph builder. A missing pair still goes through the regular shaper.
 - A style can have an `optical_size`. Fonts with a table `trak`, such as the system font of macOS, then look
   as wide as the system draws them. Other fonts ignore it.
 - `FontSystem::set_db` keeps the fonts open that both databases have.

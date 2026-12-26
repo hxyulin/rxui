@@ -29,10 +29,35 @@ fn glyphs(engine: &mut Engine, text: &str, style: &FontStyle, fit: Fit) -> ([f32
 }
 
 #[test]
+fn a_reused_style_index_does_not_keep_the_previous_text_shape() {
+    let mut engine = engine();
+    let mut font = style(16.);
+    let other = FontFamily::own(0);
+    engine.font_family(other, ["Noto Sans Arabic"]);
+    for weight in 400..464 {
+        font.weight = weight;
+        glyphs(&mut engine, "111", &font, Fit::Line);
+    }
+    font.weight = 400;
+    let regular = glyphs(&mut engine, "111", &font, Fit::Line).0;
+    font.family = other;
+    let changed = glyphs(&mut engine, "111", &font, Fit::Line).0;
+    let mut fresh = self::engine();
+    fresh.font_family(other, ["Noto Sans Arabic"]);
+    let expected = glyphs(&mut fresh, "111", &font, Fit::Line).0;
+    assert_ne!(regular, expected);
+    assert_eq!(changed, expected);
+}
+
+#[test]
 fn the_table_gives_the_glyphs_of_the_shaper() {
     let mut engine = engine();
     for text in [
         "012345",
+        "123.45",
+        "135.24",
+        "234.51",
+        "V1.23",
         "12.5 V",
         "AV To, (Office) fix",
         "a  b ",

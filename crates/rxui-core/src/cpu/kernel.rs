@@ -143,6 +143,29 @@ pub(super) fn glyph_row(
         .for_each(|(p, c)| one(p, *c));
 }
 
+/// Copies a glyph on an untouched background. Most letters fit in two vector stores.
+/// The last one may overlap the first.
+#[inline(never)]
+pub(super) fn copy_glyph(
+    pixels: &mut [u32],
+    stride: usize,
+    ready: &[u32],
+    pitch: usize,
+    [width, height]: [usize; 2],
+) {
+    use super::simd::narrow_copy;
+    match width {
+        4..=8 => narrow_copy::<4>(pixels, stride, ready, pitch, width, height),
+        2..=3 => narrow_copy::<2>(pixels, stride, ready, pitch, width, height),
+        9..=16 => narrow_copy::<8>(pixels, stride, ready, pitch, width, height),
+        _ => {
+            for y in 0..height {
+                pixels[y * stride..][..width].copy_from_slice(&ready[y * pitch..][..width]);
+            }
+        }
+    }
+}
+
 /// Copies rows of a glyph that was drawn above the color `under`, as long as all their pixels have
 /// that color. Returns how many. `pixels` and `ready` start at the first pixel of the glyph, and the
 /// strides are the pixels from one row to the next. Fewer than four pixels per row are not copied.
@@ -419,6 +442,20 @@ mod tests {
             convert(&rows, red_first, &mut fast);
             convert_plain(rows.each_ref().map(Vec::as_slice), red_first, &mut plain);
             assert_eq!(fast, plain);
+        }
+    }
+}
+
+#[test]
+fn a_cached_glyph_copy_obeys_stride_and_clipping() {
+    for width in 1..=48 {
+        let (pitch, stride, height) = (width + 2, width + 5, 13);
+        let input = (1..=pitch * height).map(|v| v as u32).collect::<Vec<_>>();
+        let mut output = vec![0; stride * height];
+        copy_glyph(&mut output, stride, &input, pitch, [width, height]);
+        for y in 0..height {
+            assert_eq!(&output[y * stride..][..width], &input[y * pitch..][..width]);
+            assert_eq!(&output[y * stride + width..][..5], &[0; 5]);
         }
     }
 }

@@ -20,6 +20,28 @@ struct Pair {
     /// Added to the offset and advance of the second character. Only old `kern` tables do so.
     second: i16,
 }
+impl Pair {
+    #[inline]
+    fn glyph(
+        self,
+        bytes: Range<u32>,
+        glyph_id: u16,
+        face: u32,
+        moved: i32,
+        units: f32,
+    ) -> ShapeGlyph {
+        ShapeGlyph {
+            start: bytes.start,
+            end: bytes.end,
+            x_advance: (i32::from(self.advance) + moved) as f32 / units,
+            y_advance: 0.,
+            x_offset: moved as f32 / units,
+            y_offset: 0.,
+            glyph_id,
+            face,
+        }
+    }
+}
 const UNKNOWN: Pair = Pair {
     advance: i16::MIN,
     second: 0,
@@ -130,7 +152,49 @@ impl FontSystem {
     }
 }
 
+/// A single word under the rules of `breaks_at_spaces`, and whether it uses Latin pairs.
+pub(crate) fn ascii_word(text: &str) -> Option<bool> {
+    let mut latin = false;
+    for (i, byte) in text.bytes().enumerate() {
+        match byte {
+            b'0'..=b'9' => {}
+            b'.' | b',' if i > 0 => {}
+            b'A'..=b'Z' | b'a'..=b'z' => latin = true,
+            _ => return None,
+        }
+    }
+    Some(latin)
+}
+
 impl Table {
+    /// A whole line consisting of one ASCII word. Byte offsets are character indices.
+    pub fn push_ascii(&self, word: &str, latin: bool, glyphs: &mut Vec<ShapeGlyph>) -> bool {
+        let pairs = &self.pairs[usize::from(latin)];
+        let mut moved = 0;
+        for (i, byte) in word.bytes().enumerate() {
+            let first = usize::from(byte - b' ');
+            let second = word
+                .as_bytes()
+                .get(i + 1)
+                .map_or(CHARS, |b| usize::from(*b - b' '));
+            let pair = pairs.rows[first]
+                .as_ref()
+                .map_or(UNKNOWN, |row| row[second]);
+            if pair.advance == UNKNOWN.advance {
+                glyphs.clear();
+                return false;
+            }
+            glyphs.push(pair.glyph(
+                i as u32..i as u32 + 1,
+                pairs.glyphs[first],
+                0,
+                moved,
+                self.units_per_em,
+            ));
+            moved = i32::from(pair.second);
+        }
+        true
+    }
     /// Appends the glyphs of a word that starts at a byte of its line. Returns false, without a
     /// change, if the word needs the shaper.
     pub fn push(&self, word: &str, start: usize, face: u32, glyphs: &mut Vec<ShapeGlyph>) -> bool {
@@ -151,16 +215,7 @@ impl Table {
                 return false;
             }
             let end = at + c.len_utf8() as u32;
-            glyphs.push(ShapeGlyph {
-                start: at,
-                end,
-                x_advance: (i32::from(pair.advance) + moved) as f32 / self.units_per_em,
-                y_advance: 0.,
-                x_offset: moved as f32 / self.units_per_em,
-                y_offset: 0.,
-                glyph_id: pairs.glyphs[first],
-                face,
-            });
+            glyphs.push(pair.glyph(at..end, pairs.glyphs[first], face, moved, self.units_per_em));
             moved = i32::from(pair.second);
             at = end;
         }

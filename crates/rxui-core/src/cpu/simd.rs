@@ -8,6 +8,34 @@ use super::{
     light::Light,
 };
 
+/// Two fixed-width loads and stores per row, with a single bounds check per image.
+#[inline(always)]
+pub(super) fn narrow_copy<const N: usize>(
+    pixels: &mut [u32],
+    stride: usize,
+    ready: &[u32],
+    pitch: usize,
+    width: usize,
+    height: usize,
+) {
+    assert!((N..=2 * N).contains(&width) && height > 0 && stride >= width && pitch >= width);
+    let fits =
+        |length: usize, step: usize| length >= width && (length - width) / step >= height - 1;
+    assert!(fits(pixels.len(), stride) && fits(ready.len(), pitch));
+    let tail = width - N;
+    for y in 0..height {
+        // SAFETY: The checks cover both ends of the last row, and both strides
+        // are positive. Source and destination are disjoint slices. The writes
+        // can overlap each other and always agree in the overlap.
+        unsafe {
+            let from = ready.as_ptr().add(y * pitch);
+            let to = pixels.as_mut_ptr().add(y * stride);
+            std::ptr::copy_nonoverlapping(from, to, N);
+            std::ptr::copy_nonoverlapping(from.add(tail), to.add(tail), N);
+        }
+    }
+}
+
 #[cfg(target_arch = "aarch64")]
 mod neon {
     use super::super::kernel::{

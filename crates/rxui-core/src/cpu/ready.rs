@@ -38,6 +38,19 @@ impl Ready {
         self.slots.clear();
         self.pixels.clear();
     }
+    #[inline]
+    fn slot(table: u32, [x, y, ..]: [u16; 4]) -> usize {
+        let mixed = (u32::from(x) ^ u32::from(y) << 11 ^ table << 22).wrapping_mul(0x9e37_79b1);
+        (mixed >> 23) as usize % SLOTS
+    }
+    #[inline]
+    pub fn known(&self, table: u32, texels: [u16; 4]) -> Option<&[u32]> {
+        let (key, start) = self.slots.get(Self::slot(table, texels))?;
+        if key.table != table || key.texels != bytemuck::cast::<_, u64>(texels) {
+            return None;
+        }
+        Some(&self.pixels[*start as usize..])
+    }
     /// The rows of an image. `cover` is the texture from the first texel on, with `side` texels
     /// per row. `None` if the image is too large.
     #[inline]
@@ -47,7 +60,7 @@ impl Ready {
         texels: [u16; 4],
         (cover, side): (&[u8], usize),
     ) -> Option<&[u32]> {
-        let [x, y, width, height] = texels;
+        let [_, _, width, height] = texels;
         if width > MOST_SIDE || height > MOST_SIDE {
             return None;
         }
@@ -55,8 +68,7 @@ impl Ready {
             table: table.0,
             texels: bytemuck::cast(texels),
         };
-        let mixed = (u32::from(x) ^ u32::from(y) << 11 ^ key.table << 22).wrapping_mul(0x9e37_79b1);
-        let slot = (mixed >> 23) as usize % SLOTS;
+        let slot = Self::slot(key.table, texels);
         let count = usize::from(width) * usize::from(height);
         let start = match self.slots.get(slot) {
             Some((known, start)) if *known == key => *start as usize,

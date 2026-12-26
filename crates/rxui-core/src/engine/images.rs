@@ -78,6 +78,18 @@ struct Image {
     free: Option<f32>,
 }
 
+/// The same glyph in the same column often recurs across labels and log lines.
+/// Retain its final rectangle, including the exact rounding at this origin.
+#[derive(Debug, Clone, Copy)]
+struct Positioned {
+    face: u32,
+    glyph: u16,
+    origin: [f32; 2],
+    scale: f32,
+    placed: Glyph,
+}
+const POSITIONS: usize = 1024;
+
 /// All glyph images.
 #[derive(Debug)]
 pub(super) struct Images {
@@ -92,6 +104,7 @@ pub(super) struct Images {
     last: Option<(Face, u32)>,
     /// By face, glyph and phase. `None` for a glyph without an image.
     images: FxHashMap<u64, Option<Image>>,
+    positions: Vec<Option<Positioned>>,
     /// By icon and size in physical pixels.
     icons: FxHashMap<(Icon, u32), Option<Image>>,
     /// By the image that has the shadow, with whether it is in the texture for colors, its place in the texture, and by blur and spread in
@@ -133,6 +146,7 @@ impl Images {
             faces: FxHashMap::default(),
             last: None,
             images: FxHashMap::default(),
+            positions: Vec::new(),
             icons: FxHashMap::default(),
             shadows: FxHashMap::default(),
             raster: Raster::default(),
@@ -208,6 +222,32 @@ impl Images {
         left: f32,
         out: &mut Vec<Glyph>,
     ) {
+        // Positions of mask glyphs are quantized just as in `quarter`.
+        let normalized = (f64::from(left * line.scale) * 4. + 0.5).floor() as f32;
+        let origin = [normalized, line.baseline];
+        let hash = (normalized as i32 as u32) ^ (u32::from(glyph) << 12);
+        let slot = (hash.wrapping_mul(0x9e37_79b1) >> (32 - POSITIONS.ilog2())) as usize;
+        if let Some(Some(known)) = self.positions.get(slot)
+            && known.face == line.index
+            && known.glyph == glyph
+            && known.origin == origin
+            && known.scale == line.scale
+        {
+            out.push(known.placed);
+            return;
+        }
+        self.place(fonts, line, glyph, left, (origin, slot), out);
+    }
+    #[inline(never)]
+    fn place(
+        &mut self,
+        fonts: &mut super::fonts::Fonts,
+        line: &mut Line,
+        glyph: u16,
+        left: f32,
+        (origin, slot): ([f32; 2], usize),
+        out: &mut Vec<Glyph>,
+    ) {
         let (y, py) = line.quarter;
         let physical = [left * line.scale, line.baseline];
         let (x, px) = quarter(physical[0]);
@@ -236,11 +276,24 @@ impl Images {
             texels[3] * texel * inverse,
         ];
         if rect.iter().all(|v| v.is_finite()) {
-            out.push(Glyph {
+            let placed = Glyph {
                 rect,
                 texels,
                 kind: image.kind,
-            });
+            };
+            if image.free.is_none() && x.abs() < 1e6 && y.abs() < 1e6 {
+                if self.positions.is_empty() {
+                    self.positions.resize(POSITIONS, None);
+                }
+                self.positions[slot] = Some(Positioned {
+                    face: line.index,
+                    glyph,
+                    origin,
+                    scale: line.scale,
+                    placed,
+                });
+            }
+            out.push(placed);
         }
     }
     #[cold]
@@ -389,6 +442,7 @@ impl Images {
                 self.mask.clear();
                 self.color.clear();
                 self.images.clear();
+                self.positions.clear();
                 self.icons.clear();
                 self.shadows.clear();
                 self.faces.clear();

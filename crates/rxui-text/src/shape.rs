@@ -917,6 +917,24 @@ impl ShapeLine {
             return;
         }
         font_system.tables.limit();
+        // A single plain word, such as a changing reading, needs neither the
+        // paragraph builder nor a search for breaks and style changes.
+        if attrs_list.spans_iter().next().is_none()
+            && let Some(latin) = crate::table::ascii_word(line)
+            && let Some((table, face)) = font_system.table_of(attrs_list.defaults())
+            && font_system
+                .tables
+                .get(table)
+                .push_ascii(line, latin, &mut self.glyphs)
+        {
+            self.faces.push(face);
+            self.words.push(WordEnd::new(self.glyphs.len(), false));
+            self.spans.push(Span {
+                level: unicode_bidi::Level::ltr(),
+                words: 0..1,
+            });
+            return;
+        }
         let mut out = Builder {
             font_system,
             line,

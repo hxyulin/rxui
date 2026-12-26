@@ -44,6 +44,7 @@ impl Simple {
             Some(index) => index,
             None => {
                 if self.styles.len() >= MAX_STYLES {
+                    self.style = None;
                     self.styles.clear();
                 }
                 let (set, _) = fonts.face(style);
@@ -112,6 +113,7 @@ impl Run<'_> {
     pub fn draw(
         &self,
         style: &FontStyle,
+        width: f32,
         images: &mut Images,
         fonts: &mut Fonts,
         pen: &mut Pen<'_>,
@@ -127,7 +129,8 @@ impl Run<'_> {
         let descent = (style.size * used.descent).max(0.);
         let baseline = (style.line_height - (ascent + descent)) / 2. + ascent;
         let mut line = images.line(face, baseline, pen.scale);
-        let mut x = pen.start_of_line(self.width(style.size));
+        let mut x = pen.start_of_line(width);
+        pen.out.reserve(self.line.glyphs().len());
         for glyph in self.line.glyphs() {
             let left = x + style.size * glyph.x_offset;
             images.draw_in_line(fonts, &mut line, glyph.glyph_id, left, pen.out);

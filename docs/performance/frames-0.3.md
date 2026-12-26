@@ -1,6 +1,7 @@
 # What a frame costs in 0.3
 
-These are the costs of the trial of 0.3 at `dfe152e`, from 2026-12-26. All numbers are millions of CPU
+The [latest desktop measurements](#changing-400-labels-on-axiom) cover the cost of changing 400 labels.
+The first table records the trial of 0.3 at `dfe152e` on 2026-12-26. All numbers are millions of CPU
 instructions of the whole process per frame, as medians. They come from the tools `whole_frame` and
 `core_cost` with one codegen unit. Small differences of up to 0.005 are noise. With wgpu on macOS they
 are up to 0.04.
@@ -70,7 +71,7 @@ have a separate test.
 | A dashboard chart changes | 1.038 | 1.039 | 0.782 | 0.782 |
 
 Updating every label costs about 0.2% more on the CPU and 0.4% more with Metal.
-Only Metal meets the target of three million instructions for this case. The other differences
+At those revisions only Metal met the target of three million instructions for this case. The other differences
 are within the noise noted above. With the stand-in for text in `core_cost`, updating all 400
 labels rose from 0.701 to 0.709 million instructions. Creating them rose from 1.688 to 1.701 million.
 Separating the code for inherited colors into another function saved only about 0.001 million
@@ -89,10 +90,43 @@ for backend in CPU Metal; do
 done
 ```
 
+## Changing 400 labels on Axiom
+
+On 2026-12-27 the CPU backend used **2.970 million instructions** to update all 400 fixed-width labels.
+The budget is 3 million. Three separate processes reported 2.969, 2.970 and 2.971 million.
+Each updated 400 texts and 3,151 instances in one draw. The margin is 1% on this machine.
+
+These are medians of three process medians on Axiom (M5 Max), with `c4a1b835` as the baseline.
+Use the build and run commands above with the indices below. The middle run reversed the order.
+The counters measure instructions across the process, including driver work, in millions per frame.
+The Metal columns measure CPU instructions while using Metal.
+
+| Index | Whole frame | CPU before | CPU after | Metal before | Metal after |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | One of 400 labels changes | 0.055 | 0.046 | 0.325 | 0.323 |
+| 2 | All 400 labels change | 4.662 | 2.970 | 2.232 | 1.780 |
+| 3 | One label changes width | 0.186 | 0.131 | 0.383 | 0.368 |
+| 4 | All 400 change width | 7.160 | 4.795 | 3.772 | 2.922 |
+| 6 | One of 25,600 labels changes | 0.379 | 0.384 | — | — |
+| 9 | New video frame under a HUD | 0.032 | 0.032 | — | — |
+| 12 | One key in an input | 0.069 | 0.068 | 0.343 | 0.341 |
+| 13 | The caret blinks | 0.044 | 0.044 | 0.319 | 0.320 |
+| 18 | One dashboard number changes | 0.064 | 0.055 | 0.327 | 0.327 |
+| 19 | A dashboard chart changes | 1.040 | 0.987 | 0.794 | 0.796 |
+| 21 | A list scrolls by 8 pixels | 3.134 | 3.147 | — | — |
+| 24 | Full list redraw at 2200×1040 | 5.560 | 4.414 | — | — |
+
+Changing all 400 labels costs 36.3% fewer instructions on CPU and 20.3% fewer with Metal.
+The core reuses up to 1,024 glyph placements and skips paragraph building for single ASCII
+words with known glyph pairs. The CPU backend groups adjacent writes to the same chunk.
+Where earlier draws have left the background untouched it copies cached glyph pixels directly.
+Changing one label among 25,600 costs 0.005 million more. Scrolling by 8 pixels costs 0.013 million more.
+The budget on row 2 applies to fixed widths. Resizing all labels also requires layout.
+
 ## Where 400 changed labels go
 
-With the CPU this frame needs 4.46 million instructions, and the target is 3. Nothing is laid out, because
-the labels have fixed sizes. The parts, rounded:
+In the original trial this frame used 4.46 million instructions on the CPU. Nothing was laid out, because
+the labels had fixed sizes. The parts, rounded:
 
 | Part | Instructions |
 | --- | ---: |
@@ -102,9 +136,8 @@ the labels have fixed sizes. The parts, rounded:
 | Fill the background, and find what is in each area | 0.3 |
 | Draw the glyphs, about 740 for each | 1.7 |
 
-A glyph has 7x10 pixels, so 740 instructions are about ten per pixel. To meet the target, a third of all
-parts would have to go. No single part is large enough for that. The frame takes less than half a
-millisecond, and few windows change 400 texts at once.
+A glyph has 7x10 pixels, so 740 instructions are about ten per pixel. The savings above come from several parts of the frame.
+No single part of the original frame accounted for all of them.
 
 A glyph above one color is kept as pixels that only have to be copied, up to 128 KB for each thread that
 draws. This does not help where texts overlap. The 25,600 labels are on rows of 0.4 pixels, and cost 6 %

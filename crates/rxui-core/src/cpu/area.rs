@@ -103,7 +103,7 @@ impl Damage {
     /// More areas cost more to look up than they save.
     const MOST: usize = 32;
     /// Pixels that drawing an area costs in addition to its own.
-    const EXTRA: usize = 1000;
+    pub(super) const EXTRA: usize = 1000;
 
     pub fn clear(&mut self) {
         self.areas.clear();

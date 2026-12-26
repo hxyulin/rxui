@@ -139,13 +139,16 @@ pub(super) struct Image {
     pub is_steady: bool,
 }
 impl Image {
+    #[inline]
+    pub fn one_to_one(size: [f32; 2], texels: [f32; 2]) -> bool {
+        (size[0] - texels[0]).abs() < 1. / 64. && (size[1] - texels[1]).abs() < 1. / 64.
+    }
     pub fn new(instance: &Instance, place: &Place) -> Self {
         let [x, y, w, h] = instance.rect;
         let low = place.at([x, y]);
         let size = [w * place.scale, h * place.scale];
         let texels = [instance.shape[2], instance.shape[3]];
-        let near = |i: usize| (size[i] - texels[i]).abs() < 1. / 64.;
-        if kind(instance) == Kind::Glyph && near(0) && near(1) {
+        if kind(instance) == Kind::Glyph && Self::one_to_one(size, texels) {
             // As in the shader, so that all glyphs of a text are on the same side.
             let whole = low.map(|v| (v + 0.5 - 1. / 128.).floor());
             return Self {

@@ -175,10 +175,11 @@ impl Engine {
         };
         if let Some(run) = self.simple.shape(&mut self.fonts, &text, style) {
             if run.fits(style.size, limit) {
+                let width = run.width(style.size);
                 if let Some(pen) = &mut pen {
-                    run.draw(style, &mut self.images, &mut self.fonts, pen);
+                    run.draw(style, width, &mut self.images, &mut self.fonts, pen);
                 }
-                return [run.width(style.size).max(0.), style.line_height];
+                return [width.max(0.), style.line_height];
             }
         } else if let Fit::Ellipsis(width) = fit {
             let size =
