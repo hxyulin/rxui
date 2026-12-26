@@ -649,14 +649,36 @@ impl CpuScene {
     /// Whether moving pixels saves more than it costs. All that stays at its place in the area
     /// has to be drawn again, and the area of an element without a clip is the whole window.
     fn is_worth(&self, shift: &Shift) -> bool {
-        let mut moving = Bounds::NONE;
-        let mut staying = Damage::default();
-        for chunk in (0..self.chunks.len()).filter(|&c| self.chunks[c].meets(shift.area)) {
+        let instances = |chunk: usize| {
             let range = chunk * CHUNK..((chunk + 1) * CHUNK).min(self.instances.len());
-            for (area, instance) in self.areas[range.clone()].iter().zip(&self.instances[range]) {
+            self.areas[range.clone()].iter().zip(&self.instances[range])
+        };
+        let mut moving = Bounds::NONE;
+        for [first, last] in self.changed_chunks() {
+            for chunk in first as usize..=last as usize {
+                for (area, instance) in instances(chunk) {
+                    if self.moves(space(instance)) {
+                        moving.add(area);
+                    }
+                }
+            }
+        }
+        let moving = moving.area().and(shift.area);
+        let moving = moving.around(moving.moved(shift.by)).and(shift.area);
+        let uncovered = shift.area.pixels() - shift.target().pixels();
+        let mut staying = Damage::default();
+        let is_worth = |staying: &Damage| {
+            let cost = staying.areas.iter().map(|a| a.pixels()).sum::<usize>() + uncovered;
+            cost < moving.pixels()
+        };
+        for chunk in (0..self.chunks.len()).filter(|&c| self.chunks[c].meets(shift.area)) {
+            // A page can have very many instances below a small popup that moves.
+            if !is_worth(&staying) {
+                return false;
+            }
+            for (area, instance) in instances(chunk) {
                 let space = space(instance);
                 if self.moves(space) {
-                    moving.add(area);
                     continue;
                 }
                 let area = area.and(shift.area);
@@ -670,11 +692,7 @@ impl CpuScene {
                 }
             }
         }
-        let moving = moving.area().and(shift.area);
-        let moving = moving.around(moving.moved(shift.by)).and(shift.area);
-        let uncovered = shift.area.pixels() - shift.target().pixels();
-        let cost = staying.areas.iter().map(|a| a.pixels()).sum::<usize>() + uncovered;
-        cost < moving.pixels()
+        is_worth(&staying)
     }
     /// The chunks that can have an instance in a changed space, as ranges in order.
     fn changed_chunks(&self) -> Vec<[u32; 2]> {

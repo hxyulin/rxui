@@ -4,7 +4,7 @@ use super::{
     area::Area,
     image::ImageRows,
     kernel,
-    light::{Ink, Light, ONE, part, share},
+    light::{Ink, Light, ONE, Over, part, share},
     ready::Ready,
     scene::{CpuScene, Found, corners, is_cut},
     series::Near,
@@ -322,10 +322,10 @@ impl Painter {
                         let row = canvas.row(y, x, x + width as i32);
                         match shares {
                             Shares::Fill(shares) => {
-                                kernel::mix_shares(light, row, &fill.light, shares);
+                                kernel::mix_shares(light, row, &fill, shares);
                             }
                             Shares::Line(shares) => {
-                                kernel::mix_shares(light, row, &border.light, shares);
+                                kernel::mix_shares(light, row, &border, shares);
                             }
                             Shares::Both(pairs) => mix_pairs(light, row, [&fill, &border], pairs),
                         }
@@ -548,9 +548,9 @@ impl Painter {
                 is_same = (rows[0]..rows[1]).contains(&y);
             }
             let (before, after) = self.shares.split_at((start - left) as usize);
-            kernel::mix_shares(light, canvas.row(y, left, start), &fill.light, before);
+            kernel::mix_shares(light, canvas.row(y, left, start), fill, before);
             kernel::mix_even(light, canvas.row(y, start, end), &fill.light, middle);
-            kernel::mix_shares(light, canvas.row(y, end, right), &fill.light, after);
+            kernel::mix_shares(light, canvas.row(y, end, right), fill, after);
         }
     }
     /// A box with several radii or edges between pixels.
@@ -749,6 +749,8 @@ pub(super) fn glyph_share(ink: &Ink, cover: u8) -> u32 {
 }
 /// Puts a fill and a border above a row, each with a share for each pixel.
 fn mix_pairs(light: &Light, row: &mut [u32], [fill, border]: [&Ink; 2], pairs: &[[u32; 2]]) {
+    // Few pixels have a part of the border. Those of a shadow never do.
+    let mut over = Over::new(light, fill, u32::MAX);
     let mut last = (0, [0; 2]);
     let mut out = 0;
     for (pixel, [inner, outer]) in row.iter_mut().zip(pairs) {
@@ -758,7 +760,7 @@ fn mix_pairs(light: &Light, row: &mut [u32], [fill, border]: [&Ink; 2], pairs: &
         if last != (*pixel, [*inner, *outer]) {
             last = (*pixel, [*inner, *outer]);
             out = match outer {
-                0 => light.mix(*pixel, &fill.light, *inner),
+                0 => over.mix(light, fill, *pixel, *inner),
                 _ => {
                     let layers = [(&fill.light, *inner), (&border.light, *outer)];
                     light.layers(*pixel, layers)
@@ -785,18 +787,16 @@ fn even(light: &Light, ink: &Ink, share: u32, area: Area, canvas: &mut Canvas<'_
         // The pixels above each other are often the same.
         let mut last = 0;
         let mut out = light.mix(last, &ink.light, share);
-        let mut mix = |pixel: &mut u32| {
-            if *pixel != last {
-                last = *pixel;
-                out = light.mix(last, &ink.light, share);
-            }
-            *pixel = out;
-        };
         let stride = canvas.stride;
         let rows = (bottom - top) as usize;
         for x in left..right {
-            let column = canvas.column(x, top).iter_mut().step_by(stride);
-            column.take(rows).for_each(&mut mix);
+            for pixel in canvas.column(x, top).iter_mut().step_by(stride).take(rows) {
+                if *pixel != last {
+                    last = *pixel;
+                    out = light.mix(last, &ink.light, share);
+                }
+                *pixel = out;
+            }
         }
         return;
     }
