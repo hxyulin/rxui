@@ -1,9 +1,7 @@
 //! Which installed or loaded font a [`FontFamily`] stands for.
-use super::{
-    cosmic::{self, fontdb::Database},
-    fonts::has_name,
-};
+use super::fonts::has_name;
 use crate::text::FontFamily;
+use rxui_text::fontdb::Database;
 use std::cell::RefCell;
 
 /// Families that the system uses itself, the best one first.
@@ -121,11 +119,11 @@ impl Families {
         let family = self.family(family);
         (family.found, family.is_known) = (name, true);
     }
-    /// How cosmic-text finds the font. An unknown family looks like the usual one.
-    pub fn of(&self, family: FontFamily) -> cosmic::Family<'_> {
+    /// How `rxui-text` finds the font. An unknown family looks like the usual one.
+    pub fn of(&self, family: FontFamily) -> rxui_text::Family<'_> {
         let found = |family: FontFamily| self.0.get(usize::from(family.0))?.found.as_deref();
         let name = found(family).or_else(|| found(FontFamily::SANS_SERIF));
-        name.map_or(cosmic::Family::SansSerif, cosmic::Family::Name)
+        name.map_or(rxui_text::Family::SansSerif, rxui_text::Family::Name)
     }
 }
 
@@ -136,7 +134,7 @@ thread_local! {
 /// Adds a font for the engines, which take it before the next frame.
 pub(crate) fn add_font(data: Vec<u8>) -> Result<(), super::InvalidFontError> {
     let mut db = Database::new();
-    let source = cosmic::fontdb::Source::Binary(std::sync::Arc::new(data.clone()));
+    let source = rxui_text::fontdb::Source::Binary(std::sync::Arc::new(data.clone()));
     if db.load_font_source(source).is_empty() {
         return Err(super::InvalidFontError);
     }

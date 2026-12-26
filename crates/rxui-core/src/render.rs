@@ -5,7 +5,7 @@
 //! for glyphs. A [`scene::Backend`] draws the frame and knows nothing about elements. These two
 //! modules are the only connection between both sides.
 
-/// Text with cosmic-text, the engine of all backends.
+/// Text with `rxui-text`, the engine of all backends.
 pub mod engine {
     pub use crate::engine::*;
 }

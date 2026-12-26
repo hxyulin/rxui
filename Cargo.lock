@@ -2423,7 +2423,6 @@ dependencies = [
  "ash",
  "block2 0.6.2",
  "bytemuck",
- "cosmic-text",
  "draglet",
  "image",
  "log",
@@ -2442,6 +2441,7 @@ dependencies = [
  "rfd",
  "rustc-hash 2.1.5",
  "rustix 1.1.7",
+ "rxui-text",
  "smithay-clipboard",
  "softbuffer",
  "swash",
@@ -2476,6 +2476,25 @@ dependencies = [
  "swash",
  "unicode-segmentation",
  "wgpu",
+]
+
+[[package]]
+name = "rxui-text"
+version = "0.3.0-dev"
+dependencies = [
+ "cosmic-text",
+ "fontdb",
+ "harfrust",
+ "log",
+ "png",
+ "rustc-hash 2.1.5",
+ "self_cell",
+ "skrifa 0.40.0",
+ "swash",
+ "unicode-bidi",
+ "unicode-linebreak",
+ "unicode-script",
+ "unicode-segmentation",
 ]
 
 [[package]]

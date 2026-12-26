@@ -1,12 +1,10 @@
-//! A [`TextEngine`] on cosmic-text and swash, which gives the same glyphs as RXUI 0.2.
+//! A [`TextEngine`] on `rxui-text` and swash, which gives the same glyphs as RXUI 0.2.
 //!
-//! Short text in Latin letters takes its glyphs from a table that the shaper fills once; see
-//! `simple`. Other text is shaped by cosmic-text, and the result is kept without its size and
-//! width. Glyph images are drawn for quarter pixels and kept in two textures.
+//! Short text in one line and one font is shaped again for each use, which costs little; see
+//! `simple`. The result for other text is kept without its size and width. Glyph images are drawn for quarter pixels and kept in two textures.
 mod atlas;
 mod drawn;
 mod families;
-mod font_rules;
 mod fonts;
 mod images;
 mod rich;
@@ -18,7 +16,6 @@ use crate::{
     scene::GlyphUpload,
     text::{Caret, CaretLine, Fit, FontFamily, FontStyle, Glyph, RichText, TextEngine, TextPart},
 };
-use cosmic_text as cosmic;
 pub(crate) use families::add_font;
 use fonts::Fonts;
 use images::{Images, Pen};
@@ -55,8 +52,8 @@ pub struct Engine {
     images: Images,
     cuts: rustc_hash::FxHashMap<u64, Cut>,
     rich: rustc_hash::FxHashMap<u64, rich::Shaped>,
-    scratch: cosmic::ShapeBuffer,
-    laid: Vec<cosmic::LayoutLine>,
+    scratch: rxui_text::LayoutBuffer,
+    laid: Vec<rxui_text::LayoutLine>,
 }
 #[derive(Debug)]
 struct Cut {
@@ -95,7 +92,7 @@ impl Engine {
         &mut self,
         data: impl AsRef<[u8]> + Send + Sync + 'static,
     ) -> Result<(), InvalidFontError> {
-        self.load_source(cosmic::fontdb::Source::Binary(std::sync::Arc::new(data)))
+        self.load_source(rxui_text::fontdb::Source::Binary(std::sync::Arc::new(data)))
     }
     /// Adds the faces of a font file, which has to stay as it is. The file is mapped, so it takes
     /// no memory of its own. All text has to be measured again.
@@ -107,9 +104,9 @@ impl Engine {
         &mut self,
         path: impl Into<std::path::PathBuf>,
     ) -> Result<(), InvalidFontError> {
-        self.load_source(cosmic::fontdb::Source::File(path.into()))
+        self.load_source(rxui_text::fontdb::Source::File(path.into()))
     }
-    fn load_source(&mut self, source: cosmic::fontdb::Source) -> Result<(), InvalidFontError> {
+    fn load_source(&mut self, source: rxui_text::fontdb::Source) -> Result<(), InvalidFontError> {
         if !self.fonts.add(source) {
             return Err(InvalidFontError);
         }
@@ -373,23 +370,24 @@ fn blank_line_break(c: char) -> char {
     }
 }
 
-/// What decides the glyphs of a text, apart from its size.
-type Request = (u16, FontFamily, bool, bool);
+/// What decides the glyphs of a text. The last number is the size in quarters of a point for fonts
+/// that look different in each; see [`Fonts::request`].
+type Request = (u16, FontFamily, bool, bool, u16);
 fn request(style: &FontStyle) -> Request {
-    (style.weight, style.family, style.italic, style.tabular)
+    (style.weight, style.family, style.italic, style.tabular, 0)
 }
-/// How cosmic-text finds the font of a style.
-fn attrs<'a>(family: cosmic::Family<'a>, style: &FontStyle) -> cosmic::Attrs<'a> {
-    let mut features = cosmic::FontFeatures::new();
+/// How `rxui-text` finds the font of a style.
+fn attrs<'a>(family: rxui_text::Family<'a>, style: &FontStyle) -> rxui_text::Attrs<'a> {
+    let mut features = rxui_text::FontFeatures::new();
     if style.tabular {
-        features.set(cosmic::FeatureTag::new(b"tnum"), 1);
+        features.set(rxui_text::FeatureTag::new(b"tnum"), 1);
     }
-    cosmic::Attrs::new()
+    rxui_text::Attrs::new()
         .family(family)
-        .weight(cosmic::Weight(style.weight))
+        .weight(rxui_text::Weight(style.weight))
         .style(match style.italic {
-            true => cosmic::Style::Italic,
-            false => cosmic::Style::Normal,
+            true => rxui_text::Style::Italic,
+            false => rxui_text::Style::Normal,
         })
         .font_features(features)
 }

@@ -502,24 +502,37 @@ fn with_system(font: Option<&'static [u8]>) -> Engine {
     }
     engine
 }
-/// The fonts and glyphs of a text, from the engine and from cosmic-text with all fonts.
+/// The fonts and glyphs of a text, from the engine and from `rxui-text` with all fonts.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn assert_as_with_all_fonts(engine: &mut Engine, text: &str, style: &FontStyle) {
-    let glyphs = |line: cosmic::ShapeLine| -> Vec<_> {
-        let words = line.spans.into_iter().flat_map(|span| span.words);
-        let glyphs = words.flat_map(|word| word.glyphs);
-        glyphs
-            .map(|g| (g.font_id, g.glyph_id, g.x_advance))
+    let glyphs = |line: rxui_text::ShapeLine| -> Vec<_> {
+        let font = |g: &rxui_text::ShapeGlyph| line.faces()[g.face as usize].font_id;
+        (line.glyphs().iter())
+            .map(|g| (font(g), g.glyph_id, g.x_advance))
             .collect()
     };
     let faces = [engine.fonts.face(style)];
-    let attrs = cosmic::AttrsList::new(&engine.fonts.attrs(style));
+    let attrs = rxui_text::AttrsList::new(&engine.fonts.attrs(style));
     let own = glyphs(engine.fonts.shape(text, &attrs, &faces));
     let all = engine.fonts.set(fonts::Set::All);
-    let shaping = cosmic::Shaping::Advanced;
-    let expected = glyphs(cosmic::ShapeLine::new(all, text, &attrs, shaping, 8));
+    let expected = glyphs(rxui_text::ShapeLine::new(all, text, &attrs, 8));
     assert_eq!(own, expected, "{text} {style:?}");
     assert!(!own.is_empty());
+}
+/// Small text of macOS has wider letters and more space between them.
+#[test]
+#[cfg(target_os = "macos")]
+fn the_system_font_depends_on_the_size() {
+    let mut engine = with_system(None);
+    for text in ["Settings", "Быстрая лиса", &"Settings ".repeat(40)] {
+        let mut width = |size| engine.measure(text, &style(size), Fit::Line)[0];
+        let (small, large) = (width(13.), width(26.));
+        assert!((1.8..1.98).contains(&(large / small)), "{small} {large}");
+        assert_eq!(width(13.), small);
+    }
+    let mut other = self::engine();
+    let mut width = |size| other.measure("Settings", &style(size), Fit::Line)[0];
+    assert!((width(26.) / width(13.) - 2.).abs() < 1e-4);
 }
 #[test]
 #[cfg(target_os = "macos")]

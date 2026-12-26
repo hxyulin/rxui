@@ -1,12 +1,8 @@
-//! Text that cosmic-text shapes, kept without its size and width.
-//!
-//! cosmic-text shapes words but does not let others keep them. So the cache holds whole
-//! paragraphs, and a changed paragraph is shaped again.
+//! Shaped paragraphs, kept without their size and width. A changed one is shaped again as a whole.
 use super::{
-    Caret, CaretLine, FontStyle, Request, cosmic,
+    Caret, CaretLine, FontStyle, Request,
     fonts::Fonts,
     images::{Face, Images, Pen},
-    request,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::{hash::BuildHasher, ops::Range};
@@ -18,15 +14,15 @@ const MAX_LINES: usize = 4096;
 struct Entry {
     text: Box<str>,
     request: Request,
-    line: cosmic::ShapeLine,
+    line: rxui_text::ShapeLine,
     used: u64,
 }
 #[derive(Default)]
 pub(super) struct ShapedLines {
     entries: FxHashMap<u64, Entry>,
     clock: u64,
-    scratch: cosmic::ShapeBuffer,
-    laid: Vec<cosmic::LayoutLine>,
+    scratch: rxui_text::LayoutBuffer,
+    laid: Vec<rxui_text::LayoutLine>,
 }
 impl std::fmt::Debug for ShapedLines {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -42,33 +38,23 @@ pub(super) fn paragraphs(text: &str) -> impl Iterator<Item = &str> {
 }
 pub(super) fn paragraph_ranges(text: &str) -> impl Iterator<Item = Range<usize>> {
     let mut ended = true;
-    let lines = cosmic::LineIter::new(text);
+    let lines = rxui_text::LineIter::new(text);
     lines
         .map(Some)
         .chain([None])
         .filter_map(move |line| match line {
             Some((line, ending)) => {
-                ended = ending != cosmic::LineEnding::None;
+                ended = ending != rxui_text::LineEnding::None;
                 Some(line)
             }
             None => ended.then_some(text.len()..text.len()),
         })
 }
 
-fn has_rtl(text: &str) -> bool {
-    !text.is_ascii()
-        && text.chars().any(|c| {
-            matches!(c,
-                '\u{590}'..='\u{8ff}' | '\u{200f}' | '\u{202b}' | '\u{202e}' | '\u{2067}'
-                | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}'
-                | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
-        })
-}
-
 impl ShapedLines {
     fn line(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> u64 {
         self.clock += 1;
-        let request = request(style);
+        let request = fonts.request(style);
         let key = FxBuildHasher.hash_one((text, request));
         if let Some(entry) = self.entries.get_mut(&key)
             && *entry.text == *text
@@ -98,8 +84,7 @@ impl ShapedLines {
     /// Width of one line that is not kept.
     pub fn width(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> f32 {
         let line = shape(fonts, text, style);
-        lay_out(&line, &mut self.scratch, &mut self.laid, text, style, None);
-        self.laid.iter().fold(0., |width, line| width.max(line.w))
+        measure(&line, &mut self.scratch, style, None).0
     }
     /// Appends the lines of one paragraph without the carets at their ends. In text from right to
     /// left, a caret is at the right of its character. A glyph for several characters is divided
@@ -114,7 +99,7 @@ impl ShapedLines {
     ) {
         let key = self.line(fonts, text, style);
         let line = &self.entries[&key].line;
-        lay_out(line, &mut self.scratch, &mut self.laid, text, style, width);
+        lay_out(line, &mut self.scratch, &mut self.laid, style, width);
         push_carets(&self.laid, text, out);
     }
     pub fn lay_out(
@@ -134,28 +119,32 @@ impl ShapedLines {
             }
             let key = self.line(fonts, text, style);
             let line = &self.entries[&key].line;
-            lay_out(line, &mut self.scratch, &mut self.laid, text, style, width);
+            let Some(pen) = &mut pen else {
+                let (widest, lines) = measure(line, &mut self.scratch, style, width);
+                size[0] = size[0].max(widest);
+                (0..lines).for_each(|_| size[1] += style.line_height);
+                continue;
+            };
+            lay_out(line, &mut self.scratch, &mut self.laid, style, width);
             for line in &self.laid {
                 size[0] = size[0].max(line.w);
-                if let Some(pen) = &mut pen {
-                    let (ascent, descent) = (line.max_ascent, line.max_descent);
-                    let baseline = size[1] + (style.line_height - (ascent + descent)) / 2. + ascent;
-                    // A line from right to left is at the right already.
-                    let start = match pen.aligned {
-                        Some(_) => {
-                            let left = line.glyphs.iter().fold(f32::INFINITY, |x, g| x.min(g.x));
-                            pen.start_of_line(line.w) - if left.is_finite() { left } else { 0. }
-                        }
-                        None => 0.,
-                    };
-                    for glyph in &line.glyphs {
-                        let face = Face::of(glyph, pen.scale);
-                        let position = [
-                            start + glyph.x + glyph.font_size * glyph.x_offset,
-                            baseline + glyph.y - glyph.font_size * glyph.y_offset,
-                        ];
-                        images.draw(fonts, face, glyph.glyph_id, position, pen);
+                let (ascent, descent) = (line.max_ascent, line.max_descent);
+                let baseline = size[1] + (style.line_height - (ascent + descent)) / 2. + ascent;
+                // A line from right to left is at the right already.
+                let start = match pen.aligned {
+                    Some(_) => {
+                        let left = line.glyphs.iter().fold(f32::INFINITY, |x, g| x.min(g.x));
+                        pen.start_of_line(line.w) - if left.is_finite() { left } else { 0. }
                     }
+                    None => 0.,
+                };
+                for glyph in &line.glyphs {
+                    let face = Face::of(glyph, pen.scale);
+                    let position = [
+                        start + glyph.x + glyph.font_size * glyph.x_offset,
+                        baseline + glyph.y - glyph.font_size * glyph.y_offset,
+                    ];
+                    images.draw(fonts, face, glyph.glyph_id, position, pen);
                 }
                 size[1] += style.line_height;
             }
@@ -164,9 +153,9 @@ impl ShapedLines {
     }
 }
 /// Appends the lines of a paragraph without the carets at their ends.
-pub(super) fn push_carets(laid: &[cosmic::LayoutLine], text: &str, out: &mut Vec<CaretLine>) {
+pub(super) fn push_carets(laid: &[rxui_text::LayoutLine], text: &str, out: &mut Vec<CaretLine>) {
     // The spaces where a line breaks belong to it, but have no glyphs.
-    let first = |line: &cosmic::LayoutLine| line.glyphs.iter().map(|g| g.start).min();
+    let first = |line: &rxui_text::LayoutLine| line.glyphs.iter().map(|g| g.start).min();
     let mut start = 0;
     for (n, line) in laid.iter().enumerate() {
         let next = laid[n + 1..].iter().find_map(first);
@@ -181,7 +170,7 @@ pub(super) fn push_carets(laid: &[cosmic::LayoutLine], text: &str, out: &mut Vec
     }
 }
 /// Appends the places of the characters in one line, whose first byte is `first`.
-fn line_carets(line: &cosmic::LayoutLine, text: &str, first: usize, out: &mut Vec<Caret>) {
+fn line_carets(line: &rxui_text::LayoutLine, text: &str, first: usize, out: &mut Vec<Caret>) {
     // Start, end, left, right and direction of what is drawn for the same characters.
     let mut clusters: Vec<(usize, usize, f32, f32, bool)> = Vec::new();
     for glyph in &line.glyphs {
@@ -230,36 +219,26 @@ fn line_carets(line: &cosmic::LayoutLine, text: &str, first: usize, out: &mut Ve
         last = edge(1.);
     }
 }
-fn shape(fonts: &mut Fonts, text: &str, style: &FontStyle) -> cosmic::ShapeLine {
+fn shape(fonts: &mut Fonts, text: &str, style: &FontStyle) -> rxui_text::ShapeLine {
     let faces = [fonts.face(style)];
-    let attrs = cosmic::AttrsList::new(&fonts.attrs(style));
+    let attrs = rxui_text::AttrsList::new(&fonts.attrs(style));
     fonts.shape(text, &attrs, &faces)
 }
+/// The width of the widest line, and the number of lines.
+pub(super) fn measure(
+    line: &rxui_text::ShapeLine,
+    scratch: &mut rxui_text::LayoutBuffer,
+    style: &FontStyle,
+    width: Option<f32>,
+) -> (f32, usize) {
+    line.measure(scratch, style.size, width, rxui_text::Ellipsize::None)
+}
 pub(super) fn lay_out(
-    line: &cosmic::ShapeLine,
-    scratch: &mut cosmic::ShapeBuffer,
-    laid: &mut Vec<cosmic::LayoutLine>,
-    text: &str,
+    line: &rxui_text::ShapeLine,
+    scratch: &mut rxui_text::LayoutBuffer,
+    laid: &mut Vec<rxui_text::LayoutLine>,
     style: &FontStyle,
     width: Option<f32>,
 ) {
-    // Without wrapping, cosmic-text can lose the first word of a line that starts against the
-    // direction of its paragraph. It keeps the word if it wraps at no limit.
-    let wrap = if width.is_some() || has_rtl(text) {
-        cosmic::Wrap::Word
-    } else {
-        cosmic::Wrap::None
-    };
-    laid.clear();
-    line.layout_to_buffer(
-        scratch,
-        style.size,
-        width,
-        wrap,
-        cosmic::Ellipsize::None,
-        None,
-        laid,
-        None,
-        cosmic::Hinting::Disabled,
-    );
+    line.layout_to_buffer(scratch, style.size, width, rxui_text::Ellipsize::None, laid);
 }

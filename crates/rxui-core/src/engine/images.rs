@@ -1,5 +1,5 @@
 //! Glyph images: draws them, keeps them in the textures, and places them on the pixel grid.
-use super::{atlas::Atlas, cosmic, drawn};
+use super::{atlas::Atlas, drawn};
 use crate::{
     icon::Icon,
     scene::{GlyphTexture, GlyphUpload, Kind},
@@ -35,19 +35,18 @@ impl Pen<'_> {
 /// Font and size of consecutive glyphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Face {
-    pub font: cosmic::fontdb::ID,
-    pub weight: u16,
+    pub font: rxui_text::fontdb::ID,
+    pub instance: rxui_text::Instance,
     pub italic: bool,
     /// Bits of the font size in physical pixels.
     pub size: u32,
 }
 impl Face {
-    pub fn of(glyph: &cosmic::LayoutGlyph, scale: f32) -> Self {
-        let flags = glyph.cache_key_flags;
+    pub fn of(glyph: &rxui_text::LayoutGlyph, scale: f32) -> Self {
         Self {
             font: glyph.font_id,
-            weight: glyph.font_weight.0,
-            italic: flags.contains(cosmic::CacheKeyFlags::FAKE_ITALIC),
+            instance: glyph.instance,
+            italic: glyph.fake_italic,
             size: (glyph.font_size * scale).to_bits(),
         }
     }
@@ -250,7 +249,7 @@ impl Images {
     ) -> Option<Image> {
         let size = f32::from_bits(face.size);
         let phase = (size <= MAX_RASTER).then_some([px, py]);
-        let font = fonts.font(face.font, face.weight);
+        let font = fonts.font(face.font, face.instance);
         let drawn = font.and_then(|font| {
             let aligned = phase.map(|phase| self.raster.draw(&font, face, size, phase, glyph));
             match aligned {
@@ -419,7 +418,7 @@ enum Drawn {
 /// Draws glyphs with swash, as 0.2 does.
 struct Raster {
     context: ScaleContext,
-    keys: FxHashMap<cosmic::fontdb::ID, swash::CacheKey>,
+    keys: FxHashMap<rxui_text::fontdb::ID, swash::CacheKey>,
 }
 impl Default for Raster {
     fn default() -> Self {
@@ -437,7 +436,7 @@ impl std::fmt::Debug for Raster {
 impl Raster {
     fn draw(
         &mut self,
-        font: &cosmic::Font,
+        font: &rxui_text::Font,
         face: Face,
         size: f32,
         phase: [u8; 2],
@@ -462,7 +461,7 @@ impl Raster {
     }
     fn draw_free(
         &mut self,
-        font: &cosmic::Font,
+        font: &rxui_text::Font,
         face: Face,
         size: f32,
         glyph: u16,
@@ -480,17 +479,18 @@ impl Raster {
 }
 fn scaler<'a>(
     context: &'a mut ScaleContext,
-    keys: &mut FxHashMap<cosmic::fontdb::ID, swash::CacheKey>,
-    font: &'a cosmic::Font,
+    keys: &mut FxHashMap<rxui_text::fontdb::ID, swash::CacheKey>,
+    font: &'a rxui_text::Font,
     face: Face,
     size: f32,
 ) -> swash::scale::Scaler<'a> {
     let mut font = font.as_swash();
     font.key = *keys.entry(face.font).or_default();
-    let weight = swash::Tag::from_be_bytes(*b"wght");
-    let coords = font
-        .variations()
-        .normalized_coords([(weight, f32::from(face.weight))]);
+    let coords = font.variations().normalized_coords(
+        face.instance
+            .axes()
+            .map(|(tag, value)| (swash::Tag::from_be_bytes(tag), value)),
+    );
     context
         .builder(font)
         .size(size)

@@ -1,6 +1,6 @@
-//! Text with several styles. cosmic-text shapes it with a style for each part.
+//! Text with several styles. `rxui-text` shapes it with a style for each part.
 use super::{
-    Engine, blank_line_break, cosmic,
+    Engine, blank_line_break,
     fonts::Set,
     images::{Face, Pen},
     shaped,
@@ -18,7 +18,7 @@ pub(super) struct Shaped {
     /// Where each part ends, and what changes its glyphs.
     spans: Box<[(usize, u32)]>,
     request: super::Request,
-    lines: Vec<cosmic::ShapeLine>,
+    lines: Vec<rxui_text::ShapeLine>,
 }
 
 /// A text without line breaks, which become spaces, and its spans.
@@ -38,7 +38,11 @@ fn in_one_line<'a>(text: &'a str, spans: &'a [Span]) -> (Cow<'a, str>, Cow<'a, [
 
 impl Engine {
     fn shape_rich(&mut self, text: &str, spans: &[Span], style: &FontStyle) -> u64 {
-        let request = super::request(style);
+        let mut request = self.fonts.request(style);
+        for span in spans {
+            // A part in another font can look different in each size.
+            request.4 = request.4.max(self.fonts.request(&span.style_in(style)).4);
+        }
         let fonts: Box<[(usize, u32)]> = spans.iter().map(|s| (s.end(), s.font())).collect();
         let key = FxBuildHasher.hash_one((text, &fonts, request));
         if let Some(known) = self.rich.get(&key)
@@ -56,7 +60,8 @@ impl Engine {
             // Paragraphs are parts of the text.
             let first = line.as_ptr() as usize - text.as_ptr() as usize;
             let last = first + line.len();
-            let mut list = cosmic::AttrsList::new(&self.fonts.attrs(style).metadata(spans.len()));
+            let mut list =
+                rxui_text::AttrsList::new(&self.fonts.attrs(style).metadata(spans.len()));
             let mut faces = Vec::with_capacity(spans.len() + 1);
             let mut start = 0;
             for (n, span) in spans.iter().enumerate() {
@@ -130,7 +135,13 @@ impl Engine {
                 continue;
             }
             let Some(line) = lines.next() else { break };
-            shaped::lay_out(line, &mut self.scratch, &mut self.laid, text, style, width);
+            if pen.is_none() {
+                let (widest, lines) = shaped::measure(line, &mut self.scratch, style, width);
+                size[0] = size[0].max(widest);
+                (0..lines).for_each(|_| size[1] += style.line_height);
+                continue;
+            }
+            shaped::lay_out(line, &mut self.scratch, &mut self.laid, style, width);
             for line in &self.laid {
                 size[0] = size[0].max(line.w);
                 if let Some((pen, parts)) = &mut pen {
@@ -191,7 +202,7 @@ impl Engine {
             if let Some(line) = self.rich[&key].lines.first() {
                 let width = limit.is_finite().then_some(limit);
                 let (scratch, laid) = (&mut self.scratch, &mut self.laid);
-                shaped::lay_out(line, scratch, laid, paragraph, &rich.style, width);
+                shaped::lay_out(line, scratch, laid, &rich.style, width);
                 shaped::push_carets(laid, paragraph, out);
             }
         }
@@ -212,7 +223,7 @@ impl Engine {
     ) -> Option<(String, Vec<Span>)> {
         let key = self.shape_rich(text, spans, style);
         let line = self.rich[&key].lines.first()?;
-        shaped::lay_out(line, &mut self.scratch, &mut self.laid, text, style, None);
+        shaped::lay_out(line, &mut self.scratch, &mut self.laid, style, None);
         let glyphs = self.laid.iter().flat_map(|line| &line.glyphs);
         let mut glyphs: Vec<_> = glyphs.map(|g| (g.start, g.w)).collect();
         if glyphs.iter().map(|g| g.1).sum::<f32>() <= width {

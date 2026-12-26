@@ -323,7 +323,7 @@ RXUI has A. The table says why.
 **Storage:** a text without spans is stored as before, and its place still has 24 bytes. A text with
 spans is on the heap, with 12 bytes for each span. A text that did not change gives no work.
 
-**Drawing:** cosmic-text takes styles for ranges, and each glyph tells its span. That gives the color,
+**Drawing:** `rxui-text` takes styles for ranges, and each glyph tells its span. That gives the color,
 because a glyph in the scene has a color of its own. A line below or through the text is a thin box. In
 a trial, a text with four spans took 222,000 instructions to shape, and 191,000 without spans. Such a
 text never uses the fast path. So bold text in each cell of a table should be a label of its own.

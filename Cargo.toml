@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rxui", "crates/rxui-core", "crates/rxui-cli", "crates/draglet"]
+members = ["crates/rxui", "crates/rxui-core", "crates/rxui-text", "crates/rxui-cli", "crates/draglet"]
 default-members = ["crates/rxui"]
 
 [workspace.package]
@@ -15,6 +15,7 @@ repository = "https://github.com/hxyulin/rxui"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12", "webgpu"] }
 winit = "0.30.13"
 rxui-core = { path = "crates/rxui-core", version = "=0.3.0-dev", default-features = false }
+rxui-text = { path = "crates/rxui-text", version = "=0.3.0-dev" }
 draglet = { path = "crates/draglet", version = "0.2.0", default-features = false }
 taffy = { version = "0.17.0", default-features = false, features = ["std", "flexbox", "grid", "content_size"] }
 
