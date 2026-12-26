@@ -31,7 +31,7 @@ comments and empty lines. Uses are exact references from an index of rust-analyz
 | `rxui` | 403 | 1,594 | 57,600 | 37,900 |
 | `rxui-draw` | 169 | 718 | 18,100 | 15,400 |
 | `rxui-host` | 31 | 109 | 2,900 | |
-| `rxui-slice` | 107 | 279 | 17,900 | 5,500 |
+| The trial of 0.3 | 107 | 279 | 17,900 | 5,500 |
 
 Two applications were counted:
 
@@ -51,7 +51,7 @@ on macOS. The dashboard also runs in a browser.
 
 ## Inventory
 
-"Built" means that `crates/rxui-slice` has it. "Moves" is how much of the 0.2 code can move almost unchanged. Uses
+"Built" means that `crates/rxui` has it. "Moves" is how much of the 0.2 code can move almost unchanged. Uses
 are rounded, first the dashboard and then the HUD.
 
 | Part | Lines | Uses | State | Moves |
@@ -89,7 +89,7 @@ are rounded, first the dashboard and then the HUD.
 | Embedding in an own wgpu program | 2,010 | 70 / 10 | Built | Nothing |
 
 `draglet` with 2,400 lines moves unchanged. `rxui-draw` does not move: the scene and the backends of
-the slice replace it.
+0.3 replace it.
 
 The 962 tests of `rxui` describe the behavior that has to stay. About 790 are in files that build elements
 of 0.2. So most of them have to be translated like an application, with the same rules.
@@ -185,7 +185,7 @@ the same speed, and its result does not have to be thrown away.
 
 ## Order
 
-1. The slice becomes `rxui`. This is a decision of the owner.
+1. The trial becomes `rxui`. Done.
 2. **The HUD can move.** It uses the canvas, the input of the host, `cx.sender`, video, own fonts and `App`. A text
    above video has `theme::TEXT_SHADOW`, which somebody has to judge with a real video.
 3. **The HUD can run fully.** Images are built.
@@ -383,14 +383,16 @@ with the feature `wgpu`. `rxui::accesskit` can go when `Role` is a type of RXUI.
 | 0.2 | 0.3 | Why |
 | --- | --- | --- |
 | Default is `layout` | Default is `native` | Almost every application needs a window. Libraries and browsers turn it off |
-| `layout`, `rendering` | Go away | The core always has layout, and drawing with the CPU needs no GPU crate |
+| `layout`, `rendering`, `tasks` | Go away | The core always has them, and none of them brings a crate |
 | `gles` | Goes away | The CPU backend is the answer for a weak GPU |
-| | `wgpu` | The GPU on Linux and Windows, WebGPU and own pipelines |
+| | `wgpu` | The GPU on Linux, WebGPU and own pipelines |
 | `web`, `webgl` | Stay; `webgl` includes `wgpu` | |
-| `tasks`, `accessibility` | Stay; `native` and `web` include them | |
-| `native-dialogs`, `desktop-services`, `native-menus`, `native-docking`, `image-decoding`, `devtools`, `hot-reload` | Stay | Each brings dependencies of its own |
+| `accessibility` | Stays; `native` includes it | |
+| `image-decoding` | Stays | It brings decoders |
+| `native-dialogs`, `desktop-services`, `native-menus`, `native-docking` | Go away; `native` has them | Without them, a program would have one or two crates less, and a dialog that does not open |
+| `devtools`, `hot-reload` | Come back with these tools | See [what is open](design-0.3-open.md) |
 
-**The Rust version stays 1.98.1.** The slice also compiles with 1.97.1, but not with 1.89, because it uses three
+**The Rust version stays 1.98.1.** 0.3 also compiles with 1.97.1, but not with 1.89, because it uses three
 newer functions of the standard library. The highest version that a dependency needs is 1.92. So a lower
 version is possible, but nobody asked for it. A higher one brings nothing today.
 

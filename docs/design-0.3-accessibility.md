@@ -1,6 +1,6 @@
 # Accessibility in RXUI 0.3
 
-Status: built and tested in `crates/rxui-slice`, with the limits [below](#limits). The code is in
+Status: built and tested in `crates/rxui-core`, with the limits [below](#limits). The code is in
 `src/access.rs` and `src/access/`, and that of the host in `src/host/access.rs`. In a browser, the host
 makes [elements of the page](design-0.3-web.md#accessibility) from the same tree.
 

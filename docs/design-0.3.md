@@ -1,9 +1,9 @@
 # RXUI 0.3 design
 
-Status: agreed and tried. The core and the ready-made controls work in `crates/rxui-slice`. The tools and the move of `rxui`
-to this core are open.
+Status: agreed and built in `crates/rxui-core` and `crates/rxui`. The tools, the examples and the documents of 0.2 have not moved yet. See
+[what is open](design-0.3-open.md).
 
-These parts have a page of their own. "Built" means that it works in the slice and has tests.
+These parts have a page of their own. "Built" means that it works and has tests.
 
 | Page | Content | State |
 | --- | --- | --- |
@@ -27,6 +27,7 @@ These parts have a page of their own. "Built" means that it works in the slice a
 | [Migration](design-0.3-migration.md) | Moving an application from 0.2 | Proposal |
 | [Tools](design-0.3-tools.md) | Hot reload, inspecting, profiling | Designed |
 | [Other languages](design-0.3-bindings.md) | C++ and Python | Tried |
+| [What is open](design-0.3-open.md) | What 0.2 had and 0.3 does not have yet, and old documents and examples | |
 
 RXUI 0.3 replaces the parts below the view API: change tracking, layout, text layout, painting
 and the GPU layer. It also changes the API: values that elements follow, an own type for each
@@ -51,7 +52,7 @@ Metal alone needs about 0.27 for a frame.
 
 The targets for changes are for the whole frame.
 
-The slice needs this for a frame without a window, from the changed value to the end of the work:
+RXUI 0.3 needs this for a frame without a window, from the changed value to the end of the work:
 
 | Test | Target | CPU | Metal | wgpu |
 | --- | ---: | ---: | ---: | ---: |
@@ -417,7 +418,7 @@ The copy allows us to:
 We then maintain line breaking and fallback ourselves. The tests of cosmic-text for these parts
 come with the copy, and its later fixes are worth reading at each release.
 
-The slice still uses cosmic-text itself for text that is not simple, and has the fast path for short text.
+RXUI still uses cosmic-text itself for text that is not simple, and has the fast path for short text.
 `App::font_file` maps a font file instead of copying it into memory.
 
 Installed fonts are read only when a text needs them. The first `App::font` still turns them off. This is on
@@ -594,17 +595,33 @@ mouse and keyboard with little delay. The core has these things for it:
 
 | Crate | Content |
 | --- | --- |
-| `rxui-core` | State, elements, templates, layout, input routing. No GPU and no window |
-| `rxui-text` | The trimmed text layout |
-| `rxui-draw` | Scene and backends |
-| `rxui-host` | Windows, event loop, frame timing |
+| `rxui` | The ready-made controls, docking, and the public API. Applications depend on this one only |
+| `rxui-core` | Everything below the controls: state, elements, layout, text, scene, backends, windows |
+| `rxui-text` | The trimmed text layout, see [Text](#text). Not made yet |
 | `rxui-macros` | `ui!`, later and only with the `macros` feature |
-| `rxui` | Controls, docking, inspector and the public API |
 | `rxui-cli`, `draglet` | As today |
 
-Applications depend on `rxui` only. The modules `render` and `embed` of the slice are what moves out of the root. With
-the split, a change in a control does
-not compile the core and the text parts again, and state and layout are tested without a GPU.
+A split has to make compiling shorter after a change, and must not cost more than 1% in `core_cost`. It also must not
+need a large interface that only the two crates use. Each boundary was built and measured:
+
+| Boundary | Interface for it | Gain | Made |
+| --- | --- | --- | --- |
+| Controls on top of the rest | None. The controls use only the public API | See below | Yes |
+| Scene and backends below the rest | 13 methods and fields | 0.13 of 1.63 s after a change in the core, nothing after a change in a control | No, because 400 changed labels cost 1.9% more |
+| Windows on top of the rest | More than 70 functions, types, methods and fields | Nothing after a change in the core or in a control | No |
+
+Seconds of a build after a change in one control, on an M5 Max:
+
+| | One crate | Two crates |
+| --- | ---: | ---: |
+| `cargo check` | 0.72 | 0.37 |
+| The library, debug | 1.2 | 0.55 |
+| A program, debug | 1.6 | 1.1 |
+| A program, release | 8.4 | 2.5 |
+| The tests of the controls | 2.5 | 1.1 |
+
+A change in the core takes as long as before. State and layout are tested without a GPU in any case, because the tests
+use a stand-in for text and need no backend. Without features, `rxui-core` contains neither wgpu nor windows.
 
 ## Backends
 
@@ -638,7 +655,7 @@ any change, which alone moves the numbers by 2 to 5%.
 
 ## What two applications showed
 
-Two real screens were built again with the slice, outside of this repository: a page of a dashboard
+Two real screens were built again with 0.3, outside of this repository: a page of a dashboard
 with a live list, edits and a chart, and a HUD over live video with an editor for its layout.
 
 The model holds. Views are built once, and values update them. No code needed `cx.notify()`, and the
@@ -650,7 +667,8 @@ and no part. A new window size runs neither. All that was missing then is built 
 1. **Slice.** Done. It is a crate that is not published.
 2. **Controls.** Done. They use only the public API.
 3. **Decision** of the owner to replace the core of `rxui`. Done.
-4. **Core.** Its parts become the [crates](#crates). The tests of 0.2 that do not depend on flexbox have to pass.
+4. **Core.** Done. Its parts are the [crates](#crates). What 0.2 had and 0.3 lacks is in
+   [what is open](design-0.3-open.md).
 5. **Text.** The trimmed copy replaces cosmic-text. Layouts are compared with 0.2.
 6. **Examples, inspector and hot reload** move to the new core.
 7. **Migration guide**, tried on two real applications, and the release. See [migration](design-0.3-migration.md).

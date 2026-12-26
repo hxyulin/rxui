@@ -1,6 +1,6 @@
 # RXUI 0.3 API decisions
 
-Part of the [0.3 design](design-0.3.md). This page says why the API of `crates/rxui-slice` has the names and rules
+Part of the [0.3 design](design-0.3.md). This page says why the API of `crates/rxui` has the names and rules
 that it has. [The API](design-0.3-api.md) shows the result. All changes that this page once listed are done.
 
 ## How it was tested

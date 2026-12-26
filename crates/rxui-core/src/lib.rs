@@ -1,0 +1,162 @@
+//! State, elements, layout, text, drawing and windows of RXUI.
+//!
+//! Applications use the crate `rxui`, which has all of this and the ready-made controls. This one
+//! exists so that a change in a control does not compile the rest again.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::single_range_in_vec_init,
+        reason = "a frame has a list of changed ranges"
+    )
+)]
+// The controls of the examples name this crate as an application does.
+#[cfg(test)]
+extern crate self as rxui;
+// Some tests need the ready-made controls and what is private here.
+#[cfg(test)]
+#[path = "../../rxui/src/controls/mod.rs"]
+#[allow(dead_code, unused_imports, reason = "the tests use only some of them")]
+mod controls;
+
+mod access;
+mod animation;
+mod app;
+mod bars;
+mod binding;
+mod canvas;
+mod check;
+mod choose;
+mod clipboard;
+mod close;
+mod commands;
+mod cpu;
+mod dialog;
+mod drag;
+mod each;
+mod edit;
+mod edit_range;
+pub mod embed;
+mod engine;
+mod entity;
+mod files;
+mod focus;
+mod follow;
+mod heights;
+mod history;
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+mod host;
+mod hover;
+mod icon;
+mod image;
+mod input;
+mod key;
+mod layout;
+mod lines;
+mod list;
+#[cfg_attr(
+    not(all(target_os = "macos", feature = "native")),
+    allow(dead_code, reason = "only macOS shows them")
+)]
+mod menu;
+#[cfg(target_os = "macos")]
+mod metal;
+mod movable;
+mod native;
+mod notify;
+mod open;
+mod overlay;
+mod paint;
+mod places;
+mod popup;
+mod react;
+mod record;
+mod refs;
+pub mod render;
+mod rich;
+mod rows;
+mod scene;
+mod scroll;
+mod seal;
+mod select;
+mod selection;
+mod send;
+mod series;
+mod settings;
+mod siblings;
+mod source;
+mod spaces;
+mod standard_text;
+mod style;
+mod tasks;
+mod test_ui;
+#[cfg(test)]
+mod tests;
+mod text;
+pub mod theme;
+mod timer;
+mod tooltip;
+mod tree;
+mod valid;
+mod value;
+pub mod video;
+mod view;
+#[cfg(all(feature = "web", any(target_arch = "wasm32", test)))]
+#[path = "host/web/mod.rs"]
+pub mod web;
+#[cfg(feature = "wgpu")]
+mod webgpu;
+mod wheel;
+mod window;
+mod windows;
+mod words;
+
+pub use access::{AccessibilityItem, AccessibilityItems, Checked, Live, Role};
+pub use animation::{Animate, Pose, Spring};
+pub use app::{Rendering, WindowOptions};
+pub use binding::Binding;
+pub use canvas::{Canvas, Plot, Stroke, TextStyle, Transform};
+pub use close::CloseRequest;
+pub use commands::Command;
+pub use drag::{DragEvent, Files};
+pub use entity::{Cx, Entity, Listener, Setup, WeakEntity};
+pub use files::FileDialog;
+pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
+pub use heights::RowHeight;
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+pub use host::{App, AppError, AppIcon};
+pub use icon::{Icon, IconError};
+pub use image::{Image, ImageError, ImageFit};
+pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent, WheelPhase};
+pub use list::{DerivedList, ListValue, Row, RowId, StoredList};
+pub use menu::{Menu, MenuBar, MenuEntry, MenuItem, MenuRole};
+pub use movable::Movable;
+pub use native::{MotionEvent, PointerLock, WindowEvent, WindowHandle, unlock_pointer};
+pub use open::Opened;
+pub use popup::Side;
+pub use react::Reaction;
+pub use record::{Background, Content, Prop, Text, Warning};
+pub use refs::ElementRef;
+pub use rich::Styled;
+pub use rows::{AnyList, LazyList, RowSource};
+pub use scene::Color;
+pub use scroll::{ScrollAxes, ScrollBars, ScrollHandle};
+pub use selection::{AnySelection, MultiSelection, Selection};
+pub use send::{SendError, Sender};
+pub use series::Series;
+pub use settings::{ColorScheme, SystemSettings, SystemState};
+pub use source::{DialogState, OpenState};
+pub use standard_text::StandardText;
+pub use style::{Align, Gradient, Justify, Shadow, Size, TextRole};
+pub use tasks::{TaskError, TaskResult};
+pub use test_ui::{Find, TestElement, TestPicture, TestUi, Wishes};
+pub use text::FontFamily;
+pub use theme::{Density, Theme, ThemeMode, ThemeSeed, Themes};
+pub use timer::Task;
+pub use value::{Derived, Source, Sources, Value, Writer, derive};
+pub use view::{AnyUi, Control, Element, RowUi, Ui, View, kinds};
+pub use windows::WindowId;
+pub use words::Out;
+
+// What only hosts and tests of RXUI name is in `embed` for others.
+pub(crate) use window::{FrameCounts, Window};
+pub(crate) use windows::Windows;

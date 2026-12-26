@@ -1,0 +1,197 @@
+//! The shapes of a canvas look the same on each backend, at the start and after changes.
+use super::{Screen, assert_close, difference, engine, new_screen, pixel, save, screens};
+use rxui::{
+    Canvas, Color, Entity, Plot, Series, Stroke, Transform, Ui, View,
+    embed::Window,
+    render::{engine::Engine, text::TextEngine},
+};
+
+#[path = "../../examples/shared/canvas.rs"]
+mod views;
+use views::{Chart, Hud};
+
+const SIZE: [f32; 2] = [500., 320.];
+const WHITE: Color = Color::rgba(255, 255, 255, 255);
+
+/// A window with a screen for each backend.
+struct Shown {
+    window: Window,
+    engine: Engine,
+    screens: Vec<(&'static str, Box<dyn Screen>)>,
+    size: [u32; 2],
+}
+impl Shown {
+    fn new<V: View>(view: &Entity<V>, scale: f32) -> Self {
+        let size = SIZE.map(|v| (v * scale) as u32);
+        Self {
+            window: Window::new(view, SIZE, scale),
+            engine: engine(),
+            screens: screens(size),
+            size,
+        }
+    }
+    fn draw(&mut self) {
+        self.window.set_background(Color::rgb(51, 64, 77));
+        self.window.frame(&mut self.engine);
+        let (size, glyphs) = (self.engine.texture_size(), self.engine.take_uploads());
+        let frame = self.window.scene();
+        for (_, screen) in &mut self.screens {
+            screen.glyphs(size, &glyphs);
+            screen.draw(&frame);
+        }
+    }
+    /// Compares the backends with each other, and returns the picture of the first.
+    fn compare(&mut self, name: &str) -> Vec<u8> {
+        let mut pictures = Vec::new();
+        for (backend, screen) in &mut self.screens {
+            let picture = screen.read();
+            save(&format!("{name}-{backend}"), &picture, self.size);
+            pictures.push((*backend, picture));
+        }
+        for (backend, picture) in &pictures[1..] {
+            let found = difference(&pictures[0].1, picture);
+            println!("{name}, {backend}: largest and number {found:?}");
+            assert_close(backend, picture, "wgpu", &pictures[0].1, 1);
+        }
+        pictures.swap_remove(0).1
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_chart_looks_the_same_and_scrolls() {
+    for (scale, jump) in [(1., 1), (1.25, 30), (2., 7)] {
+        let view = Entity::new(Chart {
+            jump,
+            ..Chart::new(600, 500)
+        });
+        let mut shown = Shown::new(&view, scale);
+        shown.draw();
+        shown.compare(&format!("chart-{scale}"));
+        for t in 500..640 {
+            view.read(|v| v.push(t));
+            shown.draw();
+        }
+        let old = shown.compare(&format!("chart-scrolled-{scale}"));
+        // A new window with the same samples.
+        let mut new = Shown::new(&view, scale);
+        new.draw();
+        assert_eq!(difference(&old, &new.compare("chart-new")), (0, 0));
+    }
+}
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_hud_looks_the_same_and_moves() {
+    for scale in [1., 1.25, 2.] {
+        let view = Entity::new(Hud::new());
+        let mut shown = Shown::new(&view, scale);
+        shown.draw();
+        shown.compare(&format!("hud-{scale}"));
+        for step in 0..8 {
+            view.read(|v| match step % 2 {
+                0 => v.heat.set(step as f32 / 8.),
+                _ => v.yaw.set(step as f32 * 0.3),
+            });
+            shown.draw();
+        }
+        let old = shown.compare(&format!("hud-moved-{scale}"));
+        let mut new = Shown::new(&view, scale);
+        new.draw();
+        assert_eq!(difference(&old, &new.compare("hud-new")), (0, 0));
+    }
+}
+
+/// Shapes at the limits: thin, short, with alpha, and with ends of both kinds.
+struct Shapes(Series);
+impl View for Shapes {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas(Self::draw);
+    }
+}
+impl Shapes {
+    fn draw(&self, c: &mut Canvas) {
+        let half = Color::rgba(255, 255, 255, 128);
+        for (i, width) in [0.3, 0.7, 1., 1.6, 3., 9.].into_iter().enumerate() {
+            let y = 10. + i as f32 * 12.;
+            for (x, flat) in [(10., false), (120., true)] {
+                let stroke = Stroke::new(width, half);
+                let stroke = if flat { stroke.flat() } else { stroke };
+                c.line([x, y], [x + 40., y], stroke);
+                c.line([x + 55., y], [x + 95., y + 9.3], stroke);
+                let angles = 0.3..0.5 + i as f32;
+                c.arc([x + 250., y + 40.], 8. + i as f32 * 6., angles, stroke);
+            }
+        }
+        let dot = Stroke::new(8., WHITE);
+        c.line([10., 100.], [10., 100.], dot);
+        c.line([30., 100.], [30.5, 100.], dot.flat());
+        // Even at the joins, and a star with a hole.
+        let star: Vec<_> = (0..5)
+            .map(|i| {
+                let angle = i as f32 * 2.513_274;
+                [70. + angle.sin() * 40., 160. - angle.cos() * 40.]
+            })
+            .collect();
+        c.fill_polygon(&star, half);
+        c.transformed(Transform::offset([100., 0.]), |c| {
+            c.polygon(&star, Stroke::new(6., half));
+        });
+        let zigzag: Vec<_> = (0..200)
+            .map(|i| [240. + i as f32, if i % 2 == 0 { 120. } else { 200. }])
+            .collect();
+        c.polyline(&zigzag, Stroke::new(2., half));
+        c.transformed(
+            Transform::offset([40., 260.]) * Transform::rotation(0.4),
+            |c| {
+                c.fill_rect([-20., -10., 40., 20.], 4., WHITE);
+            },
+        );
+        c.fill_rect([100.5, 250.25, 40., 20.], 4., half);
+        let plot = Plot::new([160., 220., 330., 90.], -1. ..1.);
+        c.series(&self.0, &plot, Stroke::new(3., half));
+        // Cut at the sides, and far more samples than pixels.
+        c.series(&self.0, &plot.samples(100. ..6000.), Stroke::new(1., WHITE));
+    }
+}
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn shapes_at_the_limits_look_the_same() {
+    for scale in [1., 1.25, 2.] {
+        let series = Series::new(300);
+        series.extend((0..300).map(|i| (i as f32 * 0.2).sin() * 1.1));
+        let mut shown = Shown::new(&Entity::new(Shapes(series)), scale);
+        shown.draw();
+        let picture = shown.compare(&format!("shapes-{scale}"));
+        // The edges go twice around the middle of a star.
+        let at =
+            |x: f32, y: f32| pixel(&picture, shown.size[0], [x, y].map(|v| (v * scale) as u32));
+        assert_eq!(at(70., 160.), at(5., 310.));
+        assert_ne!(at(70., 132.), at(5., 310.));
+    }
+}
+/// The picture of one backend does not depend on what was drawn before.
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_scene_that_grows_keeps_its_points() {
+    for name in super::NAMES {
+        let view = Entity::new(Chart::new(3000, 100));
+        let mut shown = Shown::new(&view, 1.);
+        shown.screens = vec![(name, new_screen(name, shown.size))];
+        for t in 100..130 {
+            view.read(|v| (0..t).for_each(|i| v.push(t * 200 + i)));
+            if t % 10 == 0 {
+                shown.window.invalidate_scene();
+            }
+            shown.draw();
+        }
+        let old = shown.compare("grown");
+        let mut new = Shown::new(&view, 1.);
+        new.screens = vec![(name, new_screen(name, new.size))];
+        new.draw();
+        assert_eq!(
+            difference(&old, &new.compare("grown-new")),
+            (0, 0),
+            "{name}"
+        );
+    }
+}

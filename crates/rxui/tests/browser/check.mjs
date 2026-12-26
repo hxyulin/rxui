@@ -1,293 +1,178 @@
-// Runs the browser host in headless Chromium and compares the state of the view.
+// Runs the web host in headless Chromium and compares the state of the view.
 //
-//   npm test                    installs what is missing, builds the page and checks it
-//   node check.mjs <directory>  checks a page that is already built there
+//   npm test                     builds the pages and checks them
+//   node check.mjs [--pictures <folder>] [case]
+//   node check.mjs --tree <view>   prints what a screen reader gets
 //
-// Browsers draw in software here, so the check needs no GPU and is the same everywhere.
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { createServer } from "node:http";
-import { extname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+// It uses the new headless mode of Chromium, which has no window.
+import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { cases as accessCases } from "./access.mjs";
+import { build, serve } from "./build.mjs";
 
-const here = fileURLToPath(new URL(".", import.meta.url));
+const option = (name) => {
+  const at = process.argv.indexOf(name);
+  return at < 0 ? undefined : process.argv.splice(at, 2)[1];
+};
+const pictures = option("--pictures");
+const tree = option("--tree");
+const only = process.argv[2];
 
-function build() {
-  const root = resolve(here, "../../../..");
-  const target = resolve(root, process.env.CARGO_TARGET_DIR ?? "target");
-  const run = (command, ...args) =>
-    execFileSync(command, args, { cwd: root, stdio: "inherit" });
-  // One build covers both backends: WebGL2 is used only without a WebGPU adapter.
-  run("cargo", "build", "-p", "rxui", "--example", "browser_check", "--features", "webgl",
-    "--target", "wasm32-unknown-unknown", "--locked");
-  // The tool must have the version of the crate.
-  const version = readFileSync(join(root, "Cargo.lock"), "utf8")
-    .match(/name = "wasm-bindgen"\nversion = "(.+)"/)[1];
-  const tools = join(target, "web-tools");
-  const bindgen = join(tools, "bin/wasm-bindgen");
-  if (!existsSync(bindgen) || !execFileSync(bindgen, ["--version"]).includes(` ${version}`)) {
-    run("cargo", "install", "wasm-bindgen-cli", "--version", version, "--locked", "--force",
-      "--root", tools);
-  }
-  const out = join(target, "browser-check");
-  run(bindgen, "--target", "web", "--out-dir", out,
-    join(target, "wasm32-unknown-unknown/debug/examples/browser_check.wasm"));
-  return out;
-}
-
-const built = process.argv[2] ? resolve(process.argv[2]) : build();
-const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
-const server = createServer((request, response) => {
-  const name = new URL(request.url, "http://localhost").pathname.slice(1) || "index.html";
-  const file = name === "index.html" ? join(here, name) : join(built, name);
-  if (!types[extname(name)] || name.includes("/") || !existsSync(file)) {
-    response.writeHead(404).end();
-    return;
-  }
-  response.writeHead(200, { "content-type": types[extname(name)] }).end(readFileSync(file));
-});
-// Port 0 is any free port.
-await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
-const origin = `http://127.0.0.1:${server.address().port}`;
-
-/** Runs in the page before its scripts: counts what the host does and can make it fail. */
+/** Runs in the page before its scripts and counts what the host does. */
 function instrument({ adapter }) {
-  const seen = {
-    frameTime: 0, draws: [], devices: [], deviceTime: 0, contexts: [], pastes: 0, kept: null,
-    changes: 0, adapter, killNext: 0, loseInNextShader: false, webgl: null,
-  };
+  const seen = { frames: 0, asked: 0, kept: null, devices: [], webgl: null, stretched: 0 };
   window.seen = seen;
-  addEventListener("paste", () => seen.pastes++);
-  // The host has seen the key before it gets here.
   addEventListener("keydown", (event) => { seen.kept = event.defaultPrevented; });
+  addEventListener("wheel", (event) => { seen.kept = event.defaultPrevented; });
+  const request = window.requestAnimationFrame;
+  window.requestAnimationFrame = (run) => {
+    seen.asked++;
+    return request.call(window, run);
+  };
   const wrap = (type, name, make) => {
     if (type) type.prototype[name] = make(type.prototype[name]);
   };
-  const frame = window.requestAnimationFrame;
-  window.requestAnimationFrame = (callback) => {
-    seen.frameTime = performance.now();
-    return frame.call(window, callback);
+  const counted = (original) => function (...args) {
+    seen.frames++;
+    return original.apply(this, args);
   };
+  wrap(CanvasRenderingContext2D, "putImageData", counted);
+  wrap(window.GPUQueue, "submit", counted);
+  wrap(WebGL2RenderingContext, "drawArraysInstanced", counted);
   wrap(window.GPU, "requestAdapter", (original) => async function (...args) {
-    return seen.adapter ? original.apply(this, args) : null;
+    return adapter ? original.apply(this, args) : null;
   });
   wrap(window.GPUAdapter, "requestDevice", (original) => async function (...args) {
     const device = await original.apply(this, args);
     seen.devices.push(device);
-    seen.deviceTime = performance.now();
-    if (seen.killNext > 0) {
-      seen.killNext--;
-      device.destroy();
-    }
     return device;
-  });
-  wrap(window.GPUQueue, "submit", (original) => function (...args) {
-    seen.draws.push(performance.now());
-    return original.apply(this, args);
   });
   wrap(HTMLCanvasElement, "getContext", (original) => function (kind, ...args) {
     const context = original.call(this, kind, ...args);
-    if (this.id === "rxui") {
-      if (!seen.contexts.includes(kind)) seen.contexts.push(kind);
-      // A lost context gives no extensions, so ask now.
-      if (kind === "webgl2") seen.webgl ??= context.getExtension("WEBGL_lose_context");
-    }
+    // A lost context gives no extensions, so ask now.
+    if (kind === "webgl2" && context) seen.webgl ??= context.getExtension("WEBGL_lose_context");
     return context;
-  });
-  for (const name of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) {
-    wrap(WebGL2RenderingContext, name, (original) => function (...args) {
-      if (!this.isContextLost()) seen.draws.push(performance.now());
-      return original.apply(this, args);
-    });
-  }
-  wrap(WebGL2RenderingContext, "createShader", (original) => function (...args) {
-    if (seen.loseInNextShader) {
-      seen.loseInNextShader = false;
-      seen.webgl.loseContext();
-    }
-    return original.apply(this, args);
   });
 }
 
-const FIRST = 0, SECOND = 1, TASKS = 2, FOCUS_SECOND = 3, LEAVE = 4, LABEL = 5;
-
-/** One page with a mounted view, and what the checks do with it. */
+const FIRST = 25, SECOND = 65, BUTTON = 105, LIST = 200;
 class Check {
-  constructor(page) {
+  constructor(page, backend) {
     this.page = page;
+    this.backend = backend;
   }
   run(f, argument) {
     return this.page.evaluate(f, argument);
   }
-  /** Clicks a row of the view. */
-  async click(row) {
-    const canvas = await this.page.locator("#rxui").boundingBox();
-    await this.page.mouse.click(canvas.x + 60, canvas.y + 25 + 40 * row);
-  }
-  press(...keys) {
-    return keys.reduce((before, key) => before.then(() => this.page.keyboard.press(key)),
-      Promise.resolve());
-  }
-  async state() {
-    const [first, second, keys, shared, local, theme] = await this.run(() => page.state());
-    return { first, second, keys: +keys, shared: +shared, local: +local, theme };
-  }
-  /** Waits until the state of the view has these values. */
-  async expect(values) {
-    const end = Date.now() + 5000;
-    for (;;) {
-      const state = await this.state();
-      if (Object.entries(values).every(([key, value]) => state[key] === value)) return state;
-      if (Date.now() > end) {
-        throw new Error(`expected ${JSON.stringify(values)}, got ${JSON.stringify(state)}`);
-      }
-      await this.pause(20);
-    }
-  }
-  /** Holds a key for a press and three repeats. */
-  async hold(key) {
-    for (let i = 0; i < 4; i++) await this.page.keyboard.down(key);
-    await this.page.keyboard.up(key);
-  }
-  /** Checks whether the view keeps a key from the browser. */
-  async keeps(key, kept) {
-    await this.press(key);
-    equal(`${key} kept from the browser`, await this.run(() => seen.kept), kept);
-  }
-  async focusOn(id) {
-    equal("focused element", await this.run(() => document.activeElement.id), id);
-  }
-  async focusInView() {
-    const id = await this.run(() => document.activeElement.id);
-    if (id === "outside" || id === "after") throw new Error(`the focus moved to "${id}"`);
-  }
-  /** Checks that nothing changes the state for a moment. */
-  async stays(values) {
-    await this.pause(200);
-    await this.expect(values);
-  }
-  // Not the default polling, which would request the animation frames that `idle` counts.
-  async until(what, f, argument) {
-    await this.page.waitForFunction(f, argument, { polling: 20, timeout: 10_000 })
-      .catch(() => { throw new Error(`waited in vain: ${what}`); });
-  }
-  pause(ms) {
-    return this.page.waitForTimeout(ms);
-  }
-  now() {
-    return this.run(() => performance.now());
-  }
-  drawnAfter(time) {
-    return this.until("a new frame", (time) => seen.draws.some((draw) => draw > time), time);
-  }
   /**
-   * Checks that the view stops requesting frames, after a last animation. A caret that still
-   * blinks requests one every 0.5 s.
-   */
-  idle() {
-    return this.until("a page that requests no frames", () =>
-      performance.now() - seen.frameTime > 700);
-  }
-  /** Checks that the view took no harm: it kept its text, takes input and draws. */
-  async works(text) {
-    await this.expect({ first: text });
-    const time = await this.now();
-    await this.click(FIRST);
-    await this.press("End", "!");
-    await this.expect({ first: `${text}!` });
-    await this.drawnAfter(time);
-  }
-  /**
-   * The browser's own accessibility tree, as `role "name" = value [states]` with the names of
-   * children left out. This is what the browser hands to a screen reader.
+   * The accessibility tree of the browser, as `role "name" = value [states]`. This is what it
+   * gives to a screen reader.
    */
   async tree() {
     this.devtools ??= await this.page.context().newCDPSession(this.page);
     const { nodes } = await this.devtools.send("Accessibility.getFullAXTree");
-    const states = ["checked", "expanded", "disabled", "invalid", "level", "live", "roledescription",
-      "keyshortcuts", "valuemin", "valuemax"];
-    const plain = ["none", "generic", "StaticText", "InlineTextBox"];
+    const states = ["checked", "pressed", "expanded", "disabled", "invalid", "level", "live",
+      "selected", "modal", "multiline", "readonly", "valuemin", "valuemax", "sort", "focused"];
+    const plain = ["none", "generic", "StaticText", "InlineTextBox", "LineBreak"];
     const known = new Map(nodes.map((node) => [node.nodeId, node]));
     // The browser lists them level by level; readers go from child to child.
-    const inOrder = (node) =>
-      [node, ...(node.childIds ?? []).filter((id) => known.has(id))
-        .flatMap((id) => inOrder(known.get(id)))];
+    const inOrder = (node) => [node, ...(node.childIds ?? []).filter((id) => known.has(id))
+      .flatMap((id) => inOrder(known.get(id)))];
     return inOrder(nodes[0]).filter((node) => !node.ignored).map((node) => {
       const properties = (node.properties ?? []).filter(({ name, value }) =>
-        states.includes(name) && value.value !== "false" && value.value !== false);
+        states.includes(name) && ![undefined, "false", false].includes(value.value));
+      const { role, name, value, description } = node;
       return {
-        role: node.role.value,
-        name: node.name?.value ?? "",
-        text: [
-          node.role.value,
-          JSON.stringify(node.name?.value ?? ""),
-          ...(node.value ? [`= ${node.value.value}`] : []),
-          ...(node.description?.value ? [`(${node.description.value})`] : []),
+        role: role.value,
+        name: name?.value ?? "",
+        text: [role.value, JSON.stringify(name?.value ?? ""),
+          ...(value ? [`= ${value.value}`] : []),
+          ...(description?.value ? [`(${description.value})`] : []),
           ...properties.map(({ name, value }) => `${name}:${value.value}`),
         ].join(" "),
-        plain: plain.includes(node.role.value),
+        plain: plain.includes(role.value),
       };
     });
   }
-  /** Checks one node of the accessibility tree. */
-  async reads(text) {
-    const end = Date.now() + 5000;
+  async click(y, x = 40) {
+    const canvas = await this.page.locator("#rxui").boundingBox();
+    await this.page.mouse.click(canvas.x + x, canvas.y + y);
+  }
+  async move(y, x = 40) {
+    const canvas = await this.page.locator("#rxui").boundingBox();
+    await this.page.mouse.move(canvas.x + x, canvas.y + y);
+  }
+  async press(...keys) {
+    for (const key of keys) await this.page.keyboard.press(key);
+  }
+  async expect(first, second, clicks) {
+    const expected = JSON.stringify([first, second, String(clicks)]);
+    const end = Date.now() + 3000;
     for (;;) {
-      const tree = (await this.tree()).filter((node) => !node.plain).map((node) => node.text);
-      if (tree.includes(text)) return;
-      if (Date.now() > end) throw new Error(`no ${text} in:\n${tree.join("\n")}`);
+      const state = JSON.stringify(await this.run(() => page.state()));
+      if (state === expected) return;
+      if (Date.now() > end) throw new Error(`expected ${expected}, got ${state}`);
       await this.pause(20);
     }
   }
-  /** Role, name and text of the control that a screen reader is told has the focus. */
-  focused() {
-    return this.run(() => {
-      const holder = document.activeElement;
-      const target = document.getElementById(holder.getAttribute("aria-activedescendant"));
-      return target && [target.role ?? "slider", target.ariaLabel, target.textContent];
+  /** Collects what the view `native` hears until it heard `last`. */
+  async hears(last) {
+    const heard = [];
+    const end = Date.now() + 3000;
+    for (;;) {
+      heard.push(...await this.run(() => page.log()));
+      if (heard.includes(last)) return heard;
+      if (Date.now() > end) throw new Error(`no ${last} in ${JSON.stringify(heard)}`);
+      await this.pause(20);
+    }
+  }
+  async focus(id) {
+    const now = await this.run(() => document.activeElement.id);
+    equal("focused element", now, id);
+  }
+  async holder(expected) {
+    const now = await this.run(() => {
+      const element = document.activeElement;
+      return element.id || element.localName;
     });
+    equal("focused element", now, expected);
   }
-  async focusReads(expected) {
-    const text = JSON.stringify(expected);
-    await this.until(`the focus on ${text}`, (text) => {
-      const target = document.getElementById(
-        document.activeElement.getAttribute("aria-activedescendant"));
-      return JSON.stringify(target && [target.role ?? "slider", target.ariaLabel,
-        target.textContent]) === text;
-    }, text);
+  pause(ms) {
+    return this.page.waitForTimeout(ms);
   }
-  /** Does something to an element of the mirror, as assistive technology would. */
-  assist(role, name, action) {
-    return this.page.getByRole(role, { name }).evaluate(action);
+  frames() {
+    return this.run(() => seen.frames);
   }
-  async controls(expected) {
-    await this.until(`controls ${expected}`,
-      (expected) => JSON.stringify(page.controls()) === expected, JSON.stringify(expected));
+  async drawsAfter(what, action) {
+    const before = await this.frames();
+    await action();
+    await this.page.waitForFunction((before) => seen.frames > before, before,
+      { polling: 20, timeout: 3000 }).catch(() => { throw new Error(`no frame after ${what}`); });
   }
-  /** Counts the changes of the mirror from now on. */
-  watch() {
-    return this.run(() => {
-      seen.changes = 0;
-      new MutationObserver((changes) => { seen.changes += changes.length; }).observe(
-        document.getElementById("rxui-rxui-0"),
-        { attributes: true, characterData: true, childList: true, subtree: true });
-    });
-  }
-  changes() {
-    return this.run(() => seen.changes);
-  }
-  /** Checks that the mirror lies on the canvas. */
-  async aligned(what) {
-    await this.until(`the mirror on ${what}`, () => {
-      const [canvas, mirror] = ["rxui", "rxui-rxui-0"].map((id) =>
-        document.getElementById(id).getBoundingClientRect());
-      return Math.abs(canvas.x - mirror.x) < 1 && Math.abs(canvas.y - mirror.y) < 1;
-    });
-  }
-  async notBlank() {
+  /** Pixels of the canvas as they are on the page, in device pixels: a list of [x, y] to colors. */
+  async colors(...places) {
     const picture = (await this.page.locator("#rxui").screenshot()).toString("base64");
-    const colors = await this.run(async (picture) => {
+    return this.run(async ([picture, places]) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${picture}`;
+      await image.decode();
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      return places.map(([x, y]) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)]);
+    }, [picture, places]);
+  }
+  /** A part of the canvas as a PNG in base64. */
+  async picture(clip) {
+    const box = await this.page.locator("#rxui").boundingBox();
+    const picture = await this.page.screenshot({ clip: {
+      x: box.x + clip.x, y: box.y + clip.y, width: clip.width, height: clip.height } });
+    return picture.toString("base64");
+  }
+  /** How many colors a part of the canvas has. */
+  async variety(clip) {
+    const picture = await this.picture(clip);
+    return this.run(async (picture) => {
       const image = new Image();
       image.src = `data:image/png;base64,${picture}`;
       await image.decode();
@@ -297,15 +182,10 @@ class Check {
       const { data } = context.getImageData(0, 0, image.width, image.height);
       return new Set(new Uint32Array(data.buffer)).size;
     }, picture);
+  }
+  async notBlank() {
+    const colors = await this.variety({ x: 0, y: 0, width: 200, height: 100 });
     if (colors < 10) throw new Error(`the canvas has only ${colors} colors`);
-  }
-  loseContext() {
-    return this.run(() => seen.webgl.loseContext());
-  }
-  async restoreContext() {
-    const time = await this.now();
-    await this.run(() => seen.webgl.restoreContext());
-    return time;
   }
 }
 function equal(what, actual, expected) {
@@ -313,536 +193,412 @@ function equal(what, actual, expected) {
     throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
   }
 }
-const readClipboard = () => navigator.clipboard.readText();
-const LOST_AGAIN = /^rxui: the graphics device was lost again/;
-const WEBGL = { adapter: false };
-const CONTROLS = { hash: "#controls" };
 
-// Name, steps and options. `errors` are the console errors that belong to the case.
+// Name, steps and options. All run with each backend unless `only` names some. Those with
+// `together` use nothing that other pages share.
 const cases = [
-  ["tasks and sleep redraw without input", async (t) => {
-    const clicked = await t.now();
-    await t.click(TASKS);
-    // Asking for the state could draw a frame too, so only look at the frames.
-    await t.drawnAfter(clicked + 600);
-    await t.expect({ shared: 1, local: 1 });
-    await t.idle();
+  ["a click reaches the button, and the page is idle after it", async (t) => {
+    await t.notBlank();
+    await t.drawsAfter("a click", () => t.click(BUTTON));
+    await t.expect("first", "second", 1);
+    await t.pause(300);
+    const before = await t.run(() => seen.asked);
+    await t.pause(700);
+    equal("frames of an idle page", await t.run(() => seen.asked) - before, 0);
   }],
-  ["copy, cut, paste and undo", async (t) => {
+  ["typing and selecting", async (t) => {
+    await t.click(FIRST);
+    await t.holder("rxui-rxui-field");
+    await t.press("End", "a", "B", "Space", "2");
+    await t.expect("firstaB 2", "second", 0);
+    await t.press("Backspace", "ArrowLeft", "Shift+Home", "x");
+    await t.expect("x ", "second", 0);
+    await t.press("ControlOrMeta+a", "y");
+    await t.expect("y", "second", 0);
+  }],
+  ["copy, cut and paste", async (t) => {
     await t.click(FIRST);
     await t.press("ControlOrMeta+a", "ControlOrMeta+c");
-    equal("copied text", await t.run(readClipboard), "first text");
+    equal("copied text", await t.run(() => navigator.clipboard.readText()), "first");
     await t.click(SECOND);
     await t.press("End", "ControlOrMeta+v");
-    await t.expect({ second: "secondfirst text" });
-    await t.press("ControlOrMeta+z");
-    await t.expect({ second: "second" });
+    await t.expect("first", "secondfirst", 0);
     await t.press("ControlOrMeta+a", "ControlOrMeta+x");
-    await t.expect({ second: "" });
-    equal("cut text", await t.run(readClipboard), "second");
-    await t.press("ControlOrMeta+v");
-    const state = await t.expect({ first: "first text", second: "second" });
-    if (state.keys === 0) throw new Error("the key listener of the root saw no key");
-  }, { clipboard: true }],
-  ["paste without text changes nothing", async (t) => {
-    await t.run(async () => {
-      const canvas = new OffscreenCanvas(4, 4);
-      canvas.getContext("2d").fillRect(0, 0, 4, 4);
-      const image = await canvas.convertToBlob();
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": image })]);
-    });
-    await t.click(FIRST);
-    await t.press("ControlOrMeta+a", "ControlOrMeta+v");
-    await t.until("the paste event", () => seen.pastes === 1);
-    await t.stays({ first: "first text" });
-    await t.press("x");
-    await t.expect({ first: "x" });
-  }, { clipboard: true }],
-  ["composition", async (t) => {
+    await t.expect("first", "", 0);
+    equal("cut text", await t.run(() => navigator.clipboard.readText()), "secondfirst");
+  }],
+  ["an input method composes", async (t) => {
     const input = await t.page.context().newCDPSession(t.page);
     const compose = (text) => input.send("Input.imeSetComposition",
       { text, selectionStart: text.length, selectionEnd: text.length });
     await t.click(FIRST);
     await t.press("End");
-    await compose("か");
-    await compose("かん");
-    await t.stays({ first: "first text" });
+    await t.drawsAfter("a composition", () => compose("かん"));
+    await t.expect("first", "second", 0);
     await input.send("Input.insertText", { text: "漢" });
-    await t.expect({ first: "first text漢" });
+    await t.expect("first漢", "second", 0);
+    // Without keys, as from a software keyboard.
+    await t.page.keyboard.insertText("字");
     await t.press("!");
-    await t.click(SECOND);
-    await t.press("End", "?");
-    await t.expect({ first: "first text漢!", second: "second?" });
+    await t.expect("first漢字!", "second", 0);
   }],
-  ["focus moved by the page", async (t) => {
-    await t.click(FIRST);
-    await t.press("End", "a");
-    await t.expect({ first: "first texta" });
-    await t.run(() => document.getElementById("outside").focus());
-    await t.press("b");
-    await t.stays({ first: "first texta" });
-    await t.idle();
-    await t.run(() => document.getElementById("rxui").focus());
-    await t.press("c");
-    await t.expect({ first: "first textac" });
+  ["the wheel scrolls the list, and then the page", async (t) => {
+    await t.move(LIST);
+    const list = { x: 10, y: 140, width: 300, height: 140 };
+    const before = await t.picture(list);
+    // The row under the pointer does not change its look.
+    if (await t.picture(list) !== before) throw new Error("the list changes by itself");
+    await t.drawsAfter("the wheel", () => t.page.mouse.wheel(0, 47));
+    equal("wheel kept from the page", await t.run(() => seen.kept), true);
+    equal("scroll of the page", await t.run(() => scrollY), 0);
+    if (await t.picture(list) === before) throw new Error("the list did not move");
+    // Back at the start, the picture has to be the same again.
+    await t.drawsAfter("the wheel", () => t.page.mouse.wheel(0, -47));
+    if (await t.picture(list) !== before) throw new Error("the list came back with other pixels");
+    // Above the button, nothing scrolls.
+    await t.move(BUTTON);
+    await t.page.mouse.wheel(0, 50);
+    await t.page.waitForFunction(() => scrollY > 0, null, { timeout: 3000 });
+    equal("wheel kept from the page", await t.run(() => seen.kept), false);
   }],
-  ["canvas focused before the mount", async (t) => {
-    await t.click(FIRST);
-    await t.press("End");
-    // Unlike a key press, this needs the host's text field to have the focus.
-    await t.page.keyboard.insertText("漢");
-    await t.expect({ first: "first text漢" });
-  }, { hash: "#focused" }],
-  ["focus moved by the application", async (t) => {
-    await t.click(FOCUS_SECOND);
-    await t.press("End", "a");
-    await t.expect({ second: "seconda" });
-    for (const [leave, text] of [
-      [() => t.click(LEAVE), "first text"],
-      [() => t.run(() => page.leave_in_update()), "first text!"],
-    ]) {
-      await t.click(FIRST);
-      await leave();
-      equal("focused element", await t.run(() => document.activeElement.id), "outside");
-      await t.press("b");
-      await t.stays({ first: text, second: "seconda" });
-      await t.idle();
-      await t.works(text);
-    }
-  }],
-  ["held Tab and Space stay in the view", async (t) => {
-    await t.click(FIRST);
-    await t.hold("Tab");
-    await t.focusInView();
-    await t.click(TASKS);
-    await t.expect({ shared: 1 });
-    await t.hold("Space");
-    await t.expect({ shared: 2 });
-    await t.stays({ shared: 2 });
-    equal("scroll position", await t.run(() => scrollY), 0);
-  }],
-  ["Tab enters and leaves the view at both ends", async (t) => {
-    // Two inputs and three buttons.
-    await t.run(() => document.getElementById("outside").focus());
-    for (const [key, start, first, end] of [
-      ["Tab", "a", "first texta", "after"],
-      ["Shift+Tab", "", "first texta", "outside"],
-      ["Tab", "b", "first textab", "after"],
-    ]) {
-      for (let stop = 0; stop < 5; stop++) {
-        await t.press(key);
-        await t.focusInView();
-        if (stop === 0 && start) await t.press("End", start);
+  ["a finger scrolls the list and does not click", async (t) => {
+    const input = await t.page.context().newCDPSession(t.page);
+    const box = await t.page.locator("#rxui").boundingBox();
+    const touch = (type, y) => input.send("Input.dispatchTouchEvent", { type,
+      touchPoints: type === "touchEnd" ? [] : [{ x: box.x + 40, y: box.y + y }] });
+    await touch("touchStart", LIST);
+    await t.drawsAfter("a finger", async () => {
+      await touch("touchMove", LIST - 20);
+      await touch("touchMove", LIST - 60);
+    });
+    await touch("touchEnd");
+    // It starts on the button and leaves it.
+    await touch("touchStart", BUTTON);
+    await touch("touchMove", BUTTON + 30);
+    await touch("touchMove", BUTTON);
+    await touch("touchEnd");
+    await t.expect("first", "second", 0);
+    await touch("touchStart", BUTTON);
+    await touch("touchEnd");
+    await t.expect("first", "second", 1);
+  }, { touch: true }],
+  ["a new size is drawn before the page shows it", async (t) => {
+    // The picture must have the new size when the browser paints, not one frame later.
+    const sizes = await t.run(async () => {
+      const canvas = document.getElementById("rxui");
+      const sizes = [];
+      for (const width of [410, 333, 520]) {
+        canvas.style.width = `${width}px`;
+        // Observers run after these frames, and before the paint. So the next task sees it.
+        await new Promise((next) => requestAnimationFrame(() => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = next;
+          channel.port2.postMessage(null);
+        }));
+        sizes.push(canvas.width / devicePixelRatio);
       }
-      await t.expect({ first });
-      await t.press(key);
-      await t.focusOn(end);
-      await t.idle();
-    }
-  }],
-  ["Tab passes a view with one control", async (t) => {
-    await t.click(FIRST);
-    for (const [key, end] of [["Tab", "after"], ["Shift+Tab", "outside"]]) {
-      await t.press(key);
-      await t.focusOn(end);
-      await t.press(key === "Tab" ? "Shift+Tab" : "Tab");
-      await t.focusInView();
-    }
-    await t.press("End", "?");
-    await t.works("first text?");
-  }, { hash: "#single" }],
-  ["read-only text leaves the page its keys", async (t) => {
-    await t.click(LABEL);
-    for (const key of ["Escape", "Backspace", "Enter", "x"]) await t.keeps(key, false);
-    await t.keeps("ControlOrMeta+a", true);
-    // Chromium ignores keys that scroll until a new page has settled.
-    await t.pause(500);
-    for (const key of ["Space", "PageDown"]) {
-      await t.run(() => scrollTo(0, 0));
-      // Clicks on another row in between, or two fast clicks would select a word.
-      await t.click(FIRST);
-      await t.click(LABEL);
-      await t.press(key);
-      await t.until(`${key} scrolls the page`, () => scrollY > 0);
-    }
-  }],
-  ["cancelled clipboard request", async (t) => {
-    await t.run(() => {
-      navigator.clipboard.readText = () => Promise.reject(new Error("refused by the check"));
-      page.cancel_paste();
+      return sizes;
     });
-    // The browser reports an unhandled rejection a little later.
-    await t.pause(200);
-  }],
-  ["accessibility: roles, names and states", async (t) => {
-    for (const text of [
-      'group "Demo"',
-      'heading "Settings" level:1',
-      'button "Save" (Writes the file) keyshortcuts:Control+S',
-      'checkbox "Wrap lines"',
-      'slider "Volume" = 0 valuemin:0 valuemax:10',
-      'textbox "Name" = first text',
-      'textbox "Secret"',
-      'link "manual"',
-      'list "Items"',
-    ]) await t.reads(text);
-    // A sentence keeps its order around the link.
-    const texts = (await t.tree()).filter((node) => node.role === "StaticText");
-    const names = texts.map((node) => node.name);
-    const at = names.indexOf("Read the ");
-    equal("sentence", names.slice(at, at + 3), ["Read the ", "manual", " first."]);
-    equal("hidden text field", (await t.tree()).filter((n) => n.role === "textbox").length, 2);
-    await t.aligned("the canvas");
-    equal("sizes", ...await t.run(() => ["rxui", "rxui-rxui-0"].map((id) => {
-      const { width, height } = document.getElementById(id).getBoundingClientRect();
-      return [width, height];
-    })));
-    const item = t.page.getByRole("listitem").nth(2);
-    equal("position", await item.evaluate((e) => [e.ariaPosInSet, e.ariaSetSize]), ["3", "50"]);
-    // The box of an element is where the canvas shows it.
-    const box = await t.page.getByRole("checkbox").boundingBox();
-    await t.page.mouse.click(box.x + 8, box.y + box.height / 2);
-    await t.reads('checkbox "Wrap lines" checked:true');
-  }, CONTROLS],
-  ["accessibility: controls made of parts", async (t) => {
-    const right = t.page.getByRole("radio", { name: "Right" });
-    equal("position", await right.evaluate((e) => [e.ariaPosInSet, e.ariaSetSize]), ["2", "2"]);
-    const status = t.page.getByRole("status");
-    equal("status", await status.evaluate((e) => [e.textContent, e.ariaDescription]),
-      ["Saved. Undo now", null]);
-    await t.reads('button "Details" expanded:true');
-    // Its name is a text that the button keeps to itself.
-    await t.reads('group "Details"');
-  }, { hash: "#parts" }],
-  ["accessibility: the mirror follows the canvas", async (t) => {
-    const style = (css) => t.run((css) => {
-      document.getElementById("rxui").style.cssText += css;
-    }, css);
-    await style("margin: 0 auto");
-    await t.page.setViewportSize({ width: 900, height: 400 });
-    await t.aligned("a centred canvas in a wider window");
-    for (const position of ["fixed", "sticky"]) {
-      await style(`position: ${position}; top: 0`);
-      await t.run(() => scrollTo(0, 500));
-      await t.aligned(`a ${position} canvas`);
-      await t.run(() => scrollTo(0, 0));
-      await t.aligned(`a ${position} canvas, scrolled back`);
-    }
-    await style("position: static");
-    await t.run(() => {
-      document.body.style.cssText = "transform: scale(2.5); transform-origin: 10px 0";
-      page.save();
-    });
-    await t.aligned("a scaled canvas");
-    // A scroll container that is not the containing block of the mirror.
-    await t.run(() => {
-      document.body.style.cssText = "";
-      const area = document.createElement("main");
-      area.style.cssText = "height: 200px; overflow: auto";
-      area.append(...document.body.children);
-      document.body.append(area);
-      area.scrollTop = 60;
-    });
-    await t.aligned("a canvas in a scroll container");
-  }, CONTROLS],
-  ["accessibility: focus follows Tab", async (t) => {
-    await t.run(() => document.getElementById("outside").focus());
-    const stops = [
-      ["button", "Save", ""],
-      ["checkbox", "Wrap lines", "Wrap lines"],
-      ["slider", "Volume", ""],
-      ["textbox", "Name", "first text"],
-      null,
-      ["link", null, "manual"],
-      ["button", "Old", ""],
-    ];
-    for (const stop of stops) {
-      await t.press("Tab");
-      await t.focusReads(stop);
-      // The browser has it on the canvas or the text field, never on the mirror.
-      equal("mirror has the focus", await t.run(() =>
-        document.getElementById("rxui-rxui-0").contains(document.activeElement)), false);
-    }
-    await t.press("Tab");
-    await t.focusOn("after");
-    await t.press("Shift+Tab");
-    await t.focusReads(stops.at(-1));
-    for (const stop of stops.slice(0, -1).reverse()) {
-      await t.press("Shift+Tab");
-      await t.focusReads(stop);
-    }
-    await t.press("Shift+Tab");
-    await t.focusOn("outside");
-    await t.idle();
-  }, CONTROLS],
-  ["accessibility: actions", async (t) => {
-    await t.assist("button", "Save", (e) => e.click());
-    await t.controls(["1", "false", "0", "", "0"]);
-    // The answer is there at once.
-    equal("saves", await t.assist("button", "Save", (e) => {
-      e.click();
-      return e.nextSibling.textContent;
-    }), "Saved 2 times");
-    await t.assist("checkbox", "Wrap lines", (e) => e.click());
-    await t.assist("link", "manual", (e) => e.click());
-    await t.controls(["2", "true", "0", "", "1"]);
-    const up = (e) => {
-      e.stepUp();
-      for (const name of ["input", "change"]) e.dispatchEvent(new Event(name, { bubbles: true }));
-      return e.value;
-    };
-    equal("volume", await t.assist("slider", "Volume", up), "1");
-    await t.controls(["2", "true", "1", "", "1"]);
-    await t.run(() => page.lock());
-    equal("refused volume", await t.assist("slider", "Volume", up), "1");
-    // Focus from outside the view, inside it, and to text.
-    await t.run(() => document.getElementById("outside").focus());
-    await t.assist("button", "Save", (e) => e.focus());
-    await t.focusOn("rxui");
-    await t.focusReads(["button", "Save", ""]);
-    await t.press("Enter");
-    await t.controls(["3", "true", "1", "", "1"]);
-    await t.assist("checkbox", "Wrap lines", (e) => e.focus());
-    await t.focusOn("rxui");
-    await t.focusReads(["checkbox", "Wrap lines", "Wrap lines"]);
-    await t.assist("textbox", "Name", (e) => e.focus());
-    await t.focusReads(["textbox", "Name", "first text"]);
-    await t.press("End");
-    await t.page.keyboard.insertText("漢");
-    await t.expect({ first: "first text漢" });
-    await t.focusReads(["textbox", "Name", "first text漢"]);
-  }, CONTROLS],
-  ["accessibility: changed and removed elements", async (t) => {
-    await t.watch();
-    await t.run(() => page.save());
-    await t.reads('button "Save" (Writes the file) keyshortcuts:Control+S');
-    await t.until("the new text", () =>
-      document.getElementById("rxui-rxui-0").textContent.includes("Saved 1 times"));
-    // The text itself, or a live region stays silent.
-    equal("changes", await t.changes(), 1);
-    await t.assist("button", "Old", (e) => e.focus());
-    await t.focusReads(["button", "Old", ""]);
-    await t.press("Enter");
-    await t.until("the removal", () => !document.querySelector('[aria-label="Old"]'));
-    equal("focus on a removed element", await t.focused(), null);
-    // Content that the page adds moves both.
-    await t.run(() => document.body.prepend(document.createElement("h1"), "Text above"));
-    await t.aligned("a canvas that the page moved");
-  }, CONTROLS],
-  ["accessibility: a password stays in the view", async (t) => {
-    await t.assist("textbox", "Secret", (e) => e.focus());
-    await t.page.keyboard.type("hunter2");
-    await t.controls(["0", "false", "0", "hunter2", "0"]);
-    await t.reads('textbox "Secret" = •••••••');
-    const field = await t.run(() => {
-      const { type, value, ariaLabel, attributes } = document.activeElement;
-      return [type, value, ariaLabel, "aria-activedescendant" in attributes, "role" in attributes];
-    });
-    equal("focused field", field, ["password", "", "Secret", false, false]);
-    for (const text of [await t.page.content(), JSON.stringify(await t.tree())]) {
-      if (text.includes("hunter2")) throw new Error("the password is in the page");
-    }
-    const leaks = () => t.run(() => document.documentElement.outerHTML.includes("hunter2"));
-    const frames = () => t.run(() => new Promise((done) =>
-      requestAnimationFrame(() => requestAnimationFrame(done))));
-    for (const hide of [false, true]) {
-      // Changes of the focused field never wait.
-      await t.assist("button", "Save", (e) => e.focus());
-      await t.run(() => page.reveal(true));
-      await t.reads('textbox "Secret" = hunter2');
-      await t.run(async (hide) => {
-        // This update would make a later one wait.
-        page.save();
-        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-        if (hide) document.getElementById("rxui").style.display = "none";
-        page.reveal(false);
-      }, hide);
-      await frames();
-      equal(`leak with a hidden canvas: ${hide}`, await leaks(), false);
-      await t.run(() => { document.getElementById("rxui").style.display = ""; });
-      await t.reads('textbox "Secret" = •••••••');
-    }
-  }, CONTROLS],
-  ["accessibility: scrolling settles on the exact place", async (t) => {
-    const list = await t.page.getByRole("list").boundingBox();
-    await t.page.mouse.move(list.x + 20, list.y + 10);
-    await t.idle();
-    await t.watch();
-    for (let i = 0; i < 30; i++) await t.page.mouse.wheel(0, 40);
-    await t.idle();
-    const gap = await t.run(() => {
-      const list = document.querySelector('[role="list"]').getBoundingClientRect();
-      const last = [...document.querySelectorAll('[role="listitem"]')].at(-1);
-      return Math.abs(list.bottom - last.getBoundingClientRect().bottom);
-    });
-    if (gap > 1) throw new Error(`the last item is ${gap} px off`);
-  }, CONTROLS],
-  ["accessibility: no work without a change", async (t) => {
-    await t.assist("textbox", "Name", (e) => e.focus());
-    await t.focusReads(["textbox", "Name", "first text"]);
-    await t.pause(200);
-    await t.watch();
-    // The caret blinks and the pointer lights up controls.
-    const time = await t.now();
-    await t.page.mouse.move(60, 80);
-    await t.page.mouse.move(60, 100);
-    await t.pause(1100);
-    await t.drawnAfter(time + 500);
-    equal("changes", await t.changes(), 0);
-    await t.run(() => document.getElementById("outside").focus());
-    await t.idle();
-    equal("changes", await t.changes(), 0);
-  }, CONTROLS],
-  ["accessibility: nothing is left after unmounting", async (t) => {
-    await t.press("Tab", "Tab");
-    await t.focusReads(["button", "Save", ""]);
-    await t.run(() => page.unmount());
-    equal("elements", await t.run(() =>
-      [...document.body.children].map((e) => e.id || e.localName)),
-      ["outside", "rxui", "after", "script"]);
-    equal("canvas attributes", await t.run(() => {
-      const names = document.getElementById("rxui").getAttributeNames();
-      return names.filter((name) => !["width", "height", "style"].includes(name))
-        .map((name) => [name, document.getElementById("rxui").getAttribute(name)]);
-    }), [["id", "rxui"], ["tabindex", "0"], ["role", "img"], ["aria-label", "Demo"]]);
-  }, CONTROLS],
-  ["accessibility: switched off", async (t) => {
-    equal("mirror", await t.run(() => document.getElementById("rxui-rxui-0")), null);
-    equal("role", await t.run(() => document.getElementById("rxui").role), "img");
-    await t.works("first text");
-  }, { hash: "#silent" }],
-  ["theme", async (t) => {
-    await t.expect({ theme: "light" });
-    const time = await t.now();
-    await t.page.emulateMedia({ colorScheme: "dark" });
-    await t.drawnAfter(time);
-    await t.expect({ theme: "dark" });
-    await t.run(() => page.choose_light());
-    await t.expect({ theme: "light" });
-    await t.page.emulateMedia({ colorScheme: "light" });
-    await t.page.emulateMedia({ colorScheme: "dark" });
-    await t.stays({ theme: "light" });
-  }],
-  ["WebGPU: draws, and again after a lost device", async (t) => {
+    equal("widths after one frame", sizes, [410, 333, 520]);
     await t.notBlank();
-    const time = await t.now();
-    await t.run(() => seen.devices[0].destroy());
-    await t.drawnAfter(time);
-    await t.works("first text");
-    equal("devices", await t.run(() => seen.devices.length), 2);
-    equal("contexts", await t.run(() => seen.contexts), ["webgpu"]);
-  }],
-  ["WebGPU: second loss during recovery", async (t) => {
-    await t.run(() => {
-      seen.killNext = 1;
-      seen.devices[0].destroy();
-    });
-    await t.until("a third device", () => seen.devices.length === 3);
-    await t.drawnAfter(await t.run(() => seen.deviceTime));
-    await t.works("first text");
-    equal("devices", await t.run(() => seen.devices.length), 3);
-  }, { errors: [LOST_AGAIN] }],
-  ["WebGPU: no adapter for a while", async (t) => {
-    await t.run(() => {
-      seen.adapter = false;
-      seen.devices[0].destroy();
-    });
-    await t.click(FIRST);
-    await t.press("End", "a");
-    await t.expect({ first: "first texta" });
-    await t.run(() => document.getElementById("outside").focus());
-    await t.idle();
-    const time = await t.now();
-    await t.run(() => { seen.adapter = true; });
-    await t.drawnAfter(time);
-    await t.works("first texta");
-    equal("contexts", await t.run(() => seen.contexts), ["webgpu"]);
-  }, { errors: [/^rxui: graphics setup failed: could not request a GPU adapter/] }],
-  ["WebGL2: draws without an adapter, and again after a lost context", async (t) => {
-    await t.notBlank();
-    await t.loseContext();
+    await t.click(BUTTON);
+    await t.expect("first", "second", 1);
+    // Nothing is drawn without a size.
+    await t.run(() => { document.getElementById("rxui").style.display = "none"; });
     await t.pause(100);
-    // An adapter that comes later must not change the backend.
-    await t.run(() => { seen.adapter = true; });
-    await t.drawnAfter(await t.restoreContext());
-    await t.works("first text");
-    equal("devices", await t.run(() => seen.devices.length), 0);
-    equal("contexts", await t.run(() => seen.contexts), ["webgl2"]);
-  }, WEBGL],
-  ["WebGL2: second loss while recovery waits", async (t) => {
-    await t.loseContext();
-    await t.pause(50);
-    await t.drawnAfter(await t.restoreContext());
-    // This recovery waits for 0.5 s, so the next loss comes before its end.
-    await t.loseContext();
-    await t.pause(50);
-    await t.restoreContext();
-    await t.pause(50);
-    await t.loseContext();
-    await t.idle();
-    await t.drawnAfter(await t.restoreContext());
-    await t.works("first text");
-  }, { ...WEBGL, errors: [LOST_AGAIN] }],
-  ["WebGL2: second loss while the new device starts", async (t) => {
-    await t.loseContext();
-    await t.pause(50);
-    await t.run(() => { seen.loseInNextShader = true; });
-    await t.restoreContext();
-    await t.until("the second loss", () => !seen.loseInNextShader);
-    await t.pause(50);
-    await t.drawnAfter(await t.restoreContext());
-    await t.works("first text");
-  }, { ...WEBGL, errors: [LOST_AGAIN] }],
+    const before = await t.frames();
+    await t.run(() => page.set_first("hidden"));
+    await t.pause(100);
+    equal("frames without a size", await t.frames() - before, 0);
+    await t.drawsAfter("the canvas is back", () =>
+      t.run(() => { document.getElementById("rxui").style.display = "block"; }));
+    await t.expect("hidden", "second", 1);
+  }],
+  ["Tab enters and leaves at both ends", async (t) => {
+    await t.run(() => document.getElementById("before").focus());
+    await t.press("Tab", "End", "1");
+    await t.expect("first1", "second", 0);
+    await t.press("Tab", "End", "2");
+    await t.press("Tab", "Enter");
+    await t.expect("first1", "second2", 1);
+    await t.press("Tab");
+    await t.focus("after");
+    await t.press("Shift+Tab", "Space");
+    await t.expect("first1", "second2", 2);
+    await t.press("Shift+Tab", "Shift+Tab", "End", "3");
+    await t.expect("first13", "second2", 2);
+    await t.press("Shift+Tab");
+    await t.focus("before");
+    // A key that is held does not leave.
+    await t.press("Tab");
+    for (let i = 0; i < 9; i++) await t.page.keyboard.down("Tab");
+    await t.page.keyboard.up("Tab");
+    equal("focus after a held Tab", await t.run(() =>
+      ["before", "after"].includes(document.activeElement.id)), false);
+  }],
+  ["a frame without a difference keeps the picture", async (t) => {
+    await t.pause(200);
+    const all = { x: 0, y: 0, width: 400, height: 300 };
+    const before = await t.picture(all);
+    // The window has something to do, and then everything looks as before.
+    await t.run(() => { page.set_first("other"); page.set_first("first"); });
+    await t.pause(200);
+    if (await t.picture(all) !== before) throw new Error("the picture is another one");
+    await t.notBlank();
+  }],
+  ["code of the page changes a value", async (t) => {
+    await t.pause(200);
+    await t.drawsAfter("a value", () => t.run(() => page.set_first("outside")));
+    await t.expect("outside", "second", 0);
+  }],
+  ["dropping the view removes the listeners", async (t) => {
+    await t.click(FIRST);
+    await t.run(() => page.unmount());
+    equal("hidden fields", await t.run(() => document.querySelectorAll("input").length), 0);
+    equal("tabindex", await t.run(() =>
+      document.getElementById("rxui").hasAttribute("tabindex")), false);
+    await t.click(BUTTON);
+    await t.press("a");
+    await t.expect("first", "second", 0);
+  }],
+  ["messages arrive, also without frames", async (t) => {
+    await t.run(() => page.send(1));
+    await t.expect("first", "second", 1);
+    // A hidden page gets no frames.
+    await t.run(() => { window.requestAnimationFrame = () => 1; });
+    await t.run(() => page.send(60_000));
+    await t.expect("first", "second", 60_001);
+    await t.run(() => page.send(2));
+    await t.expect("first", "second", 60_003);
+  }],
+  ["a canvas shows its shapes", async (t) => {
+    // The canvas starts 10 pixels below the top, and a screenshot has 2 pixels for each.
+    const inCanvas = (places) => places.map(([x, y]) => [x * 2, (y + 10) * 2]);
+    // In pixels: rectangle, line, arc, polygon, polyline and series.
+    const places = [[40, 40], [140, 40], [240, 60], [50, 130], [140, 130], [250, 130]];
+    const drawn = (await t.colors(...inCanvas(places))).map(([red]) => red > 200);
+    equal("shapes", drawn, places.map(() => true));
+    // Its end goes down, and the rest stays.
+    await t.drawsAfter("a sample", () => t.run(() => page.push_samples()));
+    const series = [[210, 130], [280, 130], [280, 154]];
+    equal("series", (await t.colors(...inCanvas(series))).map(([red]) => red > 200),
+      [true, false, true]);
+  }, { view: "shapes" }],
+  ["a gradient goes from its first color to its second", async (t) => {
+    // Near the start, in the middle and near the end: to the right, and then down.
+    const colors = await t.colors([4, 10], [100, 10], [196, 10], [210, 0], [210, 10], [210, 19]);
+    // Colors mix in linear light, so half of each is 188.
+    const name = ([red, green, blue]) => green > 8 ? "other"
+      : Math.abs(red - 188) < 12 && Math.abs(blue - 188) < 12 ? "mixed"
+        : red > 235 && blue < 90 ? "red" : blue > 235 && red < 90 ? "blue" : `${red} ${blue}`;
+    equal("colors", colors.map(name), ["red", "mixed", "blue", "red", "mixed", "blue"]);
+  }, { view: "shapes" }],
+  ["an image has its colors", async (t) => {
+    // The four corners of the image, where its colors are not mixed.
+    const colors = await t.colors([221, 1], [238, 1], [221, 18], [238, 18]);
+    equal("corners", colors.map((color) => color.slice(0, 3).map((v) => v > 127)),
+      [[true, false, false], [false, true, false], [false, false, true], [true, true, true]]);
+  }, { view: "shapes" }],
+  ["keys and buttons are released when the page loses the focus", async (t) => {
+    await t.click(LIST);
+    equal("events", await t.hears("up Primary"), ["Focus(true)", "down Primary", "up Primary"]);
+    await t.page.keyboard.down("a");
+    await t.page.keyboard.down("ShiftLeft");
+    await t.page.mouse.down();
+    await t.hears("down Primary");
+    await t.run(() => document.getElementById("after").focus());
+    equal("events", await t.hears("Focus(false)"),
+      ["key ShiftLeft false", "key Char('A') false", "up Primary", "Focus(false)"]);
+    await t.page.keyboard.up("ShiftLeft");
+    await t.page.keyboard.up("a");
+    await t.move(LIST + 10);
+    await t.page.mouse.up();
+    await t.pause(100);
+    equal("later events", await t.run(() => page.log()), []);
+    await t.click(LIST);
+    equal("events", await t.hears("up Primary"), ["Focus(true)", "down Primary", "up Primary"]);
+  }, { view: "native" }],
+  ["the pointer lock", async (t) => {
+    await t.click(LIST);
+    await t.hears("up Primary");
+    await t.press("l");
+    await t.hears("Lock(Locked)");
+    equal("pointer", await t.run(() => document.getElementById("rxui").style.cursor), "none");
+    await t.move(LIST + 7, 45);
+    await t.hears("motion [5.0, 7.0]");
+    await t.press("u");
+    await t.hears("Lock(Off)");
+    equal("pointer", await t.run(() => document.getElementById("rxui").style.cursor), "");
+    equal("lock", await t.run(() => document.pointerLockElement), null);
+    // The browser or the user ends it.
+    await t.press("l");
+    await t.hears("Lock(Locked)");
+    await t.page.keyboard.down("a");
+    await t.run(() => document.exitPointerLock());
+    const heard = await t.hears("Lock(Off)");
+    equal("last events", heard.slice(-2), ["key Char('A') false", "Lock(Off)"]);
+    await t.page.keyboard.up("a");
+  }, { view: "native" }],
+  ["fullscreen", async (t) => {
+    await t.click(LIST);
+    await t.press("f");
+    await t.hears("Fullscreen(true)");
+    equal("element", await t.run(() => document.fullscreenElement?.id), "rxui");
+    await t.press("f");
+    await t.hears("Fullscreen(false)");
+    await t.press("f");
+    await t.hears("Fullscreen(true)");
+    await t.run(() => document.exitFullscreen());
+    await t.hears("Fullscreen(false)");
+  }, { view: "native" }],
+  ["listeners use the clipboard", async (t) => {
+    await t.click(LIST);
+    await t.press("c");
+    await t.hears("copy true");
+    await t.pause(100);
+    equal("copied text", await t.run(() => navigator.clipboard.readText()), "mine");
+    await t.run(() => navigator.clipboard.writeText("from outside"));
+    await t.press("v");
+    await t.hears('paste Some("from outside")');
+  }, { view: "native" }],
+  ["settings of the system are values", async (t) => {
+    await t.click(LIST);
+    await t.press("s");
+    await t.hears("scheme Some(Light)");
+    await t.page.emulateMedia({ colorScheme: "dark" });
+    await t.hears("scheme Some(Dark)");
+    await t.page.emulateMedia({ reducedMotion: "reduce" });
+    await t.hears("less motion true");
+  }, { view: "native" }],
+  ["a view can ask before the page goes", async (t) => {
+    const asked = [];
+    t.page.on("dialog", (dialog) => { asked.push(dialog.type()); dialog.dismiss(); });
+    await t.click(LIST);
+    await t.press("d");
+    // The user wants to stay, so the page is still there.
+    await t.page.close({ runBeforeUnload: true });
+    await t.hears("close true");
+    await t.pause(100);
+    equal("questions", asked, ["beforeunload"]);
+  }, { view: "native" }],
+  ["a lost device comes back", async (t) => {
+    await t.drawsAfter("the loss", () => t.run(() => seen.devices[0].destroy()));
+    await t.pause(300);
+    await t.notBlank();
+    await t.click(BUTTON);
+    await t.expect("first", "second", 1);
+  }, { only: "webgpu" }],
+  ["a lost context comes back", async (t) => {
+    await t.run(() => seen.webgl.loseContext());
+    await t.pause(100);
+    await t.drawsAfter("the context is back", () => t.run(() => seen.webgl.restoreContext()));
+    await t.pause(300);
+    await t.notBlank();
+    await t.click(BUTTON);
+    await t.expect("first", "second", 1);
+  }, { only: "webgl2" }],
+  ["the page shows through where nothing is", async (t) => {
+    // The body is green, and the canvas has text inputs and nothing below the button.
+    const [free] = await t.colors([390, 5]);
+    equal("color where nothing is", free, [0, 128, 0]);
+    await t.notBlank();
+  }, { only: "cpu", query: "&above" }],
+  ...accessCases(equal),
 ];
 
-const browser = await chromium.launch({
-  // The full browser in headless mode. The smaller headless shell has no WebGPU.
-  channel: "chromium",
-  args: [
-    "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader",
-    "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
-    // Without these, Chromium on Linux gives a WebGPU canvas no texture to draw to.
-    "--enable-features=Vulkan", "--use-vulkan=swiftshader",
-  ],
-});
+const { origin, close } = await serve(build());
+const browser = await chromium.launch({ channel: "chromium" });
 let failed = 0;
-async function check([name, steps, { adapter = true, clipboard, errors = [], hash = "" } = {}]) {
-  const started = Date.now();
-  const context = await browser.newContext({
-    viewport: { width: 500, height: 400 },
-    colorScheme: "light",
-    permissions: clipboard ? ["clipboard-read", "clipboard-write"] : [],
-  });
-  const problems = [];
-  try {
-    await context.addInitScript(instrument, { adapter });
-    const page = await context.newPage();
-    const error = (text) => {
-      if (!errors.some((expected) => expected.test(text))) problems.push(`console: ${text}`);
+try {
+  for (const backend of ["cpu", "webgl2", "webgpu"]) {
+    const gpu = backend === "cpu" ? "" : "&gpu";
+    const run = async ([name, steps, options = {}]) => {
+      if (options.only && options.only !== backend || only && !name.includes(only)) return;
+      const [width, height] = options.viewport ?? [700, 500];
+      const context = await browser.newContext({
+        viewport: { width, height }, deviceScaleFactor: 2, hasTouch: options.touch,
+        permissions: ["clipboard-read", "clipboard-write"],
+      });
+      try {
+        const page = await context.newPage();
+        const errors = [];
+        page.on("pageerror", (error) => errors.push(String(error)));
+        page.on("console", (message) => {
+          if (message.type() === "error") errors.push(message.text());
+        });
+        await page.addInitScript(instrument, { adapter: backend === "webgpu" });
+        await page.goto(`${origin}/?view=${options.view ?? "form"}${gpu}${options.query ?? ""}`);
+        await page.waitForFunction(() => window.page && seen.frames > 0, null,
+          { polling: 20, timeout: 10_000 });
+        equal("backend", await page.evaluate(() => page.drawn), gpu ? "gpu" : "cpu");
+        await steps(new Check(page, backend));
+        if (errors.length) throw new Error(`errors in the console: ${errors.join("; ")}`);
+        console.log(`ok    ${backend}: ${name}`);
+      } catch (error) {
+        failed++;
+        console.log(`FAIL  ${backend}: ${name}\n      ${error.message}`);
+      } finally {
+        await context.close();
+      }
     };
-    page.on("console", (message) => message.type() === "error" && error(message.text()));
-    page.on("pageerror", (thrown) => error(String(thrown)));
-    const t = new Check(page);
-    await page.goto(`${origin}/${hash}`);
-    await t.until("the view to mount", () => window.page && seen.draws.length > 0);
-    await steps(t);
-  } catch (error) {
-    problems.unshift(error.message);
-  } finally {
-    await context.close();
+    if (tree) {
+      // Shows what a view is for a screen reader, and checks nothing.
+      if (backend !== "cpu") break;
+      const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+      page.on("console", (message) => console.log(message.text()));
+      await page.goto(`${origin}/?view=${tree}&size=1000x800`);
+      await page.waitForTimeout(700);
+      const all = await new Check(page, backend).tree();
+      console.log(all.filter((node) => node.role !== "InlineTextBox")
+        .map((node) => node.text).join("\n"));
+      break;
+    }
+    // The clipboard is one for all pages, so only cases that say so run at the same time.
+    for (const one of cases) if (!one[2]?.together) await run(one);
+    const rest = cases.filter((one) => one[2]?.together);
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (rest.length) await run(rest.shift());
+    }));
   }
-  if (problems.length > 0) failed++;
-  console.log(`${problems.length > 0 ? "FAILED" : "ok    "} ${name} (${Date.now() - started} ms)`);
-  for (const problem of problems) console.log(`       ${problem}`);
+  if (!only && !tree) {
+    // The same dashboard from each backend.
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const all = [];
+    for (const name of ["web_dashboard.html", "web_dashboard.html?gpu"]) {
+      await page.goto(`${origin}/${name}`);
+      await page.waitForTimeout(1000);
+      all.push((await page.screenshot()).toString("base64"));
+    }
+    const [most, many] = await page.evaluate(async (all) => {
+      const [a, b] = await Promise.all(all.map(async (picture) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${picture}`;
+        await image.decode();
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0);
+        return context.getImageData(0, 0, image.width, image.height).data;
+      }));
+      const apart = a.map((v, i) => Math.abs(v - b[i]));
+      return [apart.reduce((x, y) => Math.max(x, y)), apart.filter((v) => v > 2).length];
+    }, all);
+    const agree = many < 100;
+    console.log(`${agree ? "ok   " : "FAIL "} cpu and gpu differ by at most ${most} of 255, `
+      + `and ${many} values by more than 2`);
+    if (!agree) failed++;
+    await page.close();
+  }
+  if (pictures) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    for (const name of ["web_dashboard.html", "web_dashboard.html?gpu", "web_dashboard.html?controls",
+      "web_hud.html"]) {
+      await page.goto(`${origin}/${name}`);
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: join(pictures, `${name.replace(/\.html\??/, "-")}.png`) });
+    }
+  }
+} finally {
+  await browser.close();
+  close();
 }
-// The clipboard belongs to the whole browser, so its cases run in turn.
-const shared = cases.filter(([, , options]) => options?.clipboard);
-const others = cases.filter(([, , options]) => !options?.clipboard);
-const worker = async (queue) => {
-  while (queue.length > 0) await check(queue.shift());
-};
-await Promise.all([worker(shared), worker(others), worker(others)]);
-await browser.close();
-server.close();
-console.log(failed > 0 ? `${failed} of ${cases.length} failed` : `all ${cases.length} passed`);
-process.exitCode = failed > 0 ? 1 : 0;
+if (failed) process.exit(1);
