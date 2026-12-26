@@ -52,7 +52,6 @@ Version 0.3 has another way to describe a view, so an application has to change 
 ### Removed
 
 - **Windows on Microsoft Windows.** Applications that need them stay on 0.2.
-- The inspector and the commands of `rxui` other than `rxui dev` do not work with 0.3 yet.
 - The crates `rxui-draw` and `rxui-host`. Programs that use the painter alone stay on `rxui-draw` 0.2.
 - `grid`, themes for a part of a window, pinch gestures, sequences of keys, and input methods in editors of an
   application.

@@ -25,7 +25,7 @@ These parts have a page of their own. "Built" means that it works and has tests.
 | [Backends](design-0.3-backends.md) | CPU, Metal and wgpu, and windows on macOS and Linux | Built |
 | [Web](design-0.3-web.md) | Browsers | Built. Not tried with a real screen reader |
 | [Migration](design-0.3-migration.md) | Counts and reasons behind [From 0.2 to 0.3](migrating-to-0.3.md) | |
-| [Tools](design-0.3-tools.md) | Hot reload, inspecting, profiling | Hot reload is built. The inspector is being built |
+| [Tools](design-0.3-tools.md) | Hot reload, inspecting, profiling | Built, without the pages for the scene and memory, and without traces |
 | [Other languages](design-0.3-bindings.md) | C++ and Python | Tried |
 | [What is open](design-0.3-open.md) | What 0.2 had and 0.3 does not have yet | |
 
@@ -668,7 +668,7 @@ and no part. A new window size runs neither. All that was missing then is built 
 4. **Core.** Done. Its parts are the [crates](#crates). What 0.2 had and 0.3 lacks is in
    [what is open](design-0.3-open.md).
 5. **Text.** Done. The trimmed copy replaced cosmic-text.
-6. **Examples, documents and hot reload.** Done. The inspector is being built.
+6. **Examples, documents, inspector and hot reload.** Done.
 7. **Migration guide**, tried on two real applications, and the release. See [migration](design-0.3-migration.md).
 8. **C++ and Python** packages, marked experimental, in a later 0.3 release.
 
@@ -685,8 +685,8 @@ and no part. A new window size runs neither. All that was missing then is built 
 
 ## Decided on 2026-12-25
 
-- `ui!` comes after 0.3.0, and so do the new inspector pages. The causes and counts that the pages
-  need are in the core from the start. Hot reload and the inspector of 0.2 are part of 0.3.0.
+- `ui!` comes after 0.3.0, and so do the inspector pages for the scene and memory. Hot reload, the inspector and the
+  `rxui` command are part of 0.3.0.
 - Code that changes a plain field calls `cx.notify()`, and debug builds warn if it is missing.
 - `margin` stays.
 - macOS 14 is the minimum, and a newer one is acceptable too.
