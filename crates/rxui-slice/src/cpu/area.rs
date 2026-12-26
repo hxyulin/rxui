@@ -83,9 +83,6 @@ impl Area {
         let (Self(a), Self(b)) = (self, other);
         a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3]
     }
-    pub(super) fn has(self, x: i32, y: i32) -> bool {
-        self.contains(Self([x, y, x + 1, y + 1]))
-    }
     pub(super) fn moved(self, [x, y]: [i32; 2]) -> Self {
         let Self([l, t, r, b]) = self;
         if self.is_empty() {

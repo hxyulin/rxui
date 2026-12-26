@@ -706,7 +706,7 @@ mod tests {
                     if (rows[0]..rows[1]).contains(&y) {
                         assert_eq!(here, shape.shares(x, rows[0], [1.; 2]), "{x} {y}");
                     }
-                    if !shape.area().has(x, y) {
+                    if !shape.area().contains(Area([x, y, x + 1, y + 1])) {
                         assert_eq!(here, [0, 0], "{x} {y}");
                     }
                 }

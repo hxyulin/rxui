@@ -2,7 +2,8 @@
 //! tell the scripts their state. `check.mjs` builds, serves and drives it.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 use rxui_slice::{
-    Canvas, Color, ElementRef, Gradient, Image, KeyCode, ListValue, Plot, Series, Stroke, Ui, Value, View,
+    Canvas, Color, ElementRef, Gradient, Image, KeyCode, ListValue, Plot, Series, Stroke, Ui,
+    Value, View,
 };
 use std::{
     cell::{Cell, RefCell},
