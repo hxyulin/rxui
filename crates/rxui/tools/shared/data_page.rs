@@ -1,7 +1,7 @@
 //! One page with a table, a tree, a toolbar, menus and toasts.
 use rxui::{
-    Align, Command, Entity, Icon, Key, ListValue, Menu, MenuItem, MenuRole, Role, Row, Selection,
-    Ui, Value, View, controls::*, theme,
+    Align, Command, Cx, Entity, Icon, Key, ListValue, Menu, MenuItem, MenuRole, Role, Row,
+    Selection, Ui, Value, View, controls::*, theme,
 };
 
 pub struct File {
@@ -94,7 +94,7 @@ impl Page {
     fn file_menu(&self, ui: &Ui<'_, Self>) -> Menu {
         let toggle = |value: &Value<bool>| {
             let value = value.clone();
-            ui.listener(move |_, (), _| value.toggle())
+            move |_: &mut Self, _: &mut Cx<'_, Self>| value.toggle()
         };
         let recent = Menu::new("Open recent")
             .item(MenuItem::new("design.md"))
@@ -110,12 +110,12 @@ impl Page {
             .item(
                 MenuItem::new("Grid")
                     .checked(&self.has_grid)
-                    .on_click(toggle(&self.has_grid)),
+                    .on_click(ui, toggle(&self.has_grid)),
             )
             .item(
                 MenuItem::new("Wrap lines")
                     .checked(&self.has_wrap)
-                    .on_click(toggle(&self.has_wrap)),
+                    .on_click(ui, toggle(&self.has_wrap)),
             )
             .separator()
             .role(MenuRole::Copy)
@@ -169,7 +169,7 @@ impl Page {
     fn bar(&self, ui: &Ui<'_, Self>) -> Toolbar {
         let toggle = |value: &Value<bool>| {
             let value = value.clone();
-            ui.listener(move |_, (), _| value.toggle())
+            move |_: &mut Self, _: &mut Cx<'_, Self>| value.toggle()
         };
         toolbar(|bar| {
             bar.labeled_item(MenuItem::command(&self.commands.save).icon(Icon::SAVE));
@@ -180,12 +180,12 @@ impl Page {
                 MenuItem::new("Grid")
                     .icon(Icon::LAYOUT_GRID)
                     .checked(&self.has_grid)
-                    .on_click(toggle(&self.has_grid)),
+                    .on_click(ui, toggle(&self.has_grid)),
             );
             bar.item(
                 MenuItem::new("Wrap lines")
                     .checked(&self.has_wrap)
-                    .on_click(toggle(&self.has_wrap)),
+                    .on_click(ui, toggle(&self.has_wrap)),
             );
             bar.separator();
             bar.menu(

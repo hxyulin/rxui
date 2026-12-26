@@ -130,12 +130,11 @@ fn an_application_can_refuse_a_choice() {
         let (size, log) = (size.clone(), log.clone());
         move |ui| {
             let log = log.clone();
-            let ask = ui.listener(move |_, new, _| log.add(new));
             ui.add(
                 segmented(&size)
                     .option(1, "one")
                     .option(2, "two")
-                    .on_propose(ask),
+                    .on_propose(ui, move |_, new, _| log.add(new)),
             );
         }
     });
@@ -152,9 +151,12 @@ fn tabs_choose_and_close_with_keys() {
         let (now, log) = (page_now.clone(), log.clone());
         move |ui| {
             let log = log.clone();
-            let close = ui.listener(move |_, page, _| log.add(page));
             let strip = tabs(&now).tab(1, "Log").tab(2, "Files").tab(3, "Help");
-            ui.add(strip.disable(2).on_close(close));
+            ui.add(
+                strip
+                    .disable(2)
+                    .on_close(ui, move |_, page, _| log.add(page)),
+            );
             ui.button("after");
         }
     });

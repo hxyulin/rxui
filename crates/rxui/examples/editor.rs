@@ -185,9 +185,11 @@ impl View for Document {
                     });
                 }
                 ui.when_some(&self.mistake, |_, mistake, ui| {
-                    let close = ui.listener(|this, (), _| this.mistake.set(None));
-                    ui.add(callout(Tone::Danger, mistake).on_dismiss(close))
-                        .margin(8.);
+                    ui.add(
+                        callout(Tone::Danger, mistake)
+                            .on_dismiss(ui, |this, _| this.mistake.set(None)),
+                    )
+                    .margin(8.);
                 });
                 ui.text_area(&self.text)
                     .monospace()

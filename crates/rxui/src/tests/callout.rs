@@ -8,13 +8,12 @@ fn a_message_has_buttons() {
     let mut t = page({
         let log = log.clone();
         move |ui| {
-            let [retry, close] = ["retry", "close"].map(|what| {
-                let log = log.clone();
-                ui.listener(move |_, (), _| log.add(what))
-            });
+            let (retry, close) = (log.clone(), log.clone());
             let message = callout(Tone::Danger, "The disk is full");
-            let message = message.title("Not saved").action("Retry", retry);
-            ui.add(message.on_dismiss(close));
+            let message = message
+                .title("Not saved")
+                .action("Retry", ui, move |_, _| retry.add("retry"));
+            ui.add(message.on_dismiss(ui, move |_, _| close.add("close")));
             ui.add(callout(Tone::Accent, "A new version is there"));
         }
     });

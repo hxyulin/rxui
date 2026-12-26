@@ -1,6 +1,8 @@
 //! The strip of tabs above the pages that it switches.
 use super::options::{GroupState, Keys, Options, group};
-use crate::{Align, Binding, Color, Control, Icon, Listener, Role, StandardText, Text, Ui, theme};
+use crate::{
+    Align, Binding, Color, Control, Cx, Icon, Listens, Role, StandardText, Text, Ui, theme,
+};
 
 /// A strip of tabs, from [`tabs`].
 pub struct Tabs<T: 'static>(Options<T>);
@@ -58,14 +60,22 @@ impl<T: Clone + PartialEq + 'static> Tabs<T> {
         self
     }
     /// Gets the choice instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<T>) -> Self {
-        self.0.chosen = self.0.chosen.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.0.chosen = self.0.chosen.on_propose(ui, f);
         self
     }
     /// Each tab has a button to close it. Delete and Backspace close the chosen one. The application
     /// removes the tab, and chooses another page.
-    pub fn on_close(mut self, f: Listener<T>) -> Self {
-        self.0.close = Some(f);
+    pub fn on_close<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.0.close = Some(ui.listener(f));
         self
     }
 }

@@ -1,7 +1,8 @@
 //! A number that the user drags.
 use super::number::{Number, Rule};
 use crate::{
-    Align, Binding, Control, Element, Key, Listener, PointerButton, Role, Ui, Value, kinds, theme,
+    Align, Binding, Control, Cx, Element, Key, Listener, Listens, PointerButton, Role, Ui, Value,
+    kinds, theme,
 };
 
 /// Diameter of the thumb.
@@ -62,13 +63,21 @@ impl<T: Number> Slider<T> {
         self
     }
     /// Gets each number of a drag instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<T>) -> Self {
-        self.number = self.number.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.number = self.number.on_propose(ui, f);
         self
     }
     /// Runs once at the end of a drag, and after a key.
-    pub fn on_commit(mut self, f: Listener<T>) -> Self {
-        self.commit = Some(f);
+    pub fn on_commit<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.commit = Some(ui.listener(f));
         self
     }
 }

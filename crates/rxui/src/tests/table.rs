@@ -53,18 +53,18 @@ impl View for Page {
             .sort(&self.sort)
             .selection(self.chosen.clone())
             .search_by(|file| file.name.clone())
-            .on_commit(ui.listener(|this, (key, width), _| {
+            .on_commit(ui, |this, (key, width), _| {
                 this.log.borrow_mut().push(format!("{key} {width}"));
-            }))
-            .on_open(ui.listener(|this, row, _| {
+            })
+            .on_open(ui, |this, row, _| {
                 let file = this.files.get(row).expect("it is there");
                 this.log.borrow_mut().push(format!("open {}", file.name));
-            }));
+            });
         if self.refuses {
-            files = files.on_propose(ui.listener(|this, sort: Order, _| {
+            files = files.on_propose(ui, |this, sort, _| {
                 let column = sort.map(|sort| sort.column);
                 this.log.borrow_mut().push(format!("sort {column:?}"));
-            }));
+            });
         }
         ui.add(files).accessibility_label("Files");
     }
@@ -308,7 +308,7 @@ impl RowSource for Numbers {
 struct Lazy(LazyList<Numbers>, Value<f32>, Selection, Value<Option<()>>);
 impl View for Lazy {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let width = Binding::from(&self.1).on_propose(ui.listener(|_, _, _| {}));
+        let width = Binding::from(&self.1).on_propose(ui, |_, _, _| {});
         ui.dialog(&self.3, |this, (), ui| {
             ui.add(table(&this.0, 20.).column(
                 (),

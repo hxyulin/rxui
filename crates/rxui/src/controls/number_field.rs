@@ -1,8 +1,8 @@
 //! A number that the user writes.
 use super::number::{Number, Rule};
 use crate::{
-    Align, Binding, Color, Control, Cx, Icon, Key, KeyEvent, Listener, PointerButton, Task, Text,
-    Ui, Value, theme,
+    Align, Binding, Color, Control, Cx, Icon, Key, KeyEvent, Listener, Listens, PointerButton,
+    Task, Text, Ui, Value, theme,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -77,13 +77,21 @@ impl<T: Number> NumberField<T> {
         self
     }
     /// Gets the number instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<T>) -> Self {
-        self.number = self.number.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.number = self.number.on_propose(ui, f);
         self
     }
     /// Runs after a draft became the number, after a key, and once at the end of a held button.
-    pub fn on_commit(mut self, f: Listener<T>) -> Self {
-        self.commit = Some(f);
+    pub fn on_commit<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.commit = Some(ui.listener(f));
         self
     }
 }

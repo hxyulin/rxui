@@ -1,7 +1,7 @@
 //! Menus: what they contain, and the menu bar of the application. macOS shows that bar, and its
 //! shortcuts work everywhere.
 use crate::{
-    Command, Cx, Icon, Listener,
+    Command, Cx, Icon, Listener, Listens,
     entity::run_deferred,
     focus::{Key, KeyEvent},
     record::Prop,
@@ -181,10 +181,14 @@ impl MenuItem {
         self.icon = Some(icon);
         self
     }
-    /// Runs a listener of a view, from [`Cx::listener`]. There, `cx.window()` is the window with the
-    /// focus. The item does nothing after the end of the view.
-    pub fn on_click(mut self, listener: Listener<()>) -> Self {
-        self.run = Some(listener);
+    /// Runs `f`. `cx.window()` in it is the window with the focus. `ui` can also be a [`Cx`], see
+    /// [`Listens`]. The item does nothing after the end of the view.
+    pub fn on_click<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.run = Some(ui.listener(move |view, (), cx| f(view, cx)));
         self
     }
 }
@@ -451,9 +455,9 @@ impl<V: 'static> Cx<'_, V> {
     ///     fn set_menus(&mut self, cx: &mut Cx<'_, Self>) {
     ///         let grid = MenuItem::command(&self.grid)
     ///             .checked(&self.has_grid)
-    ///             .on_click(cx.listener(|this, (), _| {
+    ///             .on_click(cx, |this, _| {
     ///                 this.has_grid.toggle();
-    ///             }));
+    ///             });
     ///         cx.set_menus(MenuBar::standard().menu(Menu::new("View").item(grid)));
     ///     }
     /// }

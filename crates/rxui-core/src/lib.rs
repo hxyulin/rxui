@@ -128,7 +128,7 @@ pub use canvas::{Canvas, Plot, Stroke, TextStyle, Transform};
 pub use close::CloseRequest;
 pub use commands::Command;
 pub use drag::{DragEvent, Files};
-pub use entity::{Cx, Entity, Listener, Setup, WeakEntity};
+pub use entity::{Cx, Entity, Listener, Listens, Setup, WeakEntity};
 pub use files::FileDialog;
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
 pub use heights::RowHeight;

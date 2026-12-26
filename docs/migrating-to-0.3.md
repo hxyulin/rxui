@@ -112,6 +112,7 @@ Each of them shows it with `ui.view(&entity)`.
 | `virtual_list(count, height, &scroll, cx, \|i\| ..)` | `ui.list(&rows, height, \|ui\| ..)` |
 | `text_input(text).on_change(..)` | `ui.text_input(&value)` |
 | `on_change` that checks the text | `on_propose` |
+| `cx.listener(\|this, event, cx\| ..)` for a control | `ui, \|this, event, cx\| ..`, such as `.on_commit(ui, \|this, size, cx\| ..)` |
 | `popover(anchor, content)` in an `if` | `ui.popup(&is_open, \|this, ui\| ..)`, right after its anchor |
 | `modal(..)` | `ui.dialog(&item, \|this, item, ui\| ..)` |
 | `text_input_client(true)`, `on_ime` | `on_text`, `text_context`. See [an editor of your own](editors.md) |

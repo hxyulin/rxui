@@ -1,7 +1,7 @@
 //! One of several options, which are in a popup.
 use super::typed::Typed;
 use crate::{
-    Align, Binding, Color, Control, Cx, ElementRef, Icon, Key, KeyEvent, Listener, Role, Ui, Value,
+    Align, Binding, Color, Control, Cx, ElementRef, Icon, Key, KeyEvent, Listens, Role, Ui, Value,
     theme,
 };
 
@@ -82,8 +82,12 @@ impl<T: Clone + PartialEq + 'static> Select<T> {
         self
     }
     /// Gets the choice instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<T>) -> Self {
-        self.chosen = self.chosen.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.chosen = self.chosen.on_propose(ui, f);
         self
     }
 }

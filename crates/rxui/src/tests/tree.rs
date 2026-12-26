@@ -36,16 +36,16 @@ impl View for Page {
         .selection(self.chosen.clone())
         .search_by(|file| file.name.clone());
         if self.opens {
-            files = files.on_open(ui.listener(|this, row, _| {
+            files = files.on_open(ui, |this, row, _| {
                 let file = this.files.get(row).expect("it is there");
                 this.log.update(|log| log.push_str(&file.name));
-            }));
+            });
         }
         if self.refuses {
-            files = files.on_propose(ui.listener(|this, (id, is_open), _| {
+            files = files.on_propose(ui, |this, (id, is_open), _| {
                 this.log
                     .update(|log| log.push_str(&format!("{id} {is_open}")));
-            }));
+            });
         }
         ui.add(files)
             .accessibility_label("Files")

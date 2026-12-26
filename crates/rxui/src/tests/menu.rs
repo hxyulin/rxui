@@ -1,7 +1,7 @@
 //! Menus in the window, with pointer and keys.
 use crate::controls::{context_menu, menu};
 use crate::{
-    Checked, Command, Key, Menu, MenuItem, MenuRole, Role, TestUi, Ui, Value, View, WindowEvent,
+    Checked, Command, Cx, Key, Menu, MenuItem, MenuRole, Role, TestUi, Ui, Value, View, WindowEvent,
 };
 use std::time::Duration;
 
@@ -22,19 +22,19 @@ struct Host(Page, Commands);
 impl Host {
     fn menu(&self, ui: &Ui<'_, Self>) -> Menu {
         let log = |what: &'static str| {
-            ui.listener(move |this, (), _| {
+            move |this: &mut Self, _: &mut Cx<'_, Self>| {
                 this.0.log.update(|log| log.push_str(what));
-            })
+            }
         };
         let recent = Menu::new("Recent")
-            .item(MenuItem::new("Alpha").on_click(log("alpha ")))
-            .submenu(Menu::new("Older").item(MenuItem::new("Beta").on_click(log("beta "))));
+            .item(MenuItem::new("Alpha").on_click(ui, log("alpha ")))
+            .submenu(Menu::new("Older").item(MenuItem::new("Beta").on_click(ui, log("beta "))));
         Menu::new("File")
-            .item(MenuItem::new("New").on_click(log("new ")))
+            .item(MenuItem::new("New").on_click(ui, log("new ")))
             .item(
                 MenuItem::new("Locked")
                     .disabled(&self.0.locked)
-                    .on_click(log("locked ")),
+                    .on_click(ui, log("locked ")),
             )
             .submenu(recent)
             .separator()
@@ -43,7 +43,7 @@ impl Host {
             .item(
                 MenuItem::new("Grid")
                     .checked(&self.0.has_grid)
-                    .on_click(log("grid ")),
+                    .on_click(ui, log("grid ")),
             )
             .heading("Output")
             .role(MenuRole::SelectAll)

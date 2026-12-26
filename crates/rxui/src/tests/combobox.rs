@@ -7,12 +7,11 @@ fn cities(city: &Value<String>) -> TestUi<Page> {
     let (all, city) = (ListValue::from(CITIES), city.clone());
     page(move |ui| {
         let set = city.clone();
-        let choose = ui.listener(move |_, row: crate::Row<&str>, _| set.set((*row).to_owned()));
         ui.add(
             combobox(&all, |city| (*city).to_owned())
                 .value(&city)
                 .placeholder("City")
-                .on_choose(choose),
+                .on_choose(ui, move |_, row, _| set.set((*row).to_owned())),
         );
         ui.button("next");
     })
@@ -90,9 +89,8 @@ fn long_lists_go_by_pages() {
         let (all, log) = (ListValue::from_iter(0..1000), log.clone());
         move |ui| {
             let log = log.clone();
-            let choose = ui.listener(move |_, row: crate::Row<i32>, _| log.add(*row));
             let matching = combobox(&all, |n| format!("item {n}")).matcher(SubstringMatcher);
-            ui.add(matching.on_choose(choose));
+            ui.add(matching.on_choose(ui, move |_, row, _| log.add(*row)));
         }
     });
     t.key(Key::Tab);
@@ -119,16 +117,15 @@ fn an_application_can_search_itself() {
         let (found, log) = (found.clone(), log.clone());
         move |ui| {
             let (results, log) = (found.clone(), log.clone());
-            let search = ui.listener(move |_, query: String, _| {
-                log.add(&query);
-                results.clear();
-                results.push(format!("about {query}"));
-                results.push("something else".to_owned());
-            });
             ui.add(
                 combobox(&found, String::clone)
                     .matcher(PassthroughMatcher)
-                    .on_query(search),
+                    .on_query(ui, move |_, query, _| {
+                        log.add(&query);
+                        results.clear();
+                        results.push(format!("about {query}"));
+                        results.push("something else".to_owned());
+                    }),
             );
         }
     });

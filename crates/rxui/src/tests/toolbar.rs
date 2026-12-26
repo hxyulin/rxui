@@ -1,6 +1,6 @@
 //! A toolbar with pointer and keys, and with too little room.
 use crate::controls::toolbar;
-use crate::{Checked, Command, Icon, Key, Menu, MenuItem, Role, TestUi, Ui, Value, View};
+use crate::{Checked, Command, Cx, Icon, Key, Menu, MenuItem, Role, TestUi, Ui, Value, View};
 
 struct Page {
     log: Value<String>,
@@ -14,30 +14,32 @@ impl View for Page {
         ui.column().gap(8.).show(|ui| {
             ui.add(toolbar(|bar| {
                 let log = |what: &'static str| {
-                    ui.listener(move |this, (), _| {
+                    move |this: &mut Self, _: &mut Cx<'_, Self>| {
                         this.log.update(|log| log.push_str(what));
-                    })
+                    }
                 };
                 bar.item(MenuItem::command(&self.copy).icon(Icon::COPY));
                 bar.item(
                     MenuItem::new("Bold")
                         .checked(&self.is_bold)
-                        .on_click(log("bold ")),
+                        .on_click(ui, log("bold ")),
                 );
                 bar.separator();
                 bar.item(
                     MenuItem::new("Export")
                         .disabled(&self.locked)
-                        .on_click(log("export ")),
+                        .on_click(ui, log("export ")),
                 );
-                bar.menu(Menu::new("View").item(MenuItem::new("Large").on_click(log("large "))));
+                bar.menu(
+                    Menu::new("View").item(MenuItem::new("Large").on_click(ui, log("large "))),
+                );
                 bar.content(ui.content(|this: &Self, ui| {
                     ui.text_input(&this.text)
                         .accessibility_label("Find")
                         .width(80.);
                 }));
-                bar.item(MenuItem::new("Print").on_click(log("print ")));
-                bar.item(MenuItem::new("Close").on_click(log("close ")));
+                bar.item(MenuItem::new("Print").on_click(ui, log("print ")));
+                bar.item(MenuItem::new("Close").on_click(ui, log("close ")));
             }));
             ui.text_input(&self.text)
                 .accessibility_label("Editor")
@@ -169,15 +171,14 @@ struct Filters {
 impl View for Filters {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.add(toolbar(|bar| {
-            let run = ui.listener(|this, (), _| this.log.set("run".into()));
-            let run = MenuItem::new("Run").icon(Icon::PLAY).on_click(run);
+            let run = MenuItem::new("Run").icon(Icon::PLAY);
+            let run = run.on_click(ui, |this, _| this.log.set("run".into()));
             bar.labeled_item(run);
             let sizes = [10, 20].map(|size| {
-                let choose = ui.listener(move |this, (), _| this.size.set(size));
                 let is_chosen = self.size.derive(move |now| *now == size);
                 MenuItem::new(format!("{size} px"))
                     .checked(is_chosen)
-                    .on_click(choose)
+                    .on_click(ui, move |this, _| this.size.set(size))
             });
             let [small, large] = sizes;
             let menu = Menu::new("Size").item(small).item(large);

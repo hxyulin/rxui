@@ -1,6 +1,6 @@
 //! Options below each other, of which one is chosen.
 use super::options::{GroupState, Keys, Options, group};
-use crate::{Align, Binding, Color, Control, Listener, Role, Text, Ui, theme};
+use crate::{Align, Binding, Color, Control, Cx, Listens, Role, Text, Ui, theme};
 
 /// Options of which one is chosen, from [`radio`].
 pub struct Radio<T: 'static> {
@@ -68,8 +68,12 @@ impl<T: Clone + PartialEq + 'static> Radio<T> {
         self
     }
     /// Gets the choice instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<T>) -> Self {
-        self.options.chosen = self.options.chosen.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.options.chosen = self.options.chosen.on_propose(ui, f);
         self
     }
 }

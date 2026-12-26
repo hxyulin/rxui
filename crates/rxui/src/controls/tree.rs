@@ -4,8 +4,8 @@ use super::{
     typed::Typed,
 };
 use crate::{
-    Align, Control, Cx, Derived, DerivedList, ElementRef, Icon, Key, KeyEvent, Listener, Modifiers,
-    Role, Row, RowHeight, RowId, RowUi, Ui, Value, derive, theme,
+    Align, Control, Cx, Derived, DerivedList, ElementRef, Icon, Key, KeyEvent, Listener, Listens,
+    Modifiers, Role, Row, RowHeight, RowId, RowUi, Ui, Value, derive, theme,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -369,14 +369,22 @@ impl<V: 'static, T: 'static, K: Hash + Eq + Clone + 'static> Tree<V, T, K> {
     }
     /// Gets a node and whether it should open, instead of the state. It calls
     /// [`TreeState::set_open`], or refuses.
-    pub fn on_propose(mut self, f: Listener<(K, bool)>) -> Self {
-        self.propose = Some(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, (K, bool), &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.propose = Some(ui.listener(f));
         self
     }
     /// A double click on a row, or Enter with a [`Self::selection`]. Without this, both open and
     /// close a node.
-    pub fn on_open(mut self, f: Listener<RowId>) -> Self {
-        self.open = Some(f);
+    pub fn on_open<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, RowId, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.open = Some(ui.listener(f));
         self
     }
     /// Typing the start of this text chooses the next row that has it and shows. It needs a

@@ -164,7 +164,7 @@ way is better than two.
 let save = Command::new("Save").with_shortcut(Key::Char('s').with_command());
 let file = Menu::new("File")
     .item(MenuItem::command(&save))
-    .item(MenuItem::new("Import…").on_click(cx.listener(|this, (), cx| this.import(cx))));
+    .item(MenuItem::new("Import…").on_click(cx, |this, cx| this.import(cx)));
 cx.set_menus(MenuBar::standard().menu(file));
 ```
 

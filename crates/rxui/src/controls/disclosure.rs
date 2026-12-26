@@ -1,5 +1,5 @@
 //! The header above something that opens and closes.
-use crate::{Align, Binding, Control, Icon, Listener, Text, Ui, theme};
+use crate::{Align, Binding, Control, Cx, Icon, Listens, Text, Ui, theme};
 
 /// A header with an arrow, from [`disclosure`].
 pub struct Disclosure {
@@ -28,8 +28,12 @@ pub fn disclosure(open: impl Into<Binding<bool>>, label: impl Into<Text>) -> Dis
 }
 impl Disclosure {
     /// Gets the new state instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<bool>) -> Self {
-        self.open = self.open.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, bool, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.open = self.open.on_propose(ui, f);
         self
     }
 }

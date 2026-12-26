@@ -2,7 +2,7 @@
 use super::testing::Log;
 use crate::controls::*;
 use crate::{
-    Command, Entity, Find, Icon, Key, KeyEvent, MenuItem, Modifiers, PointerButton, Role, Side,
+    Command, Cx, Entity, Find, Icon, Key, KeyEvent, MenuItem, Modifiers, PointerButton, Role, Side,
     TestUi, Ui, Value, View, WindowId, theme,
 };
 
@@ -31,14 +31,15 @@ impl View for Desk {
         let empty = ui.content(|_, ui| {
             ui.label("nothing is open");
         });
-        let commit = ui.listener(|this, layout: DockLayout, _| {
-            this.log.add(layout.panels().concat());
-        });
-        let mut dock = dock(&self.state).empty(empty).on_commit(commit);
+        let mut dock = dock(&self.state)
+            .empty(empty)
+            .on_commit(ui, |this, layout, _| {
+                this.log.add(layout.panels().concat());
+            });
         if self.asks {
-            dock = dock.on_close(ui.listener(|this, name: String, _| {
+            dock = dock.on_close(ui, |this, name, _| {
                 this.log.add(format!("?{name}"));
-            }));
+            });
         }
         ui.add(dock);
     }
@@ -566,9 +567,11 @@ fn the_application_changes_the_menu_and_adds_buttons() {
     struct Own(DockState, Value<String>);
     impl View for Own {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            let run = ui.listener(|this, (), _| this.1.update(|log| log.push('!')));
-            let pin = MenuItem::new("Pin").on_click(run.clone());
-            let split = MenuItem::new("Split").icon(Icon::COLUMNS_2).on_click(run);
+            let run = |this: &mut Self, _: &mut Cx<'_, Self>| this.1.update(|log| log.push('!'));
+            let pin = MenuItem::new("Pin").on_click(ui, run);
+            let split = MenuItem::new("Split")
+                .icon(Icon::COLUMNS_2)
+                .on_click(ui, run);
             ui.add(
                 dock(&self.0)
                     .tab_menu(move |name, menu| match name {

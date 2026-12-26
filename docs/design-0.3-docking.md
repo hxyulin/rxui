@@ -95,8 +95,8 @@ ui.add(
     dock(&self.dock)
         .min_size([200., 120.])
         .empty(ui.content(|_, ui| { ui.label("Open a file"); }))
-        .on_close(ui.listener(|this, name: String, cx| this.ask_to_close(&name, cx)))
-        .on_commit(ui.listener(|this, layout: DockLayout, _| this.store(layout.to_string()))),
+        .on_close(ui, |this, name, cx| this.ask_to_close(&name, cx))
+        .on_commit(ui, |this, layout, _| this.store(layout.to_string())),
 );
 ```
 

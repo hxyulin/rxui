@@ -1,6 +1,6 @@
 //! A few options in one bar.
 use super::options::{GroupState, Keys, Options, group};
-use crate::{Align, Binding, Color, Control, Listener, Role, Text, Ui, theme};
+use crate::{Align, Binding, Color, Control, Cx, Listens, Role, Text, Ui, theme};
 
 /// Options in one bar, from [`segmented`].
 pub struct Segmented<T: 'static>(Options<T>);
@@ -57,8 +57,12 @@ impl<T: Clone + PartialEq + 'static> Segmented<T> {
         self
     }
     /// Gets the choice instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<T>) -> Self {
-        self.0.chosen = self.0.chosen.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.0.chosen = self.0.chosen.on_propose(ui, f);
         self
     }
 }

@@ -518,9 +518,10 @@ struct Tools {
 impl View for Tools {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.on_mount(|this, cx| {
-            let open = cx.listener(|this, (), _| this.log.borrow_mut().push("open".into()));
             let file = Menu::new("File")
-                .item(MenuItem::command(&this.open).on_click(open))
+                .item(MenuItem::command(&this.open).on_click(cx, |this, _| {
+                    this.log.borrow_mut().push("open".into());
+                }))
                 .item(MenuItem::command(&this.save));
             cx.set_menus(MenuBar::standard().menu(file));
         });

@@ -60,6 +60,9 @@ impl<S> Sealed for LazyList<S> {}
 impl Sealed for Selection {}
 impl Sealed for MultiSelection {}
 impl<V> Sealed for Ui<'_, V> {}
+impl<V> Sealed for crate::Cx<'_, V> {}
+impl<V> Sealed for crate::Setup<V> {}
+impl<V> Sealed for crate::WeakEntity<V> {}
 impl<V, T> Sealed for RowUi<'_, V, T> {}
 
 /// Compares handles by what they name, and not by its content.

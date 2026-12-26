@@ -32,6 +32,22 @@ happens. It gets a `String` like the function of any other control. Debug builds
 | `on_change` runs after the change, and `filter(f)` changes the text before | Two functions for the case of a value that lives elsewhere |
 | `on_edit`, `on_input` | They also sound like something that has happened |
 
+### The listener of a control stands in place
+
+```rust,ignore
+ui.add(switch(&self.is_shared, "Share").on_propose(ui, |this, wants, cx| this.ask(wants, cx)));
+```
+
+A control does not know its view, so the compiler cannot find the type of `this` without help. `ui` gives it. In a
+listener, a task or a `Setup`, `cx` gives it, and in a function without either, a `WeakEntity`. A listener for two
+places is still one from `ui.listener(..)`, which both functions `call`.
+
+| Not chosen | Why |
+| --- | --- |
+| `let ask = ui.listener(|this, wants: bool, cx| ..)` before the control, and `.on_propose(ask)` | It stood away from its control, needed a name, and often the type of the event |
+| A control with the type of its view, `Switch<V>` | Rust still asks for `|this: &mut Self, ..|` in each listener |
+| `ui.add(switch(..)).on_propose(|this, wants, cx| ..)` | Each control would take 40 bytes more. It cannot serve tabs, callouts, menus and tables, whose look depends on having a listener |
+
 ### Handles compare by identity
 
 `a == b` on two values compares the handles and not the content. So a struct with values can be the item of a dialog:
@@ -74,6 +90,9 @@ presses it. Space always presses the focused button. So a click on "+" and then 
 | `Image::from_rgba([w, h], pixels)` | A size is one value everywhere. Two numbers can change places. The icon of an application is an `Image` too |
 | `list.get(id)`, `remove(id)`, `update(id, f)`, and `get_at(i)`, `remove_at(i)`, `set_at(i, x)` | One rule: a short name takes an ID, and `_at` takes a place. `find` and `take` said nothing about it |
 | `list.remove(id)` returns an `Option`, `remove_at(i)` a row | A row can be gone when a listener runs. A wrong place is a mistake, as in `Vec` |
+| `ui.when_some(&item, f)` | `when` for an `Option`. The elements stay from one item to the next, and `f` follows the item. For new elements with each item there is `switch` |
+| `dialog_buttons(ui).affirmative(f).cancel(f)` | One method for each button. A `match` over the roles could forget one |
+| `.options(all)`, `.tabs(all)`, `Menu::items(all)` | For a list of choices from data. They add to the single ones |
 | `KeyCode::F(2)` | As `Key::F(2)` |
 | `RawKeyEvent::press(code)` and `release(code)` | `new(code, true)` does not say what is true |
 | `Source::with` | As on each source. `read` is the word of an `Entity` |

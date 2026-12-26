@@ -165,7 +165,7 @@ and `MotionEvent::new` create one for a host or a test. `Rendering`, `Density`, 
 complete.
 
 **What only RXUI implements.** `Source`, `Sources`, `AnyList`, `StoredList`, `AnySelection`, `OpenState`,
-`DialogState` and `AnyUi` are closed. A control can name them for what it accepts. Own types go through a `Value` or a
+`DialogState`, `AnyUi` and `Listens` are closed. A control can name them for what it accepts. Own types go through a `Value` or a
 `Derived`, because RXUI has to know who follows them.
 
 ## Elements
@@ -488,9 +488,10 @@ impl<V: 'static> Control<V> for Stepper {
 | `Control<V>` | The trait. Its one method is `show(self, ui)` |
 | `ui.control(state, \|this, ui\| ..)` | Elements whose functions get the state of the control as `this` |
 | `Binding<T>` | The value of a control. `From<&Value<T>>` writes, `From<&Derived<T>>` only shows. `get`, `with`, `propose(x)`, `commit(&listener)` |
-| `.on_propose(listener)` of the control | Replaces writing by a listener. The control stores it with `binding.on_propose(listener)` |
+| `.on_propose(ui, \|this, x, cx\| ..)` of the control | Replaces writing by a listener. The control stores it with `binding.on_propose(ui, f)` |
 | `Prop<T>`, `Text` | A property or a text that the control stores and passes on. A value, a `&Value` or a `&Derived`. `get` reads it |
 | `Listener<E>`, `ui.listener(\|this, event, cx\| ..)`, `cx.listener(..)` | A function of the view that a control can store and `call`. It does not keep the view alive |
+| `Listens` | What gives a listener its view: `Ui`, `Cx`, `Setup` or `WeakEntity`. A method of a control takes it before the function |
 | `Content`, `ui.content(\|this, ui\| ..)`, `ui.insert(&content)` | Elements of the application inside a control |
 | `ui.keep(key, \|\| init)` | State that the control keeps while it is shown. Two keys with the same `Hash` are the same key |
 | `ui.add_keyed(key, control)` | In a loop: the state of the control follows the key |
@@ -614,7 +615,7 @@ To ask before a window closes or the application quits, a view adds
 | `ui.button("Save").command(&command)` | Runs it, and is disabled with it |
 | `command.hint()`, `command.shortcut()` | The name with the key, for a tooltip, and only the key |
 | `cx.set_menus(MenuBar::standard().menu(Menu::new("View").item(MenuItem::command(&zoom))))` | The menu bar of macOS |
-| `MenuItem::new(title).on_click(listener)` | An item without a command |
+| `MenuItem::new(title).on_click(ui, \|this, cx\| ..)` | An item without a command |
 | `Menu::new("View").heading("Panels")` | A heading above the next items |
 | `cx.set_texts(\|text\| ..)`, `App::texts(..)` | Own texts for "More", "Dismiss" and the standard menus. See [Texts of RXUI](design-0.3-app.md#texts-of-rxui) |
 | `.checked(&value)`, `.disabled(&value)`, `.icon(Icon::SAVE)` | Of an item. The first two also take a `bool`. Only menus in the window and toolbars show the icon |
@@ -726,7 +727,7 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | Menu | `menu(&is_open, &menu)`, `context_menu(&at, &menu)` with a `Value<Option<[f32; 2]>>` |
 | Toolbar | `toolbar(\|bar\| { bar.item(item); bar.labeled_item(item); bar.menu(menu); bar.separator(); bar.content(content); bar.content_or(content, item); })` |
 | Dock | `dock(&state)` with `DockState::new(DockNode::row(position, DockNode::tabs(["files"]), ..))` and `state.add("files", DockPanel::new("Files", &view))` |
-| Toasts | `toasts(&list)` with `Toast::new("Saved").tone(..).action("Undo", listener).timeout(..)` |
+| Toasts | `toasts(&list)` with `Toast::new("Saved").tone(..).action("Undo", cx, \|this, cx\| ..).timeout(..)` |
 | Field, callout | `field("Name").error(&mistake).show(ui, \|ui\| ..)`, `callout(Tone::Danger, "..")` |
 | Progress, spinner | `progress(&part)`, `indeterminate_progress()`, `spinner()` |
 | Buttons of a dialog | `ui.add(dialog_buttons(ui).affirmative(\|ui\| ..).alternative(\|ui\| ..).cancel(\|ui\| ..))` |
