@@ -1,6 +1,6 @@
 [package]
 name = "rxui"
-description = "Declarative UI state, layout and embeddable wgpu rendering"
+description = "User interfaces for desktop applications and browsers, drawn with the CPU or the GPU"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,404 +8,135 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 readme = "README.md"
-# The Lucide conversion script is a maintainer tool; the generated data and its
-# license under src/icons are packaged.
-exclude = ["tools/"]
-keywords = ["gui", "ui", "wgpu", "declarative", "desktop"]
+keywords = ["gui", "ui", "desktop", "wgpu", "native"]
 categories = ["gui", "graphics"]
 
 [package.metadata.docs.rs]
 all-features = true
 
 [features]
-default = ["layout"]
-gles = ["rendering", "rxui-draw/gles", "rxui-host?/gles"]
-rendering = ["layout", "dep:rxui-draw"]
-native = ["accessibility", "dep:accesskit_winit", "rendering", "tasks", "dep:rxui-host", "dep:arboard", "dep:objc2", "dep:objc2-app-kit", "dep:windows-registry", "dep:zbus"]
-native-docking = ["native", "dep:draglet"]
-native-dialogs = ["native", "dep:rfd"]
-desktop-services = ["native", "dep:opener"]
-native-menus = ["native", "dep:muda", "dep:windows-sys"]
-image-decoding = ["layout", "dep:image_codec"]
-accessibility = ["layout", "dep:accesskit"]
-# Built-in inspector and, with `native`, the connection for the `rxui` command; see
-# docs/inspector.md and docs/devtools-cli.md.
-devtools = ["layout", "dep:rustix", "dep:serde", "dep:serde_json"]
-# Development only: `rxui dev` turns it on to change a running application. See
-# docs/hot-reload.md.
-hot-reload = ["native", "dep:rustix", "dep:serde_json", "dep:subsecond", "rustix/net"]
-layout = ["dep:log", "dep:taffy", "dep:unicode-segmentation"]
-tasks = ["dep:async-executor", "dep:async-channel", "dep:futures-lite", "dep:futures-timer"]
-# Browser canvas host; its dependencies and host exist on wasm32 only. See docs/web.md.
-web = ["accessibility", "rendering", "tasks", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
-# WebGL2 where a browser has no WebGPU. The download grows; see docs/web.md.
-webgl = ["web", "rxui-draw/webgl"]
+default = ["native"]
+# `App`, with windows on macOS and Linux. On Linux, the GPU needs `wgpu`. Other systems have no windows yet.
+native = ["accessibility", "rxui-core/native"]
+# The GPU on Linux, WebGPU, and views in programs that draw with wgpu. macOS has Metal without it.
+wgpu = ["rxui-core/wgpu"]
+# The tree for assistive technology. Without it, elements still take what it would show.
+accessibility = ["rxui-core/accessibility"]
+# Reads images from files in the formats PNG and JPEG.
+image-decoding = ["rxui-core/image-decoding"]
+# A canvas of a page, drawn with the CPU. It exists only on wasm32. Add `wgpu` for WebGPU.
+web = ["rxui-core/web"]
+# WebGL2 for browsers without WebGPU. The download grows much.
+webgl = ["web", "wgpu", "rxui-core/webgl"]
 
 [dependencies]
-profiling.workspace = true
-image_codec = { package = "image", version = "0.25.10", default-features = false, features = ["png", "jpeg"], optional = true }
-rxui-draw = { workspace = true, optional = true }
-rxui-host = { workspace = true, optional = true }
-draglet = { workspace = true, optional = true, features = ["appkit", "win32"] }
-log = { version = "0.4.34", optional = true }
-accesskit = { version = "0.25.1", optional = true }
-accesskit_winit = { version = "0.34.1", optional = true }
-taffy = { workspace = true, optional = true }
-unicode-segmentation = { version = "1.13.3", optional = true }
-async-channel = { version = "2.5.0", optional = true }
-futures-lite = { version = "2.6.1", optional = true }
-arboard = { version = "3.7.0", default-features = false, optional = true }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-async-executor = { version = "1.14.0", optional = true }
-futures-timer = { version = "3.0.4", optional = true }
-rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"], optional = true }
-opener = { version = "0.9.0", features = ["reveal"], optional = true }
-
-# The devtools connection: JSON messages, and the user id that owns its directory.
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.7", default-features = false, features = ["process", "std"], optional = true }
-serde = { version = "1.0.230", features = ["derive"], optional = true }
-serde_json = { version = "1.0.140", optional = true }
-# Hot reload, which also uses rustix and serde_json.
-subsecond = { version = "0.7.10", optional = true }
-
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-muda = { version = "0.22.3", default-features = false, optional = true }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"], optional = true }
-
-# System appearance detection for `native`; see docs/native-feel.md. The macOS and
-# Linux crates are already in the native dependency graph (arboard, AccessKit).
-# AppKit accessibility, accent color and IME cancellation through safe bindings.
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = { version = "0.6.5", optional = true }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSColor", "NSColorSpace", "NSResponder", "NSTextInputContext", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation"], optional = true }
-
-# Microsoft's safe registry wrapper: high contrast, accent and animation settings.
-[target.'cfg(target_os = "windows")'.dependencies.windows-registry]
-version = "0.101.0"
-optional = true
-
-# XDG desktop portal Settings over the session bus.
-[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
-zbus = { version = "6.1.0", default-features = false, features = ["default-rt", "proxy"], optional = true }
+rxui-core.workspace = true
 
 [dev-dependencies]
-winit.workspace = true
+bytemuck = "1.25.2"
+log = "0.4.29"
+png = "0.18"
 pollster = "1.0.1"
-accesskit_consumer = "0.39.1"
-# The tests compare the layout with the one of `TaffyTree`.
-taffy = { workspace = true, features = ["taffy_tree"] }
+# The tests compare text and boxes with 0.2.
+rxui-draw-02 = { package = "rxui-draw", version = "=0.2.0" }
+wgpu.workspace = true
 
-# Muda's Win32 attachment/message APIs require three narrowly scoped unsafe
-# operations in native/menu_backend/windows.rs. native/hot_reload.rs needs five, to take
-# over the connection of `rxui dev` and to load changed code. All other RXUI code denies
-# unsafe.
+# For the pages of the examples and of the browser check.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = "0.2.129"
+wasm-bindgen-futures = "0.4.79"
+web-sys = { version = "0.3.106", features = ["Location"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6.5"
+# Makes events of keys.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry", "NSString"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice", "MTLTexture"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Gets the pictures of a decoder in another program.
+rustix = { version = "1.1.7", default-features = false, features = ["std", "net", "time"] }
+
+# Only the examples that count instructions or call the system allow unsafe code.
 [lints.rust]
 missing_docs = "warn"
 unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
 
 [lints.clippy]
 all = "warn"
-
-[[bench]]
-name = "state"
-harness = false
+undocumented_unsafe_blocks = "warn"
 
 [[example]]
-name = "counter_window"
+name = "app_window"
 required-features = ["native"]
 
 [[example]]
-name = "gallery"
+name = "hud_window"
 required-features = ["native"]
 
 [[example]]
-name = "command_palette"
+name = "two_windows"
 required-features = ["native"]
 
 [[example]]
-name = "counter_custom_host"
+name = "capture_window"
 required-features = ["native"]
 
 [[example]]
-name = "custom_text_client_window"
-required-features = ["native"]
-
-[[bench]]
-name = "elements"
-harness = false
-required-features = ["layout"]
-
-[[example]]
-name = "text_input_window"
+name = "controls_window"
 required-features = ["native"]
 
 [[example]]
-name = "theme_gallery"
+name = "first_window"
 required-features = ["native"]
+
+# These programs have tests, which run with those of the crate.
+[[example]]
+name = "hands"
+test = true
 
 [[example]]
-name = "images_window"
+name = "tasks"
 required-features = ["native"]
+test = true
 
 [[example]]
-name = "dashboard_window"
+name = "sign_up"
 required-features = ["native"]
+test = true
 
 [[example]]
-name = "framebuffer_window"
+name = "contacts"
 required-features = ["native"]
-
-[[bench]]
-name = "images"
-harness = false
-required-features = ["layout"]
+test = true
 
 [[example]]
-name = "containers_window"
+name = "settings"
 required-features = ["native"]
+test = true
 
 [[example]]
-name = "layout_window"
+name = "monitor"
 required-features = ["native"]
-
-[[bench]]
-name = "layout"
-harness = false
-required-features = ["layout"]
-
-[[bench]]
-name = "containers"
-harness = false
-required-features = ["layout"]
+test = true
 
 [[example]]
-name = "opacity_window"
-required-features = ["native"]
-
-[[bench]]
-name = "compositing"
-harness = false
-required-features = ["rendering"]
-
-[[example]]
-name = "workspace_window"
-required-features = ["native"]
-
-[[bench]]
-name = "inspector"
-harness = false
-required-features = ["rendering"]
-
-[[bench]]
-name = "interaction"
-harness = false
-required-features = ["layout"]
-
-[[bench]]
-name = "editing_idle"
-harness = false
-required-features = ["layout"]
-
-[[example]]
-name = "tabs_window"
-required-features = ["native"]
-
-[[example]]
-name = "docking_window"
-required-features = ["native"]
-
-[[example]]
-name = "docking_surfaces_window"
-required-features = ["native"]
-
-[[example]]
-name = "desktop_window"
-required-features = ["native"]
-
-[[example]]
-name = "native_menu_window"
-required-features = ["native-menus"]
-
-[[example]]
-name = "document_window"
-required-features = ["native-menus", "native-dialogs", "desktop-services"]
-
-[[example]]
-name = "native_feel_window"
-required-features = ["native"]
-
-[[example]]
-name = "window_state"
-required-features = ["native"]
-
-[[example]]
-name = "virtual_list_window"
-required-features = ["native"]
-
-[[example]]
-name = "variable_list_window"
-required-features = ["native"]
-
-[[example]]
-name = "animation_window"
-required-features = ["native"]
-
-[[bench]]
-name = "table"
-harness = false
-required-features = ["layout"]
-
-[[bench]]
-name = "virtual_list"
-harness = false
-required-features = ["layout"]
-
-[[bench]]
-name = "architecture_probe"
-harness = false
-required-features = ["layout", "accessibility"]
-
-[[bench]]
-name = "frame"
-harness = false
-required-features = ["rendering", "accessibility"]
-
-[[bench]]
-name = "dashboard"
-harness = false
-required-features = ["rendering"]
-
-[[bench]]
-name = "text"
-harness = false
-required-features = ["rendering", "accessibility"]
-
-[[example]]
-name = "text_area_window"
-required-features = ["native"]
-
-[[example]]
-name = "rich_text_links"
-required-features = ["native"]
-
-[[example]]
-name = "tree_panel_window"
-required-features = ["native"]
-
-[[example]]
-name = "measured_rows_window"
-required-features = ["native"]
-
-[[bench]]
-name = "docking"
-harness = false
-required-features = ["layout"]
-
-[[bench]]
-name = "combobox"
-harness = false
-required-features = ["layout"]
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-web-time = "1.1.0"
-wasm-bindgen = { version = "0.2.129", optional = true }
-wasm-bindgen-futures = { version = "0.4.79", optional = true }
-web-sys = { version = "0.3.106", optional = true, features = [
-    "AddEventListenerOptions",
-    "Clipboard",
-    "ClipboardEvent",
-    "CompositionEvent",
-    "CssStyleDeclaration",
-    "DataTransfer",
-    "Document",
-    "DomRect",
-    "Element",
-    "Event",
-    "EventTarget",
-    "FocusEvent",
-    "FocusOptions",
-    "HtmlCanvasElement",
-    "HtmlElement",
-    "HtmlInputElement",
-    "InputEvent",
-    "KeyboardEvent",
-    "MediaQueryList",
-    "MouseEvent",
-    "Navigator",
-    "Node",
-    "NodeList",
-    "Performance",
-    "PointerEvent",
-    "ResizeObserver",
-    "Text",
-    "WebGl2RenderingContext",
-    "WebGlContextAttributes",
-    "WheelEvent",
-    "Window",
-    "console",
-] }
-
-[[example]]
-name = "local_tasks"
-required-features = ["tasks"]
-
-[[example]]
-name = "text_editing_transfer_window"
-required-features = ["native"]
-
-[[example]]
-name = "wgpu_app"
-required-features = ["rendering"]
-
-[[test]]
-name = "paint_revision"
-required-features = ["native"]
-
-[[test]]
-name = "native_frame_events"
-harness = false
-required-features = ["native"]
-
-[[test]]
-name = "native_devtools"
-harness = false
-required-features = ["native", "devtools"]
-
-[[test]]
-name = "native_unchanged_frames"
-harness = false
-required-features = ["native"]
-
-[[test]]
-name = "native_local_tasks"
-harness = false
-required-features = ["native"]
-
-[[test]]
-name = "native_window_actions"
-harness = false
-required-features = ["native"]
-
-[[test]]
-name = "native_responsiveness"
-harness = false
-required-features = ["native"]
-
-[[example]]
-name = "web_canvas"
+name = "web_dashboard"
 required-features = ["web"]
 
 [[example]]
-name = "portable"
+name = "web_hud"
 required-features = ["web"]
 
-# The page of the browser check; see docs/web.md. It is an example so that Cargo builds it
-# for wasm32 without running it.
+# The page of the browser check. It is an example, because Cargo builds those for wasm32 without
+# running them.
 [[example]]
-name = "browser_check"
+name = "web_check"
 path = "tests/browser/page.rs"
 required-features = ["web"]
+
+[[test]]
+name = "linux_hardware_video"
+harness = false

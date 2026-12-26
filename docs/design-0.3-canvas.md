@@ -1,6 +1,6 @@
 # Canvas for 0.3
 
-An application draws its own shapes with `ui.canvas`. The trial in `crates/rxui-slice` has all of
+An application draws its own shapes with `ui.canvas`. `crates/rxui-core` has all of
 this, unless a section says otherwise. It works on Metal, on wgpu with WebGPU and WebGL2, and with
 the CPU backend. A chart that scrolls in each frame is the most expensive case for the CPU.
 
@@ -151,7 +151,7 @@ for example to freeze a chart. A clone is only another handle.
 
 ## Costs
 
-`cargo run --release -p rxui-slice --example canvas_cost` measures a chart with four lines of 2,000
+`cargo run --release -p rxui --example canvas_cost` measures a chart with four lines of 2,000
 samples and axes in a window of 1100 by 520. The numbers are millions of instructions for a whole
 frame on an Apple computer, at a scale of 1 and of 2.
 

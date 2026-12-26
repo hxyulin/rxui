@@ -1,0 +1,226 @@
+//! Controls and views that test the model. They use only the public interface.
+#![allow(dead_code, reason = "each example uses only some of them")]
+use rxui::{
+    Align, Color, DerivedList, ElementRef, Key, ListValue, Listener, Row, RowId, Selection, Ui,
+    Value, View, derive,
+};
+
+const PANEL: Color = Color::rgba(30, 33, 40, 255);
+const LINE: Color = Color::rgba(70, 76, 90, 255);
+const LIT: Color = Color::rgba(52, 78, 128, 255);
+
+/// Shows a number with two buttons.
+///
+/// With a `value`, that is the number, and only `changed` can change it. Without one, the
+/// stepper has a number of its own, and tells `changed` about it.
+pub fn stepper<V: 'static>(
+    ui: &mut Ui<'_, V>,
+    key: &str,
+    value: Option<&Value<i32>>,
+    changed: Listener<i32>,
+) {
+    let own = value.is_none();
+    let value = match value {
+        Some(value) => value.clone(),
+        None => ui.keep(key, || Value::new(0)),
+    };
+    ui.row().gap(4.).align(Align::Center).show(|ui| {
+        for (text, name, by) in [("-", "Less", -1), ("+", "More", 1)] {
+            let (value, changed) = (value.clone(), changed.clone());
+            ui.button(text)
+                .accessibility_label(name)
+                .on_click(move |_, _| {
+                    let new = value.get() + by;
+                    if own {
+                        value.set(new);
+                    }
+                    changed.call(new);
+                });
+        }
+        ui.label(value).tabular();
+    });
+}
+
+/// What a combobox keeps when the part around it runs again.
+#[derive(Clone, Default)]
+struct Typing {
+    open: Value<bool>,
+    /// None until something was typed.
+    query: Value<Option<String>>,
+    lit: Value<Option<RowId>>,
+    list: ElementRef,
+}
+/// What the listeners and rows of a combobox get.
+struct Combo {
+    typing: Typing,
+    shown: DerivedList<String>,
+    choose: Listener<String>,
+}
+impl Combo {
+    fn typed(&self, text: String) {
+        self.typing.query.set(Some(text));
+        self.typing.lit.set(self.row(|_, _| 0).map(|row| row.1));
+        self.typing.open.set(true);
+    }
+    /// The row that `next` chooses from the position of the lit row and the last position.
+    fn row(&self, next: impl Fn(Option<usize>, usize) -> usize) -> Option<(usize, RowId)> {
+        let lit = self.typing.lit.get();
+        self.shown.with(|rows| {
+            let last = rows.len().checked_sub(1)?;
+            let at = rows.iter().position(|r| Some(Row::id(r)) == lit);
+            let new = next(at, last);
+            Some((new, Row::id(&rows[new])))
+        })
+    }
+    fn choose_row(&self, row: &str) {
+        self.typing.open.set(false);
+        self.choose.call(row.to_owned());
+    }
+}
+/// A text input that proposes the matching rows of `items`. It shows `value`, and only `choose`
+/// can change that.
+pub fn combobox<V: 'static>(
+    ui: &mut Ui<'_, V>,
+    key: &str,
+    items: &ListValue<String>,
+    value: &Value<String>,
+    choose: Listener<String>,
+) {
+    let typing = ui.keep(key, Typing::default);
+    let query = typing.query.clone();
+    let shown = items.derive_list(move |rows| {
+        if let Some(query) = query.get() {
+            let query = query.to_lowercase();
+            rows.retain(|row| row.to_lowercase().contains(&query));
+        }
+    });
+    let (value, now) = (value.clone(), typing.clone());
+    let text = derive(move || match now.query.get() {
+        Some(query) if now.open.get() => query,
+        _ => value.get(),
+    });
+    let (open, list) = (typing.open.clone(), typing.list.clone());
+    let combo = Combo {
+        typing,
+        shown,
+        choose,
+    };
+    ui.control(combo, |_, ui| {
+        ui.text_input(text)
+            .width(220.)
+            .placeholder("Search")
+            .accessibility_controls(&list)
+            .on_propose(|this, text, _| this.typed(text))
+            .on_focus(|this, inside, _| {
+                if !inside {
+                    this.typing.open.set(false);
+                }
+            })
+            .on_key(|this, e, cx| {
+                let typing = &this.typing;
+                match e.key {
+                    Key::Down | Key::Up if !typing.open.get() => {
+                        typing.query.set(None);
+                        typing.open.set(true);
+                    }
+                    Key::Down | Key::Up => {
+                        let down = e.key == Key::Down;
+                        let row = this.row(|at, last| match at {
+                            Some(at) if down => (at + 1).min(last),
+                            Some(at) => at.saturating_sub(1),
+                            None => 0,
+                        });
+                        if let Some((_, row)) = row {
+                            typing.lit.set(Some(row));
+                            cx.reveal_row(&typing.list, row);
+                        }
+                    }
+                    Key::Enter if typing.open.get() => {
+                        if let Some((at, _)) = this.row(|at, _| at.unwrap_or(0)) {
+                            let row = this.shown.with(|rows| rows[at].clone());
+                            this.choose_row(&row);
+                        }
+                    }
+                    _ => return,
+                }
+                cx.prevent_default();
+            });
+        ui.popup(&open, |this, ui| {
+            ui.list(&this.shown, 24., |ui| {
+                ui.row()
+                    .padding_x(8.)
+                    .padding_y(2.)
+                    .bind_background(|this, row| {
+                        match this.typing.lit.get() == Some(Row::id(row)) {
+                            true => LIT,
+                            false => Color::NONE,
+                        }
+                    })
+                    .bind_accessibility_active(|this, row| {
+                        this.typing.lit.get() == Some(Row::id(row))
+                    })
+                    .on_click(|this, row, _| this.choose_row(row))
+                    .show(|ui| {
+                        ui.text(|_, row, out| out.push(row)).fill_width();
+                    });
+            })
+            .reference(&this.typing.list)
+            .max_height(240.)
+            .background(PANEL)
+            .border(1.)
+            .border_color(LINE)
+            .radius(4.);
+        })
+        .distance(4.)
+        .match_width();
+    });
+}
+
+/// A long list with a filter. The selection stays while its row is hidden.
+pub struct Filtered {
+    pub rows: ListValue<String>,
+    pub filter: Value<String>,
+    pub shown: DerivedList<String>,
+    pub selection: Selection,
+}
+impl Filtered {
+    pub fn new(count: usize) -> Self {
+        let rows = ListValue::from_iter((0..count).map(|i| format!("channel {i:05}")));
+        let filter = Value::<String>::default();
+        let needle = filter.clone();
+        let shown = rows.derive_list(move |rows| {
+            needle.with(|needle| rows.retain(|row| row.contains(needle)));
+        });
+        Self {
+            rows,
+            filter,
+            shown,
+            selection: Selection::new(),
+        }
+    }
+}
+impl View for Filtered {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().padding(8.).gap(8.).show(|ui| {
+            ui.text_input(&self.filter).placeholder("Filter");
+            let shown = self.shown.clone();
+            ui.text(move |_, out| {
+                out.number(shown.with(<[_]>::len) as f64, 0)?;
+                out.push(" rows")
+            });
+            ui.list(&self.shown, 20., |ui| {
+                ui.row()
+                    .bind_background(|this, row| match this.selection.is_selected(row) {
+                        true => LIT,
+                        false => Color::NONE,
+                    })
+                    .bind_accessibility_selected(|this, row| this.selection.is_selected(row))
+                    .on_click(|this, row, _| this.selection.select(row))
+                    .show(|ui| {
+                        ui.text(|_, row, out| out.push(row)).fill_width();
+                    });
+            })
+            .accessibility_label("Channels");
+        });
+    }
+}

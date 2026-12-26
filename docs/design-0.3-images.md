@@ -1,6 +1,6 @@
 # Images
 
-Status: built in `crates/rxui-slice` for all backends.
+Status: built in `crates/rxui-core` for all backends.
 
 An image is a picture in full color, such as a map, a photo or a logo. An icon in one color stays an
 [icon](design-0.3-style.md), and moving pictures are a [video](design-0.3-video.md).

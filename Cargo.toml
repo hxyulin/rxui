@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/rxui", "crates/rxui-draw", "crates/rxui-host", "crates/rxui-cli", "crates/rxui-slice", "crates/draglet"]
+members = ["crates/rxui", "crates/rxui-core", "crates/rxui-cli", "crates/draglet"]
 default-members = ["crates/rxui"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0-dev"
 edition = "2024"
 rust-version = "1.98.1"
 license = "MIT OR Apache-2.0"
@@ -14,11 +14,9 @@ repository = "https://github.com/hxyulin/rxui"
 [workspace.dependencies]
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12", "webgpu"] }
 winit = "0.30.13"
-rxui-draw = { path = "crates/rxui-draw", version = "=0.2.0" }
-rxui-host = { path = "crates/rxui-host", version = "=0.2.0" }
+rxui-core = { path = "crates/rxui-core", version = "=0.3.0-dev", default-features = false }
 draglet = { path = "crates/draglet", version = "0.2.0", default-features = false }
 taffy = { version = "0.17.0", default-features = false, features = ["std", "flexbox", "grid", "content_size"] }
-profiling = { version = "1.0.18", default-features = false }
 
 # Line tables keep file:line in test backtraces. Full debug info for the many test
 # view types makes the test binary much larger.

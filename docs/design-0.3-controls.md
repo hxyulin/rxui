@@ -1,7 +1,7 @@
 # RXUI 0.3 controls
 
 Part of the [0.3 design](design-0.3.md). Status: the way to write a control and the
-[ready-made controls](#the-ready-made-controls) are built and tested in `crates/rxui-slice`.
+[ready-made controls](#the-ready-made-controls) are built and tested in `crates/rxui`.
 
 ## How a control is written
 
@@ -155,7 +155,7 @@ the control sets. `t.click`, `t.key` and `t.drag(what, by)` then work for ready-
 
 ## Three controls
 
-These are in `src/controls`. `src/tests/library.rs` tests them with pointer and keys, refusing, disabled,
+These are in `src/controls`. `src/tests/library.rs` of `rxui-core` tests them with pointer and keys, refusing, disabled,
 rows, dialogs, small windows and a move between two windows.
 
 **A switch** is the simple case. Its struct has a `Binding<bool>` and a label. This is it without its look:
@@ -358,7 +358,7 @@ Tests that count runs turn this off with `window().set_checks(false)`.
 
 ## The ready-made controls
 
-They are in `controls`, and an application writes `use rxui_slice::controls::*`. All take a binding for their
+They are in `controls`, and an application writes `use rxui::controls::*`. All take a binding for their
 value. "Keeps" is what `ui.keep` holds.
 
 | Control | Call | Notes |

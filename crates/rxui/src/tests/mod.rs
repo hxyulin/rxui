@@ -1,0 +1,21 @@
+//! Tests of the ready-made controls, which see the crate as an application does.
+mod callout;
+mod checkbox;
+mod combobox;
+mod data_places;
+mod dock;
+mod field;
+mod kept;
+mod matcher;
+mod menu;
+mod number_field;
+mod options;
+mod places;
+mod select;
+mod slider;
+mod split;
+mod table;
+mod testing;
+mod toast;
+mod toolbar;
+mod tree;

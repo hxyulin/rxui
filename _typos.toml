@@ -2,8 +2,7 @@
 extend-exclude = [
     "*.csv",
     "*.log",
-    "crates/rxui/tests/fonts/*.otf",
-    "crates/rxui-draw/tests/fonts/*",
+    "crates/rxui/tests/fonts/*",
 ]
 
 [default.extend-words]
@@ -11,5 +10,7 @@ extend-exclude = [
 thm = "thm"
 # "buffer" shortened by a middle ellipsis in a text test.
 uffer = "uffer"
+# "64ths" of a pixel.
+ths = "ths"
 # ELF relocations with an addend.
 rela = "rela"

@@ -1,6 +1,6 @@
 # RXUI 0.3 interaction
 
-Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-core`.
 
 This page covers scrolling, tooltips, the cursor, selectable text, dragging, undo, larger text inputs,
 tasks, commands and animation. Each part has a sample, its cost, its limits and what is left out.
@@ -228,7 +228,9 @@ row.on_double_click(|this, cx| this.open(cx))
   An application uses it for content behind a lesson or an overlay.
 - **A capture** ends with the button that began it. Another button that goes up in the middle changes
   nothing.
-- **A double click** comes after both clicks. It stops at a button, so two fast clicks on a button in a
+- **Buttons.** Only the first one clicks. `on_pointer_down` gets the others too, with `PointerButton::Back` and
+  `Forward` for those at the side of a mouse.
+- **A double click** comes after both clicks, for the elements that got both. It stops at a button, so two fast clicks on a button in a
   row do not open the row.
 - **A context menu** goes to the closest element that listens, and to no other. It comes on the press of the
   second button, on a click with Control on a Mac, on the menu key and on Shift with F10. By key, the place
