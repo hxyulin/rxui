@@ -215,6 +215,26 @@ mod sse2 {
     fn weights([a, b]: [u16; 2]) -> __m128i {
         _mm_set1_epi32((u32::from(b) << 16 | u32::from(a)) as i32)
     }
+    /// See [`super::super::kernel::decode`]. There is no lookup, but a register can take values one
+    /// by one from the table.
+    #[target_feature(enable = "sse2")]
+    pub fn decode(table: &[u16; 256], texels: &[[u8; 4]], out: &mut [Texel]) -> usize {
+        let of = |v: u8| i32::from(table[usize::from(v)]);
+        let (out, texels) = (out.as_chunks_mut::<2>().0, texels.as_chunks::<2>().0);
+        for (out, [[r, g, b, a], [r2, g2, b2, a2]]) in out.iter_mut().zip(texels) {
+            let light = _mm_cvtsi32_si128(of(*r));
+            let light = _mm_insert_epi16::<1>(light, of(*g));
+            let light = _mm_insert_epi16::<2>(light, of(*b));
+            let light = _mm_insert_epi16::<3>(light, i32::from(*a) * 257);
+            let light = _mm_insert_epi16::<4>(light, of(*r2));
+            let light = _mm_insert_epi16::<5>(light, of(*g2));
+            let light = _mm_insert_epi16::<6>(light, of(*b2));
+            let light = _mm_insert_epi16::<7>(light, i32::from(*a2) * 257);
+            // SAFETY: The array has the 16 bytes that the store writes. They need no alignment.
+            unsafe { _mm_storeu_si128(out.as_mut_ptr().cast(), light) }
+        }
+        out.len().min(texels.len()) * 2
+    }
     /// See [`super::super::kernel::narrow`].
     #[target_feature(enable = "sse2")]
     pub fn narrow(texels: &[Texel], columns: &Columns, out: &mut [Texel]) -> usize {
@@ -317,8 +337,12 @@ pub(super) fn decode(light: &Light, texels: &[[u8; 4]], out: &mut [Texel]) -> us
     // SAFETY: The targets of Rust for this architecture that have a system have NEON.
     unsafe { neon::decode(&light.planes, texels, out) }
 }
-/// SSE2 has no lookup.
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(target_arch = "x86_64")]
+pub(super) fn decode(light: &Light, texels: &[[u8; 4]], out: &mut [Texel]) -> usize {
+    // SAFETY: This architecture always has SSE2.
+    unsafe { sse2::decode(&light.decode, texels, out) }
+}
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
 pub(super) fn decode(_: &Light, _: &[[u8; 4]], _: &mut [Texel]) -> usize {
     0
 }

@@ -278,10 +278,10 @@ fn encode_as(light: &Light, format: Format, texels: &[Texel], row: &mut [u32]) {
     let (fours, rest) = row.as_chunks_mut::<4>();
     let (texel_fours, texel_rest) = texels.as_chunks::<4>();
     for (pixels, texels) in fours.iter_mut().zip(texel_fours) {
-        *pixels = texels.map(|texel| light.pixel(format, texel));
+        *pixels = texels.each_ref().map(|texel| light.pixel(format, texel));
     }
     for (pixel, texel) in rest.iter_mut().zip(texel_rest) {
-        *pixel = light.pixel(format, *texel);
+        *pixel = light.pixel(format, texel);
     }
 }
 
@@ -304,7 +304,7 @@ pub(super) fn add(
         } else if own[3] < u16::MAX {
             light.add(*pixel, &format.ordered(own.map(u32::from)))
         } else {
-            light.pixel(format, *own)
+            light.pixel(format, own)
         };
     }
 }

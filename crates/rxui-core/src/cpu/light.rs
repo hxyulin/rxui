@@ -117,8 +117,9 @@ impl Light {
     }
     /// The pixel of light that hides what is below it.
     #[inline(always)]
-    pub fn pixel(&self, format: Format, [r, g, b, _]: [u16; 4]) -> u32 {
-        let of = |v: u16| self.encode[usize::from(v)];
+    pub fn pixel(&self, format: Format, [r, g, b, _]: &[u16; 4]) -> u32 {
+        // References, so that a texel is not loaded as a whole and then taken apart.
+        let of = |v: &u16| self.encode[usize::from(*v)];
         u32::from_ne_bytes(format.ordered([of(r), of(g), of(b), 255]))
     }
     /// Adds light that is premultiplied with its alpha, which is the fourth number.
