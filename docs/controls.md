@@ -1,0 +1,256 @@
+# Controls
+
+Buttons and inputs are methods of `ui`. The other ready-made controls are in `rxui::controls`, and `ui.add` shows
+them. The example [`gallery`](../crates/rxui/examples/gallery) shows all of them.
+
+![The gallery](images/gallery-controls-light.png)
+
+```rust
+use rxui::{controls::*, *};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Unit {
+    Degrees,
+    Radians,
+}
+
+struct Settings {
+    wraps: Value<bool>,
+    gain: Value<f32>,
+    unit: Value<Unit>,
+    is_locked: Value<bool>,
+}
+
+impl View for Settings {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().padding(16.).gap(12.).align(Align::Start).show(|ui| {
+            ui.add(checkbox(&self.wraps, "Wrap long lines"));
+            ui.add(slider(&self.gain).range(0., 1.).step(0.05))
+                .width(200.)
+                .accessibility_label("Gain")
+                .disabled(&self.is_locked);
+            ui.add(
+                segmented(&self.unit)
+                    .option(Unit::Degrees, "Degrees")
+                    .option(Unit::Radians, "Radians"),
+            );
+            ui.button("Reset").on_click(|this, _| this.gain.set(0.5));
+        });
+    }
+}
+```
+
+**A control has no value of its own.** It shows a value of the application, and writes to it. The functions of the
+control come first, and then `ui.add` gives the builder of its outermost element. There you set the width, the
+margin, `disabled`, a tooltip and other properties.
+
+## The ready-made controls
+
+| Control | Call |
+| --- | --- |
+| Button | `ui.button("Save")`, with `primary()`, `quiet()` or `danger()`. `ui.icon_button(Icon::X, "Close")` |
+| Input | `ui.text_input(&name)`, `ui.text_area(&text)`, see [Text](text.md#inputs) |
+| Checkbox, switch | `checkbox(&is_on, "Wrap")`, `switch(&is_on, "Wi-Fi")`. With a `Value<Checked>`, a checkbox can be mixed |
+| Choice of a few | `radio(&unit).option(..)`, `segmented(&unit).option(..)` |
+| Choice of many | `select(&size).option(..)`, `combobox(&items, \|item\| item.name.clone()).on_choose(..)` |
+| Number | `slider(&gain).range(0., 1.)`, `number_field(&size).range(6., 72.)` |
+| Tabs | `tabs(&page).tab(Page::Log, "Log")`. The content is `ui.switch(&page, ..)` below it |
+| Disclosure | `disclosure(&is_open, "Advanced")`. The content is `ui.when(..)` below it |
+| Split | `split_row(&position, ui.content(..), ui.content(..)).min(120., 240.)`, `split_column(..)` |
+| Field | `field("Name").help("..").error(&mistake).show(ui, \|ui\| ..)` |
+| Message | `callout(Tone::Danger, "..").action("Retry", listener)`, `toasts(&list)` |
+| Progress | `progress(&part)` from 0 to 1, `spinner()` |
+| Menu, toolbar | `menu(&is_open, &file)`, `context_menu(&at, &file)`, `toolbar(\|bar\| ..)` |
+| Table, tree | See [Lists](lists.md#tables) |
+| Dock | See [Docking](docking.md) |
+
+## Deciding about a change
+
+With `on_propose`, a control does not write. It gives the wish to a listener, and the application sets the value or
+leaves it:
+
+```rust
+use rxui::{controls::*, *};
+
+struct Sharing {
+    is_shared: Value<bool>,
+    question: Value<Option<()>>,
+}
+
+impl View for Sharing {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let ask = ui.listener(|this: &mut Self, wants: bool, _| match wants {
+            true => this.question.set(Some(())),
+            false => this.is_shared.set(false),
+        });
+        ui.add(switch(&self.is_shared, "Share").on_propose(ask));
+    }
+}
+```
+
+- **`on_commit`** runs once at the end of a drag or after a key. Use it to store a value or to add a step for undo.
+- To only react to a change, use [`cx.on_change`](state.md#reactions).
+- A control can also show a `Derived`. It then needs `on_propose`, because nobody can write a derived value.
+
+## Fields
+
+A `field` puts a label, a help text and a mistake around an input. A screen reader reads them with the input.
+
+```rust
+use rxui::{controls::*, *};
+
+struct Form {
+    port: Value<String>,
+    mistake: Derived<Option<&'static str>>,
+}
+
+impl Form {
+    fn new() -> Self {
+        let port = Value::new("8080".to_string());
+        let mistake = port.derive(|port| match port.parse::<u16>() {
+            Ok(_) => None,
+            Err(_) => Some("A number from 0 to 65535"),
+        });
+        Self { port, mistake }
+    }
+}
+
+impl View for Form {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        field("Port").error(&self.mistake).show(ui, |ui| {
+            ui.text_input(&self.port);
+        });
+    }
+}
+```
+
+A field names the first element of its content. If this is a row with a slider, give the slider a name of its own
+with `accessibility_label`.
+
+## Menus and toolbars
+
+One `Menu` works in the menu bar of macOS, in the window and at the pointer. Its items name a
+[command](interaction.md#commands), or have a listener.
+
+```rust
+use rxui::{controls::*, *};
+
+struct Page {
+    save: Command,
+    has_grid: Value<bool>,
+    menu_at: Value<Option<[f32; 2]>>,
+}
+
+impl View for Page {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let grid = ui.listener(|this: &mut Self, (), _| this.has_grid.update(|is_on| *is_on = !*is_on));
+        let file = Menu::new("File")
+            .item(MenuItem::command(&self.save).icon(Icon::SAVE))
+            .separator()
+            .item(MenuItem::new("Grid").checked(&self.has_grid).on_click(grid));
+        ui.column()
+            .fill_height()
+            .on_command(&self.save, |_, _| println!("saved"))
+            .on_context_menu(|this, e, _| this.menu_at.set(Some(e.position)))
+            .show(|ui| {
+                ui.add(toolbar(|bar| {
+                    bar.item(MenuItem::command(&self.save).icon(Icon::SAVE));
+                    bar.separator();
+                    bar.menu(file.clone());
+                }));
+            });
+        ui.add(context_menu(&self.menu_at, &file));
+    }
+}
+```
+
+- `ui.add(menu(&is_open, &file))` opens next to the element before it. Write it right after its button.
+- What does not fit into a toolbar goes into the menu "More".
+- An item with an icon shows only the icon in a toolbar, and its title as a tooltip. `bar.labeled_item(..)` shows
+  both.
+
+## Toasts
+
+```rust
+use rxui::{controls::*, *};
+
+struct Page {
+    toasts: ListValue<Toast>,
+}
+
+impl View for Page {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.button("Save").on_click(|this, _| {
+            this.toasts.push(Toast::new("Saved").tone(Tone::Success));
+        });
+        ui.add(toasts(&self.toasts)); // once in a window
+    }
+}
+```
+
+A toast goes after 5 seconds, after `.timeout(..)`, or when the user closes it.
+
+## Own controls
+
+A function is enough for a piece without settings. It works in each view:
+
+```rust
+use rxui::*;
+
+fn reading<V: 'static>(ui: &mut Ui<'_, V>, name: &str, value: &Value<String>) {
+    ui.row().gap(8.).show(|ui| {
+        ui.label(name).color(theme::TEXT_MUTED);
+        ui.label(value);
+    });
+}
+```
+
+A control with settings, a value and state is a struct that implements `Control`:
+
+```rust
+use rxui::*;
+
+struct Stepper {
+    value: Binding<i32>,
+    name: Text,
+}
+
+fn stepper(value: impl Into<Binding<i32>>, name: impl Into<Text>) -> Stepper {
+    Stepper { value: value.into(), name: name.into() }
+}
+
+impl Stepper {
+    fn on_propose(mut self, f: Listener<i32>) -> Self {
+        self.value = self.value.on_propose(f);
+        self
+    }
+}
+
+impl<V: 'static> Control<V> for Stepper {
+    fn show(self, ui: &mut Ui<'_, V>) {
+        ui.control(self, |this, ui| {
+            ui.row().gap(8.).align(Align::Center).show(|ui| {
+                ui.label(&this.name).fill_width();
+                ui.icon_button(Icon::MINUS, "Less")
+                    .on_click(|this, _| this.value.propose(this.value.get() - 1));
+                ui.text(|this, out| write!(out, "{}", this.value.get()));
+                ui.icon_button(Icon::PLUS, "More")
+                    .on_click(|this, _| this.value.propose(this.value.get() + 1));
+            });
+        });
+    }
+}
+```
+
+| Part | Meaning |
+| --- | --- |
+| `Binding<T>` | The value. `propose(x)` writes it, or calls the listener of `on_propose` |
+| `Text`, `Prop<T>` | A text or a property that can follow a value |
+| `Listener<E>` | A function of the view, from `ui.listener(..)`. `call(event)` runs it |
+| `Content` | Elements of the view, from `ui.content(..)`. `ui.insert(&content)` shows them |
+| `ui.keep(key, \|\| ..)` | State that the control keeps while it is shown, such as whether it is open |
+
+Inside of `ui.control`, `this` is the struct of the control. The ready-made controls are written in the same way with
+the same public API, so you can copy [one of them](../crates/rxui/src/controls) and change it.
+
+In a loop, use `ui.add_keyed(id, control)`. The state of the control then follows the ID and not the place.

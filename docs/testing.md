@@ -1,0 +1,99 @@
+# Testing
+
+`TestUi` runs a view without a window and without a screen. It finds elements as a user does, by text and role.
+
+```rust
+use rxui::{controls::checkbox, *};
+
+struct Form {
+    name: Value<String>,
+    is_public: Value<bool>,
+    sent: Value<Option<String>>,
+}
+
+impl View for Form {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().padding(16.).gap(8.).show(|ui| {
+            ui.text_input(&self.name).placeholder("Name");
+            ui.add(checkbox(&self.is_public, "Public"));
+            ui.button("Send").on_click(|this, _| this.sent.set(Some(this.name.get())));
+            ui.part(|this, ui| {
+                if let Some(name) = this.sent.get() {
+                    ui.label(format!("Sent {name}"));
+                }
+            });
+        });
+    }
+}
+
+let form = Form { name: Value::default(), is_public: Value::new(false), sent: Value::new(None) };
+let mut t = TestUi::new(form, [400., 300.]);
+t.click((Role::TextInput, "Name"));
+t.write("Ada");
+t.click("Public");
+t.click("Send");
+t.find("Sent Ada");
+assert_eq!(t.find(Role::CheckBox).checked, Some(Checked::Yes));
+assert!(t.read(|form| form.is_public.get()));
+assert_eq!(t.unnamed(), []);
+assert_eq!(t.warnings(), []);
+```
+
+## Finding
+
+| What to look for | Finds |
+| --- | --- |
+| `"Send"` | This visible text, and only the whole text |
+| `Role::Dialog` | An element with this role |
+| `(Role::Button, "Send")` | A role with this name. Inputs and icon buttons need it, because their name is no visible text |
+| `Find::containing("Sent")` | A part of a text |
+| `Find::key("save")`, `&element_ref` | The element with `.key("save")` or `.reference(&element_ref)` |
+| `Find::text("Open").inside(Role::Dialog)`, `.nth(2)` | One of several |
+
+`find` and `click` fail if nothing or more than one element fits, and list what is there. `has` returns a `bool`, and
+`find_all` a list. An element has `text`, `name`, `role`, `value`, `rect`, `is_disabled` and more.
+
+A click goes to the middle of the element. It fails if something else is above it.
+
+## What a test can do
+
+| Call | Meaning |
+| --- | --- |
+| `click`, `double_click`, `hover`, `drag`, `scroll` | The pointer |
+| `write("text")`, `key(Key::Enter)` | Keys, to the element with the focus |
+| `advance(time)` | Moves the clock for timers and animations |
+| `finish_tasks()` | Waits for tasks on other threads |
+| `settle()` | Runs frames until nothing changes, for example after a message from a thread |
+| `read(\|view\| ..)`, `update(\|view, cx\| ..)` | The state |
+| `windows()`, `switch_to(id)` | Windows that the application opened |
+| `request_close()`, `request_quit()` | What the user does with the title bar and the menu |
+| `clipboard()`, `file_dialog()`, `choose_files(..)`, `opened()` | What the application asked of the system, and the answers |
+| `set_system(state)` | Settings of the system, such as less motion |
+| `raw_key(..)`, `raw_motion(..)`, `window_event(..)` | The input of games and remote control |
+
+`warnings()` lists mistakes that debug builds find, such as a forgotten `cx.notify()`. End each test with
+`assert_eq!(t.warnings(), [])`.
+
+## Pictures
+
+`t.picture(1.)` draws the window with the CPU and returns its pixels. Letters are wider than in a window, because
+`TestUi` gives each one the same width. So texts can wrap at other places. For the real font, use
+`TestUi::with_engine`:
+
+```rust
+use rxui::{render::engine::Engine, *};
+
+struct Page;
+
+impl View for Page {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.label("Hello");
+    }
+}
+
+let mut engine = Engine::new();
+engine.load_system_fonts();
+let mut t = TestUi::with_engine(&Entity::new(Page), [200., 100.], engine);
+let picture = t.picture(2.);
+assert_eq!(picture.size, [400, 200]);
+```

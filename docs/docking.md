@@ -1,0 +1,97 @@
+# Docking
+
+A dock shows panels that the user can arrange: beside each other, as tabs, or in windows of their own. A panel keeps
+its text, its focus and its scroll offset when it moves.
+
+![A dock with three groups of panels](images/gallery-dock-light.png)
+
+```rust
+use rxui::{controls::*, *};
+
+struct Panel {
+    text: Value<String>,
+}
+
+impl View for Panel {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.text_area(&self.text).fill_width().fill_height();
+    }
+}
+
+struct Workspace {
+    dock: DockState,
+}
+
+impl Workspace {
+    fn new(stored: Option<&str>) -> Self {
+        let dock = DockState::new(DockNode::row(
+            SplitPosition::Pixels(240.),
+            DockNode::tabs(["files", "search"]),
+            DockNode::tabs(["editor"]),
+        ));
+        let panel = || Entity::new(Panel { text: Value::default() });
+        dock.add("files", DockPanel::new("Files", &panel()).icon(Icon::FOLDER).closable(false));
+        dock.add("search", DockPanel::new("Search", &panel()));
+        dock.add("editor", DockPanel::new("Editor", &panel()));
+        if let Some(layout) = stored.and_then(|text| text.parse().ok()) {
+            dock.set_layout(&layout);
+        }
+        Self { dock }
+    }
+    fn store(&self, layout: &DockLayout) {
+        println!("{layout}"); // an application writes this line into a file
+    }
+}
+
+impl View for Workspace {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let store = ui.listener(|this: &mut Self, layout: DockLayout, _| this.store(&layout));
+        ui.add(dock(&self.dock).on_commit(store)).fill_height();
+    }
+}
+```
+
+- **A panel has a name,** which layouts use, and a view.
+- **`DockState` holds the panels and their places.** `open`, `close`, `move_panel`, `set_maximized`, `set_layout` and
+  `reset` change them from code. A closed panel remembers its place.
+- **A `DockLayout` is one line of text.** Names that the application does not know do no harm, and panels that the
+  text does not name come to their default places.
+- **`on_commit` runs after the user changed something.** It does not run when a window moves, so also store
+  `dock.layout()` when the application ends.
+
+## Panels
+
+| Method of `DockPanel` | Meaning |
+| --- | --- |
+| `icon(..)`, `modified(&is_modified)` | What the tab shows. The title can be a `&Value` too |
+| `closable(false)`, `movable(false)`, `detachable(false)` | What the user can do |
+| `keep_hidden(false)` | Ends the content while another tab is selected. By default it stays |
+| `window(\|options\| ..)` | The options of the window that opens for this panel |
+
+A panel is built when it is visible for the first time.
+
+## Settings of the dock
+
+| Method of `dock(&state)` | Meaning |
+| --- | --- |
+| `on_close(listener)` | Asks the application before a panel closes. It then calls `state.close(name)`, or does nothing |
+| `empty(content)` | What an empty dock shows |
+| `min_size([200., 120.])` | The smallest size of a group |
+| `tab_menu(\|name, menu\| ..)`, `tab_actions(\|name\| ..)` | More entries in the menu of a tab, and buttons in its strip |
+
+Everything that the pointer does, the keys and the menu of a tab do too. The documentation of
+[`dock`](https://docs.rs/rxui/latest/rxui/controls/fn.dock.html) lists the keys.
+
+## Windows
+
+A tab that is dropped outside of all windows gets a window of its own. When the user closes it, its panels come home.
+A [command](interaction.md#commands) that nothing in this window handles goes to the dock in the main window.
+
+| | Drop outside | The place in a stored layout |
+| --- | --- | --- |
+| macOS, X11 | Opens a window at the pointer | Yes |
+| Wayland | Opens a window where the desktop wants | Only the size |
+| Browsers | Nothing happens | The panels come home |
+
+`ui.movable(&movable)` is the part below the dock. It shows a view that can move between places without losing its
+state, for example into a full-screen window.

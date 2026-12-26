@@ -177,7 +177,7 @@ being drawn, and never for the screen. The one long time on GNOME came without a
 unknown. X11 gives whole milliseconds, which is too coarse for this table.
 
 **macOS.** The notifications for fullscreen, and copy and paste through a real pasteboard, have tests
-without a window. The lock, the focus and the animation need a person. The example `capture_window`
+without a window. The lock, the focus and the animation need a person. The tool `capture_window`
 shows all of it.
 
 Not tested: Xorg without Wayland, other compositors, a real mouse, several seats, and several screens.

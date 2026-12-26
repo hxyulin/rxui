@@ -1,0 +1,191 @@
+# Application
+
+`App` starts the application. Its function opens the first window:
+
+```rust,no_run
+use rxui::*;
+
+struct Editor {
+    text: Value<String>,
+}
+
+impl View for Editor {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.text_area(&self.text).fill_width().fill_height();
+    }
+}
+
+fn main() -> Result<(), AppError> {
+    App::new("org.example.editor").theme_mode(ThemeMode::System).run(|cx| {
+        let editor = Entity::new(Editor { text: Value::default() });
+        let options = WindowOptions::new("Editor").size([800., 600.]).min_size([400., 300.]);
+        cx.open_window(options.saved_as("main"), &editor);
+    })
+}
+```
+
+`run` returns after the application has quit. On macOS the process can end without this, so do nothing important after
+it.
+
+| Method of `App` | Meaning |
+| --- | --- |
+| `new(id)` | The ID. Linux finds the `.desktop` file by it, and saved places of windows belong to it |
+| `font(..)`, `font_family(..)`, `system_fonts(..)` | See [Text](text.md#fonts) |
+| `themes(..)`, `theme_mode(..)`, `density(..)` | See [Style](style.md#themes) |
+| `rendering(Rendering::Gpu)` | Draws with the GPU. See below |
+| `keep_running(true)` | Goes on without windows. By default, the application quits with its last window |
+| `shortcuts(false)` | No keys for closing and quitting |
+| `icon(..)` | The icon on X11. On macOS it comes from the bundle, and on Wayland from the `.desktop` file |
+| `texts(..)` | Other words for "More", "Quit" and the other texts of RXUI, which are English |
+
+## The CPU or the GPU
+
+RXUI draws with the CPU by default. This needs less memory, and is cheap if small parts of a window change.
+`Rendering::Gpu` is better for a window that changes completely in each frame, such as large charts that scroll.
+[The CPU and the GPU](performance/cpu-and-gpu-0.3.md) has measurements.
+
+macOS uses Metal. Linux needs the feature `wgpu`, and draws with Vulkan. Without a usable GPU, RXUI draws with the
+CPU and logs it.
+
+## Windows
+
+`cx.open_window(options, &entity)` works in every listener. It returns a `WindowHandle` with `focus()`, `close()`,
+`request_close()`, `is_open()`, `set_fullscreen(..)` and others. `cx.window()` is the window of the current listener.
+
+- The title can be a `&Value`, and the title bar then follows it.
+- `saved_as("main")` stores the size and the place when the window closes, and uses them the next time.
+- Wayland allows no program to choose the place of a window, to take the focus, or to stay on top.
+
+Two windows can show the same entity. Each has elements of its own, and both follow its values.
+
+## Closing
+
+`on_close_request` runs before a window closes and before the application quits:
+
+```rust
+use rxui::*;
+
+struct Document {
+    is_modified: Value<bool>,
+    question: Value<Option<CloseRequest>>,
+}
+
+impl Document {
+    fn new(cx: &mut Setup<Self>) -> Self {
+        cx.on_close_request(|this: &mut Self, request, cx| {
+            if this.is_modified.get() {
+                cx.prevent_default();
+                this.question.set(Some(request.clone()));
+            }
+        });
+        Self { is_modified: Value::new(false), question: Value::new(None) }
+    }
+}
+
+impl View for Document {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.dialog(&self.question, |_, request, ui| {
+            let request = request.clone();
+            ui.column().raised().padding(20.).gap(16.).show(|ui| {
+                ui.label("Close without saving?");
+                ui.button("Close").danger().on_click(move |this, _| {
+                    this.is_modified.set(false);
+                    this.question.set(None);
+                    request.repeat();
+                });
+                ui.button("Cancel").on_click(|this, _| this.question.set(None));
+            });
+        })
+        .backdrop(theme::SCRIM);
+    }
+}
+
+let document = Entity::new_with(Document::new);
+```
+
+- `request.repeat()` asks all views again after the decision.
+- The button of the title bar, the shortcuts, the menu, the Dock and the end of a session all ask first.
+- `window.close()` and `cx.quit()` do not ask.
+- If one window refuses, the application does not quit, and no window has closed.
+
+The example [`editor`](../crates/rxui/examples/editor.rs) also saves from this dialog.
+
+## Files, the clipboard and other programs
+
+```rust
+use rxui::*;
+use std::{fs, path::PathBuf};
+
+struct Page {
+    path: Value<Option<PathBuf>>,
+    text: Value<String>,
+}
+
+impl Page {
+    fn open(&mut self, cx: &mut Cx<'_, Self>) {
+        let dialog = FileDialog::new().filter("Text", ["txt", "md"]);
+        cx.pick_file(dialog, |this, path, cx| {
+            let Some(path) = path else { return };
+            this.path.set(Some(path.clone()));
+            cx.spawn_blocking(
+                move || fs::read_to_string(path),
+                |this, text, _| {
+                    if let Ok(Ok(text)) = text {
+                        this.text.set(text);
+                    }
+                },
+            )
+            .detach();
+        });
+    }
+    fn copy(&mut self, cx: &mut Cx<'_, Self>) {
+        cx.write_clipboard(&self.text.get());
+    }
+    fn paste(&mut self, cx: &mut Cx<'_, Self>) {
+        cx.read_clipboard(|this, text, _| {
+            if let Some(text) = text {
+                this.text.set(text);
+            }
+        });
+    }
+    fn help(&mut self, cx: &mut Cx<'_, Self>) {
+        cx.open_url("https://example.org/manual");
+    }
+}
+```
+
+| Call | Meaning |
+| --- | --- |
+| `pick_file`, `pick_files`, `pick_folder`, `save_file` | The dialogs of the system. They only give paths |
+| `read_clipboard`, `write_clipboard` | Text. Pictures and files are not supported |
+| `open_url`, `open_file`, `reveal_file` | Another program opens it, or the file manager shows it |
+
+`open_file` can start a program. Check paths that come from others.
+
+## Menus
+
+`cx.set_menus(MenuBar::standard().menu(file))` sets the menu bar of macOS. `standard()` has the usual menus of an
+application, for editing and for windows. Other systems show no menu bar. Use a
+[menu in the window](controls.md#menus-and-toolbars) there.
+
+## Settings of the system
+
+`cx.system()` and `ui.system()` have the values `color_scheme`, `high_contrast`, `reduce_motion`,
+`reduce_transparency` and `accent_color`. The theme and animations follow the first three without any code.
+
+## Features
+
+| Feature | Meaning |
+| --- | --- |
+| `native` | `App` and windows. On by default. It includes `accessibility` |
+| `wgpu` | The GPU on Linux, WebGPU, and [embedding](embedding.md) in a wgpu program |
+| `image-decoding` | `Image::decode` for PNG and JPEG |
+| `web`, `webgl` | A canvas of a page, see [Browsers](web.md) |
+| `accessibility` | Screen readers, without `native` |
+
+## Limits
+
+- Microsoft Windows has no windows yet. `App` does not exist there.
+- An application on macOS does not hear about a file that the Finder opens with it.
+- There are no icons in the system tray, no notifications, and no way to allow only one running process.
+- On Linux, dialogs for files need the portal of the desktop or the program `zenity`.

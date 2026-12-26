@@ -139,6 +139,11 @@ required-features = ["native"]
 test = true
 
 [[example]]
+name = "notes"
+required-features = ["native"]
+test = true
+
+[[example]]
 name = "settings"
 required-features = ["native"]
 test = true

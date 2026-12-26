@@ -1,7 +1,7 @@
 # From RXUI 0.2 to 0.3
 
-Part of the [0.3 design](design-0.3.md). Status: the parts of the core are built, and the way to move
-is a proposal. It is based on counts, a program with both versions, and one example that was translated.
+Part of the [0.3 design](design-0.3.md). Status: the parts of the core are built.
+[From 0.2 to 0.3](migrating-to-0.3.md) is the page for users. This one has the reasons. It is based on counts, a program with both versions, and one example that was translated.
 
 This page says what of 0.2 has an answer in 0.3, how an application can move, and what is still needed.
 [What is missing](#what-is-missing) and [Ways to migrate](#ways-to-migrate) are enough for a decision. The other

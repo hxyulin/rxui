@@ -12,22 +12,37 @@ struct Counter {
 
 impl View for Counter {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().padding(24.).gap(12.).show(|ui| {
-            ui.label(&self.count);
-            ui.button("Increase").on_click(|this, _| this.count.update(|n| *n += 1));
-        });
+        ui.row()
+            .padding(16.)
+            .gap(12.)
+            .align(Align::Center)
+            .show(|ui| {
+                ui.button("Less")
+                    .on_click(|this, _| this.count.update(|n| *n -= 1));
+                ui.text(|this, out| write!(out, "{}", this.count.get()));
+                ui.button("More")
+                    .on_click(|this, _| this.count.update(|n| *n += 1));
+            });
     }
 }
 
 fn main() -> Result<(), AppError> {
     App::new("org.example.counter").run(|cx| {
-        let counter = Entity::new(Counter { count: Value::new(0) });
-        cx.open_window(WindowOptions::new("Counter"), &counter);
+        let counter = Entity::new(Counter {
+            count: Value::new(0),
+        });
+        cx.open_window(WindowOptions::new("Counter").size([240., 80.]), &counter);
     })
 }
 ```
 
-The [repository README](https://github.com/hxyulin/rxui/blob/main/README.md) has the features and systems.
+It has windows on macOS and Linux, and shows a view in a canvas of a browser. It has no windows on Microsoft Windows yet.
+
+- The [guide](https://github.com/hxyulin/rxui/blob/main/docs/guide.md) starts here and links a page for each topic.
+- The [repository README](https://github.com/hxyulin/rxui/blob/main/README.md) has pictures, features and limits.
+- The [examples](https://github.com/hxyulin/rxui/blob/main/crates/rxui/examples) are complete programs with tests.
+- [From 0.2 to 0.3](https://github.com/hxyulin/rxui/blob/main/docs/migrating-to-0.3.md) is for applications that use
+  0.2.
 
 The built-in icons are a subset of [Lucide](https://lucide.dev), licensed under
 ISC, with icons derived from Feather under MIT. The full notice is in

@@ -1,0 +1,154 @@
+# Layout
+
+Containers place their children. Sizes and positions are in logical pixels.
+
+| Container | Places its children |
+| --- | --- |
+| `ui.row()` | Side by side |
+| `ui.column()` | Below each other |
+| `ui.wrap()` | Side by side, in as many lines as they need, such as tags |
+| `ui.stack()` | Above each other |
+| `ui.scroll()` | Below each other, and scrolls |
+| `ui.scaled([w, h])` | As a picture of a fixed size that is scaled to the space |
+
+```rust
+use rxui::*;
+
+struct Editor {
+    name: Value<String>,
+    text: Value<String>,
+}
+
+impl View for Editor {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().fill_height().padding(16.).gap(12.).show(|ui| {
+            ui.row().gap(8.).align(Align::Center).show(|ui| {
+                ui.label("Name");
+                ui.text_input(&self.name).fill_width();
+            });
+            ui.text_area(&self.text).fill_height();
+            ui.row().gap(8.).show(|ui| {
+                ui.spacer();
+                ui.button("Cancel");
+                ui.button("Save").primary();
+            });
+        });
+    }
+}
+```
+
+## The size of an element
+
+1. Text, buttons and icons are as large as their content.
+2. A container is as large as its content along its direction. A column in a column takes the whole width, and a row
+   in a row takes the whole height.
+3. `fill_width()` and `fill_height()` take the space that is left. Several of them share it, and
+   `fill_width_weight(2.)` takes two shares.
+4. `width(..)` and `height(..)` set a fixed size. `min_width`, `max_width`, `min_height` and `max_height` limit it.
+
+| You want | Write |
+| --- | --- |
+| Children that keep their own width in a column | `align(Align::Start)` at the column |
+| One child in the middle of a column | `align_self(Align::Center, Align::Start)` at the child |
+| Space between two groups | `ui.spacer()` between them, or `justify(Justify::SpaceBetween)` |
+| A part of the space | `width_fraction(0.3)` |
+| An element that shrinks if there is less room | `shrink_width()` |
+
+**The two directions.** In a row, `align` is the place across, from top to bottom, and `justify` is the place
+along. In a column, it is the other way round.
+
+**Padding, margin and border.** `padding` is the space inside of an element, and `margin` the space outside. A border
+takes no space. A child covers it, unless there is padding.
+
+**A view** has the size of its outermost element. Give that element `fill_width()` or `fill_height()` if the view
+should fill the window.
+
+## Above each other
+
+```rust
+use rxui::*;
+
+fn avatar<V: 'static>(ui: &mut Ui<'_, V>, count: &Derived<String>) {
+    ui.stack().width(48.).height(48.).show(|ui| {
+        ui.block()
+            .fill_width()
+            .fill_height()
+            .radius(24.)
+            .background(theme::ACCENT);
+        ui.label(count).align_self(Align::End, Align::Start);
+        ui.icon(Icon::CIRCLE_CHECK).offset([32., 32.]);
+    });
+}
+```
+
+`align_self(x, y)` places a child of a stack at an edge or in the middle. `offset([x, y])` moves it from there. Both
+take part in the layout. `translate([x, y])` only moves the picture of an element, works everywhere, and
+is cheap in an [animation](animation.md).
+
+Content of `ui.when`, `ui.part` and `ui.view` is a group. To place it in a stack, put it into a container with
+`align_self`.
+
+## Scrolling
+
+`ui.scroll()` is a column that scrolls. It needs a limit for its height: `fill_height()`, a height, or a container
+that gives it one.
+
+```rust
+use rxui::*;
+
+struct Log {
+    text: Value<String>,
+    place: ScrollHandle,
+}
+
+impl View for Log {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().fill_height().show(|ui| {
+            ui.scroll()
+                .scroll_handle(&self.place)
+                .stay_at_end(true)
+                .fill_height()
+                .show(|ui| {
+                    ui.label(&self.text).wrap();
+                });
+            ui.button("Newest")
+                .bind_disabled(|this| this.place.is_at_end())
+                .on_click(|this, _| this.place.scroll_to_end());
+        });
+    }
+}
+```
+
+| Call | Meaning |
+| --- | --- |
+| `axes(ScrollAxes::Both)` | Scrolls sideways too |
+| `bars(ScrollBars::Always)` | Bars that are always visible, with a place of their own. The default is thin bars above the content |
+| `scroll_handle(&handle)` | Reads and sets the offset |
+| `stay_at_end(true)` | New content at the end stays visible while the end is visible |
+| `cx.reveal(&element_ref)` | Scrolls until this element is visible |
+
+The first step of a wheel gesture chooses the area that moves. The gesture stays there until it ends, also at the end
+of the area. For many rows, use `ui.list`, see [Lists](lists.md).
+
+## Content that depends on the space
+
+`ui.window_size()` is a value with the size of the window. `ui.sized` gives the space at its place:
+
+```rust
+use rxui::*;
+
+fn panel<V: 'static>(ui: &mut Ui<'_, V>) {
+    ui.sized(|_, [width, _], ui| match width < 400. {
+        true => {
+            ui.label("Narrow");
+        }
+        false => {
+            ui.label("A page with room for a second column");
+        }
+    })
+    .fill_width();
+}
+```
+
+Its function runs again with each new size. The size must not depend on the content, or RXUI logs an error and
+stops the repetition.

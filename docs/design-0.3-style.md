@@ -48,7 +48,7 @@ Some names say where RXUI itself uses them:
 | `SCRIM` | The window behind a dialog |
 
 Popups, dialogs, hover cards and previews of a drag show only what the application puts into them. They have no
-background of their own.
+background of their own. `raised()` at their outermost element gives them the look of a menu.
 
 The border of the focus of a list or a scroll area is above its content. Otherwise the rows would cover it. With
 `ScrollBars::None` it is below the content, as for other elements.
