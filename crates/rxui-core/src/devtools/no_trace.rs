@@ -50,6 +50,8 @@ pub(crate) fn built(_: &Tree, _: u32) {}
 pub(crate) fn left(_: u32) {}
 pub(crate) struct Because;
 impl Because {
+    #[inline]
+    pub fn end(self) {}
     #[inline(always)]
     pub fn of(_: &Follower) -> Self {
         Self

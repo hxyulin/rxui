@@ -712,7 +712,7 @@ impl Window {
                 _ => self.sync_selection(f.element),
             }
             run.end(&self.tree, &f);
-            drop(because);
+            because.end();
         }
         // Only a part can take a movable away, so this is not needed for each binding.
         if !self.tree.homes.list.is_empty() {

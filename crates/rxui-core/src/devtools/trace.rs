@@ -528,6 +528,9 @@ pub(crate) fn take(f: &Follower) -> Why {
 /// Until this is dropped, what changes has the cause of a follower, which runs now.
 pub(crate) struct Because(Option<Why>);
 impl Because {
+    /// Ends it before its scope does.
+    #[inline]
+    pub fn end(self) {}
     #[inline]
     pub fn of(f: &Follower) -> Self {
         Self(is_on().then(|| NOW.replace(take(f))))
