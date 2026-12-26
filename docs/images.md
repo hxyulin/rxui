@@ -33,7 +33,8 @@ let view = Entity::new(Photo { photo: Value::new(Some(image)) });
 - One pixel of the image is one logical pixel, unless the element has a size.
 - `c.image(..)` draws an image in a [canvas](drawing.md).
 
-**Limits.** RXUI ignores color profiles and the rotation in the metadata of a photo. An animated file shows its first
+**Limits.** `Image::decode` refuses a picture with more than `Image::MAX_DECODED_PIXELS`, which are 67 million.
+RXUI ignores color profiles and the rotation in the metadata of a photo. An animated file shows its first
 picture.
 
 ## Video

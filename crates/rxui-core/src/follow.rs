@@ -254,6 +254,11 @@ pub(crate) fn is_running() -> bool {
     CURRENT.with(|c| !matches!(c.mode.get(), Mode::Off))
 }
 
+/// The window whose binding or part runs now, or zero.
+pub(crate) fn current_window() -> u16 {
+    CURRENT.with(|current| current.me.get().window)
+}
+
 /// Something with followers.
 pub(crate) trait Followed {
     fn follow(&self) -> &Follow;

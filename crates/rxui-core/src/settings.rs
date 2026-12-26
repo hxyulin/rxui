@@ -102,7 +102,7 @@ fn store<R>(can_wait: bool, f: impl FnOnce(&Store) -> R) -> R {
     })
 }
 /// Tells the settings of the system, for a program that shows [`Embedded`](crate::embed::Embedded)
-/// views. All views of this thread get them. An [`App`](crate::App) reads them itself.
+/// views. All views of this thread get them. An `App` reads them itself.
 pub fn set_system(state: SystemState) {
     let value = store(true, |store| store.state.clone());
     value.set(state);

@@ -1,7 +1,7 @@
 //! Text of labels that the user selects.
 use super::*;
 use crate::{
-    Key, ListValue, Modifiers, PointerButton, Role, TestUi, Ui, Value, engine::Engine,
+    Ellipsis, Key, ListValue, Modifiers, PointerButton, Role, TestUi, Ui, Value, engine::Engine,
     scene::Kind as Shape, text::TextEngine,
 };
 use std::time::Duration;
@@ -239,4 +239,37 @@ fn a_selection_has_a_bar_for_each_line_and_direction() {
         assert!((centers[0] - centers[1]).abs() < 6., "{lines:?}");
     }
     assert_eq!(selected(&mut t), "one two three four five six");
+}
+
+#[test]
+fn a_text_has_a_largest_number_of_lines() {
+    struct Notes(Value<String>);
+    impl View for Notes {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().width(70.).selectable().show(|ui| {
+                ui.label(&self.0).fill_width().max_lines(2);
+                ui.label("/home/me/notes.txt")
+                    .fill_width()
+                    .ellipsis(Ellipsis::Middle);
+                ui.label("/home/me/notes.txt")
+                    .fill_width()
+                    .ellipsis(Ellipsis::Start);
+                ui.label("after");
+            });
+        }
+    }
+    let text = Value::new("one two three four five".to_owned());
+    let mut t = TestUi::new(Notes(text.clone()), [400., 300.]);
+    assert_eq!(t.find("one two three four five").rect, [0., 0., 70., 40.]);
+    assert_eq!(t.find("after").rect[1], 80.);
+    // The selection has all of the text, also what does not show.
+    select(&mut t, [0.1, 5.], [0.1, 90.]);
+    assert_eq!(
+        selected(&mut t),
+        "one two three four five\n/home/me/notes.txt\n/home/me/notes.txt"
+    );
+    t.window().pointer_released(PointerButton::Primary);
+    text.set("one".into());
+    t.settle();
+    assert_eq!(t.find("after").rect[1], 60.);
 }

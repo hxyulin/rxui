@@ -61,7 +61,7 @@ impl View for Pad {
 ## The focus and keys
 
 `pressable()` makes a button out of any container: it takes part in Tab, and Enter and Space click it. `focusable(true)`
-only makes it take part in Tab.
+only makes it take part in Tab. `tab_stop(false)` leaves an element out of Tab, and a click still gives it the focus.
 
 ```rust
 use rxui::*;
@@ -217,6 +217,7 @@ impl View for Files {
 }
 ```
 
+- `controls::dialog_buttons()` puts "Save" and "Cancel" in the order of the system.
 - The window behind a dialog gets no input. `backdrop` covers it with a color.
 - The first input gets the focus, Tab stays inside, and Enter presses the `default_button()`. After closing, the
   focus returns to where it was.

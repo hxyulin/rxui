@@ -85,23 +85,51 @@ impl Image {
             smaller: OnceLock::new(),
         })))
     }
+    /// The most pixels that [`Self::decode`] takes: 67,108,864, such as 8,192 x 8,192.
+    #[cfg(feature = "image-decoding")]
+    pub const MAX_DECODED_PIXELS: u64 = 1 << 26;
     /// Reads a file in the format PNG or JPEG, and does the work of [`Self::prepare`].
     ///
     /// A photo needs many milliseconds. Do this in a task, so that no frame waits for it.
     ///
+    /// # Files from others
+    ///
+    /// A small file can say that it holds a very large image. So this reads the size first, and
+    /// refuses an image with more than [`Self::MAX_DECODED_PIXELS`] before it reserves memory for
+    /// the pixels. An image at the limit keeps 340 MB, and needs up to 800 MB for a moment. What a
+    /// PNG file holds beside the pixels, such as texts and a color profile, may take 64 MB.
+    ///
+    /// A harmful file below the limits can still use that memory, and a processor for seconds. The
+    /// work can not be stopped. So check the size of the file, and do not read many such files at
+    /// the same time. If your application needs smaller images only, compare [`Self::size`] and
+    /// drop those that are larger. For larger images, read the file with a library of your choice
+    /// and use [`Self::from_rgba8`].
+    ///
     /// # Errors
     ///
-    /// Fails if the bytes are not such a file, or if the image needs more than 512 MB.
+    /// Fails with [`ImageError::TooLarge`] above the limit, and with [`ImageError::Decode`] if the
+    /// bytes are not such a file.
     #[cfg(feature = "image-decoding")]
     pub fn decode(bytes: &[u8]) -> Result<Self, ImageError> {
+        use image_codec::ImageDecoder as _;
+        const BESIDE_PIXELS: u64 = 64 << 20;
         let failed = |error: image_codec::ImageError| ImageError::Decode(Arc::new(error));
-        let decoded = image_codec::ImageReader::new(std::io::Cursor::new(bytes))
+        let mut reader = image_codec::ImageReader::new(std::io::Cursor::new(bytes))
             .with_guessed_format()
-            .map_err(|error| failed(error.into()))?
-            .decode()
+            .map_err(|error| failed(error.into()))?;
+        let mut limits = image_codec::Limits::no_limits();
+        limits.max_alloc = Some(BESIDE_PIXELS);
+        reader.limits(limits);
+        let decoder = reader.into_decoder().map_err(failed)?;
+        let (width, height) = decoder.dimensions();
+        if u64::from(width) * u64::from(height) > Self::MAX_DECODED_PIXELS {
+            return Err(ImageError::TooLarge {
+                size: [width, height],
+            });
+        }
+        let decoded = image_codec::DynamicImage::from_decoder(decoder)
             .map_err(failed)?
             .into_rgba8();
-        let (width, height) = decoded.dimensions();
         let image = Self::from_rgba8(width, height, decoded.into_raw())?;
         image.prepare();
         Ok(image)
@@ -232,6 +260,12 @@ pub enum ImageError {
     /// The bytes are not a PNG or JPEG file that can be read.
     #[cfg(feature = "image-decoding")]
     Decode(Arc<dyn std::error::Error + Send + Sync>),
+    /// The image in a file has more pixels than [`Image::MAX_DECODED_PIXELS`].
+    #[cfg(feature = "image-decoding")]
+    TooLarge {
+        /// Width and height that the file states.
+        size: [u32; 2],
+    },
 }
 impl fmt::Display for ImageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -239,6 +273,12 @@ impl fmt::Display for ImageError {
             Self::InvalidSize => f.write_str("the size of an image does not fit its pixels"),
             #[cfg(feature = "image-decoding")]
             Self::Decode(error) => write!(f, "cannot read an image: {error}"),
+            #[cfg(feature = "image-decoding")]
+            Self::TooLarge { size: [w, h] } => write!(
+                f,
+                "an image of {w} x {h} pixels is above the limit of {} pixels",
+                Image::MAX_DECODED_PIXELS
+            ),
         }
     }
 }
@@ -246,6 +286,8 @@ impl std::error::Error for ImageError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::InvalidSize => None,
+            #[cfg(feature = "image-decoding")]
+            Self::TooLarge { .. } => None,
             #[cfg(feature = "image-decoding")]
             Self::Decode(error) => Some(&**error),
         }

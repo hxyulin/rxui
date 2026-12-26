@@ -223,6 +223,7 @@ Each property is a method of the builder. *Live* properties take a value, a `&Va
 | `width_fraction(f)`, `height_fraction(f)` | Yes | A part of the space |
 | `fill_width()`, `fill_height()` | | All the space that is left |
 | `fill_width_weight(w)`, `fill_height_weight(w)` | | The space that is left, shared by weight |
+| `align_baseline()` | | For a row: the first lines of text in its children stand on one line, also in buttons, inputs and containers. An icon or an image stands on the line |
 | `shrink_width()`, `shrink_height()` | | As large as the content, but at most the space that is left |
 | `min_width(n)`, `max_width(n)`, `min_height(n)`, `max_height(n)` | | Limits |
 | `padding(n)`, `padding_x`, `padding_y`, `padding_left`, `padding_top`, `padding_right`, `padding_bottom` | | Space inside |
@@ -251,7 +252,7 @@ a row takes its height. Along the direction it is as large as its content. `alig
 | `shadow(shadow)`, `text_shadow(shadow)` | | `Shadow::new(color).offset([x, y]).blur(n).spread(n)`, or `theme::POPOVER_SHADOW` |
 | `hover_background`, `pressed_background`, `focus_border_color` | | The look in a state |
 | `raised()` | | The background, border, corners and shadow of a popup or a dialog, which have no look of their own |
-| `clip()` | | Cuts the content at the edge |
+| `clip()` | | Cuts the content at the edge, and at round corners |
 | `cursor(Cursor::Hand)` | | The pointer above the element |
 
 ### Text
@@ -266,6 +267,8 @@ For labels, texts, buttons and inputs.
 | `italic()`, `monospace()`, `font_family(f)` | | |
 | `tabular()` | | Digits of the same width |
 | `text_align(Align)`, `wrap()` | | Without a width, a text with `wrap()` is at most as wide as the space that is left |
+| `max_lines(n)` | | For a label: wraps in at most `n` lines, and the last one ends with an ellipsis if there is more |
+| `ellipsis(Ellipsis)` | | For a label: where its last or only line is cut: `End`, `Start` or `Middle`. `Middle` is for paths |
 | `selectable()` | | The user can select and copy. Also on a container |
 | `bind_text(\|this, out\| ..)` | | For a button: a text that you write |
 | `placeholder("..")`, `password()` | | For an input |
@@ -281,11 +284,12 @@ Several styles in one text: `out.bold().push(..)`, `out.color(c)`, `out.monospac
 | --- | :---: | --- |
 | `disabled(bool)` | Yes | For the element and all inside: no input, and a paler look |
 | `inert(bool)` | Yes | The same without the look |
-| `focusable(bool)` | | Takes part in Tab |
+| `focusable(bool)` | | Can have the focus, and Tab stops there |
+| `tab_stop(false)` | | Tab goes past it. A click, `cx.focus` and screen readers still give it the focus |
 | `pressable()` | | Focusable, and Enter and Space click it |
 | `pointer_events(false)` | | The pointer goes through |
 | `default_button()` | | For a button in a dialog: Enter presses it |
-| `reference(&element_ref)` | | Names the element for `cx.focus`, `cx.reveal` and tests |
+| `reference(&element_ref)` | | Names the element for `cx.focus`, `cx.reveal` and tests. One from `ElementRef::measured()` also tells [its place](design-0.3-interaction.md#the-place-of-an-element) |
 | `key(key)` | | A name for tests and tools |
 | `tooltip("..")` | Yes | |
 
@@ -299,7 +303,8 @@ Several styles in one text: `out.bold().push(..)`, `out.color(c)`, `out.monospac
 | `theme::SURFACE`, `theme::TEXT_MUTED`, `theme::SUCCESS`, … | Colors of the theme. They follow light and dark |
 | `theme::ROW_HEIGHT`, `theme::CAPTION`, … | Sizes of the theme. They follow the density |
 | `Theme::light()`, `Theme::dark()`, `.with_color(name, color)`, `.with_size(..)`, `.with_own_colors([..])` | Own themes. `theme::own_color(0)` is the first own color |
-| `Themes::new(light, dark)`, `.with_high_contrast(theme)` | For `App::themes` and `cx.set_themes` |
+| `theme.with_accent(color)` | The same theme with another accent, its states, its text, the focus and selections |
+| `Themes::new(light, dark)`, `.with_high_contrast(theme)`, `.with_system_accent()` | For `App::themes` and `cx.set_themes` |
 | `cx.set_theme_mode(ThemeMode::Dark)`, `cx.set_density(Density::Compact)` | From a listener. The modes are `System`, `Light`, `Dark` and `HighContrast` |
 
 [Style](design-0.3-style.md) has the full lists.
@@ -717,7 +722,8 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | Dock | `dock(&state)` with `DockState::new(DockNode::row(position, DockNode::tabs(["files"]), ..))` and `state.add("files", DockPanel::new("Files", &view))` |
 | Toasts | `toasts(&list)` with `Toast::new("Saved").tone(..).action("Undo", listener).timeout(..)` |
 | Field, callout | `field("Name").error(&mistake).show(ui, \|ui\| ..)`, `callout(Tone::Danger, "..")` |
-| Progress, spinner | `progress(&part)`, `spinner()` |
+| Progress, spinner | `progress(&part)`, `indeterminate_progress()`, `spinner()` |
+| Buttons of a dialog | `dialog_buttons().show(ui, \|ui, role\| match role { DialogButtonRole::Affirmative => .., Alternative => .., Cancel => .. })` |
 
 ## Not built yet
 

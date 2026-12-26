@@ -3,6 +3,7 @@
 //! The backend keeps instances and tables between frames. A frame has only what changed, and
 //! the list of draws. Positions are in logical pixels with y down.
 use crate::image::Image;
+pub use crate::rounds::{RoundClip, Rounds};
 use std::ops::Range;
 
 /// One box, glyph or shape. All kinds share a format, a buffer and a shader.
@@ -305,6 +306,9 @@ pub struct Frame<'a> {
     /// The spaces that are new or changed, as ranges in order and without overlap. A few others
     /// can be between them. A backend that lacks other spaces can take them from `spaces`.
     pub changed_spaces: &'a [Range<u32>],
+    /// The round corners that cut what is in the spaces, one list for each of them. None if the
+    /// window has no such corner, which lets a backend use its shorter way.
+    pub rounds: Option<&'a Rounds>,
     /// All colors of the theme as straight sRGB, if one changed.
     pub colors: Option<&'a [[f32; 4]]>,
     /// What to draw, from back to front.

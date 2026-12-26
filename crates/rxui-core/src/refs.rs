@@ -1,5 +1,13 @@
 //! References to elements, and what listeners ask their window to do.
-use crate::{MenuRole, input::Named, list::RowId, seal::identity};
+use crate::{
+    MenuRole,
+    input::Named,
+    list::RowId,
+    record::{Site, report},
+    seal::identity,
+    tree::Tree,
+    value::Value,
+};
 use std::{
     cell::{Cell, RefCell},
     fmt,
@@ -27,7 +35,16 @@ use std::{
 /// }
 /// ```
 #[derive(Clone, Default)]
-pub struct ElementRef(Rc<RefCell<Vec<(u16, Named)>>>);
+pub struct ElementRef(Rc<Inner>);
+/// Left, top, width and height in a window, by the number of the window.
+type Rects = Vec<(u16, [f32; 4])>;
+#[derive(Default)]
+struct Inner {
+    /// The elements that have the reference, with their windows.
+    places: RefCell<Vec<(u16, Named)>>,
+    /// Of a measured reference.
+    rects: Option<Value<Rects>>,
+}
 identity! {
     <> ElementRef: |r: &Self| Rc::as_ptr(&r.0);
 }
@@ -41,30 +58,116 @@ impl ElementRef {
     pub fn new() -> Self {
         Self::default()
     }
+    /// Makes a reference that also knows where its element is, for [`Self::rect`]. Each frame of a
+    /// window looks at the elements with such a reference, so make one only for that.
+    pub fn measured() -> Self {
+        Self(Rc::new(Inner {
+            rects: Some(Value::new(Vec::new())),
+            ..Inner::default()
+        }))
+    }
+    /// Left, top, width and height of the element in its window in logical pixels, for a reference
+    /// from [`Self::measured`]. Use it to put something of your own beside an element.
+    ///
+    /// - It is there from the end of the first frame that shows the element, and None before that
+    ///   and after the element goes. While a view is built for the first time, it is None.
+    /// - It says where the last layout put the element, with scrolling and
+    ///   [`translate`](crate::Element::translate). A listener therefore sees what the user sees.
+    /// - A binding or a part that reads it runs again in the frame that moves the element. If the
+    ///   element moves because of that, the frame starts again, but only a few times.
+    /// - What [`transition`](crate::Element::transition), [`enter_from`](crate::Element::enter_from)
+    ///   and [`exit_to`](crate::Element::exit_to) move is only a picture. The place is the one of
+    ///   the element itself.
+    /// - An element that is scrolled out of view, or below another one, has a place too. A row that
+    ///   a [`list`](crate::Ui::list) does not show has none.
+    ///
+    /// If several elements have the reference, it is the one that [`Cx::focus`](crate::Cx::focus)
+    /// would mean.
+    #[track_caller]
+    pub fn rect(&self) -> Option<[f32; 4]> {
+        let Some(rects) = &self.0.rects else {
+            report(
+                Site::here(),
+                "only a reference from `ElementRef::measured()` has a `rect()`",
+            );
+            return None;
+        };
+        let here = match CURRENT.get() {
+            0 => crate::follow::current_window(),
+            window => window,
+        };
+        rects.with(|all| {
+            let found = all.iter().find(|r| r.0 == here).or(all.first());
+            found.map(|r| r.1)
+        })
+    }
+    /// Notes where the element of a window is, or that it is gone. Returns whether this is new.
+    fn set_rect(&self, window: u16, rect: Option<[f32; 4]>) -> bool {
+        let Some(rects) = &self.0.rects else {
+            return false;
+        };
+        let new = rect.map(|rect| (window, rect));
+        let mut all = rects.now();
+        let is_new = all.iter().find(|r| r.0 == window) != new.as_ref();
+        if is_new {
+            all.retain(|r| r.0 != window);
+            all.extend(new);
+            rects.set(all);
+        }
+        is_new
+    }
     pub(crate) fn enter(&self, window: u16, e: Named) {
         self.leave(window, e);
-        self.0.borrow_mut().push((window, e));
+        self.0.places.borrow_mut().push((window, e));
     }
     pub(crate) fn leave(&self, window: u16, e: Named) {
-        self.0.borrow_mut().retain(|place| *place != (window, e));
+        self.0
+            .places
+            .borrow_mut()
+            .retain(|place| *place != (window, e));
     }
     pub(crate) fn leave_window(&self, window: u16) {
-        self.0.borrow_mut().retain(|place| place.0 != window);
+        self.0.places.borrow_mut().retain(|place| place.0 != window);
+        self.set_rect(window, None);
     }
     fn place(&self) -> Option<(u16, Named)> {
-        let places = self.0.borrow();
+        let places = self.0.places.borrow();
         let here = places.iter().find(|p| p.0 == CURRENT.get());
         here.or(places.first()).copied()
     }
     /// The element in another window than this one, with that window.
     pub(crate) fn place_outside(&self, window: u16) -> Option<(u16, Named)> {
-        let places = self.0.borrow();
+        let places = self.0.places.borrow();
         places.iter().find(|p| p.0 != window).copied()
     }
     /// The element in one window.
     pub(crate) fn place_in(&self, window: u16) -> Option<Named> {
-        let places = self.0.borrow();
+        let places = self.0.places.borrow();
         places.iter().find(|p| p.0 == window).map(|p| p.1)
+    }
+}
+
+impl Tree {
+    /// An element of this window has a reference.
+    pub(crate) fn enter_reference(&mut self, reference: &ElementRef, e: Named) {
+        reference.enter(self.window, e);
+        if reference.0.rects.is_some() && !self.measured.contains(reference) {
+            self.measured.push(reference.clone());
+        }
+    }
+    /// Tells the measured references where their elements are after the layout. Returns whether one
+    /// of them moved.
+    #[inline(never)]
+    pub(crate) fn tell_places(&mut self) -> bool {
+        let mut has_moved = false;
+        let mut all = std::mem::take(&mut self.measured);
+        all.retain(|reference| {
+            let place = reference.place_in(self.window);
+            has_moved |= reference.set_rect(self.window, place.map(|(e, _)| self.window_rect(e)));
+            place.is_some()
+        });
+        self.measured = all;
+        has_moved
     }
 }
 

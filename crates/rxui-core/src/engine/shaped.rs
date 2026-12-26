@@ -5,6 +5,7 @@ use super::{
     images::{Face, Images, Pen},
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
+use rxui_text::Ellipsize;
 use std::{hash::BuildHasher, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -84,7 +85,7 @@ impl ShapedLines {
     /// Width of one line that is not kept.
     pub fn width(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> f32 {
         let line = shape(fonts, text, style);
-        measure(&line, &mut self.scratch, style, None).0
+        measure(&line, &mut self.scratch, style, None, Ellipsize::None).0
     }
     /// Appends the lines of one paragraph without the carets at their ends. In text from right to
     /// left, a caret is at the right of its character. A glyph for several characters is divided
@@ -99,7 +100,14 @@ impl ShapedLines {
     ) {
         let key = self.line(fonts, text, style);
         let line = &self.entries[&key].line;
-        lay_out(line, &mut self.scratch, &mut self.laid, style, width);
+        lay_out(
+            line,
+            &mut self.scratch,
+            &mut self.laid,
+            style,
+            width,
+            Ellipsize::None,
+        );
         push_carets(&self.laid, text, out);
     }
     pub fn lay_out(
@@ -120,12 +128,20 @@ impl ShapedLines {
             let key = self.line(fonts, text, style);
             let line = &self.entries[&key].line;
             let Some(pen) = &mut pen else {
-                let (widest, lines) = measure(line, &mut self.scratch, style, width);
+                let (widest, lines) =
+                    measure(line, &mut self.scratch, style, width, Ellipsize::None);
                 size[0] = size[0].max(widest);
                 (0..lines).for_each(|_| size[1] += style.line_height);
                 continue;
             };
-            lay_out(line, &mut self.scratch, &mut self.laid, style, width);
+            lay_out(
+                line,
+                &mut self.scratch,
+                &mut self.laid,
+                style,
+                width,
+                Ellipsize::None,
+            );
             for line in &self.laid {
                 size[0] = size[0].max(line.w);
                 let (ascent, descent) = (line.max_ascent, line.max_descent);
@@ -222,7 +238,7 @@ fn line_carets(line: &rxui_text::LayoutLine, text: &str, first: usize, out: &mut
 fn shape(fonts: &mut Fonts, text: &str, style: &FontStyle) -> rxui_text::ShapeLine {
     let faces = [fonts.face(style)];
     let attrs = rxui_text::AttrsList::new(&fonts.attrs(style));
-    fonts.shape(text, &attrs, &faces)
+    fonts.shape(text, &attrs, &faces, false)
 }
 /// The width of the widest line, and the number of lines.
 pub(super) fn measure(
@@ -230,8 +246,9 @@ pub(super) fn measure(
     scratch: &mut rxui_text::LayoutBuffer,
     style: &FontStyle,
     width: Option<f32>,
+    ellipsize: Ellipsize,
 ) -> (f32, usize) {
-    line.measure(scratch, style.size, width, rxui_text::Ellipsize::None)
+    line.measure(scratch, style.size, width, ellipsize)
 }
 pub(super) fn lay_out(
     line: &rxui_text::ShapeLine,
@@ -239,6 +256,7 @@ pub(super) fn lay_out(
     laid: &mut Vec<rxui_text::LayoutLine>,
     style: &FontStyle,
     width: Option<f32>,
+    ellipsize: Ellipsize,
 ) {
-    line.layout_to_buffer(scratch, style.size, width, rxui_text::Ellipsize::None, laid);
+    line.layout_to_buffer(scratch, style.size, width, ellipsize, laid);
 }

@@ -145,6 +145,7 @@ impl Scene {
             spaces: &self.spaces,
             changed_spaces: std::slice::from_ref(&all),
             colors: Some(&[]),
+            rounds: None,
             draws: &self.draws,
         };
         let mut pixels = vec![0; (SIZE[0] * SIZE[1]) as usize];
@@ -297,6 +298,7 @@ fn a_changed_scene_has_the_pixels_of_a_new_one() {
             spaces: &scene.spaces,
             changed_spaces: if spaces { &[0..4] } else { &[] },
             colors: (step == 0).then_some(&[]),
+            rounds: None,
             draws: &scene.draws,
         };
         let target = target(&mut pixels, Format::Bgra, 1);
@@ -367,6 +369,7 @@ fn bars_between_pixels_move_exactly() {
                 spaces: &scene.spaces,
                 changed_spaces: &[0..2],
                 colors: (step == 0).then_some(&[]),
+                rounds: None,
                 draws: &scene.draws,
             };
             let target = target(&mut pixels, Format::Bgra, 1);
@@ -419,6 +422,7 @@ fn a_moved_box_draws_nothing_far_from_it() {
             spaces: &spaces,
             changed_spaces: if step == 0 { &[0..2] } else { &[1..2] },
             colors: (step == 0).then_some(&[]),
+            rounds: None,
             draws: &[Draw::Instances(0..3)],
         };
         let target = target(&mut pixels, Format::Bgra, 1);
@@ -451,6 +455,7 @@ fn a_target_has_room_for_the_frame() {
         spaces: &scene.spaces,
         changed_spaces: &[0..4],
         colors: Some(&[]),
+        rounds: None,
         draws: &[],
     };
     let mut pixels = vec![0u32; 310 * 200];

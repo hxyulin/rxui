@@ -1,5 +1,6 @@
 use super::*;
 use crate::scene::{GlyphTexture, Kind};
+use crate::{style::Ellipsis, text::Span};
 
 const SOURCE_SANS: &[u8] = include_bytes!("../../rxui/tests/fonts/SourceSans3-Regular.otf");
 const ARABIC: &[u8] = include_bytes!("../../rxui/tests/fonts/NotoSansArabic.ttf");
@@ -513,7 +514,7 @@ fn assert_as_with_all_fonts(engine: &mut Engine, text: &str, style: &FontStyle) 
     };
     let faces = [engine.fonts.face(style)];
     let attrs = rxui_text::AttrsList::new(&engine.fonts.attrs(style));
-    let own = glyphs(engine.fonts.shape(text, &attrs, &faces));
+    let own = glyphs(engine.fonts.shape(text, &attrs, &faces, false));
     let all = engine.fonts.set(fonts::Set::All);
     let expected = glyphs(rxui_text::ShapeLine::new(all, text, &attrs, 8));
     assert_eq!(own, expected, "{text} {style:?}");
@@ -857,4 +858,190 @@ fn a_font_file_gives_the_same_as_its_bytes() {
     );
     let after = glyphs(&mut mapped, text, &style(13.), Fit::Line);
     assert_eq!(after.0, of_file.0, "the engine did not stay as it was");
+}
+
+/// The letters of the places of a text that are drawn, line by line.
+fn limited(
+    engine: &mut Engine,
+    text: &str,
+    width: f32,
+    lines: u32,
+    ellipsis: Ellipsis,
+) -> Vec<String> {
+    let fit = Fit::Lines {
+        width,
+        lines,
+        ellipsis,
+    };
+    let style = style(14.);
+    let size = engine.measure(text, &style, fit);
+    assert!(size[0] <= width, "{text:?} {size:?}");
+    let mut glyphs = Vec::new();
+    assert_eq!(engine.glyphs(text, &style, fit, 1., &mut glyphs), size);
+    let mut out = Vec::new();
+    engine.caret_lines(text, &style, fit, 0., &mut out);
+    assert_eq!(out.len() as f32 * style.line_height, size[1], "{text:?}");
+    assert_eq!(out.last().map(|l| l.range.end), Some(text.len()));
+    let shown = |line: &CaretLine| {
+        let wide = line.carets.windows(2).filter(|c| c[0].x != c[0].end);
+        wide.map(|c| &text[c[0].at..c[1].at]).collect::<String>()
+    };
+    out.iter().map(shown).collect()
+}
+#[test]
+fn a_text_with_a_limit_of_lines_is_cut_at_one_place() {
+    let mut engine = engine();
+    let path = "/home/somebody/projects/framework/src/engine/shaped.rs";
+    let wide = limited(&mut engine, path, 1000., 1, Ellipsis::Middle);
+    assert_eq!(wide, [path]);
+    let [start, middle, end] = [Ellipsis::Start, Ellipsis::Middle, Ellipsis::End]
+        .map(|at| limited(&mut engine, path, 200., 1, at).remove(0));
+    assert!(
+        start.len() < path.len() && path.ends_with(&start),
+        "{start}"
+    );
+    assert!(end.len() < path.len() && path.starts_with(&end), "{end}");
+    let common = path.bytes().zip(middle.bytes()).take_while(|(a, b)| a == b);
+    let (head, tail) = middle.split_at(common.count());
+    assert!(
+        head.len() > 5 && tail.len() > 5 && path.ends_with(tail),
+        "{middle}"
+    );
+
+    let text = "Some words that need three lines or more in a narrow column, and then some.";
+    let mut all = Vec::new();
+    engine.caret_lines(text, &style(14.), Fit::Wrap(150.), 0., &mut all);
+    assert!(all.len() > 3);
+    assert_eq!(limited(&mut engine, text, 150., 3, Ellipsis::End).len(), 3);
+    // No line starts with the blank at which the text broke, not even the one with the ellipsis.
+    let mut whole = Vec::new();
+    engine.glyphs(text, &style(14.), Fit::Wrap(150.), 1., &mut whole);
+    for lines in 2..4 {
+        let fit = Fit::Lines {
+            width: 150.,
+            lines,
+            ellipsis: Ellipsis::End,
+        };
+        let mut cut = Vec::new();
+        engine.glyphs(text, &style(14.), fit, 1., &mut cut);
+        let top = |glyphs: &[Glyph]| glyphs.iter().map(|g| g.rect[1]).fold(0., f32::max);
+        let last = |glyphs: &[Glyph], from: f32| {
+            let low = glyphs.iter().filter(|g| g.rect[1] >= from);
+            low.map(|g| g.rect[0]).fold(f32::MAX, f32::min)
+        };
+        let line = style(14.).line_height * (lines - 1) as f32;
+        assert!(top(&cut) > line);
+        let until: Vec<_> = (whole
+            .iter()
+            .filter(|g| g.rect[1] < line + style(14.).line_height))
+        .copied()
+        .collect();
+        assert_eq!(last(&cut, line), last(&until, line), "{lines}");
+    }
+    let many = limited(&mut engine, text, 150., 50, Ellipsis::End);
+    assert_eq!(many.len(), all.len());
+}
+#[test]
+fn an_ellipsis_tells_that_more_paragraphs_follow() {
+    let mut engine = engine();
+    let two = Fit::Lines {
+        width: 300.,
+        lines: 2,
+        ellipsis: Ellipsis::End,
+    };
+    let style = style(14.);
+    let count = |engine: &mut Engine, text: &str| {
+        let mut glyphs = Vec::new();
+        engine.glyphs(text, &style, two, 1., &mut glyphs);
+        glyphs.len()
+    };
+    assert_eq!(count(&mut engine, "one\ntwo"), 6);
+    assert_eq!(count(&mut engine, "one\ntwo\nthree"), 7);
+    assert_eq!(count(&mut engine, "one\n\nthree"), 4);
+    assert_eq!(
+        limited(&mut engine, "one\ntwo\nthree", 300., 2, Ellipsis::End)[0],
+        "one"
+    );
+    // The last line shows the end of the whole text.
+    let last = limited(
+        &mut engine,
+        "one\ntwo\r\nthree\u{2028}four",
+        60.,
+        2,
+        Ellipsis::Start,
+    );
+    assert!(last[1].ends_with("four"), "{last:?}");
+    // Nothing panics where only the ellipsis fits, or not even that.
+    for width in [0., 1., 8., 14.] {
+        for at in [Ellipsis::Start, Ellipsis::Middle, Ellipsis::End] {
+            for text in ["", "\n", "a", "ab\ncd\n\n", "é̀x́ and שלום", "🙂🙂🙂\n🙂"]
+            {
+                for lines in 1..4 {
+                    let fit = Fit::Lines {
+                        width,
+                        lines,
+                        ellipsis: at,
+                    };
+                    let size = engine.measure(text, &style, fit);
+                    let mut out = Vec::new();
+                    engine.caret_lines(text, &style, fit, 0.5, &mut out);
+                    assert_eq!(
+                        size[1],
+                        out.len() as f32 * style.line_height,
+                        "{text:?} {fit:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+#[test]
+fn spans_stay_with_their_letters_in_a_cut_text() {
+    let mut engine = engine();
+    let text = "first\nsecond\nthird";
+    let spans = [5, 12, 14].map(|end| Span::default().with_end(end));
+    let rich = RichText {
+        text,
+        spans: &spans,
+        style: style(14.),
+        fit: Fit::Lines {
+            width: 300.,
+            lines: 2,
+            ellipsis: Ellipsis::End,
+        },
+        share: Some(1.),
+    };
+    let (mut glyphs, mut parts) = (Vec::new(), Vec::new());
+    let size = engine.rich_glyphs(&rich, 1., &mut glyphs, &mut parts);
+    assert_eq!(glyphs.len(), "firstsecond…".chars().count());
+    assert!(size[1] == 2. * rich.style.line_height);
+    let last = parts.last().unwrap();
+    assert!((last.rect[0] + last.rect[2] - 300.).abs() < 0.5, "{last:?}");
+}
+#[test]
+fn a_baseline_is_where_the_letters_stand() {
+    let mut engine = engine();
+    let bottom = |engine: &mut Engine, size: f32, fit: Fit| {
+        let text = "xx\nxx";
+        let rich = RichText {
+            text,
+            spans: &[],
+            style: style(size),
+            fit,
+            share: None,
+        };
+        let baseline = engine.baseline(&rich);
+        let (_, glyphs) = glyphs(engine, text, &style(size), fit);
+        let [_, y, _, height] = glyphs[0].rect;
+        (baseline, y + height)
+    };
+    for size in [9., 14., 31.] {
+        for fit in [Fit::Line, Fit::Wrap(200.)] {
+            let (baseline, bottom) = bottom(&mut engine, size, fit);
+            assert!(
+                (baseline - bottom).abs() <= 1.,
+                "{size}: {baseline} {bottom}"
+            );
+        }
+    }
 }

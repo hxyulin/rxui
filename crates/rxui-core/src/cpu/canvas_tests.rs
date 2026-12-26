@@ -157,6 +157,7 @@ fn compare(seed: u32) {
                 spaces: &scene.spaces,
                 changed_spaces: if spaces { &[0..4] } else { &[] },
                 colors: (step == 0).then_some(&[]),
+                rounds: None,
                 draws: &scene.draws,
             };
             let target = target(&mut pixels, Format::Bgra, 1);

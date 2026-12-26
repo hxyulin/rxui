@@ -162,7 +162,7 @@ impl Engine {
             return [0., style.line_height];
         }
         let text = match fit {
-            Fit::Wrap(_) => Cow::Borrowed(text),
+            Fit::Wrap(_) | Fit::Lines { .. } => Cow::Borrowed(text),
             Fit::Line | Fit::Ellipsis(_) => one_line(text),
         };
         if self.fonts.is_empty() {
@@ -171,7 +171,7 @@ impl Engine {
         }
         let limit = match fit {
             Fit::Line => f32::INFINITY,
-            Fit::Wrap(width) | Fit::Ellipsis(width) => width,
+            Fit::Wrap(width) | Fit::Ellipsis(width) | Fit::Lines { width, .. } => width,
         };
         if let Some(run) = self.simple.shape(&mut self.fonts, &text, style) {
             if run.fits(style.size, limit) {
@@ -198,6 +198,17 @@ impl Engine {
                 };
                 let shown = [&text[..shown], "…"].concat();
                 self.lay_out(&shown, style, Fit::Line, pen)
+            }
+            Fit::Lines { .. } => {
+                let rich = RichText {
+                    text: &text,
+                    spans: &[],
+                    style: *style,
+                    fit,
+                    share: pen.as_ref().and_then(|pen| pen.aligned).map(|a| a.1),
+                };
+                let mut parts = Vec::new();
+                self.lay_out_rich(&rich, pen.as_mut().map(|pen| (pen, &mut parts)))
             }
             Fit::Line | Fit::Wrap(_) => self.shaped.lay_out(
                 &mut self.fonts,
@@ -442,6 +453,12 @@ impl TextEngine for Engine {
         };
         self.lay_out(text, style, fit, Some(pen))
     }
+    fn baseline(&mut self, text: &RichText<'_>) -> f32 {
+        match usable(&text.style) {
+            true => self.first_baseline(text),
+            false => 0.,
+        }
+    }
     fn measure_rich(&mut self, text: &RichText<'_>) -> [f32; 2] {
         match usable(&text.style) {
             true => self.lay_out_rich(text, None),
@@ -459,7 +476,7 @@ impl TextEngine for Engine {
             return self.measure_rich(text);
         }
         let width = match text.fit {
-            Fit::Wrap(width) => width,
+            Fit::Wrap(width) | Fit::Lines { width, .. } => width,
             _ => 0.,
         };
         let mut pen = Pen {
@@ -477,6 +494,16 @@ impl TextEngine for Engine {
         share: f32,
         out: &mut Vec<CaretLine>,
     ) {
+        if let Fit::Lines { .. } = fit {
+            let rich = RichText {
+                text,
+                spans: &[],
+                style: *style,
+                fit,
+                share: (share > 0.).then_some(share),
+            };
+            return self.rich_caret_lines(&rich, out);
+        }
         self.lines_of(
             text,
             style,
@@ -490,6 +517,13 @@ impl TextEngine for Engine {
     }
     fn rich_caret_lines(&mut self, text: &RichText<'_>, out: &mut Vec<CaretLine>) {
         let share = text.share.unwrap_or(0.);
+        if let Fit::Lines { .. } = text.fit
+            && usable(&text.style)
+            && !self.fonts.is_empty()
+            && !text.text.is_empty()
+        {
+            return self.limited_carets(text, share, out);
+        }
         let paragraph =
             |engine: &mut Self, shown: &str, range: Range<usize>, limit, out: &mut _| {
                 engine.rich_carets(shown, text, range, limit, out);

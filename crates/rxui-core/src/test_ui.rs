@@ -1,6 +1,7 @@
 //! A window without a screen, for the tests of applications.
 #[cfg(debug_assertions)]
 use crate::record::WARNINGS;
+use crate::style::Ellipsis;
 use crate::{
     Checked, ColorScheme, Cursor, Cx, ElementRef, Entity, FrameCounts, Icon, KeyEvent, MotionEvent,
     PointerButton, PointerLock, RawKeyEvent, Role, View, Warning, WheelPhase, Window, WindowEvent,
@@ -35,6 +36,37 @@ pub struct FixedText {
     pub(crate) generation: u32,
 }
 impl FixedText {
+    /// What a text shows in lines of `most` characters, cut at one place.
+    fn cut(text: &str, most: usize, lines: usize, ellipsis: Ellipsis) -> String {
+        let most = most.max(1);
+        let mut left = lines.max(1);
+        let mut shown = String::new();
+        let mut paragraphs = text.split('\n').peekable();
+        while let Some(paragraph) = paragraphs.next() {
+            let count = paragraph.chars().count();
+            let needed = count.div_ceil(most).max(1);
+            let is_last = paragraphs.peek().is_none();
+            if needed < left || needed == left && is_last {
+                left -= needed;
+                shown.push_str(paragraph);
+                if !is_last {
+                    shown.push('\n');
+                }
+                continue;
+            }
+            let room = left * most - 1;
+            let end = match ellipsis {
+                Ellipsis::End => 0,
+                Ellipsis::Start => most - 1,
+                Ellipsis::Middle => (most - 1) / 2,
+            };
+            shown.extend(paragraph.chars().take(room - end));
+            shown.push('…');
+            shown.extend(paragraph.chars().skip(count.saturating_sub(end)));
+            break;
+        }
+        shown
+    }
     /// Lays text out, with a part of the free room of each line at its left.
     fn lay_out(
         text: &str,
@@ -44,10 +76,19 @@ impl FixedText {
         out: &mut Vec<Glyph>,
     ) -> [f32; 2] {
         let advance = style.size / 2.;
+        if let Fit::Lines {
+            width,
+            lines,
+            ellipsis,
+        } = fit
+        {
+            let text = Self::cut(text, (width / advance) as usize, lines as usize, ellipsis);
+            return Self::lay_out(&text, style, Fit::Wrap(width), share, out);
+        }
         let (room, wraps) = match fit {
             Fit::Line => (f32::INFINITY, false),
             Fit::Wrap(width) => (width, true),
-            Fit::Ellipsis(width) => (width, false),
+            Fit::Ellipsis(width) | Fit::Lines { width, .. } => (width, false),
         };
         let most = ((room / advance) as usize).max(1);
         let (mut lines, mut widest) = (0, 0);
@@ -125,6 +166,17 @@ impl TextEngine for FixedText {
     ) -> [f32; 2] {
         let RichText { style, fit, .. } = text;
         let first = out.len();
+        if let Fit::Lines { .. } = fit {
+            let share = text.share.unwrap_or(0.);
+            let size = Self::lay_out(text.text, style, *fit, share, out);
+            parts.push(TextPart {
+                span: text.spans.len(),
+                rect: [0., 0., size[0], size[1]],
+                baseline: style.size,
+                glyphs: out.len() - first,
+            });
+            return size;
+        }
         // Each character has a glyph this way.
         let solid: String = text.text.chars().map(|_| 'x').collect();
         let mut places = Vec::new();

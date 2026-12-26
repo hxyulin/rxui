@@ -59,7 +59,7 @@ margin, `disabled`, a tooltip and other properties.
 | Split | `split_row(&position, ui.content(..), ui.content(..)).min(120., 240.)`, `split_column(..)` |
 | Field | `field("Name").help("..").error(&mistake).show(ui, \|ui\| ..)` |
 | Message | `callout(Tone::Danger, "..").action("Retry", listener)`, `toasts(&list)` |
-| Progress | `progress(&part)` from 0 to 1, `spinner()` |
+| Progress | `progress(&part)` from 0 to 1, `indeterminate_progress()` without a number, `spinner()` |
 | Menu, toolbar | `menu(&is_open, &file)`, `context_menu(&at, &file)`, `toolbar(\|bar\| ..)` |
 | Table, tree | See [Lists](lists.md#tables) |
 | Dock | See [Docking](docking.md) |

@@ -150,6 +150,10 @@ inside of a control, or that is a `ui.button` or `.pressable()`. All listeners o
 first element and the popup beside it, without a row around both. A split and a number field have a setting
 `label`, because the bar and the input are inside. A label directly before a number field names it too.
 
+`accessibility_invalid` and `accessibility_description` after `ui.add` are for the value. So they go to the first input
+inside of the control, unless its first element has a role of its own. A frame has no focus, and nobody would hear it
+there. `field(..).error(..)` therefore marks the input of a number field.
+
 **Tests** find a control by role, text or key, as a user does. `Find::role(Role::CheckBox)` needs the role that
 the control sets. `t.click`, `t.key` and `t.drag(what, by)` then work for ready-made and own controls alike.
 
@@ -375,7 +379,8 @@ value. "Keeps" is what `ui.keep` holds.
 | Split | `split_row(&position, first, second).min(120., 240.)`, `split_column(..)` | Position in pixels or as a fraction. `on_commit` |
 | Field | `field("Name").help("..").error(&mistake).show(ui, \|ui\| { ui.text_input(&self.name); })` | Names and describes the control. `.beside(80.)` puts the label at the left |
 | Callout | `callout(Tone::Danger, "..").title("..").action("Retry", listener)` | `.on_dismiss(..)` adds a button to close it |
-| Progress, spinner | `progress(&part)`, `spinner()` | From 0 to 1. A spinner draws ten times per second |
+| Progress, spinner | `progress(&part)`, `indeterminate_progress()`, `spinner()` | From 0 to 1, or without a number. A spinner draws ten times per second, and the bar without a number in each frame |
+| Dialog buttons | `dialog_buttons().show(ui, \|ui, role\| match role { .. })` | In the order of the system, see [Dialogs](design-0.3-dialogs.md#buttons-in-the-order-of-the-system) |
 | Table | `table(&rows, 22.).column("id", "ID", Width::fixed(80.), \|_, row, out\| ..)` | See [below](#a-table) |
 | Tree | `tree(&self.files, \|ui\| ..).selection(&self.chosen)` | `files` is a `TreeState`, see [below](#a-tree) |
 | Toolbar | `toolbar(\|bar\| { bar.item(..); bar.menu(..); })` | What does not fit goes into a menu, see [below](#menus-and-toolbars) |

@@ -3,6 +3,7 @@ mod callout;
 mod checkbox;
 mod combobox;
 mod data_places;
+mod dialog_buttons;
 mod dock;
 mod field;
 mod kept;

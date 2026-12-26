@@ -86,6 +86,7 @@ mod measure {
                 spaces: &self.spaces,
                 changed_spaces: &[],
                 colors: None,
+                rounds: None,
                 draws: &self.draws,
             }
         }

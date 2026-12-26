@@ -91,12 +91,18 @@ impl Tree {
         // Room for rounding in the sum of the text and its padding.
         const SLACK: f32 = 0.01;
         let limited = layout.size[0].kind != Length::FIT || layout.max[0].is_finite();
+        let width = room + SLACK;
         let fit = match (layout.wraps(), limited) {
             (_, false) => Fit::Line,
-            (true, true) => Fit::Wrap(room + SLACK),
-            (false, true) => Fit::Ellipsis(room + SLACK),
+            _ if let Some((lines, ellipsis)) = layout.cut() => Fit::Lines {
+                width,
+                lines,
+                ellipsis,
+            },
+            (true, true) => Fit::Wrap(width),
+            (false, true) => Fit::Ellipsis(width),
         };
-        let aligned = matches!(fit, Fit::Wrap(_)) && layout.align > 1;
+        let aligned = matches!(fit, Fit::Wrap(_) | Fit::Lines { .. }) && layout.align > 1;
         (room, fit, aligned)
     }
     /// The lines of a label with the places of their letters, from the top left inside its padding.
@@ -113,7 +119,10 @@ impl Tree {
             text: words.as_str(),
             spans,
             style,
-            fit: if aligned { Fit::Wrap(room) } else { fit },
+            fit: match fit {
+                Fit::Wrap(_) if aligned => Fit::Wrap(room),
+                fit => fit,
+            },
             share: aligned.then_some(share),
         };
         let mut by = icons[0];

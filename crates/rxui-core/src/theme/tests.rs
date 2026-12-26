@@ -1,5 +1,5 @@
 use super::*;
-use crate::ColorScheme;
+use crate::{ColorScheme, SystemState};
 
 /// Contrast of a text color on what is behind it, with the surface below that.
 fn on(theme: &Theme, text: Color, fill: Color, under: Color) -> f32 {
@@ -94,19 +94,71 @@ fn a_theme_can_change_sizes_and_shadows() {
     let sizes = [Theme::light(), Theme::dark(), Theme::high_contrast()].map(|t| t.0.sizes);
     assert!(sizes.iter().all(|s| *s == sizes[0]));
 }
+fn system(color_scheme: Option<ColorScheme>, high_contrast: bool, accent_color: Option<Color>) {
+    let state = SystemState {
+        color_scheme,
+        high_contrast,
+        accent_color,
+        ..SystemState::default()
+    };
+    // A change of the mode reads them again.
+    crate::settings::set_system(state);
+    set_system(&state);
+}
+#[test]
+fn a_theme_gets_another_accent() {
+    let teal = Color::hex(0x10a37f);
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        // The same neutral colors, so only the accent differs.
+        let seed = |accent| ThemeSeed::new(scheme, accent).neutral(250., 0.01);
+        let theme = Theme::generate(seed(Color::hex(0x3a6fe5)));
+        let [new, generated] = [theme.with_accent(teal), Theme::generate(seed(teal))];
+        for (new, generated) in new.table().iter().zip(generated.table()) {
+            assert!((0..4).all(|i| (new[i] - generated[i]).abs() < 1e-3));
+        }
+    }
+    for accent in [0x007aff, 0xffc600, 0xff5257, 0x8c8c8c, 0xffffff, 0] {
+        for theme in [Theme::light(), Theme::dark()] {
+            let is_dark = theme.is_dark();
+            let own = theme.color(DANGER);
+            let theme = theme.with_accent(Color::hex(accent)).with_size(RADIUS, 2.);
+            check_contrast(&theme, &format!("{accent:06x}, dark: {is_dark}"));
+            assert_eq!((theme.is_dark(), theme.color(DANGER)), (is_dark, own));
+        }
+    }
+}
+#[test]
+fn themes_follow_the_accent_of_the_system() {
+    let now = || look().theme;
+    let light = Some(ColorScheme::Light);
+    let [green, red] = [0x30a14e, 0xff5257].map(Color::hex);
+    system(light, false, Some(green));
+    assert_eq!(now(), Theme::light());
+    set_themes(Themes::default().with_system_accent());
+    assert_eq!(now(), Theme::light().with_accent(green));
+    system(light, false, Some(red));
+    assert_eq!(now(), Theme::light().with_accent(red));
+    set_theme_mode(ThemeMode::Dark);
+    assert_eq!(now(), Theme::dark().with_accent(red));
+    set_theme_mode(ThemeMode::HighContrast);
+    assert_eq!(now(), Theme::high_contrast());
+    set_theme_mode(ThemeMode::Light);
+    system(light, false, None);
+    assert_eq!(now(), Theme::light());
+}
 #[test]
 fn the_mode_and_the_system_choose_the_theme() {
     let now = || look().theme;
     assert_eq!(now(), Theme::dark());
-    set_system(Some(ColorScheme::Light), false);
+    system(Some(ColorScheme::Light), false, None);
     assert_eq!(now(), Theme::light());
-    set_system(Some(ColorScheme::Light), true);
+    system(Some(ColorScheme::Light), true, None);
     assert_eq!(now(), Theme::high_contrast());
     let before = version();
     set_theme_mode(ThemeMode::Dark);
     assert_eq!((now(), version()), (Theme::dark(), before + 1));
     // Nothing differs, so no window does anything.
-    set_system(None, false);
+    system(None, false, None);
     set_theme_mode(ThemeMode::System);
     assert_eq!(version(), before + 1);
 }

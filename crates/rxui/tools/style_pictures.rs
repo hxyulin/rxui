@@ -4,6 +4,8 @@
 //! cargo run -p rxui --example style_pictures -- folder
 //! ```
 #[cfg(target_os = "macos")]
+#[path = "shared/shapes_page.rs"]
+mod shapes_page;
 #[cfg(target_os = "macos")]
 #[path = "shared/states_page.rs"]
 mod states_page;
@@ -31,6 +33,7 @@ fn main() {
     engine.load_system_fonts();
     for (name, theme, density) in looks {
         draw::page(&folder, name, theme.clone(), density, &mut engine);
+        draw::shapes(&folder, name, theme.clone(), density, &mut engine);
         draw::states(&folder, name, theme, density, &mut engine);
     }
     contrast::table(&mut engine);
@@ -42,7 +45,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod draw {
-    use super::{states_page::States, style_page::Page};
+    use super::{shapes_page::Shapes, states_page::States, style_page::Page};
     use rxui::{
         Density, Entity, Key, PointerButton, Theme, View,
         embed::Window,
@@ -69,6 +72,13 @@ mod draw {
         window.frame(engine);
         window.key_pressed(Key::Tab);
         picture(folder, name, &mut window, engine);
+    }
+    pub fn shapes(folder: &Path, name: &str, theme: Theme, density: Density, engine: &mut Engine) {
+        let view = Shapes::new();
+        view.update(|_, cx| cx.set_density(density));
+        let mut window = Window::new(&view, SIZE, SCALE);
+        window.set_theme(theme);
+        picture(folder, &format!("{name}-shapes"), &mut window, engine);
     }
     /// What a window shows only while the user does something, in two pictures.
     pub fn states(folder: &Path, name: &str, theme: Theme, density: Density, engine: &mut Engine) {

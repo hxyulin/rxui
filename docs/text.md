@@ -48,6 +48,8 @@ All parts of a text have the same size.
 | `color(color)` | Of this text. A color on a container does not reach the texts inside |
 | `tabular()` | Digits of the same width, for numbers that change |
 | `wrap()` | Breaks lines at the width of the text. Without it, a text has one line, also if it contains `\n` |
+| `max_lines(3)` | Of a label: breaks lines, and ends the last one with an ellipsis if there is more |
+| `ellipsis(Ellipsis::Middle)` | Of a label: where the ellipsis is. `Start` and `Middle` suit paths |
 | `text_align(Align::End)` | In a text that is wider than its content |
 | `selectable()` | The user can select and copy. On a container, one selection goes through all labels in it |
 

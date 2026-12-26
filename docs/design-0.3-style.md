@@ -194,8 +194,13 @@ dark theme. On Linux, the first window waits for the answer for 100 ms at most. 
 RXUI does not ask.
 
 `Themes::default()` has the three presets of 0.2, and `Themes::new(light, dark)` keeps the one with high contrast. `Theme::generate(seed)` makes a theme from an accent
-color, as in 0.2. `with_color`, `with_size` and `with_shadow` replace single values. RXUI does not follow the accent
-color of the system.
+color, as in 0.2. `with_color`, `with_size` and `with_shadow` replace single values.
+
+`with_accent(color)` replaces the accent and all that comes from it: its states and its text, the focus, selected text
+and selected rows. `Themes::with_system_accent()` does this with the color that the user chose in the system, and
+follows its changes, also with `ThemeMode::Dark`. The theme with high contrast keeps its accent. A system that tells
+no color, such as a browser, leaves the accent of the theme. The color gets as dark or as light as needed for text on it,
+so it can differ a little from the one of the system.
 
 **The title bar** is light or dark as the theme of its window. In the mode `System` on macOS, it follows the
 system. On Wayland, a desktop that draws title bars itself, such as KDE, chooses their colors.
@@ -293,6 +298,32 @@ ui.label("Score").font_family(BRAND);                    // const BRAND: FontFam
 - `cx.add_font(bytes)` adds a font later. All text is measured again. The font stays until the program ends.
 
 The fast path for simple text works with every family and with italics.
+
+## Long texts
+
+```rust,ignore
+ui.label(&self.note).fill_width().max_lines(3);
+ui.label(&self.path).fill_width().ellipsis(Ellipsis::Middle);
+```
+
+A label that is too narrow for its text ends with an ellipsis. `ellipsis` moves it to the start or into the middle,
+for a path. `max_lines(n)` wraps, and cuts the last line. Both also work together, and with several styles.
+
+- `max_lines` counts the lines that are shown. If a further paragraph follows, the last line shows an ellipsis even
+  if its own words fit.
+- With `Start` and `Middle`, the last line has the end of the whole text. Line breaks in it are spaces.
+- The ellipsis has the style of the first letter.
+- Screen readers and the selection have the whole text. The place of letters that do not show is at the ellipsis.
+- A button and an input have no limit of lines.
+
+## Texts on one baseline
+
+`ui.row().align_baseline()` puts the first line of text in each child on one line, such as a large number and its small
+unit. It looks into buttons, inputs and containers. A child without a text stands on the line with its lower
+edge. So an icon beside a text looks better with `.align_self(Align::Start, Align::Center)`.
+
+Text starts at whole pixels, so two baselines can differ by half a pixel. A wrap container has no baseline, and
+neither has a grid. A row without it costs nothing more.
 
 ## Text with several styles
 
@@ -413,6 +444,29 @@ ui.row().radii([8., 8., 0., 0.]);                       // from the top left, cl
   follow the round corner. 0.2 does follow it. Debug builds report this combination.
 - **Corners:** `radii` sets each one.
 - Borders take no room in the layout, unlike in 0.2.
+
+### Round clips
+
+```rust,ignore
+ui.stack().radius(12.).clip().show(|ui| { ui.video(&camera); });
+ui.scroll().radius(8.).border(1.).show(|ui| ...);
+```
+
+An element that cuts its content cuts it at its round corners too. These are elements with `clip()`, scroll areas,
+lists and canvases, if they have a radius. The cut is at the inner edge of the border, so content never covers the
+border. This also holds for videos and images inside, for one round clip in another, and on all backends.
+
+- **Without a radius nothing changes.** A window without a round clip runs the same shaders and the same loops as
+  before. The core builds a table only if there is a clip whose round corner touches the visible part of it.
+- **What it costs.** The CPU draws what touches a corner, and then brings back the pixels outside of it. So only the
+  corners cost something. A list of a combobox, which has round corners, needs 0.05 million instructions more for a
+  frame that scrolls. On a GPU, all shapes of a window with a round clip look into the table, so they take
+  other pipelines. The first frame with one creates these. This took 0.2 ms with Metal and 2 ms with wgpu, and 0.19 s
+  with wgpu at the first start on a computer, before the system had kept the shaders.
+- **Limits.** The pointer still finds content in the part of a corner that does not show. An input cuts its text at a
+  rectangle. The scroll bars are not cut. With more than 15 round clips in each other, the inner 15 count.
+- **Rejected: a layer for each round clip.** It would need a texture of the size of the element, and a second pass.
+- **Rejected: radii in each space.** All windows would then send and read them.
 
 A line as an element is still the best way between the children of a row or column. It is a `ui.block()` with a
 height of 1. `ui.divider()` is not built yet.

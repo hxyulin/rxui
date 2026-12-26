@@ -177,6 +177,9 @@ impl Drop for Window {
             follow::close_queue(*queue);
         }
         self.tree.queue_all_leaving();
+        for reference in std::mem::take(&mut self.tree.measured) {
+            reference.leave_window(self.id);
+        }
         take_requests(self.id);
         let hooks = std::mem::take(&mut self.tree.hooks);
         defer(hooks.into_iter().map(|h| h.1).collect());
@@ -470,7 +473,8 @@ impl Window {
             if changed > told {
                 self.tree.publish_areas(told);
             }
-            let is_followed = (changed > told || has_new_range) && self.has_queued();
+            let has_moved = !self.tree.measured.is_empty() && self.tree.tell_places();
+            let is_followed = (changed > told || has_new_range || has_moved) && self.has_queued();
             told = changed;
             if resized.is_empty() && !moved && !is_followed {
                 self.rests.clear();
@@ -573,6 +577,7 @@ impl Window {
             data: &scene.data,
             spaces: &scene.table.spaces,
             changed_spaces: scene.table.ranges(),
+            rounds: scene.table.rounds.as_deref(),
             colors: send_colors.then_some(&self.colors),
             draws: &self.draws,
         }
@@ -941,7 +946,7 @@ impl Window {
             old.leave(self.id, named);
         }
         for new in new.iter().flat_map(|r| &r.names) {
-            new.enter(self.id, named);
+            self.tree.enter_reference(new, named);
         }
     }
     fn update(&mut self, e: u32, node: &mut Node, has_content: bool) {
