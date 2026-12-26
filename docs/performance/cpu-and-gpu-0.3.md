@@ -9,6 +9,19 @@ Two causes of slow frames are gone since then, see [what changed](#what-changed-
 
 At 120 frames per second a frame has 8.33 ms.
 
+## Adaptive rendering
+
+`Rendering::Adaptive` uses the upper end of the range below. It adds the damaged physical pixels of
+all desktop windows. Two successive half-second samples must each have at least five frames and a rate
+of at least 100 million pixels per second. On the GPU there is no damage map. Five seconds without
+a sample reaching eight frames per second returns the application to the CPU. Occasional caret blinks
+can still let it switch back. These are initial heuristics. The measurements below predate this policy.
+
+To try it, run the [dashboard](../../crates/rxui/examples/dashboard.rs) with `cargo run -p rxui --release
+--example dashboard` and add `--features wgpu` on Linux and Windows. Increase the window size and set
+the rate to 60. The active renderer appears beside the selector. Pause to let it return to the CPU.
+A manual selection disables the policy.
+
 ## The rule
 
 Multiply the pixels that change per frame by the frames per second in which they change.

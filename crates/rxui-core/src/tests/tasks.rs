@@ -43,6 +43,66 @@ fn wait_for(f: impl Fn() -> bool) {
 }
 
 #[test]
+fn setup_starts_work_once_before_the_first_window() {
+    let page = Entity::<Page>::new_with(|cx| {
+        cx.spawn(async { "a" }, |this, result, _| {
+            this.text.update(|s| s.push_str(result.unwrap()))
+        })
+        .detach();
+        cx.spawn_blocking(
+            || "b",
+            |this, result, _| this.text.update(|s| s.push_str(result.unwrap())),
+        )
+        .detach();
+        let local = Rc::new("c");
+        cx.spawn_local(async move { local }, |this, result, _| {
+            this.text.update(|s| s.push_str(*result.unwrap()))
+        })
+        .detach();
+        let task = cx.after(Duration::from_secs(1), |this, _| {
+            this.text.update(|s| s.push('!'))
+        });
+        Page {
+            task: Some(task),
+            ..Page::default()
+        }
+    });
+    let mut t = TestUi::of(&page, [240., 100.]);
+    t.finish_tasks();
+    let mut letters = page.read(|page| page.text.get().into_bytes());
+    letters.sort();
+    assert_eq!(letters, b"abc");
+    t.advance(Duration::from_secs(1));
+    assert!(page.read(|page| page.text.get().ends_with('!')));
+    let mut another = TestUi::of(&page, [240., 100.]);
+    another.advance(Duration::from_secs(2));
+    assert_eq!(page.read(|page| page.text.get().len()), 4);
+}
+
+#[test]
+fn setup_work_ends_with_the_entity() {
+    let dropped = Arc::new(AtomicBool::new(false));
+    let flag = Flag(dropped.clone());
+    let page = Entity::<Page>::new_with(|cx| {
+        cx.after(Duration::from_secs(1), |_, _| unreachable!())
+            .detach();
+        cx.spawn_local(
+            async move {
+                let _flag = flag;
+                std::future::pending::<()>().await;
+            },
+            |_, _, _| unreachable!(),
+        )
+        .detach();
+        Page::default()
+    });
+    drop(page);
+    let mut t = TestUi::new(Page::default(), [240., 100.]);
+    t.advance(Duration::from_secs(2));
+    assert!(dropped.load(Ordering::SeqCst));
+}
+
+#[test]
 fn a_result_arrives_like_a_message() {
     let mut t = page();
     let ui = std::thread::current().id();

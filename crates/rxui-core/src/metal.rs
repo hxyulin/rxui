@@ -167,6 +167,60 @@ pub struct MetalScene {
     version: u64,
 }
 
+/// Compiled off the main thread. Only the immutable Metal objects cross threads.
+/// A running renderer also owns per-frame textures shared through `Rc`.
+#[cfg(feature = "native")]
+pub(crate) struct Prepared {
+    device: Retained<Device>,
+    library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    pipelines: Pipelines,
+}
+#[cfg(feature = "native")]
+impl Prepared {
+    pub fn new(format: MTLPixelFormat) -> Result<Self, MetalError> {
+        autoreleasepool(|_| {
+            let device = MTLCreateSystemDefaultDevice().ok_or(MetalError::NoDevice)?;
+            let library = library(&device, "")?;
+            let pipelines = Pipelines::new(&device, &library, format)?;
+            Ok(Self {
+                device,
+                library,
+                pipelines,
+            })
+        })
+    }
+    pub fn finish(self) -> Result<Metal, MetalError> {
+        let mut metal = Metal::from_library(self.device, self.library)?;
+        metal.pipelines.push(self.pipelines);
+        Ok(metal)
+    }
+}
+
+impl Pipelines {
+    fn new(
+        device: &Device,
+        library: &ProtocolObject<dyn MTLLibrary>,
+        format: MTLPixelFormat,
+    ) -> Result<Self, MetalError> {
+        if format != MTLPixelFormat::BGRA8Unorm_sRGB && format != MTLPixelFormat::RGBA8Unorm_sRGB {
+            return Err(MetalError::InvalidTarget);
+        }
+        Ok(Self {
+            format,
+            instances: pipeline(
+                device,
+                library,
+                format,
+                "instance_vertex",
+                "instance_fragment",
+                4,
+            )?,
+            video: None,
+            round: [None, None],
+        })
+    }
+}
+
 /// Draws frames with Metal.
 #[derive(Debug)]
 pub struct Metal {
@@ -230,6 +284,12 @@ impl Metal {
     /// Fails if the device cannot run the shaders.
     pub fn with_device(device: Retained<Device>) -> Result<Self, MetalError> {
         let library = library(&device, "")?;
+        Self::from_library(device, library)
+    }
+    fn from_library(
+        device: Retained<Device>,
+        library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    ) -> Result<Self, MetalError> {
         let queue = device.newCommandQueue().ok_or(MetalError::OutOfMemory)?;
         let blank = Glyphs::new(&device, MTLPixelFormat::R8Unorm, 1)?;
         Ok(Self {
@@ -373,17 +433,7 @@ impl Metal {
         let index = match self.pipelines.iter().position(|p| p.format == format) {
             Some(index) => index,
             None => {
-                if format != MTLPixelFormat::BGRA8Unorm_sRGB
-                    && format != MTLPixelFormat::RGBA8Unorm_sRGB
-                {
-                    return Err(MetalError::InvalidTarget);
-                }
-                let pipelines = Pipelines {
-                    format,
-                    instances: create(&self.library, "instance_vertex", "instance_fragment", 4)?,
-                    video: None,
-                    round: [None, None],
-                };
+                let pipelines = Pipelines::new(&self.device, &self.library, format)?;
                 self.pipelines.push(pipelines);
                 self.pipelines.len() - 1
             }

@@ -24,7 +24,7 @@ use crate::{
     windows::{WindowId, Windows},
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::VecDeque,
     fmt,
     rc::{Rc, Weak},
@@ -41,6 +41,10 @@ pub enum Rendering {
     /// What suits most applications, which is the CPU. It needs much less memory and starts faster.
     #[default]
     Auto,
+    /// Desktop windows start on the CPU, use the GPU for sustained large redraws, and return
+    /// to the CPU when quiet. Without a usable GPU, in browsers and in custom hosts this uses
+    /// the CPU. Video streams keep the current renderer.
+    Adaptive,
     /// The CPU.
     Cpu,
     /// The GPU, for large windows that change completely in each frame. This is Metal on macOS, and
@@ -49,11 +53,14 @@ pub enum Rendering {
 }
 
 thread_local! {
-    static DRAWS: Cell<Rendering> = const { Cell::new(Rendering::Cpu) };
+    static DRAWS: crate::Value<Rendering> = crate::Value::new(Rendering::Cpu);
 }
-/// What the host of this thread draws with.
-pub(crate) fn rendering() -> Rendering {
-    DRAWS.get()
+impl Rendering {
+    /// The renderer in use on this thread, [`Self::Cpu`] or [`Self::Gpu`].
+    /// A binding that calls this follows changes, including those of [`Self::Adaptive`].
+    pub fn current() -> Self {
+        DRAWS.with(crate::Value::get)
+    }
 }
 /// The host has its backend.
 #[cfg(any(
@@ -64,7 +71,82 @@ pub(crate) fn rendering() -> Rendering {
     all(target_arch = "wasm32", feature = "web")
 ))]
 pub(crate) fn set_rendering(rendering: Rendering) {
-    DRAWS.set(rendering);
+    DRAWS.with(|draws| draws.set(rendering));
+}
+
+/// Why an application kept its current renderer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RenderingError {
+    /// The requested device or a window surface was unavailable.
+    Unavailable(String),
+    /// A video stream still owns buffers for the current renderer.
+    VideoInUse,
+    /// Another request arrived before the GPU was ready.
+    Superseded,
+}
+impl fmt::Display for RenderingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable(reason) => f.write_str(reason),
+            Self::VideoInUse => f.write_str("release video streams before changing the renderer"),
+            Self::Superseded => f.write_str("a newer request replaced this one"),
+        }
+    }
+}
+impl std::error::Error for RenderingError {}
+
+type Completion = Box<dyn FnOnce(Result<Rendering, RenderingError>)>;
+pub(crate) struct Change {
+    pub rendering: Rendering,
+    done: Option<Completion>,
+}
+impl Change {
+    pub fn new(rendering: Rendering) -> Self {
+        Self {
+            rendering,
+            done: None,
+        }
+    }
+    pub fn finish(self, result: Result<Rendering, RenderingError>) {
+        if let Some(done) = self.done {
+            done(result);
+        } else if let Err(error) = result
+            && error != RenderingError::Superseded
+        {
+            log::warn!("could not change the renderer: {error}");
+        }
+    }
+}
+
+impl<V: 'static> Cx<'_, V> {
+    /// Requests a change for all desktop windows. The windows, their content and focus stay.
+    /// The CPU keeps drawing while the GPU starts. A later request supersedes a pending one.
+    /// `Auto` selects the CPU. A failure leaves the current renderer in use and logs a warning.
+    /// See [`Self::try_set_rendering`] to handle a failure in the application.
+    pub fn set_rendering(&mut self, rendering: Rendering) {
+        request(Request::Render(Change::new(rendering)));
+    }
+
+    /// Like [`Self::set_rendering`], but calls `done` with the actual renderer or the error.
+    /// It runs after the listener, while the entity and application still exist. Release all
+    /// video streams before changing renderers. Tests without a desktop host stay on the CPU.
+    pub fn try_set_rendering(
+        &mut self,
+        rendering: Rendering,
+        done: impl FnOnce(&mut V, Result<Rendering, RenderingError>, &mut Cx<'_, V>) + 'static,
+    ) {
+        let entity = self.entity().downgrade();
+        let done = move |result| {
+            if let Some(entity) = entity.upgrade() {
+                entity.update(|view, cx| done(view, result, cx));
+            }
+        };
+        request(Request::Render(Change {
+            rendering,
+            done: Some(Box::new(done)),
+        }));
+    }
 }
 
 /// The text in the title bar.
@@ -321,6 +403,7 @@ fn follow_title(title: &Derived<String>, shared: &Rc<Shared>) -> Entity<()> {
 
 /// A window can end before its request is served. Then nothing happens.
 pub(crate) enum Request {
+    Render(Change),
     Open(Box<Opening>),
     Close(Weak<Shared>),
     /// The user or the application wants to close a window, and its views can refuse.
@@ -348,12 +431,18 @@ pub(crate) fn has_requests() -> bool {
 }
 /// For `who` has one window, which belongs to somebody else.
 pub(crate) fn refuse_requests(who: &str) {
-    if has_requests() {
-        log::warn!(
-            "{who} has no other windows, no dialogs for files, opens no files, and cannot quit"
-        );
-        forget_requests();
+    for _ in 0..MOST_REQUESTS {
+        match next_request() {
+            None => return,
+            Some(Request::Render(change)) => change.finish(Err(RenderingError::Unavailable(
+                format!("{who} cannot change its renderer"),
+            ))),
+            Some(_) => log::warn!(
+                "{who} has no other windows, no dialogs for files, opens no files, and cannot quit"
+            ),
+        }
     }
+    forget_requests();
 }
 fn next_request() -> Option<Request> {
     REQUESTS.with_borrow_mut(VecDeque::pop_front)
@@ -369,6 +458,15 @@ pub(crate) fn forget_requests() {
 
 /// What shows the windows of an application.
 pub(crate) trait Stage {
+    fn render(&mut self, change: Change) {
+        let result = match change.rendering {
+            Rendering::Auto | Rendering::Adaptive | Rendering::Cpu => Ok(Rendering::Cpu),
+            Rendering::Gpu => Err(RenderingError::Unavailable(
+                "tests draw with the CPU".into(),
+            )),
+        };
+        change.finish(result);
+    }
     fn contents(&mut self) -> &mut Windows;
     /// Shows a window, or reports why it cannot.
     fn open(&mut self, opening: Opening);
@@ -434,6 +532,7 @@ impl Life {
             stage.contents().get(id).is_some().then_some(id)
         };
         match request {
+            Request::Render(change) => stage.render(change),
             Request::Open(opening) => {
                 stage.open(*opening);
                 self.opened += 1;

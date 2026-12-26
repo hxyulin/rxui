@@ -9,7 +9,7 @@
 mod drag;
 mod fullscreen;
 mod hardware;
-mod layer;
+pub(super) mod layer;
 mod menu;
 pub(super) mod notices;
 mod open;
@@ -65,8 +65,7 @@ use winit::{
     window::{CursorGrabMode, Fullscreen, WindowId},
 };
 
-/// Refreshes without a change before the display stops asking. Starting again costs the wait for
-/// a refresh, and a video often has a picture only for every second one.
+/// Keep a burst paced across short gaps. A video often has a picture only every second refresh.
 const IDLE_REFRESHES: u32 = 8;
 
 /// Ends what the system could still call.
@@ -166,8 +165,9 @@ struct Shown {
     pace: Pace,
     /// The last call of the display, while it calls.
     refresh: Option<Refresh>,
-    /// Refreshes without a change.
-    idle: u32,
+    /// Refreshes to wait for another frame before pausing the display link.
+    remaining: u32,
+    last_commit: f64,
     input: Input,
     /// What the title bar was told, see [`life::color_title`].
     title_scheme: Option<crate::ColorScheme>,
@@ -274,6 +274,31 @@ impl State {
             next_start: None,
         })
     }
+    pub(super) fn has_video(&self) -> bool {
+        self.windows.iter().any(|window| window.canvas.has_video())
+    }
+    pub(super) fn replace_outputs(
+        &mut self,
+        _: &ActiveEventLoop,
+        backend: &mut super::graphics::AnyBackend,
+    ) -> Result<(), AppError> {
+        use super::graphics::AnyBackend;
+        let device = match backend {
+            AnyBackend::Metal(metal) => Some(&**metal.device()),
+            AnyBackend::Cpu(_) => None,
+        };
+        for shown in &mut self.windows {
+            shown.layer.replace(device, waker(self.shell.proxy.clone()));
+            if !shown.size.contains(&0) {
+                shown.layer.resize(shown.size, shown.scale);
+            }
+            shown.canvas.start_again();
+            shown.pace = Pace::new(device.is_some());
+            shown.refresh = None;
+            shown.remaining = 0;
+        }
+        Ok(())
+    }
     /// Makes videos, which have a layer of their own if the CPU draws.
     pub fn video_maker(&mut self) -> Maker {
         let rendering = self.shell.renderer.rendering();
@@ -343,7 +368,8 @@ impl State {
             scale: 1.,
             pace: Pace::new(self.shell.renderer.rendering() == Rendering::Gpu),
             refresh: None,
-            idle: 0,
+            remaining: 0,
+            last_commit: f64::NEG_INFINITY,
             input,
             title_scheme: None,
         };
@@ -405,7 +431,7 @@ impl State {
         let video = follower.and_then(|f| f.take());
         if !is_new && video.is_none() {
             shown.pace.drew_nothing();
-            shown.idle += 1;
+            shown.remaining = shown.remaining.saturating_sub(1);
             return Ok(false);
         }
         let (picture, arrival) = video.unzip();
@@ -417,9 +443,19 @@ impl State {
             counts.unwrap_or_default(),
             arrival.or(shown.canvas.arrival()),
         );
-        shown.idle = 0;
+        // Keep pacing continuous updates and video across short gaps. An isolated
+        // change (such as a caret blink) needs no further display callbacks.
+        shown.remaining = if commit - shown.last_commit < 0.125 || shown.canvas.has_video() {
+            IDLE_REFRESHES
+        } else {
+            0
+        };
+        shown.last_commit = commit;
         let (window, input) = (shown.number, shown.input.since.take());
         let refresh = shown.refresh;
+        if let Some(policy) = &mut self.shell.adaptive {
+            policy.frame(commit, shown.canvas.damage());
+        }
         self.shell.report(Report::Frame {
             window,
             frame,
@@ -454,7 +490,9 @@ impl State {
         shown.refresh = called.or(shown.refresh);
         let left_out = called.is_some_and(|refresh| shown.pace.called(refresh));
         if !shown.needs_frame(window) {
-            shown.idle += u32::from(called.is_some());
+            if called.is_some() {
+                shown.remaining = shown.remaining.saturating_sub(1);
+            }
             return Ok(());
         }
         if left_out {
@@ -515,13 +553,11 @@ impl State {
             shown.tell_text(window);
             let visible = shown.is_visible();
             let needed = shown.needs_frame(window);
-            if needed {
-                shown.idle = 0;
-            } else {
+            if !needed {
                 // The input changed nothing.
                 shown.input.since = None;
             }
-            let running = visible && (needed || shown.idle < IDLE_REFRESHES);
+            let running = visible && (needed || shown.remaining > 0);
             shown.layer.set_running(running);
             if !visible {
                 shown.layer.free_unused();
@@ -683,6 +719,7 @@ impl State {
         match message {
             // `about_to_wait` looks what changed.
             Message::Wake => {}
+            Message::Gpu(result) => self.gpu_ready(event_loop, result),
             Message::Stop => event_loop.exit(),
             #[cfg(feature = "hot-reload")]
             Message::HotReload(change) => {
@@ -782,7 +819,12 @@ impl State {
         self.shell.check(event_loop, result);
         // In a hidden window, no frame does it.
         let unseen = self.shell.unseen.turn(now());
-        let start = [self.next_start, unseen].into_iter().flatten();
+        let idle = self
+            .shell
+            .adaptive
+            .as_ref()
+            .and_then(|policy| policy.deadline());
+        let start = [self.next_start, unseen, idle].into_iter().flatten();
         let windows = self.windows.iter().map(|w| (&w.input, w.content));
         let contents = &mut self.shell.contents;
         sleep(event_loop, contents, windows, start.min_by(f64::total_cmp));

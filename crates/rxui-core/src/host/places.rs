@@ -198,6 +198,10 @@ fn write(path: &Path, name: &str, place: &Place) -> io::Result<()> {
 }
 /// The file of an application, below the directory that the system has for such things.
 fn file(id: &str) -> Option<PathBuf> {
+    Some(state_dir(id)?.join("windows"))
+}
+
+pub(super) fn state_dir(id: &str) -> Option<PathBuf> {
     let is_name = |c: char| c.is_ascii_alphanumeric() || ".-_".contains(c);
     if id.is_empty() || id.starts_with('.') || !id.chars().all(is_name) {
         log::warn!("windows cannot save their places, because {id:?} is no ID of an application");
@@ -219,7 +223,7 @@ fn file(id: &str) -> Option<PathBuf> {
             None => home()?.join(".local/state"),
         }
     };
-    Some(base.join(id).join("windows"))
+    Some(base.join(id))
 }
 
 struct Watched {

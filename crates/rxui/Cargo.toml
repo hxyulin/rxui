@@ -301,3 +301,8 @@ harness = false
 name = "native_devtools"
 harness = false
 required-features = ["devtools", "native"]
+
+[[test]]
+name = "switching"
+harness = false
+required-features = ["native"]

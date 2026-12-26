@@ -1,5 +1,5 @@
 //! Windows that open and close while the application runs, for all systems.
-use super::{AppError, Shell, files, places};
+use super::{AppError, Shell, State, files, places};
 use crate::{
     ColorScheme, WindowId as ContentId, Windows,
     app::{self, Opening, Stage},
@@ -39,13 +39,16 @@ pub(super) trait Screens {
         event_loop.exit();
     }
 }
-struct Desk<'a, S> {
-    screens: &'a mut S,
+struct Desk<'a> {
+    screens: &'a mut State,
     event_loop: &'a ActiveEventLoop,
     /// An error of the first window ends the application.
     is_first: bool,
 }
-impl<S: Screens> Stage for Desk<'_, S> {
+impl Stage for Desk<'_> {
+    fn render(&mut self, change: app::Change) {
+        self.screens.request_rendering(self.event_loop, change);
+    }
     fn contents(&mut self) -> &mut Windows {
         &mut self.screens.shell().contents.0
     }
@@ -112,7 +115,7 @@ impl<S: Screens> Stage for Desk<'_, S> {
     }
 }
 /// Runs the function that starts the application.
-pub(super) fn start(screens: &mut impl Screens, event_loop: &ActiveEventLoop) {
+pub(super) fn start(screens: &mut State, event_loop: &ActiveEventLoop) {
     if let Some(run) = screens.shell().start.take() {
         let root = screens.shell().root.clone();
         root.update(|(), cx| run(cx));
@@ -120,7 +123,7 @@ pub(super) fn start(screens: &mut impl Screens, event_loop: &ActiveEventLoop) {
     serve(screens, event_loop);
 }
 /// Opens, closes and quits as the application asked. Returns whether it asked for anything.
-pub(super) fn serve(screens: &mut impl Screens, event_loop: &ActiveEventLoop) -> bool {
+pub(super) fn serve(screens: &mut State, event_loop: &ActiveEventLoop) -> bool {
     if screens.shell().places.is_changed {
         let mut places = std::mem::take(&mut screens.shell().places);
         places.look(|id| {
@@ -142,8 +145,9 @@ pub(super) fn serve(screens: &mut impl Screens, event_loop: &ActiveEventLoop) ->
     screens.shell().life = life;
     if is_over {
         screens.end(event_loop);
+        return any;
     }
-    any
+    screens.adapt(event_loop) || any
 }
 /// Tells the content of all windows where they are.
 fn note_positions(screens: &mut impl Screens, event_loop: &ActiveEventLoop) {

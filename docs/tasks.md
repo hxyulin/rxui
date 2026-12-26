@@ -41,6 +41,9 @@ impl Viewer {
 | `cx.spawn_local(future, done)` | A future that is not `Send`, on the thread of the windows. For promises of a page |
 | `cx.after(time, f)` | One call later |
 
+All four calls also work on the `Setup` passed to `Entity::new_with`. Start work there when it belongs
+to the entity, even if several windows show it. Use `ui.on_mount` for work that needs a window.
+
 - **`done` runs on the thread of the windows** and gets the view. Its result is an `Err` if the work panicked. A
   file therefore gives `Ok(Ok(text))`.
 - **Dropping a `Task` cancels it.** `done` then does not run. So a new task in the same field replaces the old one.

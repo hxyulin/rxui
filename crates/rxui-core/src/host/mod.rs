@@ -27,6 +27,7 @@ mod life;
 mod places;
 mod renderer;
 mod surfaces;
+mod switch;
 #[cfg(target_os = "linux")]
 #[path = "linux/mod.rs"]
 mod system;
@@ -177,6 +178,7 @@ type Reporter = Box<dyn FnMut(Report)>;
 type Start = Box<dyn FnOnce(&mut Cx<'_, ()>)>;
 
 enum Message {
+    Gpu(switch::Prepared),
     Wake,
     Stop,
     /// For the window with a number, sent at a time.
@@ -214,6 +216,8 @@ impl Tester {
 
 /// What the states of all systems have.
 struct Shell {
+    switching: switch::Switch,
+    adaptive: Option<switch::Adaptive>,
     renderer: Renderer,
     /// The elements of all windows, so that a [`Movable`](crate::Movable) can go from one to
     /// another.
@@ -293,7 +297,11 @@ impl Host {
     /// Fails if this is not the main thread, or if there is no window system or no GPU for
     /// [`Rendering::Gpu`].
     pub fn new(engine: crate::engine::Engine, rendering: Rendering) -> Result<Self, AppError> {
-        Self::with(|| Ok(Renderer::new(engine, rendering)?))
+        let mut host = Self::with(|| Ok(Renderer::new(engine, rendering)?))?;
+        if rendering == Rendering::Adaptive {
+            host.state.shell.adaptive = Some(switch::Adaptive::new(Rendering::Cpu, now()));
+        }
+        Ok(host)
     }
     /// Draws with the GPU, or with the CPU if there is none.
     fn with_gpu(engine: crate::engine::Engine) -> Result<Self, AppError> {
@@ -306,6 +314,8 @@ impl Host {
         set_waker(waker(event_loop.create_proxy()));
         #[cfg_attr(not(feature = "devtools"), allow(unused_mut))]
         let mut shell = Shell {
+            switching: switch::Switch::default(),
+            adaptive: None,
             renderer: renderer()?,
             contents: Contents::default(),
             start: None,
@@ -364,6 +374,7 @@ impl Host {
         state.take_presented();
         // They hold connections of the system.
         video::forget_maker();
+        crate::app::set_rendering(Rendering::Cpu);
         system::forget();
         clipboard::use_own();
         settings::forget();

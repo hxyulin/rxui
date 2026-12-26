@@ -45,7 +45,7 @@ use winit::{
 };
 
 /// The format of a Metal layer.
-pub(super) const FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm_sRGB;
+pub(in crate::host) const FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm_sRGB;
 
 /// What the next frame of a window is drawn to.
 pub(super) enum Image {
@@ -290,6 +290,8 @@ enum Content {
 
 pub(super) struct Layer {
     content: Content,
+    /// The previous layer stays in the view until the first frame on this one.
+    needs_attach: bool,
     view: Retained<NSView>,
     native: Retained<NSWindow>,
     link: Option<Link>,
@@ -344,6 +346,7 @@ impl Layer {
         let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
         Ok(Self {
             content,
+            needs_attach: false,
             view: view.retain(),
             native,
             link: None,
@@ -351,6 +354,22 @@ impl Layer {
             running: false,
             background: [f32::NAN; 4],
         })
+    }
+    /// Keep the view, display link and text input intact. An unattached layer can already
+    /// supply images once its drawable size is set.
+    pub fn replace(
+        &mut self,
+        device: Option<&ProtocolObject<dyn MTLDevice>>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) {
+        self.content = match device {
+            Some(device) => Content::Metal(MetalContent::new(device, wake)),
+            None => Content::Cpu {
+                stage: Stage::new(),
+                surfaces: Surfaces::default(),
+            },
+        };
+        self.needs_attach = true;
     }
     /// Sets the size of the next images in pixels, and the pixels per point.
     pub fn resize(&self, size: [u32; 2], scale: f32) {
@@ -466,6 +485,13 @@ impl Layer {
                 _ => None,
             };
             stage.show(content, spot, video, scale);
+        }
+        if self.needs_attach && image.is_some() {
+            self.view.setLayer(Some(match &self.content {
+                Content::Metal(metal) => &metal.layer,
+                Content::Cpu { stage, .. } => &stage.root,
+            }));
+            self.needs_attach = false;
         }
     }
     /// Gets an image for the next frame in advance.

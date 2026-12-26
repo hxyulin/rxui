@@ -1,6 +1,7 @@
 # Application
 
-`App` starts the application. Its function opens the first window:
+For a single view, `App::new(id).run_window(options, view)` creates the entity and opens the window.
+See the [counter](guide.md#the-first-program). Use `run` to set up the application before opening windows.
 
 ```rust,no_run
 use rxui::*;
@@ -32,11 +33,17 @@ it.
 | `new(id)` | The ID. Linux finds the `.desktop` file by it, and saved places of windows belong to it |
 | `font(..)`, `font_family(..)`, `system_fonts(..)` | See [Text](text.md#fonts) |
 | `themes(..)`, `theme_mode(..)`, `density(..)` | See [Style](style.md#themes) |
-| `rendering(Rendering::Gpu)` | Draws with the GPU. See below |
+| `state_dir()` | The optional directory for saved state, including window positions |
+| `rendering(choice)` | Chooses the renderer for all windows. See below |
 | `keep_running(true)` | Goes on without windows. By default, the application quits with its last window |
 | `closing_shortcuts(false)` | No keys for closing and quitting |
 | `icon(..)` | The icon on X11 and Windows. On macOS it comes from the bundle, and on Wayland from the `.desktop` file |
 | `texts(..)` | Other words for "More", "Quit" and the other texts of RXUI, which are English |
+
+Call `app.state_dir()` before `run` to keep preferences beside the saved window positions. It appends
+the application ID to the user's Application Support directory on macOS, local application data on Windows,
+or `$XDG_STATE_HOME` (usually `~/.local/state`) on Linux. Create the directory before writing to it.
+The result is `None` if the path or ID is unavailable.
 
 ## The CPU or the GPU
 
@@ -46,6 +53,25 @@ RXUI draws with the CPU by default. This needs less memory, and is cheap if smal
 
 macOS uses Metal. Linux and Windows need the feature `wgpu`, and draw with Vulkan and Direct3D 12. Without a usable GPU, RXUI draws with the
 CPU and logs it.
+
+Use `App::new(id).rendering(Rendering::Adaptive)` to start on the CPU and switch to the GPU for
+sustained large redraws. When the windows are quiet the app returns to the CPU.
+The [thresholds](performance/cpu-and-gpu-0.3.md#adaptive-rendering) are a starting point.
+The default, `Rendering::Auto`, stays on the CPU.
+
+In a listener, call `cx.set_rendering(Rendering::Gpu)` or `cx.set_rendering(Rendering::Cpu)` to
+pick a renderer. This ends adaptive switching. Selecting `Adaptive` again starts observing the current renderer.
+Device discovery runs in the background. Attaching the new surfaces and drawing the first frame
+can still take time. Windows keep their views, focus and input.
+
+- `cx.rendering()` reads the active renderer. A binding can read `Rendering::current()` to follow it.
+- `cx.try_set_rendering(choice, |this, result, cx| ...)` delivers the active renderer or a `RenderingError`.
+  For `Adaptive` the result reports the renderer when the policy starts. A later request can supersede a pending one.
+- An unavailable GPU leaves the current renderer in place. Adaptive mode stops probing after a failed attempt.
+  Live video streams hold renderer resources. Drop them before switching or expect `RenderingError::VideoInUse`.
+- Live switching requires a desktop host. Embedded views and browsers keep the host's renderer.
+
+Try the selector in `cargo run -p rxui --example dashboard`. On Linux and Windows add `--features wgpu`.
 
 ## Windows
 

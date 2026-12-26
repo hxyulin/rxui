@@ -66,6 +66,13 @@ impl App {
             keeps_running: false,
         }
     }
+    /// Where to save state such as the last open document or a dock layout. The directory
+    /// belongs to the ID passed to [`Self::new`]. RXUI reserves the file `windows` for window
+    /// positions. This does not create the directory. Returns `None` if the ID is invalid or
+    /// the user's state directory cannot be found.
+    pub fn state_dir(&self) -> Option<PathBuf> {
+        super::places::state_dir(&self.id)
+    }
     /// Sets the icon of the windows on X11 and Windows. Without it, Windows shows the icon with the
     /// number 1 in the resources of the program.
     ///
@@ -131,7 +138,7 @@ impl App {
         self.has_system_fonts = Some(are_used);
         self
     }
-    /// Selects what draws. It cannot change while the application runs.
+    /// Selects what draws at startup. [`Cx::set_rendering`] changes it at run time.
     pub fn rendering(mut self, rendering: Rendering) -> Self {
         self.rendering = rendering;
         self
@@ -146,6 +153,20 @@ impl App {
     pub fn keep_running(mut self, keeps_running: bool) -> Self {
         self.keeps_running = keeps_running;
         self
+    }
+    /// Opens a window for a view. Use [`Self::run`] for several windows or other startup work.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::run`].
+    pub fn run_window(
+        self,
+        options: crate::WindowOptions,
+        view: impl crate::View,
+    ) -> Result<(), AppError> {
+        self.run(move |cx| {
+            cx.open_window(options, &crate::Entity::new(view));
+        })
     }
     /// Calls `start` once on this thread when the system is ready, and returns when the application
     /// has quit. `start` usually opens the first window. An application that opens none waits for
@@ -186,7 +207,9 @@ impl App {
         }
         let mut host = match self.rendering {
             Rendering::Gpu => Host::with_gpu(engine),
-            Rendering::Auto | Rendering::Cpu => Host::new(engine, Rendering::Cpu),
+            Rendering::Auto | Rendering::Adaptive | Rendering::Cpu => {
+                Host::new(engine, self.rendering)
+            }
         }?;
         let shell = &mut host.state.shell;
         shell.life.keeps_running = self.keeps_running;

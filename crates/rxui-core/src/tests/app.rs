@@ -79,6 +79,28 @@ fn page() -> (TestUi<Page>, Log) {
 }
 
 #[test]
+fn a_renderer_request_answers_after_the_listener_and_keeps_the_window() {
+    use crate::{Rendering, RenderingError};
+    let (mut t, log) = page();
+    let before = t.windows().to_vec();
+    t.update(|this, cx| {
+        cx.try_set_rendering(Rendering::Gpu, |this, result, cx| {
+            assert!(matches!(result, Err(RenderingError::Unavailable(_))));
+            assert_eq!(cx.rendering(), Rendering::Cpu);
+            this.note("fallback");
+        });
+        cx.try_set_rendering(Rendering::Auto, |this, result, cx| {
+            assert_eq!(result, Ok(cx.rendering()));
+            this.note("cpu");
+        });
+        this.note("requested");
+    });
+    t.settle();
+    assert_eq!(take(&log), "first requested, first fallback, first cpu");
+    assert_eq!(t.windows(), before);
+}
+
+#[test]
 fn a_listener_opens_a_window_with_a_title_that_follows() {
     let (mut t, _) = page();
     t.click("New");

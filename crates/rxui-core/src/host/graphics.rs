@@ -147,7 +147,7 @@ impl AnyBackend {
     /// Fails without a GPU, unlike [`Self::gpu_or_cpu`].
     pub fn new(rendering: Rendering) -> Result<Self, GraphicsError> {
         match rendering {
-            Rendering::Auto | Rendering::Cpu => Ok(Self::Cpu(Box::default())),
+            Rendering::Auto | Rendering::Adaptive | Rendering::Cpu => Ok(Self::Cpu(Box::default())),
             #[cfg(target_os = "macos")]
             Rendering::Gpu => Ok(Self::Metal(Box::new(Metal::new()?))),
             #[cfg(all(
@@ -162,18 +162,25 @@ impl AnyBackend {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn gpu_or_cpu() -> Self {
         #[cfg(all(any(target_os = "linux", windows), feature = "wgpu"))]
-        let gpu = Gpu::new().map_err(GraphicsError::from).and_then(|gpu| {
-            match gpu.is_real() || std::env::var_os("RXUI_GPU").is_some() {
-                true => Ok(Self::Wgpu(Box::new(gpu))),
-                false => Err(WebGpuError::Gpu("only the CPU acts as one".into()).into()),
-            }
-        });
+        let gpu = Gpu::new()
+            .map_err(GraphicsError::from)
+            .and_then(Self::usable_gpu);
         #[cfg(not(all(any(target_os = "linux", windows), feature = "wgpu")))]
         let gpu = Self::new(Rendering::Gpu);
         gpu.unwrap_or_else(|error| {
             log::warn!("no usable GPU, so the CPU draws: {error}");
             Self::Cpu(Box::default())
         })
+    }
+    /// Software adapters cost more than our CPU renderer. An explicit adapter name
+    /// still permits them for development and testing.
+    #[cfg(all(any(target_os = "linux", windows), feature = "wgpu"))]
+    pub(super) fn usable_gpu(gpu: Gpu) -> Result<Self, GraphicsError> {
+        if gpu.is_real() || std::env::var_os("RXUI_GPU").is_some() {
+            Ok(Self::Wgpu(Box::new(gpu)))
+        } else {
+            Err(WebGpuError::Gpu("only a software GPU is available".into()).into())
+        }
     }
     /// Creates a backend in place of a broken one.
     pub fn again(&self) -> Result<Self, GraphicsError> {

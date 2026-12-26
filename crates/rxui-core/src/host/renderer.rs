@@ -78,6 +78,10 @@ impl WindowCanvas {
             video => Self::new(video),
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn has_video(&self) -> bool {
+        self.video.is_some() || self.follower.is_some() || !self.drawn.is_empty()
+    }
     /// Where the last frame changed pixels. Only the CPU backend knows it.
     pub(super) fn damage(&self) -> &[Area] {
         self.scene.damage()
@@ -121,7 +125,7 @@ impl WindowCanvas {
 /// Fonts and backend for all windows of the thread.
 #[derive(Debug)]
 pub struct Renderer {
-    backend: AnyBackend,
+    pub(super) backend: AnyBackend,
     engine: Engine,
     /// The streams that [`Ui::video`](crate::Ui::video) can show.
     videos: Vec<Weak<VideoStream>>,
@@ -161,6 +165,27 @@ impl Renderer {
             errors: 0,
             good: 0,
         }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn has_videos(&mut self) -> bool {
+        super::video::take_new(&mut self.videos);
+        self.videos.iter().any(|stream| stream.strong_count() > 0)
+    }
+    /// All outputs have been prepared. Keep text, images and views, but upload the atlas to
+    /// the new device. Each output starts with an empty scene.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn replace(&mut self, backend: AnyBackend) {
+        let previous = std::mem::replace(&mut self.backend, backend);
+        #[cfg(all(any(target_os = "linux", windows), feature = "wgpu"))]
+        if let AnyBackend::Wgpu(gpu) = previous {
+            gpu.retire();
+        }
+        #[cfg(not(all(any(target_os = "linux", windows), feature = "wgpu")))]
+        drop(previous);
+        self.engine.upload_again();
+        self.given.clear();
+        self.good = 0;
+        self.errors = 0;
     }
     /// What draws.
     pub fn rendering(&self) -> Rendering {

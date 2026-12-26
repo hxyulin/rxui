@@ -12,14 +12,14 @@ This page says which backend suits which application, and how windows on macOS a
 | macOS 14 or newer | The CPU, or Metal | The CPU needs much less memory. Metal is better for large windows that change completely, and keeps wgpu out of the program |
 | Linux | The CPU, or wgpu | The CPU needs much less memory and starts faster. wgpu is better for large windows that change completely |
 | Browsers | The CPU, or WebGPU, or WebGL2 | The CPU has the smallest download: 755 KB with Brotli, against 811 KB with WebGPU and 1,432 KB with WebGL2 |
-| Windows | wgpu | One implementation without unsafe code. The CPU is not tried there |
+| Windows | The CPU, or wgpu | The GPU path uses Direct3D 12. A real Windows desktop still needs testing |
 
-An application says whether it wants the GPU, once at its start, for example with
-`App::new(id).rendering(Rendering::Gpu)`:
+The application chooses a renderer at startup with `App::rendering` and at run time with `Cx::set_rendering`.
 
 | Choice | Meaning |
 | --- | --- |
 | `Auto` | The default. RXUI takes what suits the platform. This is the CPU on macOS, on Linux and in browsers |
+| `Adaptive` | On desktop, start on the CPU, switch to the GPU during sustained large redraws, and return to the CPU after a quiet period |
 | `Cpu` | Little memory and a fast start |
 | `Gpu` | For windows where much changes all the time, such as live charts on a sixth of a large window |
 
@@ -29,8 +29,9 @@ memory and the GPU less time. The [measurements](performance/cpu-and-gpu-0.3.md)
 
 The choice belongs to the application and not to a window, because the driver keeps its memory once
 for the whole process. It is a wish: without a usable GPU, RXUI draws with the CPU. An application
-with its own GPU drawing in a window needs `Gpu`. `Auto` does not change the backend while the
-application runs. That can come later without a change of the API.
+with its own GPU drawing in a window needs `Gpu`. A [live switch](application.md#the-cpu-or-the-gpu) prepares the new device
+while the existing renderer draws. The host replaces the outputs together and uploads the glyph atlas again.
+The same entities and windows survive the change.
 
 ### A backend on wgpu-hal
 

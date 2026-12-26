@@ -10,6 +10,7 @@ mod clipboard;
 mod clock;
 mod drag;
 #[cfg(feature = "wgpu")]
+#[path = "../gpu.rs"]
 pub(super) mod gpu;
 mod hardware;
 mod hook;
@@ -24,6 +25,7 @@ use super::{
     Accessibility, AppError, ContentId, GraphicsError, Input, Message, Report, Shell, WindowCanvas,
     capture::{Lock, Native},
     drag::is_drop,
+    graphics::AnyBackend,
     guarded,
     life::{self, Screens},
     sleep,
@@ -288,7 +290,7 @@ impl State {
         {
             log::warn!("a window takes no drags from others: {error}");
         }
-        let output = self.output(&native)?;
+        let output = Self::output(&mut self.shell.renderer.backend, &native)?;
         let (size, scale) = (native.inner_size(), native.scale_factor());
         let logical = size.to_logical::<f32>(scale);
         let contents = &mut self.shell.contents;
@@ -333,9 +335,41 @@ impl State {
         self.windows[at].show_again();
         Ok(())
     }
-    fn output(&mut self, _native: &Arc<Window>) -> Result<Output, AppError> {
+    pub(super) fn has_video(&self) -> bool {
+        self.windows.iter().any(|window| window.canvas.has_video())
+    }
+    pub(super) fn replace_outputs(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        backend: &mut AnyBackend,
+    ) -> Result<(), AppError> {
+        // Every window must be drawable before we release any current surface.
+        let mut outputs = Vec::with_capacity(self.windows.len());
+        for shown in &self.windows {
+            let output = Self::output(backend, &shown.native)?;
+            #[cfg(feature = "wgpu")]
+            let output = {
+                let mut output = output;
+                if let (AnyBackend::Wgpu(gpu), Output::Gpu(screen)) = (&mut *backend, &mut output)
+                    && !shown.size.contains(&0)
+                {
+                    screen
+                        .configure(gpu, shown.size)
+                        .map_err(GraphicsError::from)?;
+                }
+                output
+            };
+            outputs.push(output);
+        }
+        for (shown, output) in self.windows.iter_mut().zip(outputs) {
+            shown.output = output;
+            shown.canvas.start_again();
+        }
+        Ok(())
+    }
+    fn output(_backend: &mut AnyBackend, _native: &Arc<Window>) -> Result<Output, AppError> {
         #[cfg(feature = "wgpu")]
-        if let Some(gpu) = self.shell.renderer.gpu() {
+        if let AnyBackend::Wgpu(gpu) = _backend {
             let screen = gpu::Screen::new(gpu, _native.clone()).map_err(GraphicsError::from)?;
             return Ok(Output::Gpu(Box::new(screen)));
         }
@@ -477,6 +511,9 @@ impl State {
         shown.pace.drew(start);
         if let Some(clock) = &self.clock {
             clock.ask(interval(shown.monitor.as_ref()));
+        }
+        if let Some(policy) = &mut self.shell.adaptive {
+            policy.frame(commit, shown.canvas.damage());
         }
         self.shell.report(Report::Frame {
             window: shown.number,
@@ -675,6 +712,7 @@ impl State {
         match message {
             // `about_to_wait` looks what changed.
             Message::Wake => {}
+            Message::Gpu(result) => self.gpu_ready(event_loop, result),
             Message::Stop => event_loop.exit(),
             Message::Refresh(time) => {
                 for shown in &mut self.windows {
@@ -787,7 +825,12 @@ impl State {
         }
         // In a hidden window, no frame does it.
         let unseen = self.shell.unseen.turn(now());
-        let start = [self.next_start, unseen].into_iter().flatten();
+        let idle = self
+            .shell
+            .adaptive
+            .as_ref()
+            .and_then(|policy| policy.deadline());
+        let start = [self.next_start, unseen, idle].into_iter().flatten();
         let windows = self.windows.iter().map(|w| (&w.input, w.content));
         let contents = &mut self.shell.contents;
         sleep(event_loop, contents, windows, start.min_by(f64::total_cmp));

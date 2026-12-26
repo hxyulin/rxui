@@ -12,6 +12,7 @@ mod display;
 mod dmabuf;
 mod drag;
 #[cfg(feature = "wgpu")]
+#[path = "../gpu.rs"]
 pub(super) mod gpu;
 #[cfg(feature = "wgpu")]
 mod gpu_import;
@@ -29,6 +30,7 @@ use super::{
     Accessibility, AppError, ContentId, GraphicsError, Input, Message, Report, Shell, WindowCanvas,
     capture::{Lock, Native},
     drag::is_drop,
+    graphics::AnyBackend,
     guarded,
     life::{self, Screens},
     sleep,
@@ -352,7 +354,12 @@ impl State {
         if let Some(router) = &mut self.router {
             router.add(&native);
         }
-        let output = self.output(&native)?;
+        let output = Self::output(
+            self.display.as_ref(),
+            self.x11.as_ref(),
+            &mut self.shell.renderer.backend,
+            &native,
+        )?;
         let surface = (self.display.as_ref())
             .and_then(|display| Some((display.clone(), display.surface(&native)?)));
         let system = match surface {
@@ -404,23 +411,72 @@ impl State {
             .set_visible(true);
         Ok(())
     }
-    fn output(&mut self, native: &Arc<Window>) -> Result<Output, AppError> {
-        let surface = (self.display.as_ref()).and_then(|display| display.surface(native));
+    pub(super) fn has_video(&self) -> bool {
+        self.windows.iter().any(|window| window.canvas.has_video())
+    }
+    pub(super) fn replace_outputs(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        backend: &mut AnyBackend,
+    ) -> Result<(), AppError> {
+        if backend.rendering() == Rendering::Cpu && self.display.is_none() && self.x11.is_none() {
+            self.x11 = Some(
+                x11::Connection::new(event_loop.owned_display_handle())
+                    .map_err(|_| AppError::Unsupported)?,
+            );
+        }
+        // Every window must be drawable before we release any current surface.
+        let mut outputs = Vec::with_capacity(self.windows.len());
+        for shown in &self.windows {
+            let output = Self::output(
+                self.display.as_ref(),
+                self.x11.as_ref(),
+                backend,
+                &shown.native,
+            )?;
+            #[cfg(feature = "wgpu")]
+            let output = {
+                let mut output = output;
+                if let (AnyBackend::Wgpu(gpu), Output::Gpu { screen, .. }) =
+                    (&mut *backend, &mut output)
+                    && !shown.size.contains(&0)
+                {
+                    screen
+                        .configure(gpu, shown.size)
+                        .map_err(GraphicsError::from)?;
+                }
+                output
+            };
+            outputs.push(output);
+        }
+        for (shown, output) in self.windows.iter_mut().zip(outputs) {
+            shown.output = output;
+            shown.canvas.start_again();
+        }
+        Ok(())
+    }
+    fn output(
+        display: Option<&Arc<Display>>,
+        x11: Option<&x11::Connection>,
+        _backend: &mut AnyBackend,
+        native: &Arc<Window>,
+    ) -> Result<Output, AppError> {
+        let surface = display.and_then(|display| display.surface(native));
         #[cfg(feature = "wgpu")]
-        if let Some(gpu) = self.shell.renderer.gpu() {
+        if let AnyBackend::Wgpu(gpu) = _backend {
             let screen = gpu::Screen::new(gpu, native.clone()).map_err(GraphicsError::from)?;
             return Ok(Output::Gpu {
                 screen: Box::new(screen),
                 surface,
             });
         }
-        if let (Some(display), Some(surface)) = (&self.display, surface) {
+        if let (Some(display), Some(surface)) = (display, surface) {
             return Ok(Output::Wayland {
                 stage: Box::new(Stage::new(display, surface)),
                 surfaces: Surfaces::default(),
             });
         }
-        let connection = self.x11.as_ref().ok_or(AppError::Unsupported)?;
+        let connection = x11.ok_or(AppError::Unsupported)?;
         Ok(Output::X11(Box::new(x11::Sheet::new(
             connection,
             native.clone(),
@@ -591,6 +647,9 @@ impl State {
         crate::trace::drawn(shown.content, shown.pace.interval());
         let refresh = shown.pace.refresh(start);
         shown.pace.drew(start);
+        if let Some(policy) = &mut self.shell.adaptive {
+            policy.frame(commit, shown.canvas.damage());
+        }
         self.shell.report(Report::Frame {
             window: shown.number,
             frame,
@@ -864,6 +923,7 @@ impl State {
         match message {
             // `about_to_wait` looks what changed.
             Message::Wake => {}
+            Message::Gpu(result) => self.gpu_ready(event_loop, result),
             Message::Stop => event_loop.exit(),
             #[cfg(feature = "hot-reload")]
             Message::HotReload(change) => {
@@ -954,7 +1014,12 @@ impl State {
         // In a hidden window, no frame does it.
         let unseen = self.shell.unseen.turn(now());
         let drag = self.router.as_ref().and_then(Router::wakes_at);
-        let start = [self.next_start, unseen, drag].into_iter().flatten();
+        let idle = self
+            .shell
+            .adaptive
+            .as_ref()
+            .and_then(|policy| policy.deadline());
+        let start = [self.next_start, unseen, idle, drag].into_iter().flatten();
         let windows = self.windows.iter().map(|w| (&w.input, w.content));
         let contents = &mut self.shell.contents;
         sleep(event_loop, contents, windows, start.min_by(f64::total_cmp));

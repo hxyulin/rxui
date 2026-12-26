@@ -8,6 +8,91 @@ use crate::{
     host::video::Picture,
 };
 
+#[test]
+fn a_stream_blocks_a_renderer_change_even_before_its_first_frame() {
+    let mut renderer = Renderer::new(Engine::new(), Rendering::Cpu).unwrap();
+    assert!(!renderer.has_videos());
+    let (stream, _writer) = super::super::video::stream();
+    assert!(renderer.has_videos());
+    assert!(renderer.has_videos());
+    drop(stream);
+    assert!(!renderer.has_videos());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires a native GPU"]
+fn switching_redraws_unchanged_text_in_every_window_without_rebuilding() {
+    use std::cell::Cell;
+    struct Label(Rc<Cell<u32>>);
+    impl View for Label {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            self.0.set(self.0.get() + 1);
+            ui.label("Hello").color(crate::Color::hex(0x171717));
+        }
+    }
+    let built = Rc::new(Cell::new(0));
+    let mut engine = Engine::new();
+    engine
+        .load_font(include_bytes!("../../../rxui/tests/fonts/SourceSans3-Regular.otf").as_slice())
+        .unwrap();
+    let mut renderer = Renderer::new(engine, Rendering::Cpu).unwrap();
+    let mut windows = [(); 2].map(|()| {
+        let view = Entity::new(Label(built.clone()));
+        let mut window = Window::new(&view, [100., 40.], 1.);
+        // Debug diagnostics can replay build independently of the renderer.
+        window.set_checks(false);
+        (window, WindowCanvas::default())
+    });
+    let cpu = |renderer: &mut Renderer, window: &mut Window, canvas: &mut WindowCanvas| {
+        let mut pixels = vec![0; 100 * 40 * 4];
+        let target = CpuTarget {
+            pixels: &mut pixels,
+            stride: 400,
+            format: Format::Rgba,
+            age: 0,
+            newest: None,
+            is_layer: false,
+        };
+        assert!(
+            renderer
+                .draw(canvas, window, [100, 40], 1., target)
+                .unwrap()
+                .is_some()
+        );
+        pixels
+    };
+    let before = windows.each_mut().map(|(w, c)| cpu(&mut renderer, w, c));
+    let original = built.get();
+    assert!(original >= 2);
+    for _ in 0..2 {
+        renderer.replace(AnyBackend::new(Rendering::Gpu).unwrap());
+        for (window, canvas) in &mut windows {
+            canvas.start_again();
+            let target = OffscreenTexture::new(renderer.metal().unwrap(), [100, 40]).unwrap();
+            assert!(
+                renderer
+                    .draw(canvas, window, [100, 40], 1., target.target())
+                    .unwrap()
+                    .is_some()
+            );
+            let pixels = target.read(renderer.metal().unwrap());
+            let (pixels, _) = pixels.as_chunks::<4>();
+            assert!(
+                pixels.iter().any(|pixel| pixel != &pixels[0]),
+                "text disappeared"
+            );
+        }
+        renderer.replace(AnyBackend::new(Rendering::Cpu).unwrap());
+        let after = windows.each_mut().map(|(w, c)| {
+            c.start_again();
+            cpu(&mut renderer, w, c)
+        });
+        assert_eq!(before, after);
+        assert_eq!(built.get(), original);
+    }
+}
+
 /// Shows one stream, or none.
 struct Camera(Value<Option<u32>>);
 impl View for Camera {

@@ -1,6 +1,6 @@
 //! Views with their state, and what listeners get.
 use crate::{
-    app::{self, Rendering},
+    app::Rendering,
     engine::{self, InvalidFontError},
     focus::{Modifiers, held_modifiers},
     follow::{self, Follow, Followed, request_sweep},
@@ -314,6 +314,42 @@ impl<V: 'static> Setup<V> {
         self.attached.push(Box::new(end));
         reaction
     }
+    /// See [`Cx::after`]. The result can arrive before any window shows the entity.
+    pub fn after(&mut self, time: Duration, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Task {
+        let (task, end) = schedule(self.entity.clone(), time, f);
+        self.attach(end);
+        task
+    }
+    /// See [`Cx::spawn`]. The result can arrive before any window shows the entity.
+    pub fn spawn<T: Send + 'static>(
+        &mut self,
+        future: impl Future<Output = T> + Send + 'static,
+        done: impl FnOnce(&mut V, TaskResult<T>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let (task, end) = tasks::spawn(self.entity.clone(), future, done);
+        self.attach(end);
+        task
+    }
+    /// See [`Cx::spawn_blocking`]. The result can arrive before any window shows the entity.
+    pub fn spawn_blocking<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce() -> T + Send + 'static,
+        done: impl FnOnce(&mut V, TaskResult<T>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let (task, end) = tasks::spawn_blocking(self.entity.clone(), work, done);
+        self.attach(end);
+        task
+    }
+    /// See [`Cx::spawn_local`]. The result can arrive before any window shows the entity.
+    pub fn spawn_local<T: 'static>(
+        &mut self,
+        future: impl Future<Output = T> + 'static,
+        done: impl FnOnce(&mut V, TaskResult<T>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let (task, end) = tasks::spawn_local(self.entity.clone(), future, done);
+        self.attach(end);
+        task
+    }
     /// See [`Cx::listener`].
     pub fn listener<E: 'static>(
         &self,
@@ -321,6 +357,19 @@ impl<V: 'static> Setup<V> {
     ) -> Listener<E> {
         Listener::new(self.entity.clone(), f)
     }
+}
+
+fn schedule<V: 'static>(
+    entity: WeakEntity<V>,
+    time: Duration,
+    f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static,
+) -> (Task, timer::End) {
+    let call = move || {
+        if let Some(entity) = entity.upgrade() {
+            entity.update(|view, cx| hot::call(|| f(view, cx)));
+        }
+    };
+    timer::after(time, Rc::new(call))
 }
 
 /// What a listener can do beside changing its view.
@@ -377,10 +426,10 @@ impl<V: 'static> Cx<'_, V> {
         theme::set_density(density);
     }
     /// What draws the application: [`Rendering::Cpu`] or [`Rendering::Gpu`]. After a wish for the
-    /// GPU, this tells whether there was one that helps. It stays the same while the application
-    /// runs. In a [`TestUi`](crate::TestUi) and in a window of another toolkit, it is the CPU.
+    /// GPU, this tells whether there was one that helps. While [`Self::set_rendering`] waits,
+    /// this still gives the old renderer. In a [`TestUi`](crate::TestUi) it is the CPU.
     pub fn rendering(&self) -> Rendering {
-        app::rendering()
+        Rendering::current()
     }
     /// Makes a listener of this view for another one, such as a dialog that this listener opens.
     ///
@@ -460,13 +509,7 @@ impl<V: 'static> Cx<'_, V> {
     ///
     /// The host moves the clock, and tests do it with [`TestUi::advance`](crate::TestUi::advance).
     pub fn after(&mut self, time: Duration, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Task {
-        let entity = self.entity.downgrade();
-        let call = move || {
-            if let Some(entity) = entity.upgrade() {
-                entity.update(|view, cx| hot::call(|| f(view, cx)));
-            }
-        };
-        let (task, end) = timer::after(time, Rc::new(call));
+        let (task, end) = schedule(self.entity.downgrade(), time, f);
         self.entity.attach(end);
         task
     }
