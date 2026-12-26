@@ -216,6 +216,12 @@ With `fwidth`, a GPU may answer once for four pixels, and Intel GPUs do. Rounded
 steps of a color. So the shaders use `fwidthFine`, which asks for each pixel. WebGL2 has no such question, so
 corners there can still differ on such a GPU.
 
+**Boxes without radii.** The cover of a pixel is the part of its column times the part of its row that the box
+covers. The distance to the edge is not used. In 0.2 it made some corner pixels up to a quarter paler, and which
+ones depended on whether the row and the column are even. Now all corners are the same, also after a move by an
+odd number of pixels. The CPU backend can therefore move the pixels of such boxes when a list scrolls, even if
+they start between two pixels, as the bars of a chart do.
+
 **Dark shadows.** An Intel GPU also rounds a little differently when it blends dark shadows. One test therefore
 allows a few pixels more that are two steps away, on all systems but macOS.
 

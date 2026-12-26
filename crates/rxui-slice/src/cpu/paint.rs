@@ -56,6 +56,8 @@ impl Format {
 pub(super) const PART: i32 = 64;
 /// With fewer pixels, a table for each value of a channel is more work than it saves.
 const MANY: usize = 2000;
+/// Columns of a narrow part, such as a bar.
+const NARROW: i32 = 8;
 /// Kept tables for glyphs.
 const TABLES: usize = 24;
 
@@ -284,17 +286,8 @@ impl Painter {
         area: Area,
         canvas: &mut Canvas<'_>,
     ) {
-        if let Some(plain) = shape.plain() {
-            // The corners that are weaker than the rest get their color afterwards.
-            let weak = shape.weak_corners().filter(|[x, y]| area.has(*x, *y));
-            let weak: Vec<_> = weak
-                .map(|[x, y]| (x, y, canvas.row(y, x, x + 1)[0]))
-                .collect();
-            even(light, fill, fill.alpha, plain.and(area), canvas);
-            for (x, y, under) in weak {
-                let share = part(fill.alpha, ONE / 4 * 3);
-                canvas.row(y, x, x + 1)[0] = light.mix(under, &fill.light, share);
-            }
+        if shape.is_square() && shape.border == 0. {
+            square(light, shape, fill, area, canvas);
         } else if let Some(corners) = shape.corners() {
             self.cornered(light, &corners, [fill, border], area, canvas);
         } else if shape.is_shadow {
@@ -706,8 +699,38 @@ fn even(light: &Light, ink: &Ink, share: u32, area: Area, canvas: &mut Canvas<'_
         }
         return;
     }
+    if share < ONE && right - left <= NARROW {
+        // The pixels above each other are often the same.
+        let mut last = 0;
+        let mut out = light.mix(last, &ink.light, share);
+        for y in top..bottom {
+            for pixel in canvas.row(y, left, right) {
+                if *pixel != last {
+                    last = *pixel;
+                    out = light.mix(last, &ink.light, share);
+                }
+                *pixel = out;
+            }
+        }
+        return;
+    }
     for y in top..bottom {
         kernel::mix_even(light, canvas.row(y, left, right), &ink.light, share);
+    }
+}
+/// A box without radii and border. Most are bars of a chart or lines, so a part that is narrow has
+/// to cost little.
+fn square(light: &Light, shape: &Shape, fill: &Ink, area: Area, canvas: &mut Canvas<'_>) {
+    let alpha = fill.alpha as f32 / ONE as f32;
+    let [columns, rows] = [shape.bands(0), shape.bands(1)];
+    for ([left, right], width) in columns {
+        if left == right {
+            continue;
+        }
+        for ([top, bottom], height) in rows {
+            let part = Area([left, top, right, bottom]).and(area);
+            even(light, fill, share(alpha * width * height), part, canvas);
+        }
     }
 }
 fn is_shadow(scene: &CpuScene, index: usize) -> bool {
@@ -728,9 +751,7 @@ fn hides(scene: &CpuScene, light: &Light, index: usize, area: Area) -> bool {
 }
 /// An area in which an instance hides all below it.
 fn hidden_by(scene: &CpuScene, light: &Light, index: usize) -> Area {
-    let flat = cover_of(scene, light, index).map(|s| (s.flat(), s));
-    flat.filter(|(flat, s)| s.is_flat_in(*flat))
-        .map_or(Area::NONE, |(flat, _)| flat)
+    cover_of(scene, light, index).map_or(Area::NONE, |s| s.flat())
 }
 
 /// A part of a glyph texture with another size than its pixels, filtered as a GPU does it.

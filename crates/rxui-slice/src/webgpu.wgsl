@@ -179,10 +179,12 @@ fn filtered_box(p: vec2f, bounds: vec2f, footprint: vec2f) -> f32 {
 fn box_coverage(p: vec2f, half_size: vec2f, radii: vec4f) -> f32 {
     let distance = rounded_box_distance(p, half_size, radii);
     // Each pixel has to look at its own neighbors. `fwidth` leaves that to the GPU, and some take
-    // one result for all four pixels of a block, which makes the corners of a square box paler.
+    // one result for all four pixels of a block.
     let edge = max(fwidthFine(distance), 1e-6);
     let footprint = max(fwidth(p), vec2f(1e-6));
-    return min(saturate(0.5 - distance / edge), filtered_box(p, half_size, footprint));
+    let square = filtered_box(p, half_size, footprint);
+    // Without radii, the distance would make some corners paler, and others after a move.
+    return select(min(saturate(0.5 - distance / edge), square), square, all(radii == vec4f(0.0)));
 }
 // Shadow of a rounded box after Evan Wallace's "Fast Rounded Rectangle Shadows": exact in a
 // row, and four rows within three standard deviations.
@@ -327,13 +329,6 @@ fn canvas_color(in: Fragment) -> vec4f {
     let line = premultiplied(in.border_color, cover.y);
     return line + premultiplied(in.color, cover.x) * (1.0 - line.a);
 }
-
-// Without radii, no corner gets paler as that of a box does.
-fn image_coverage(in: Fragment) -> f32 {
-    let rounded = box_coverage(in.local, in.half_size, in.radii);
-    let square = filtered_box(in.local, in.half_size, max(fwidth(in.local), vec2f(1e-6)));
-    return select(rounded, square, all(in.radii == vec4f(0.0)));
-}
 // The middle of an image, whose shares are in `color`. `border_color` has the size in pixels.
 fn image_color(in: Fragment) -> vec4f {
     let size = vec2f(textureDimensions(second));
@@ -361,7 +356,7 @@ fn image_color(in: Fragment) -> vec4f {
         return premultiplied(in.color,
             shadow_coverage(in.local, in.half_size, in.radii, in.border));
     }
-    if in.kind == IMAGE { return image_color(in) * image_coverage(in); }
+    if in.kind == IMAGE { return image_color(in) * box_coverage(in.local, in.half_size, in.radii); }
     let outer = box_coverage(in.local, in.half_size, in.radii);
     if in.kind == GRADIENT {
         let part = saturate(in.local / in.half_size * 0.5 + 0.5);

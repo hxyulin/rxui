@@ -136,7 +136,7 @@ impl ImageRows {
         let Area([left, top, right, bottom]) = area;
         let opacity = share(place.opacity);
         // All of it has the same share.
-        let whole = shape.plain().is_some_and(|plain| plain.contains(area));
+        let whole = shape.is_flat_in(area);
         // The second level is only there if the size is between both.
         let mix = match levels.end - levels.start {
             2 => (level.clamp(0., 1.) * 256.).round() as u32,
@@ -176,7 +176,7 @@ impl ImageRows {
             if whole {
                 self.shares.resize((right - left) as usize, [opacity, 0]);
             } else {
-                shape.image_row(y, [left, right], place.opacity, &mut self.shares);
+                shape.share_row(y, [left, right], [place.opacity, 0.], &mut self.shares);
             }
             let format = canvas.format;
             let row = canvas.row(y, left, right);

@@ -199,7 +199,9 @@ float box_coverage(float2 p, float2 half_size, float4 radii) {
     float distance = rounded_box_distance(p, half_size, radii);
     float edge = max(fwidth(distance), 1e-6);
     float2 footprint = max(fwidth(p), 1e-6);
-    return min(saturate(0.5 - distance / edge), filtered_box(p, half_size, footprint));
+    float square = filtered_box(p, half_size, footprint);
+    // Without radii, the distance would make some corners paler, and others after a move.
+    return all(radii == 0.0) ? square : min(saturate(0.5 - distance / edge), square);
 }
 // Shadow of a rounded box after Evan Wallace's "Fast Rounded Rectangle Shadows": exact in a
 // row, and four rows within three standard deviations.
@@ -336,12 +338,6 @@ float4 canvas_color(Fragment in, const device float *numbers) {
     return line + premultiplied(in.color, cover.x) * (1.0 - line.a);
 }
 
-// Without radii, no corner gets paler as that of a box does.
-float image_coverage(Fragment in) {
-    float rounded = box_coverage(in.local, in.half_size, in.radii);
-    float square = filtered_box(in.local, in.half_size, max(fwidth(in.local), 1e-6));
-    return all(in.radii == 0.0) ? square : rounded;
-}
 // The middle of an image, whose shares are in `color`. `border_color` has the size in pixels.
 float4 image_color(Fragment in, texture2d<float> image) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
@@ -374,7 +370,7 @@ fragment float4 instance_fragment(Fragment in [[stage_in]],
         return premultiplied(in.color,
                              shadow_coverage(in.local, in.half_size, in.radii, in.border));
     }
-    if (in.kind == IMAGE) return image_color(in, color_glyphs) * image_coverage(in);
+    if (in.kind == IMAGE) return image_color(in, color_glyphs) * box_coverage(in.local, in.half_size, in.radii);
     float outer = box_coverage(in.local, in.half_size, in.radii);
     if (in.kind == GRADIENT) {
         float2 part = saturate(in.local / in.half_size * 0.5 + 0.5);
