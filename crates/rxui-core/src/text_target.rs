@@ -188,7 +188,11 @@ impl TextState {
     }
     /// The text as the application has it, with the caret where the composition is. Wayland asks
     /// for this. The ends of the selection are inside of the text.
-    #[cfg(any(all(target_os = "linux", feature = "native"), test))]
+    #[cfg(any(
+        all(target_os = "linux", feature = "native"),
+        all(target_arch = "wasm32", feature = "web"),
+        test
+    ))]
     pub fn without_composition(mut self) -> Self {
         if let Some(range) = self.composition.take() {
             let [from, to] = [range.start, range.end].map(|at| self.inside(at));
@@ -207,7 +211,11 @@ impl TextState {
         self.start + from..self.start + self.inside(last.saturating_add(after))
     }
     /// The byte of the text for a position, or the closest one.
-    #[cfg(any(all(target_os = "linux", feature = "native"), test))]
+    #[cfg(any(
+        all(target_os = "linux", feature = "native"),
+        all(target_arch = "wasm32", feature = "web"),
+        test
+    ))]
     fn inside(&self, at: usize) -> usize {
         (self.text).floor_char_boundary(at.saturating_sub(self.start))
     }
@@ -462,9 +470,19 @@ impl Window {
             self.insert_in_target(None, &text);
         }
     }
-    /// Selects a part of the document of a target.
+    /// Selects a part of the document of the target with the focus.
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    pub(crate) fn select_in_target(&mut self, anchor: usize, caret: usize) -> bool {
+        let Some(named) = self.focused_target() else {
+            return false;
+        };
+        self.tell_text(named, TextEvent::Select { anchor, caret });
+        self.run_requests();
+        true
+    }
+    /// Selects a part of the document of any target.
     #[cfg(feature = "accessibility")]
-    pub(crate) fn select_in_target(&mut self, e: u32, anchor: usize, caret: usize) {
+    pub(crate) fn select_document(&mut self, e: u32, anchor: usize, caret: usize) {
         let named = (e, self.tree.heads[e as usize].birth);
         self.tell_text(named, TextEvent::Select { anchor, caret });
         self.run_requests();

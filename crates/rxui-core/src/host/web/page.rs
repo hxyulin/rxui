@@ -737,6 +737,7 @@ impl Host {
         let wakes = [caret_wakes, bars, timer::next(), values, motion, mirror];
         let wakes = wakes.into_iter().flatten().min();
         let (session, caret) = (session(window), window.caret_rect());
+        let piece = piece(window);
         // The description comes before the focus, or a screen reader reads the old one.
         if let Some(mirror) = &self.mirror
             && let Err(error) = mirror.borrow_mut().follow(window, &self.field, is_active)
@@ -746,7 +747,8 @@ impl Host {
         // Moving the focus sends events.
         drop(state);
         self.wake_at(wakes.map(|time| time.as_secs_f64()));
-        if let Err(error) = self.field.sync(session, caret) {
+        let synced = self.field.sync(session, caret);
+        if let Err(error) = synced.and_then(|()| self.field.fill_piece(piece)) {
             report(&WebError::from(error));
         }
         Some(result)
@@ -1035,8 +1037,14 @@ impl Host {
     fn edit(&self, edit: Edit) -> Result<(), WebError> {
         self.hurry();
         let known = self.field.text();
+        let start = self.field.piece();
         self.with(|state| {
             let window = &mut state.content;
+            if let Some(start) = start.filter(|_| window.focused_target().is_some())
+                && !matches!(edit, Edit::Key(..))
+            {
+                return edit_document(window, edit, start, &known);
+            }
             // The places mean nothing in another text.
             let select = |window: &mut Content, [anchor, caret]: [usize; 2]| {
                 let input = window.focused_input().map(|(e, _)| e);
@@ -1122,8 +1130,43 @@ async fn sleep(milliseconds: i32) {
     wasm_bindgen_futures::JsFuture::from(promise).await.ok();
 }
 
+/// Does an edit of the field for an element that keeps its text itself. The field has the text
+/// `known` from a byte of the document on.
+fn edit_document(window: &mut Content, edit: Edit, start: usize, known: &str) -> bool {
+    // The places mean nothing in another text.
+    let is_known = piece(window).is_some_and(|now| now.0 == start && now.1 == known);
+    let place = |range: Option<std::ops::Range<usize>>| {
+        let range = range.filter(|_| is_known)?;
+        Some(start + range.start..start + range.end)
+    };
+    match edit {
+        Edit::Compose(range, text, caret) => {
+            window.compose_in_target(place(range), &text, caret..caret)
+        }
+        Edit::Commit(range, text) => window.insert_in_target(place(range), &text),
+        Edit::Select([anchor, caret]) if is_known => {
+            window.select_in_target(start + anchor, start + caret)
+        }
+        _ => false,
+    }
+}
+/// The text around the caret of an element that keeps it itself: where it starts, and the ends of
+/// the selection in it.
+fn piece(window: &Content) -> Option<(usize, String, [usize; 2])> {
+    window.focused_target()?;
+    let state = window.text_state()?.without_composition();
+    let ends = [state.anchor, state.caret].map(|at| at - state.start);
+    Some((state.start, state.text, ends))
+}
 /// The input of the window that has the focus.
 fn session(window: &Content) -> Option<Session> {
+    if let Some(input) = window.focused_target() {
+        return Some(Session {
+            input,
+            kind: Kind::Area,
+            is_read_only: false,
+        });
+    }
     let input = window.focused_input()?;
     let spec = &window.tree.input(input.0)?.spec;
     Some(Session {

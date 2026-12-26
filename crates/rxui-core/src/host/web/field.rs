@@ -77,6 +77,9 @@ pub struct Field {
     /// What the input contains between two edits, and both ends of the selection. The caret is the
     /// second one.
     text: RefCell<(String, [usize; 2])>,
+    /// The byte of the document that `text` starts at, if an element has the focus that keeps its
+    /// text itself. The field then has the part around the caret.
+    piece: Cell<Option<usize>>,
     /// What assistive technology hears about the input. None hides it.
     description: RefCell<Option<Attributes>>,
     /// The element that it reads while the input has the focus.
@@ -110,6 +113,7 @@ impl Field {
             session: Cell::new(None),
             kind: Cell::default(),
             text: RefCell::default(),
+            piece: Cell::new(None),
             description: RefCell::default(),
             active: RefCell::default(),
             place: Cell::new([f64::NAN; 3]),
@@ -178,6 +182,29 @@ impl Field {
         }
         self.active.replace(active);
         Ok(())
+    }
+    /// Where the text starts in the document of an element that keeps it itself.
+    pub fn piece(&self) -> Option<usize> {
+        self.piece.get()
+    }
+    /// Shows the part of a document around the caret, with the byte that it starts at, or nothing
+    /// if no element with a document has the focus.
+    pub fn fill_piece(&self, new: Option<(usize, String, [usize; 2])>) -> Result<(), JsValue> {
+        match new {
+            Some(_) if self.is_composing.get() => Ok(()),
+            Some((start, text, selection)) => {
+                self.piece.set(Some(start));
+                self.fill(&text, selection)
+            }
+            None => {
+                // Only the mirror gives the text of an input.
+                if self.piece.take().is_some() && self.description.borrow().is_none() {
+                    self.text.take();
+                    self.clear();
+                }
+                Ok(())
+            }
+        }
     }
     /// Shows the text of the window with both ends of its selection. A composition goes on.
     pub fn fill(&self, text: &str, selection: [usize; 2]) -> Result<(), JsValue> {

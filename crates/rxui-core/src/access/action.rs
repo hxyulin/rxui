@@ -151,7 +151,7 @@ impl Window {
                     let [Some(anchor), Some(caret)] = ends else {
                         return false;
                     };
-                    self.select_in_target(e, anchor, caret);
+                    self.select_document(e, anchor, caret);
                     return true;
                 };
                 let birth = self.tree.heads[e as usize].birth;
