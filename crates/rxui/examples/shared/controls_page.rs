@@ -1,6 +1,6 @@
 //! The first window of `controls_window`.
 use super::controls;
-use rxui_slice::{Color, Entity, ListValue, Ui, Value, View};
+use rxui::{Color, Entity, ListValue, Ui, Value, View};
 
 pub struct Controls {
     name: Value<String>,

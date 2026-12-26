@@ -5,7 +5,7 @@
 //! ```compile_fail
 //! #[derive(Clone)]
 //! struct Mine;
-//! impl rxui_slice::Source for Mine {
+//! impl rxui::Source for Mine {
 //!     type Item = u32;
 //!     fn read<R>(&self, f: impl FnOnce(&u32) -> R) -> R { f(&1) }
 //! }
@@ -14,25 +14,25 @@
 //! They can also not call what is only for RXUI. A derived list stays as it is:
 //!
 //! ```compile_fail
-//! use rxui_slice::{ListValue, StoredList};
+//! use rxui::{ListValue, StoredList};
 //! let numbers = ListValue::from([1, 2, 3]);
 //! let even = numbers.derive_list(|rows| rows.retain(|n| **n % 2 == 0));
 //! (&even).list().push(4);
 //! ```
 //!
 //! ```compile_fail
-//! fn page(ui: &mut rxui_slice::Ui<'_, Page>) {
-//!     use rxui_slice::AnyUi;
+//! fn page(ui: &mut rxui::Ui<'_, Page>) {
+//!     use rxui::AnyUi;
 //!     ui.recorder();
 //! }
 //! # struct Page;
-//! # impl rxui_slice::View for Page { fn build(&self, _: &mut rxui_slice::Ui<'_, Self>) {} }
+//! # impl rxui::View for Page { fn build(&self, _: &mut rxui::Ui<'_, Self>) {} }
 //! ```
 //!
 //! A control accepts them as before:
 //!
 //! ```
-//! use rxui_slice::{AnyList, AnyUi, Source, StoredList, Value};
+//! use rxui::{AnyList, AnyUi, Source, StoredList, Value};
 //! fn table<T>(rows: impl AnyList<T>) {}
 //! fn tree<T>(rows: impl StoredList<T>) {}
 //! fn title(ui: &mut impl AnyUi) {}

@@ -1,5 +1,5 @@
 //! The program of the page `docs/design-0.3-api.md`.
-use rxui_slice::*;
+use rxui::*;
 
 #[derive(Clone, PartialEq)]
 struct Todo {

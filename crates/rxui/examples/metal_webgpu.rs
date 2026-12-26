@@ -1,7 +1,7 @@
 //! Measures the text engine and all backends without a window.
 //!
 //! ```sh
-//! cargo run --release -p rxui-slice --example metal_webgpu
+//! cargo run --release -p rxui --example metal_webgpu
 //! ```
 //!
 //! Each line comes from a process of its own, because memory is measured per process. All
@@ -40,7 +40,7 @@ mod measure {
         gpu::Gpu,
         usage::{self, COUNTED, engine, instructions},
     };
-    use rxui_slice::{
+    use rxui::{
         Color,
         render::{
             engine::Engine,

@@ -1,5 +1,5 @@
 //! One page with a table, a tree, a toolbar, menus and toasts.
-use rxui_slice::{
+use rxui::{
     Align, Command, Entity, Icon, Key, ListValue, Menu, MenuItem, MenuRole, Role, Row, Selection,
     Ui, Value, View, controls::*, theme,
 };
@@ -214,7 +214,7 @@ impl Page {
         .selection(&self.node)
         .search_by(|file| file.name.clone())
     }
-    fn table(&self, ui: &Ui<'_, Self>) -> Table<Self, rxui_slice::DerivedList<File>, &'static str> {
+    fn table(&self, ui: &Ui<'_, Self>) -> Table<Self, rxui::DerivedList<File>, &'static str> {
         let sort = self.sort.clone();
         let files = self.files.derive_list(move |rows| {
             rows.retain(|file| !file.is_folder);

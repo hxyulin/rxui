@@ -420,7 +420,7 @@ pub struct Wishes {
 /// more than one, it panics with a list of what is there.
 ///
 /// ```
-/// use rxui_slice::{Role, TestUi, Ui, Value, View};
+/// use rxui::{Role, TestUi, Ui, Value, View};
 ///
 /// struct Counter(Value<u32>);
 /// impl View for Counter {
@@ -535,7 +535,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// [`Movable`](crate::Movable). The current window stays the same.
     ///
     /// ```
-    /// use rxui_slice::{Entity, Movable, TestUi, Ui, Value, View};
+    /// use rxui::{Entity, Movable, TestUi, Ui, Value, View};
     ///
     /// struct Note(Value<String>);
     /// impl View for Note {
@@ -714,7 +714,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// or a request for one as soon as the application asks for that.
     ///
     /// ```
-    /// use rxui_slice::{PointerLock, TestUi, Ui, Value, View, WindowEvent};
+    /// use rxui::{PointerLock, TestUi, Ui, Value, View, WindowEvent};
     ///
     /// struct Game(Value<bool>);
     /// impl View for Game {
@@ -824,7 +824,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// the code. The checks run only in debug builds, so it is empty in others.
     ///
     /// ```
-    /// use rxui_slice::{TestUi, Ui, View};
+    /// use rxui::{TestUi, Ui, View};
     ///
     /// struct Counter(u32);
     /// impl View for Counter {
@@ -972,7 +972,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// A test can check each page of an application with it:
     ///
     /// ```
-    /// # use rxui_slice::{TestUi, Ui, Value, View};
+    /// # use rxui::{TestUi, Ui, Value, View};
     /// struct Search(Value<String>);
     /// impl View for Search {
     ///     fn build(&self, ui: &mut Ui<'_, Self>) {

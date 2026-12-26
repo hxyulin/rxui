@@ -39,7 +39,7 @@ enum Font {
 /// An application with windows, which holds what belongs to all of them.
 ///
 /// ```no_run
-/// use rxui_slice::{App, Entity, Ui, View, WindowOptions};
+/// use rxui::{App, Entity, Ui, View, WindowOptions};
 ///
 /// struct Hello;
 /// impl View for Hello {
@@ -47,7 +47,7 @@ enum Font {
 ///         ui.label("Hello");
 ///     }
 /// }
-/// fn main() -> Result<(), rxui_slice::AppError> {
+/// fn main() -> Result<(), rxui::AppError> {
 ///     App::new("org.example.hello").run(|cx| {
 ///         cx.open_window(WindowOptions::new("Hello"), &Entity::new(Hello));
 ///     })

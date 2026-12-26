@@ -83,7 +83,7 @@ impl<V: 'static> Entity<V> {
     /// `Entity::new_with(Link::new)`.
     ///
     /// ```
-    /// # use rxui_slice::{Entity, Sender, Value};
+    /// # use rxui::{Entity, Sender, Value};
     /// struct Link {
     ///     speed: Value<f32>,
     ///     sender: Sender<f32>,
@@ -453,7 +453,7 @@ impl<V: 'static> Cx<'_, V> {
     /// future, because only four threads run them all. In a browser, the thread of the page runs it.
     ///
     /// ```
-    /// use rxui_slice::{Task, TestUi, Ui, Value, View};
+    /// use rxui::{Task, TestUi, Ui, Value, View};
     ///
     /// #[derive(Default)]
     /// struct Page {

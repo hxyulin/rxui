@@ -1,6 +1,6 @@
 # RXUI 0.3 application
 
-Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice` for macOS, Linux and, where
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui` for macOS, Linux and, where
 it applies, browsers. `themes`, `theme_mode` and `density` at `App` belong to the [page about style](design-0.3-style.md).
 [What was checked](#what-was-checked) lists the proof, and what nobody has tried.
 

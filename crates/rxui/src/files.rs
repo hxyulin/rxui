@@ -58,7 +58,7 @@ pub(crate) enum FileKind {
 pub(crate) struct FileRequest {
     pub dialog: FileDialog,
     #[cfg_attr(
-        not(all(any(target_os = "macos", target_os = "linux"), feature = "window")),
+        not(all(any(target_os = "macos", target_os = "linux"), feature = "native")),
         allow(dead_code, reason = "a test answers all kinds in the same way")
     )]
     pub kind: FileKind,
@@ -104,7 +104,7 @@ impl<V: 'static> Cx<'_, V> {
     /// In a browser and in an [`Embedded`](crate::embed::Embedded) view, the answer is `None`.
     ///
     /// ```
-    /// use rxui_slice::{FileDialog, TestUi, Ui, Value, View};
+    /// use rxui::{FileDialog, TestUi, Ui, Value, View};
     ///
     /// struct Editor(Value<String>);
     /// impl View for Editor {

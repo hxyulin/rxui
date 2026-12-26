@@ -274,7 +274,7 @@ impl Metal {
 
     /// Shows a picture that somebody else owns, without a copy. Its two planes are as in
     /// [`Nv12`]. `keep` is dropped after the last frame that reads it.
-    #[cfg(feature = "window")]
+    #[cfg(feature = "native")]
     pub(crate) fn set_video_surface(
         &mut self,
         video: VideoId,
@@ -309,12 +309,12 @@ impl Metal {
         self.videos.insert(video, Video::with(lent));
         Ok(())
     }
-    #[cfg(all(test, feature = "window"))]
+    #[cfg(all(test, feature = "native"))]
     pub(crate) fn video_count(&self) -> usize {
         self.videos.len()
     }
     /// Lets go of everything that only ended frames read.
-    #[cfg(feature = "window")]
+    #[cfg(feature = "native")]
     pub(crate) fn free_finished(&mut self) {
         self.collect();
     }

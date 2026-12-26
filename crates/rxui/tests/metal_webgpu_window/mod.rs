@@ -3,7 +3,7 @@ mod bars;
 mod images;
 
 use super::{ARABIC, COLOR, FAMILY, Plain, SOURCE_SANS, Screen, assert_close, save};
-use rxui_slice::{
+use rxui::{
     Align, Color, Entity, Key, ListValue, Selection, Theme, Ui, Value, View,
     embed::Window,
     render::{
@@ -42,7 +42,7 @@ impl View for Panel {
                 .gap(8.)
                 .radius(6.)
                 .background(surface)
-                .shadow(rxui_slice::Shadow::new(Color::rgba(0, 0, 0, 160)).blur(6.))
+                .shadow(rxui::Shadow::new(Color::rgba(0, 0, 0, 160)).blur(6.))
                 .show(|ui| {
                     ui.label(&self.title).font_size(18.).color(text);
                     ui.button("Press").padding(4.).radius(4.).background(accent);
@@ -84,7 +84,7 @@ impl View for Panel {
                             .padding(5.)
                             .radius(4.)
                             .background(surface)
-                            .shadow(rxui_slice::Shadow::new(Color::rgba(0, 0, 0, 160)).blur(8.))
+                            .shadow(rxui::Shadow::new(Color::rgba(0, 0, 0, 160)).blur(8.))
                             .show(|ui| {
                                 ui.label(&this.title).color(text);
                                 ui.block().fill_width().height(1.).background(accent);
@@ -212,7 +212,7 @@ fn change(view: &Entity<Panel>, old: &mut Window, r: &mut u32, step: u64) {
                 5 if count > 5 => drop(v.rows.remove(at)),
                 6 => v
                     .selection
-                    .set(v.rows.get(at).map(|row| rxui_slice::Row::id(&row))),
+                    .set(v.rows.get(at).map(|row| rxui::Row::id(&row))),
                 _ => {
                     let name = TEXTS[below(r, 6) as usize];
                     let text = format!("{name}{}", below(r, 900));
@@ -349,8 +349,8 @@ mod shared {
     use super::*;
     use crate::{CpuPicture, Offscreen};
     #[cfg(target_os = "macos")]
-    use rxui_slice::render::metal::OffscreenTexture;
-    use rxui_slice::render::text::{Fit, FontStyle};
+    use rxui::render::metal::OffscreenTexture;
+    use rxui::render::text::{Fit, FontStyle};
 
     struct Shown<T: Offscreen> {
         window: Window,

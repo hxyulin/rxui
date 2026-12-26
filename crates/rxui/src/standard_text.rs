@@ -152,7 +152,7 @@ impl<V: 'static> Cx<'_, V> {
     /// [`Menu`](crate::Menu) that exists already stay, so set the own menus again.
     ///
     /// ```
-    /// use rxui_slice::{StandardText, TestUi, Ui, View, controls::*};
+    /// use rxui::{StandardText, TestUi, Ui, View, controls::*};
     ///
     /// struct Page;
     /// impl View for Page {
@@ -167,7 +167,7 @@ impl<V: 'static> Cx<'_, V> {
     ///     }
     /// }
     /// let mut t = TestUi::new(Page, [400., 300.]);
-    /// assert!(t.has((rxui_slice::Role::Progress, "Lädt")));
+    /// assert!(t.has((rxui::Role::Progress, "Lädt")));
     /// ```
     pub fn set_texts<S: Into<String>>(&mut self, f: impl Fn(StandardText) -> S + 'static) {
         set_texts(f);

@@ -52,7 +52,7 @@ static void give(const struct message *m, const int *files, int count) {
     struct msghdr header = {.msg_iov = &data, .msg_iovlen = 1};
     if (count) {
         header.msg_control = control;
-        header.msg_controllen = CMSG_SPACE(sizeof(int) * count);
+        header.msg_controller = CMSG_SPACE(sizeof(int) * count);
         struct cmsghdr *c = CMSG_FIRSTHDR(&header);
         c->cmsg_level = SOL_SOCKET;
         c->cmsg_type = SCM_RIGHTS;

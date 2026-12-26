@@ -1040,7 +1040,7 @@ impl WebGpu {
     }
     /// Shows a picture that somebody else owns, without a copy. `keep` is dropped after the last
     /// frame that reads it.
-    #[cfg(all(target_os = "linux", feature = "window"))]
+    #[cfg(all(target_os = "linux", feature = "native"))]
     pub(crate) fn set_video_textures(
         &mut self,
         video: VideoId,
@@ -1058,7 +1058,7 @@ impl WebGpu {
         self.videos.insert(video, picture);
     }
     /// Lets go of the memory of others that only ended frames read.
-    #[cfg(all(target_os = "linux", feature = "window"))]
+    #[cfg(all(target_os = "linux", feature = "native"))]
     pub(crate) fn free_finished(&mut self) {
         if self.lent.load(Ordering::Relaxed) > 0
             && let Err(error) = self.device.poll(wgpu::PollType::Poll)

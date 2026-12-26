@@ -30,7 +30,7 @@ impl<V: 'static> Ui<'_, V> {
     /// this above a dialog.
     ///
     /// ```
-    /// use rxui_slice::{Align, TestUi, Ui, View};
+    /// use rxui::{Align, TestUi, Ui, View};
     ///
     /// struct Page;
     /// impl View for Page {

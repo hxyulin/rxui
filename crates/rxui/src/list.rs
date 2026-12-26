@@ -239,7 +239,7 @@ impl<T> Followed for Inner<T> {
 /// [`Value`](crate::Value).
 ///
 /// ```
-/// use rxui_slice::ListValue;
+/// use rxui::ListValue;
 /// let names = ListValue::from(["Ada", "Grace"]);
 /// let id = names.push("Edsger");
 /// names.update(id, |name| *name = "Barbara");
@@ -357,7 +357,7 @@ impl<T: 'static> ListValue<T> {
     /// a value that it reads changes.
     ///
     /// ```
-    /// use rxui_slice::{ListValue, Value};
+    /// use rxui::{ListValue, Value};
     /// let names = ListValue::from(["Ada", "Grace", "Alan"]);
     /// let search = Value::new("A");
     /// let shown = names.derive_list({
@@ -501,7 +501,7 @@ impl<T: 'static> ListValue<T> {
     /// clone, because others can still show the old data.
     ///
     /// ```
-    /// # use rxui_slice::ListValue;
+    /// # use rxui::ListValue;
     /// let counts = ListValue::from([1, 2]);
     /// let id = counts.push(3);
     /// counts.update(id, |n| *n += 1);

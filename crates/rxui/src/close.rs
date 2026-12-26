@@ -168,7 +168,7 @@ impl<V: 'static> Cx<'_, V> {
     /// does not want them, and let them end with the view:
     ///
     /// ```
-    /// use rxui_slice::{CloseRequest, Entity, TestUi, Ui, Value, View};
+    /// use rxui::{CloseRequest, Entity, TestUi, Ui, Value, View};
     ///
     /// struct Note {
     ///     text: Value<String>,

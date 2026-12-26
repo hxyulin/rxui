@@ -1,5 +1,5 @@
 //! Measures what a frame costs beside many elements with an opacity, clip or offset of their own:
-//! `cargo run --release -p rxui-slice --example space_cost`.
+//! `cargo run --release -p rxui --example space_cost`.
 //!
 //! The numbers are thousands of CPU instructions, the median of all frames: of the core with
 //! layout, and then of each backend without the wait for the GPU. A frame that does not depend
@@ -26,7 +26,7 @@ mod measure {
         gpu::Gpu,
         usage::{self, instructions},
     };
-    use rxui_slice::{Align, Color, Entity, ListValue, Ui, Value, View, embed::Window};
+    use rxui::{Align, Color, Entity, ListValue, Ui, Value, View, embed::Window};
 
     const SIZE: [u32; 2] = [900, 520];
     struct Item {
@@ -202,7 +202,7 @@ mod measure {
             let frame = window.scene();
             let between = instructions();
             // The pictures have one size, and a frame needs one that fits.
-            let frame = rxui_slice::render::scene::Frame {
+            let frame = rxui::render::scene::Frame {
                 size: SIZE,
                 ..frame
             };

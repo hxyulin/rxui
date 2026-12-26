@@ -1,5 +1,5 @@
 //! Numbers from another thread, with a chart and an alarm.
-use rxui_slice::*;
+use rxui::*;
 use std::{thread, time::Duration};
 
 const SAMPLES: usize = 600;

@@ -1,9 +1,9 @@
-//! A trial of the 0.3 design, from state to pixels. See `docs/design-0.3.md`.
+//! User interfaces for desktop applications and browsers.
 //!
 //! The content of a window is a [`View`], which creates its elements once in [`View::build`].
 //! After that, a [`Value`] updates the properties that follow it.
 //!
-//! `use rxui_slice::*` brings all names that an application needs. The other modules are for
+//! `use rxui::*` brings all names that an application needs. The other modules are for
 //! special programs:
 //!
 //! - [`theme`] has the names of colors and sizes, and [`video`] has streams of pictures.
@@ -19,7 +19,7 @@
 )]
 // The controls of the examples name this crate as an application does.
 #[cfg(test)]
-extern crate self as rxui_slice;
+extern crate self as rxui;
 
 mod access;
 mod animation;
@@ -47,7 +47,7 @@ mod focus;
 mod follow;
 mod heights;
 mod history;
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
 mod host;
 mod hover;
 mod icon;
@@ -58,7 +58,7 @@ mod layout;
 mod lines;
 mod list;
 #[cfg_attr(
-    not(all(target_os = "macos", feature = "window")),
+    not(all(target_os = "macos", feature = "native")),
     allow(dead_code, reason = "only macOS shows them")
 )]
 mod menu;
@@ -126,7 +126,7 @@ pub use entity::{Cx, Entity, Listener, Setup, WeakEntity};
 pub use files::FileDialog;
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
 pub use heights::RowHeight;
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
 pub use host::{App, AppError, AppIcon};
 pub use icon::{Icon, IconError};
 pub use image::{Image, ImageError, ImageFit};

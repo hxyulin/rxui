@@ -71,7 +71,7 @@ pub struct Toasts {
 /// elements of the window, but not while a dialog is open.
 ///
 /// ```
-/// use rxui_slice::{ListValue, TestUi, Ui, View, controls::*};
+/// use rxui::{ListValue, TestUi, Ui, View, controls::*};
 ///
 /// struct Page {
 ///     messages: ListValue<Toast>,

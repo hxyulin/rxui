@@ -1,4 +1,4 @@
-//! Measures controls without a GPU: `cargo run --release -p rxui-slice --example control_cost`.
+//! Measures controls without a GPU: `cargo run --release -p rxui --example control_cost`.
 //!
 //! The numbers are bytes of the heap and thousands of CPU instructions, without shaping of text, the
 //! backend and the GPU driver.
@@ -8,7 +8,7 @@ mod data_costs;
 #[path = "shared/usage.rs"]
 mod usage;
 
-use rxui_slice::{
+use rxui::{
     Align, Color, Entity, ListValue, PointerButton, RowUi, Ui, Value, View, controls::*,
     embed::Window, render::text::FixedText,
 };

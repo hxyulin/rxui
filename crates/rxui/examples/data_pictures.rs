@@ -1,13 +1,13 @@
 //! Draws a table, a tree, a toolbar, menus and toasts in all looks into PNG files, with the CPU.
 //!
 //! ```sh
-//! cargo run -p rxui-slice --example data_pictures -- folder
+//! cargo run -p rxui --example data_pictures -- folder
 //! ```
 #[path = "shared/data_page.rs"]
 mod data_page;
 
 use data_page::Page;
-use rxui_slice::{
+use rxui::{
     Density, Find, Key, Role, TestPicture, TestUi, Theme, Themes, controls::*,
     render::engine::Engine,
 };

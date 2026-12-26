@@ -1,5 +1,5 @@
 //! Positions and sizes far outside of the window, on the CPU backend.
-use rxui_slice::{
+use rxui::{
     Color, Entity, Plot, Series, Shadow, Stroke, Transform, Ui, Value, View,
     embed::Window,
     render::{

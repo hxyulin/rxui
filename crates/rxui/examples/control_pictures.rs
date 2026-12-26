@@ -1,7 +1,7 @@
 //! Draws the ready-made controls in their states with the CPU into PNG files.
 //!
 //! ```sh
-//! cargo run -p rxui-slice --example control_pictures -- folder
+//! cargo run -p rxui --example control_pictures -- folder
 //! ```
 //!
 //! It compiles the sources of the controls as its own code, and not those in the crate. So it does
@@ -13,7 +13,7 @@
     reason = "the page does not show everything that the controls have"
 )]
 // In these sources, `crate` is this example.
-use rxui_slice::*;
+use rxui::*;
 
 #[path = "../src/controls/mod.rs"]
 mod controls;

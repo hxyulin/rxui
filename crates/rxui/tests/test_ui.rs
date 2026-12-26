@@ -1,5 +1,5 @@
 //! `TestUi` as an application uses it.
-use rxui_slice::{
+use rxui::{
     Color, Cursor, ElementRef, Entity, Find, Key, KeyCode, ListValue, Movable, PointerLock,
     RawKeyEvent, Role, TestUi, Ui, Value, View, WindowEvent, WindowHandle, WindowId,
     render::engine::Engine, unlock_pointer,
@@ -164,7 +164,7 @@ fn a_click_must_reach_the_element() {
 }
 #[test]
 fn it_takes_another_text_engine() {
-    let view = rxui_slice::Entity::new(Names::new());
+    let view = rxui::Entity::new(Names::new());
     let t = TestUi::with_engine(&view, [300., 200.], Engine::new());
     // Without fonts, text has no width.
     assert!(!t.has("quiet") && t.has("New name"));

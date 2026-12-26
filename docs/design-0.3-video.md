@@ -1,6 +1,6 @@
 # Hardware video without copies
 
-Status: built in `crates/rxui-slice` for macOS and Linux.
+Status: built in `crates/rxui` for macOS and Linux.
 
 This page belongs to "Live video and overlays" in the [design of 0.3](design-0.3.md). A picture from a
 hardware decoder reaches the screen without a copy through the CPU, also when RXUI draws the

@@ -2380,6 +2380,55 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "rxui"
+version = "0.3.0-dev"
+dependencies = [
+ "accesskit",
+ "accesskit_consumer",
+ "accesskit_winit",
+ "arboard",
+ "ash",
+ "block2 0.6.2",
+ "bytemuck",
+ "cosmic-text",
+ "draglet",
+ "image",
+ "log",
+ "memmap2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-video",
+ "objc2-foundation 0.3.2",
+ "objc2-io-surface",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "png",
+ "pollster",
+ "rfd",
+ "rustc-hash 2.1.5",
+ "rustix 1.1.7",
+ "rxui-draw",
+ "smithay-clipboard",
+ "softbuffer",
+ "swash",
+ "taffy",
+ "unicode-linebreak",
+ "unicode-segmentation",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "web-sys",
+ "wgpu",
+ "winit",
+ "x11rb 0.14.0",
+ "zbus",
+]
+
+[[package]]
 name = "rxui-cli"
 version = "0.2.0"
 dependencies = [
@@ -2407,74 +2456,6 @@ dependencies = [
  "swash",
  "unicode-segmentation",
  "wgpu",
-]
-
-[[package]]
-name = "rxui-slice"
-version = "0.2.0"
-dependencies = [
- "accesskit",
- "accesskit_consumer",
- "accesskit_winit",
- "arboard",
- "ash",
- "block2 0.6.2",
- "bytemuck",
- "draglet",
- "image",
- "log",
- "memmap2",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-core-video",
- "objc2-foundation 0.3.2",
- "objc2-io-surface",
- "objc2-metal 0.3.2",
- "objc2-quartz-core 0.3.2",
- "png",
- "pollster",
- "rfd",
- "rustc-hash 2.1.5",
- "rustix 1.1.7",
- "rxui-draw",
- "rxui-text",
- "smithay-clipboard",
- "softbuffer",
- "swash",
- "taffy",
- "unicode-linebreak",
- "unicode-segmentation",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols",
- "web-sys",
- "wgpu",
- "winit",
- "x11rb 0.14.0",
- "zbus",
-]
-
-[[package]]
-name = "rxui-text"
-version = "0.2.0"
-dependencies = [
- "cosmic-text",
- "fontdb",
- "harfrust",
- "log",
- "png",
- "rustc-hash 2.1.5",
- "self_cell",
- "skrifa 0.40.0",
- "swash",
- "unicode-bidi",
- "unicode-linebreak",
- "unicode-script",
- "unicode-segmentation",
 ]
 
 [[package]]

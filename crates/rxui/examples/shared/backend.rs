@@ -4,7 +4,7 @@
     unused_imports,
     reason = "not every example needs all of it"
 )]
-use rxui_slice::{App, FontFamily, Rendering, ThemeMode};
+use rxui::{App, FontFamily, Rendering, ThemeMode};
 
 /// The word after an option.
 pub fn value(name: &str) -> Option<String> {

@@ -1,7 +1,7 @@
 # RXUI 0.3 controls
 
 Part of the [0.3 design](design-0.3.md). Status: the way to write a control and the
-[ready-made controls](#the-ready-made-controls) are built and tested in `crates/rxui-slice`.
+[ready-made controls](#the-ready-made-controls) are built and tested in `crates/rxui`.
 
 ## How a control is written
 
@@ -358,7 +358,7 @@ Tests that count runs turn this off with `window().set_checks(false)`.
 
 ## The ready-made controls
 
-They are in `controls`, and an application writes `use rxui_slice::controls::*`. All take a binding for their
+They are in `controls`, and an application writes `use rxui::controls::*`. All take a binding for their
 value. "Keeps" is what `ui.keep` holds.
 
 | Control | Call | Notes |

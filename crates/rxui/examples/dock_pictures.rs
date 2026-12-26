@@ -1,9 +1,9 @@
 //! Draws the dock in its states and in all looks into PNG files, with the CPU.
 //!
 //! ```sh
-//! cargo run -p rxui-slice --example dock_pictures -- folder
+//! cargo run -p rxui --example dock_pictures -- folder
 //! ```
-use rxui_slice::{
+use rxui::{
     Density, Entity, Find, Icon, Key, MenuItem, Role, TestPicture, TestUi, Theme, Themes, Ui,
     Value, View, controls::*, render::engine::Engine, theme,
 };

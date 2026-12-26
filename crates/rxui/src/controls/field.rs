@@ -19,7 +19,7 @@ pub struct Field {
 /// assistive technology, and the text below describes it.
 ///
 /// ```
-/// # use rxui_slice::{Ui, Value, View, controls::{field, number_field}};
+/// # use rxui::{Ui, Value, View, controls::{field, number_field}};
 /// # struct Form { name: Value<String>, size: Value<f32>, mistake: Value<Option<String>> }
 /// # impl View for Form {
 /// #     fn build(&self, ui: &mut Ui<'_, Self>) {

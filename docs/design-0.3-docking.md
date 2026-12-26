@@ -1,6 +1,6 @@
 # RXUI 0.3 docking
 
-Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`, with the
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui`, with the
 ready-made control [`dock`](#the-dock).
 
 A panel of a dock is live: it has a focus, a caret, scroll offsets and tasks. In 0.2, a panel that
@@ -236,7 +236,7 @@ one `each` needs no movable, because rows already keep their elements.
 
 ## Results
 
-`cargo run --release -p rxui-slice --example docking_cost` prints these numbers. They are thousands
+`cargo run --release -p rxui --example docking_cost` prints these numbers. They are thousands
 of instructions with a stand-in for text, and contain about 7 for the counter itself.
 
 `Example` is the smaller dock that was an example before the control. It had no menu, no close buttons and no

@@ -133,7 +133,7 @@ impl AnyBackend {
     pub fn gpu_or_cpu() -> Self {
         #[cfg(all(target_os = "linux", feature = "wgpu"))]
         let gpu = Gpu::new().map_err(GraphicsError::from).and_then(|gpu| {
-            match gpu.is_real() || std::env::var_os("RXUI_SLICE_GPU").is_some() {
+            match gpu.is_real() || std::env::var_os("RXUI_GPU").is_some() {
                 true => Ok(Self::Wgpu(Box::new(gpu))),
                 false => Err(WebGpuError::Gpu("only the CPU acts as one".into()).into()),
             }

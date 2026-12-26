@@ -2,19 +2,19 @@
 //!
 //! The end of a session ends the process, so each case runs in a process of its own. They need the
 //! main thread and an event loop of winit, open no window, and do not appear in the Dock.
-#[cfg(not(all(target_os = "macos", feature = "window")))]
+#[cfg(not(all(target_os = "macos", feature = "native")))]
 fn main() {}
 
-#[cfg(all(target_os = "macos", feature = "window"))]
+#[cfg(all(target_os = "macos", feature = "native"))]
 #[path = "../src/host/macos/quit.rs"]
 mod quit;
 
-#[cfg(all(target_os = "macos", feature = "window"))]
+#[cfg(all(target_os = "macos", feature = "native"))]
 fn main() {
     macos::main();
 }
 
-#[cfg(all(target_os = "macos", feature = "window"))]
+#[cfg(all(target_os = "macos", feature = "native"))]
 mod macos {
     #![allow(unsafe_code)]
     use super::quit;

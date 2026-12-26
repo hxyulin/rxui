@@ -1,6 +1,6 @@
 //! Tabs of a dock go to other places and to other windows, and a file comes from the Finder.
 use super::{Check, Checks};
-use rxui_slice::{Align, DragEvent, Entity, Files, Ui, Value, View, controls::*, derive, theme};
+use rxui::{Align, DragEvent, Entity, Files, Ui, Value, View, controls::*, derive, theme};
 
 const NOTE: &str = "note";
 

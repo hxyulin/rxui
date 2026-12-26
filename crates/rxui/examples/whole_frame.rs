@@ -1,7 +1,7 @@
 //! Measures whole frames without a window, from a changed value to the end of the GPU.
 //!
 //! ```sh
-//! cargo run --release -p rxui-slice --example whole_frame
+//! cargo run --release -p rxui --example whole_frame
 //! ```
 //!
 //! Each line comes from a process of its own. All instructions of the process count, on every
@@ -9,7 +9,7 @@
 //! the GPU before the next one starts. The targets are those of `docs/design-0.3.md`, which are
 //! for macOS.
 //!
-//! `RXUI_SLICE_FRAMES` is the number of frames, for example to get a longer run for a profiler.
+//! `RXUI_FRAMES` is the number of frames, for example to get a longer run for a profiler.
 //! `whole_frame start` measures the time until the first frame has ended. `shared/gpu.rs` and
 //! `shared/usage.rs` have variables that choose the GPU, the backends and the font.
 
@@ -43,7 +43,7 @@ mod measure {
         gpu::Gpu,
         usage::{self, COUNTED, cpu_time, engine, instructions},
     };
-    use rxui_slice::{
+    use rxui::{
         Color, Entity, Key, ListValue, Ui, Value, View,
         embed::{FrameCounts, Window},
         render::{
@@ -119,7 +119,7 @@ mod measure {
             .border(0.75)
             .border_color(Color::rgba(128, 153, 182, 90))
             .background(Color::rgba(14, 22, 34, 231))
-            .shadow(rxui_slice::Shadow::new(Color::rgba(0, 0, 0, 120)).blur(8.))
+            .shadow(rxui::Shadow::new(Color::rgba(0, 0, 0, 120)).blur(8.))
             .show(|ui| {
                 ui.label(health).font_size(22.).font_weight(600).tabular();
                 ui.row().gap(3.).show(|ui| {
@@ -200,7 +200,7 @@ mod measure {
         if let Some((picture, _)) = video {
             gpu.set_video(picture);
         }
-        let frames = std::env::var("RXUI_SLICE_FRAMES").map_or(frames, |v| v.parse().unwrap());
+        let frames = std::env::var("RXUI_FRAMES").map_or(frames, |v| v.parse().unwrap());
         let mut parts: [Vec<f64>; 7] = Default::default();
         let mut counts = FrameCounts::default();
         let mut draws = Vec::new();

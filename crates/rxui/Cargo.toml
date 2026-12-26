@@ -1,22 +1,29 @@
 [package]
-name = "rxui-slice"
-description = "Trial of the 0.3 design from state to pixels; not published"
-publish = false
+name = "rxui"
+description = "User interfaces for desktop applications and browsers, drawn with the CPU or the GPU"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+readme = "README.md"
+# The script for the icons is a tool for maintainers. The icons and their license are in the package.
+exclude = ["tools/"]
+keywords = ["gui", "ui", "desktop", "wgpu", "native"]
+categories = ["gui", "graphics"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
-default = ["wgpu"]
-# The backend that runs everywhere and is the reference for pixels.
+default = ["native"]
+# The GPU on Linux, WebGPU, and views in programs that draw with wgpu. macOS has Metal without it.
 wgpu = ["dep:ash", "dep:wgpu"]
 # The tree for assistive technology. Without it, elements still take what it would show.
 accessibility = ["dep:accesskit"]
-# Windows on macOS and Linux, drawn with the CPU or the GPU. On Linux, the GPU needs `wgpu`.
-window = [
+# `App`, with windows on macOS and Linux. On Linux, the GPU needs `wgpu`. Other systems have no windows yet.
+native = [
     "accessibility",
     "dep:accesskit_winit",
     "dep:winit",
@@ -64,7 +71,6 @@ webgl = ["web", "wgpu", "wgpu/webgl"]
 
 [dependencies]
 accesskit = { version = "0.25.1", optional = true }
-accesskit_winit = { version = "0.34.1", optional = true }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 image_codec = { package = "image", version = "0.25.10", default-features = false, features = ["png", "jpeg"], optional = true }
 log = "0.4.29"
@@ -74,12 +80,13 @@ swash = { version = "0.2.10", default-features = false, features = ["std", "scal
 unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.13.3"
 wgpu = { workspace = true, optional = true }
-winit = { workspace = true, optional = true }
 
-# Dialogs for files, and the thread that waits for them.
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+accesskit_winit = { version = "0.34.1", optional = true }
+# Dialogs for files, and the thread that waits for them.
 pollster = { version = "1.0.1", optional = true }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"], optional = true }
+winit = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6.2", optional = true }
@@ -268,27 +275,27 @@ undocumented_unsafe_blocks = "warn"
 
 [[example]]
 name = "app_window"
-required-features = ["window"]
+required-features = ["native"]
 
 [[example]]
 name = "hud_window"
-required-features = ["window"]
+required-features = ["native"]
 
 [[example]]
 name = "two_windows"
-required-features = ["window"]
+required-features = ["native"]
 
 [[example]]
 name = "capture_window"
-required-features = ["window"]
+required-features = ["native"]
 
 [[example]]
 name = "controls_window"
-required-features = ["window"]
+required-features = ["native"]
 
 [[example]]
 name = "first_window"
-required-features = ["window"]
+required-features = ["native"]
 
 # These programs have tests, which run with those of the crate.
 [[example]]
@@ -297,27 +304,27 @@ test = true
 
 [[example]]
 name = "tasks"
-required-features = ["window"]
+required-features = ["native"]
 test = true
 
 [[example]]
 name = "sign_up"
-required-features = ["window"]
+required-features = ["native"]
 test = true
 
 [[example]]
 name = "contacts"
-required-features = ["window"]
+required-features = ["native"]
 test = true
 
 [[example]]
 name = "settings"
-required-features = ["window"]
+required-features = ["native"]
 test = true
 
 [[example]]
 name = "monitor"
-required-features = ["window"]
+required-features = ["native"]
 test = true
 
 [[example]]

@@ -32,7 +32,7 @@ pub struct Split {
 /// It fills its room. The panes come from [`Ui::content`]:
 ///
 /// ```
-/// # use rxui_slice::{Ui, Value, View, controls::{SplitPosition, split_row}};
+/// # use rxui::{Ui, Value, View, controls::{SplitPosition, split_row}};
 /// # struct Editor { sidebar: Value<SplitPosition> }
 /// # impl View for Editor {
 /// #     fn build(&self, ui: &mut Ui<'_, Self>) {

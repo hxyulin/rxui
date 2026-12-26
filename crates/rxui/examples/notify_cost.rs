@@ -1,11 +1,11 @@
-//! Measures `cx.notify()`: `cargo run --release -p rxui-slice --example notify_cost`.
+//! Measures `cx.notify()`: `cargo run --release -p rxui --example notify_cost`.
 //!
 //! The numbers are thousands of CPU instructions for the call and its frame, the median of many. The
 //! stand-in for text has a fixed width, and there is no backend.
 #[path = "shared/usage.rs"]
 mod usage;
 
-use rxui_slice::{Entity, ListValue, Ui, Value, View, embed::Window, render::text::FixedText};
+use rxui::{Entity, ListValue, Ui, Value, View, embed::Window, render::text::FixedText};
 use usage::instructions;
 
 #[derive(Clone, Copy, PartialEq)]

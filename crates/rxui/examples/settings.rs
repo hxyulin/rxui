@@ -1,5 +1,5 @@
 //! A dialog that changes a copy of the settings, and keeps it only with "Save".
-use rxui_slice::{controls::checkbox, *};
+use rxui::{controls::checkbox, *};
 
 #[derive(Clone, Debug, PartialEq)]
 struct Settings {

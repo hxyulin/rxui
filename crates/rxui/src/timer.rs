@@ -31,7 +31,7 @@ thread_local! {
 ///
 /// ```compile_fail
 /// fn send(_: impl Send) {}
-/// fn cancel_elsewhere(task: rxui_slice::Task) {
+/// fn cancel_elsewhere(task: rxui::Task) {
 ///     send(task);
 /// }
 /// ```

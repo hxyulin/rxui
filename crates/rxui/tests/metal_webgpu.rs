@@ -1,19 +1,15 @@
 //! Draws the same frames with all backends and with RXUI 0.2, without a window.
 //!
-//! Set `RXUI_SLICE_IMAGES` to a directory to get the pictures of the comparisons with 0.2.
+//! Set `RXUI_IMAGES` to a directory to get the pictures of the comparisons with 0.2.
 #![allow(
     clippy::single_range_in_vec_init,
     reason = "a frame has a list of changed ranges"
 )]
 #![cfg(feature = "wgpu")]
 
-use rxui_draw_02::{
-    BoxShadow, CornerRadii, FramebufferOptions, GraphicsContext, Painter, Rect, ShapeDraw, Stroke,
-    TextBuffer, TextDraw, TextRasterOptions, TextSystem, Transform2D,
-};
 #[cfg(target_os = "macos")]
-use rxui_slice::render::metal::{Metal, MetalError, MetalScene, OffscreenTexture};
-use rxui_slice::{
+use rxui::render::metal::{Metal, MetalError, MetalScene, OffscreenTexture};
+use rxui::{
     Color,
     render::{
         cpu::{Cpu, CpuError, CpuScene, CpuTarget, Format},
@@ -23,6 +19,10 @@ use rxui_slice::{
         webgpu::{WebGpu, WebGpuError, WebGpuScene},
     },
     video::VideoId,
+};
+use rxui_draw_02::{
+    BoxShadow, CornerRadii, FramebufferOptions, GraphicsContext, Painter, Rect, ShapeDraw, Stroke,
+    TextBuffer, TextDraw, TextRasterOptions, TextSystem, Transform2D,
 };
 
 #[path = "metal_webgpu_canvas/mod.rs"]
@@ -445,7 +445,7 @@ fn pixel(picture: &[u8], width: u32, [x, y]: [u32; 2]) -> [u8; 4] {
     picture[start..start + 4].try_into().unwrap()
 }
 fn save(name: &str, picture: &[u8], [width, height]: [u32; 2]) {
-    let Some(directory) = std::env::var_os("RXUI_SLICE_IMAGES") else {
+    let Some(directory) = std::env::var_os("RXUI_IMAGES") else {
         return;
     };
     let path = std::path::Path::new(&directory).join(format!("{name}.png"));
@@ -898,7 +898,7 @@ fn a_replaced_glyph_does_not_change_running_frames<T: Offscreen>() {
     // Each picture belongs to another window of the same backend.
     for (step, (texture, window)) in textures.iter().zip(&mut scenes).enumerate() {
         let glyphs = [GlyphUpload {
-            texture: rxui_slice::render::scene::GlyphTexture::Mask,
+            texture: rxui::render::scene::GlyphTexture::Mask,
             rect: [0, 0, 16, 16],
             pixels: vec![[0, 2, 3][step]; 256],
         }];

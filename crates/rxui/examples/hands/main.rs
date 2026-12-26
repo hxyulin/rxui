@@ -2,7 +2,7 @@
 //! menu, the settings of the system, movement and VoiceOver.
 //!
 //! ```sh
-//! cargo run --release -p rxui-slice --features window --example hands -- --results answers.txt
+//! cargo run --release -p rxui --features native --example hands -- --results answers.txt
 //! ```
 //!
 //! Each step has a few things to try. A mark appears at those that the program sees by itself. The
@@ -13,13 +13,13 @@
 //! depends on the way to draw.
 #[cfg(any(
     test,
-    all(any(target_os = "macos", target_os = "linux"), feature = "window")
+    all(any(target_os = "macos", target_os = "linux"), feature = "native")
 ))]
 mod tour;
 
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use rxui_slice::{App, Rendering, WindowOptions, embed::Report};
+    use rxui::{App, Rendering, WindowOptions, embed::Report};
     use std::rc::Rc;
     use tour::{Record, Step, Tour};
 
@@ -79,7 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     })?;
     Ok(())
 }
-#[cfg(not(all(any(target_os = "macos", target_os = "linux"), feature = "window")))]
+#[cfg(not(all(any(target_os = "macos", target_os = "linux"), feature = "native")))]
 fn main() {
     println!("this example needs macOS or Linux and the feature `window`");
 }

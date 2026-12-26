@@ -34,7 +34,7 @@ struct Inner {
 /// and keys only name the command, and the focus decides which element gets it.
 ///
 /// ```
-/// use rxui_slice::{Command, Key, TestUi, Ui, Value, View};
+/// use rxui::{Command, Key, TestUi, Ui, Value, View};
 ///
 /// struct Editor {
 ///     save: Command,

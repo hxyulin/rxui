@@ -1,5 +1,5 @@
 //! Pictures of a window, drawn with the CPU.
-use rxui_slice::{
+use rxui::{
     Density, Theme,
     embed::Window,
     render::{

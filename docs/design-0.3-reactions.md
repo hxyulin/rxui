@@ -1,6 +1,6 @@
 # RXUI 0.3 reactions
 
-Part of the [0.3 design](design-0.3.md). Status: built and tested in `crates/rxui-slice`.
+Part of the [0.3 design](design-0.3.md). Status: built and tested in `crates/rxui`.
 
 An application gets data from other threads and has to act on it. It also shows properties that
 depend on several values. This page describes both.
@@ -181,7 +181,7 @@ it. The frame after a call looks at all elements there. So a program that never 
 | A view with one label, beside those labels | 47 | 891 |
 
 About 90 instructions go to each element, and about 600 to each function. For something that changes in each
-frame, a `Value` is better. `cargo run --release -p rxui-slice --example notify_cost` repeats this.
+frame, a `Value` is better. `cargo run --release -p rxui --example notify_cost` repeats this.
 
 Rejected: a follower for each binding. Each function would cost memory and time when it is created, also in
 views that never call `notify`.

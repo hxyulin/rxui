@@ -1,7 +1,7 @@
 //! A view in a canvas of a web page.
 //!
 //! ```ignore
-//! use rxui_slice::{Entity, web::WebCanvas};
+//! use rxui::{Entity, web::WebCanvas};
 //!
 //! fn main() {
 //!     // The browser gives no fonts of the system, so text needs at least one.

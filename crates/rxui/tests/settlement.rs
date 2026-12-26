@@ -1,5 +1,5 @@
 //! Regression tests for settlement.
-use rxui_slice::*;
+use rxui::*;
 use std::{cell::Cell, rc::Rc};
 #[test]
 fn nested() {

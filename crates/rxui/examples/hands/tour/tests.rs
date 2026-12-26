@@ -1,6 +1,6 @@
 //! Plays the person, without a window. `RXUI_HANDS_PICTURES=folder` also draws each step.
 use super::*;
-use rxui_slice::{
+use rxui::{
     ColorScheme, Find, Key, Role, SystemState, TestUi, WheelPhase,
     render::{engine::Engine, text::TextEngine},
 };
@@ -169,13 +169,11 @@ fn text_marks_accents_undo_and_pasting() {
     let [x, y, ..] = t.find("Bergen 4.2 °C").rect;
     let [_, _, width, height] = t.find("Lisbon 17.9 °C").rect;
     t.window().pointer_moved([x + 1., y + height / 2.]);
-    t.window()
-        .pointer_pressed(rxui_slice::PointerButton::Primary);
+    t.window().pointer_pressed(rxui::PointerButton::Primary);
     t.settle();
     t.window().pointer_moved([x + width, y + height * 1.5 + 6.]);
     t.settle();
-    t.window()
-        .pointer_released(rxui_slice::PointerButton::Primary);
+    t.window().pointer_released(rxui::PointerButton::Primary);
     t.key(Key::Char('c').with_command());
     assert_eq!(t.clipboard().unwrap(), writing::CITIES.join("\n"));
     t.click(Role::TextArea);

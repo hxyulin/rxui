@@ -7,7 +7,7 @@ use std::{fmt, str::FromStr};
 /// It can also be a text, which needs no other crate:
 ///
 /// ```
-/// use rxui_slice::controls::*;
+/// use rxui::controls::*;
 ///
 /// let left = DockNode::tabs(["files", "search"]);
 /// let layout = DockLayout::from(DockNode::row(

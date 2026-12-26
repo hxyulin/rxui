@@ -37,7 +37,7 @@ enum Entry {
 /// Tab goes through the toolbar in one step, and the arrow keys, Home and End move in it.
 ///
 /// ```
-/// use rxui_slice::{Icon, MenuItem, TestUi, Ui, Value, View, controls::*};
+/// use rxui::{Icon, MenuItem, TestUi, Ui, Value, View, controls::*};
 ///
 /// struct Page {
 ///     has_grid: Value<bool>,
@@ -56,7 +56,7 @@ enum Entry {
 ///     }
 /// }
 /// let mut t = TestUi::new(Page { has_grid: Value::new(false) }, [400., 300.]);
-/// t.click((rxui_slice::Role::Button, "Grid"));
+/// t.click((rxui::Role::Button, "Grid"));
 /// assert!(t.read(|page| page.has_grid.get()));
 /// ```
 pub fn toolbar(f: impl FnOnce(&mut Toolbar)) -> Toolbar {

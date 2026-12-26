@@ -8,7 +8,7 @@ use objc2::{
 };
 use objc2_app_kit::{NSApplication, NSEvent, NSEventType};
 use objc2_foundation::{MainThreadMarker, NSPoint};
-use rxui_slice::embed::{Tester, now};
+use rxui::embed::{Tester, now};
 use std::{
     ffi::c_void,
     sync::{

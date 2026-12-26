@@ -1,5 +1,5 @@
 //! A form that checks what the user writes.
-use rxui_slice::*;
+use rxui::*;
 
 #[derive(Default)]
 struct SignUp {

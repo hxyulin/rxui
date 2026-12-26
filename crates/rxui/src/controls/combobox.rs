@@ -42,7 +42,7 @@ pub struct Combobox<I, T: 'static> {
 /// the best one first.
 ///
 /// ```
-/// # use rxui_slice::{ListValue, Row, Ui, Value, View, controls::combobox};
+/// # use rxui::{ListValue, Row, Ui, Value, View, controls::combobox};
 /// # struct Form { cities: ListValue<String>, city: Value<String> }
 /// # impl View for Form {
 /// #     fn build(&self, ui: &mut Ui<'_, Self>) {

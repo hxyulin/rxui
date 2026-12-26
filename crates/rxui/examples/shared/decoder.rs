@@ -5,7 +5,7 @@ use rustix::net::{
     AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendFlags, SocketFlags,
     SocketType, recvmsg, send, socketpair,
 };
-use rxui_slice::video::{
+use rxui::video::{
     Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix, Picture, VideoBuffer, VideoError,
     VideoWriter,
 };

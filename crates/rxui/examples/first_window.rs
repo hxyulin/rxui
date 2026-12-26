@@ -1,12 +1,12 @@
 //! Measures the time from the start of `main` until the first frame of a window went to the system.
 //!
 //! ```sh
-//! cargo run --release -p rxui-slice --features window --example first_window -- --backend cpu
+//! cargo run --release -p rxui --features native --example first_window -- --backend cpu
 //! ```
 //!
 //! `--text` replaces the text of the last label, for example by one that needs another font.
 //! `--font` is the path of the only font. Without it, text uses the installed ones.
-use rxui_slice::{
+use rxui::{
     App, AppError, Entity, Ui, View, WindowOptions,
     embed::{Report, now},
 };

@@ -1,4 +1,4 @@
-"""Regenerates crates/rxui/src/icons/lucide.rs from an extracted lucide-static package.
+"""Regenerates crates/rxui/src/icon/lucide.rs from an extracted lucide-static package.
 
 Usage: python3 -I lucide_icons.py <package-dir> <output.rs>
 

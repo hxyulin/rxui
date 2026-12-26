@@ -1,4 +1,4 @@
-// Builds the pages of the slice and serves them on this computer only.
+// Builds the pages and serves them on this computer only.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -10,12 +10,12 @@ const root = resolve(here, "../../../..");
 const cargo = process.env.RXUI_CARGO ?? "cargo";
 
 /** Builds the pages into a new folder in `target` and returns it. */
-export function build({ features = "webgl", release = false, name = "slice-web" } = {}) {
+export function build({ features = "webgl", release = false, name = "rxui-web" } = {}) {
   const target = resolve(root, process.env.CARGO_TARGET_DIR ?? "target");
   const run = (command, ...args) =>
     execFileSync(command, args, { cwd: root, stdio: ["ignore", "inherit", "inherit"] });
   const examples = ["web_check", "web_dashboard", "web_hud"];
-  run(cargo, "build", "-p", "rxui-slice", "--no-default-features", "--features", `web,${features}`,
+  run(cargo, "build", "-p", "rxui", "--no-default-features", "--features", `web,${features}`,
     ...examples.flatMap((example) => ["--example", example]),
     "--target", "wasm32-unknown-unknown", "--locked", ...(release ? ["--release"] : []));
   // The tool must have the version of the crate.

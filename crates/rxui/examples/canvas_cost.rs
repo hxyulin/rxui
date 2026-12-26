@@ -1,12 +1,12 @@
 //! Measures frames that change a canvas, on each backend and without a window.
 //!
 //! ```sh
-//! cargo run --release -p rxui-slice --example canvas_cost
+//! cargo run --release -p rxui --example canvas_cost
 //! ```
 //!
 //! The numbers are thousands of instructions per frame, as in `whole_frame`. Each frame waits for
 //! the GPU. Then come the median time of a frame in microseconds and, for Metal, that of the GPU. An
-//! argument chooses the lines that contain it, and `RXUI_SLICE_FRAMES` the number of
+//! argument chooses the lines that contain it, and `RXUI_FRAMES` the number of
 //! frames. The chart has four lines of 2,000 samples in a window of 1100 by 520.
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -26,7 +26,7 @@ fn main() {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     use canvas::{Chart, Charts, Hud};
-    use rxui_slice::{Entity, View, embed::Window};
+    use rxui::{Entity, View, embed::Window};
 
     const WARM: usize = 40;
     const SAMPLES: usize = 2000;
@@ -38,7 +38,7 @@ fn main() {
         view: V,
         mut change: impl FnMut(&V, usize),
     ) {
-        let frames = std::env::var("RXUI_SLICE_FRAMES").map_or(200, |n| n.parse().unwrap());
+        let frames = std::env::var("RXUI_FRAMES").map_or(200, |n| n.parse().unwrap());
         if std::env::args()
             .nth(1)
             .is_some_and(|part| !name.contains(&part))

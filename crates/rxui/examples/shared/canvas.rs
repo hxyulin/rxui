@@ -1,8 +1,6 @@
 //! A line chart and a HUD that are drawn with `ui.canvas`.
 #![allow(dead_code, reason = "not every user needs all of it")]
-use rxui_slice::{
-    Align, Canvas, Color, Plot, Series, Stroke, TextStyle, Transform, Ui, Value, View,
-};
+use rxui::{Align, Canvas, Color, Plot, Series, Stroke, TextStyle, Transform, Ui, Value, View};
 use std::f32::consts::PI;
 
 const TEXT: Color = Color::rgba(150, 158, 170, 255);
@@ -195,12 +193,12 @@ impl View for Hud {
 
 /// Four charts of a dashboard. Each has two lines with five seconds at 1 kHz.
 #[allow(dead_code, reason = "only the measurement uses it")]
-pub struct Charts(Vec<rxui_slice::Entity<Chart>>);
+pub struct Charts(Vec<rxui::Entity<Chart>>);
 #[allow(dead_code, reason = "only the measurement uses it")]
 impl Charts {
     const SAMPLES: usize = 5000;
     pub fn new() -> Self {
-        let chart = |_| rxui_slice::Entity::new(Chart::with_lines(2, Self::SAMPLES, Self::SAMPLES));
+        let chart = |_| rxui::Entity::new(Chart::with_lines(2, Self::SAMPLES, Self::SAMPLES));
         Self((0..4).map(chart).collect())
     }
     /// Adds a sample to each line.

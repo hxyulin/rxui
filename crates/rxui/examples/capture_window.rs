@@ -1,7 +1,7 @@
 //! Raw keys, a locked pointer, the focus and fullscreen, as a full-screen client uses them.
 //!
 //! ```sh
-//! cargo run --release -p rxui-slice --features window --example capture_window
+//! cargo run --release -p rxui --features native --example capture_window
 //! ```
 //!
 //! A click into the dark area locks the pointer, and Escape always ends the lock. F11 changes
@@ -12,7 +12,7 @@
 //! with its time. `--lose-link N` ends the lock N seconds after each start, as if a connection was
 //! lost. `--load` changes 1,200 labels with each frame. `--seconds N` stops after this time, and
 //! prints how long relative motion took from the mouse to the listener.
-use rxui_slice::{
+use rxui::{
     Color, Entity, KeyCode, PointerLock, Ui, Value, View, WindowEvent, embed::now, unlock_pointer,
 };
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
@@ -190,7 +190,7 @@ impl View for Capture {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
-    use rxui_slice::{WindowOptions, embed::Report};
+    use rxui::{WindowOptions, embed::Report};
     use std::{
         sync::{
             Arc,

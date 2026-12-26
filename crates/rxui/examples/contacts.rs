@@ -1,5 +1,5 @@
 //! A list with a search, details of the chosen row, and undo.
-use rxui_slice::*;
+use rxui::*;
 
 #[derive(Clone, PartialEq)]
 struct Contact {
