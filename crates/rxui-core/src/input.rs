@@ -731,13 +731,12 @@ impl Window {
         let down = path.iter().rev().map(|e| (e, true));
         for (&e, capture) in down.chain(path.iter().map(|e| (e, false))) {
             let is_first = capture || Some(e) == focused;
-            let is_reached = match reach {
-                Reach::All => true,
-                Reach::Focused => is_first,
-                Reach::Capture => capture,
-                Reach::Around => !is_first,
-            };
-            if !is_reached {
+            if reach != Reach::All
+                && match reach {
+                    Reach::Capture => !capture,
+                    _ => is_first != (reach == Reach::Focused),
+                }
+            {
                 continue;
             }
             if event.stopped.get() {

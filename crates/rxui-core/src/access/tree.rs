@@ -314,7 +314,9 @@ impl Window {
         if kind == Kind::Input {
             extra.extend(self.text_runs(e, &mut node, birth));
         }
-        let is_target = self.tree.text_target(e).is_some() && kind != Kind::Input;
+        let access = self.access_of(e);
+        let has_items = access.is_some_and(|a| a.items.is_some());
+        let is_target = kind != Kind::Input && access.is_some_and(|a| a.text.is_some());
         if is_target {
             extra.extend(self.target_runs(e, &mut node, birth));
         }
@@ -333,8 +335,7 @@ impl Window {
             node.set_active_descendant(active);
         }
         // The children of an input or of something that draws itself are described with it.
-        let has_items = self.access_of(e).is_some_and(|a| a.items.is_some())
-            || tree.owners.contains_key(&birth);
+        let has_items = has_items || tree.owners.contains_key(&birth);
         let has_own = has_items || kind == Kind::Input || is_target;
         let mut shown = match children || has_own {
             true => self.shown_children(e),

@@ -403,6 +403,8 @@ impl Window {
     }
     /// Describes the lines that the canvas of a target shows, one run for each, and the selection
     /// in them.
+    #[cold]
+    #[inline(never)]
     pub(super) fn target_runs(&self, e: u32, node: &mut Node, birth: u32) -> Vec<(NodeId, Node)> {
         let lines = self.tree.shown_lines(e);
         let Some(state) = self.tree.target_state(e) else {
