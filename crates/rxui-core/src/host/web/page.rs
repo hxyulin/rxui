@@ -2,9 +2,10 @@
 use super::{
     bitmap::Bitmap,
     clipboard::{PageClipboard, Transfer, during},
-    field::{Edit, Field, Holder},
+    field::{Edit, Field, Holder, Kind, Session},
     graphics::GraphicsError,
     input::{Input, PageWindow},
+    mirror::Mirror,
     now,
     renderer::{Renderer, WindowCanvas},
     settings,
@@ -30,8 +31,8 @@ use std::{
 };
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{
-    AddEventListenerOptions, ClipboardEvent, Event, EventTarget, HtmlCanvasElement, KeyboardEvent,
-    MouseEvent, PointerEvent, ResizeObserver, WheelEvent, Window, console,
+    AddEventListenerOptions, ClipboardEvent, Event, EventTarget, FocusEvent, HtmlCanvasElement,
+    KeyboardEvent, MouseEvent, Node, PointerEvent, ResizeObserver, WheelEvent, Window, console,
 };
 
 /// A finger that moves this far scrolls.
@@ -49,6 +50,8 @@ const POINTER: [&str; 7] = [
     "contextmenu",
     "mousedown",
 ];
+/// What assistive technology does to elements of the mirror.
+const REQUESTS: [&str; 6] = ["click", "focusin", "keydown", "input", "change", "scroll"];
 /// Events of the canvas and of the hidden field.
 const KEYS: [&str; 10] = [
     "keydown",
@@ -128,6 +131,7 @@ pub struct WebCanvas {
     rendering: Rendering,
     background: Option<Color>,
     is_above: bool,
+    has_accessibility: bool,
 }
 impl WebCanvas {
     /// Selects the canvas by its id.
@@ -139,6 +143,7 @@ impl WebCanvas {
             rendering: Rendering::Auto,
             background: None,
             is_above: false,
+            has_accessibility: true,
         }
     }
     /// Adds a TrueType or OpenType font. The first one is the default.
@@ -183,6 +188,16 @@ impl WebCanvas {
     /// values, and only the CPU backend allows for that.
     pub fn above_page(mut self) -> Self {
         self.is_above = true;
+        self
+    }
+    /// Whether screen readers find the elements of the view. By default they do: the page gets one
+    /// invisible element over the canvas for each of them. A browser does not tell whether anybody
+    /// uses them, so they are always there. Turn this off if the page itself describes the canvas.
+    ///
+    /// The canvas gets the role `group` and is part of the view for a screen reader. Give it an
+    /// `aria-label`, which names the group.
+    pub fn accessibility(mut self, is_on: bool) -> Self {
+        self.has_accessibility = is_on;
         self
     }
     /// Shows the view from `root` until the result is dropped.
@@ -246,6 +261,7 @@ impl WebCanvas {
                 native,
                 finger: None,
             },
+            self.has_accessibility,
         )
         .map(WebApp)
     }
@@ -350,6 +366,10 @@ struct Host {
     page: Window,
     element: HtmlCanvasElement,
     field: Field,
+    /// None without accessibility.
+    mirror: Option<RefCell<Mirror>>,
+    /// When the mirror wants its next update, in seconds.
+    mirror_at: Cell<Option<f64>>,
     is_gpu: bool,
     /// Listeners of the view run while this is borrowed, so they cannot run while the host calls
     /// the browser in a way that sends events.
@@ -412,13 +432,24 @@ fn look() {
 }
 
 impl Host {
-    fn start(page: Window, element: HtmlCanvasElement, state: State) -> Result<Rc<Self>, WebError> {
+    fn start(
+        page: Window,
+        element: HtmlCanvasElement,
+        state: State,
+        has_accessibility: bool,
+    ) -> Result<Rc<Self>, WebError> {
         let field = Field::new(&element)?;
+        let mirror = match has_accessibility {
+            true => Some(RefCell::new(Mirror::new(&element, &field, now())?)),
+            false => None,
+        };
         let host = Rc::new_cyclic(|this| Self {
             this: this.clone(),
             page,
             element,
             field,
+            mirror,
+            mirror_at: Cell::new(None),
             is_gpu: !matches!(state.output, Output::Bitmap(_)),
             state: RefCell::new(state),
             callbacks: RefCell::new(None),
@@ -506,23 +537,41 @@ impl Host {
         self.on(&self.element, "wheel", false, |host, event| {
             host.wheel(event.unchecked_ref())
         })?;
-        for target in [self.element.as_ref(), self.field.input.as_ref()] {
+        for (target, captures) in [(self.element.as_ref(), false), (&*self.field.frame, true)] {
             for name in KEYS {
-                self.on(target, name, false, move |host, event| {
+                self.on(target, name, captures, move |host, event| {
                     host.keyboard(name, event)
                 })?;
             }
         }
         for name in EDITS {
-            self.on(
-                &self.field.input,
-                name,
-                false,
-                move |host, event| match host.field.edit(name, event) {
-                    Some(edit) => host.edit(edit),
-                    None => Ok(()),
-                },
-            )?;
+            self.on(&self.field.frame, name, true, move |host, event| match host
+                .field
+                .edit(name, event)
+            {
+                Some(edit) => host.edit(edit),
+                None => Ok(()),
+            })?;
+        }
+        if let Some(mirror) = &self.mirror {
+            let root = mirror.borrow().root.clone();
+            for name in REQUESTS {
+                // `scroll` does not bubble.
+                self.on(&root, name, true, move |host, event| {
+                    host.assist(name, event)
+                })?;
+            }
+            // The canvas can be fixed, sticky, or in an area that the mirror is not in.
+            self.on(&self.page, "scroll", true, |host, event| {
+                // The document itself for the page.
+                let area = event.target().and_then(|t| t.dyn_into::<Node>().ok());
+                match &host.mirror {
+                    Some(mirror) if area.is_some_and(|a| a.contains(Some(&host.element))) => {
+                        Ok(mirror.borrow().align()?)
+                    }
+                    _ => Ok(()),
+                }
+            })?;
         }
         // Before anything on the page moves the focus.
         self.on(&self.page, "keydown", true, |host, event| {
@@ -683,9 +732,17 @@ impl Host {
         let bars = window.bars_hide_at().filter(|_| is_visible);
         let motion = window.moves_at().filter(|_| is_visible);
         let values = crate::animation::next();
-        let wakes = [caret_wakes, bars, timer::next(), values, motion];
+        let mirror = (self.mirror_at.get()).map(|at| Duration::from_secs_f64(at.max(0.)));
+        let mirror = mirror.filter(|_| is_visible);
+        let wakes = [caret_wakes, bars, timer::next(), values, motion, mirror];
         let wakes = wakes.into_iter().flatten().min();
-        let (session, caret) = (window.focused_input(), window.caret_rect());
+        let (session, caret) = (session(window), window.caret_rect());
+        // The description comes before the focus, or a screen reader reads the old one.
+        if let Some(mirror) = &self.mirror
+            && let Err(error) = mirror.borrow_mut().follow(window, &self.field, is_active)
+        {
+            report(&WebError::from(error));
+        }
         // Moving the focus sends events.
         drop(state);
         self.wake_at(wakes.map(|time| time.as_secs_f64()));
@@ -700,11 +757,19 @@ impl Host {
         app::refuse_requests("a page");
         let drawn = self.with(|state| {
             let scale = self.page.device_pixel_ratio().max(0.01);
-            if self.is_resized.take() {
+            let is_resized = self.is_resized.take();
+            if is_resized {
                 let rect = self.element.get_bounding_client_rect();
                 state.css = [rect.width(), rect.height()];
             }
-            state.draw(scale)
+            let drawn = state.draw(scale);
+            if matches!(drawn, Ok(true))
+                && let Err(error) = self.describe(state, scale, is_resized)
+            {
+                // The view works without the mirror.
+                report(&error);
+            }
+            drawn
         });
         match drawn {
             Some(Ok(true)) => {}
@@ -713,6 +778,70 @@ impl Host {
             Some(Err(error)) => self.failed(error),
             None => {}
         }
+    }
+    /// Tells assistive technology what the last frame changed, or leaves that for later.
+    fn describe(&self, state: &mut State, scale: f64, is_resized: bool) -> Result<(), WebError> {
+        let Some(mirror) = &self.mirror else {
+            return Ok(());
+        };
+        let mut mirror = mirror.borrow_mut();
+        let window = &mut state.content;
+        if state.css.contains(&0.) {
+            self.mirror_at.set(None);
+            return Ok(mirror.clear(window, &self.field)?);
+        }
+        if is_resized {
+            mirror.align()?;
+        }
+        if state.canvas.needs_frame(window) && mirror.can_wait(now()) {
+            // Another frame comes first.
+            return Ok(());
+        }
+        let has_focus = self.field.holder.get() != Holder::Nothing;
+        // The number that the frame got, or sizes would differ by its rounding.
+        let scale = f64::from(scale as f32);
+        let next = mirror.update(window, &self.field, scale, now(), has_focus)?;
+        self.mirror_at.set(next);
+        Ok(())
+    }
+    /// Somebody waits for what the mirror says next.
+    fn hurry(&self) {
+        if let Some(mirror) = &self.mirror {
+            mirror.borrow().is_urgent.set(true);
+        }
+    }
+    /// Does what assistive technology asks for through an element of the mirror.
+    fn assist(&self, name: &str, event: &Event) -> Result<(), WebError> {
+        let Some(mirror) = &self.mirror else {
+            return Ok(());
+        };
+        let request = match self.state.try_borrow() {
+            Ok(state) => mirror.borrow().request(&state.content, name, event),
+            Err(_) => return Ok(()),
+        };
+        let mut is_led = name == "focusin";
+        if let Some(request) = request {
+            event.prevent_default();
+            let focus = self.with(|state| {
+                let before = state.content.accessibility_focus();
+                state.content.accessibility_action(&request);
+                before
+            });
+            // The answer is read at once.
+            self.hurry();
+            self.draw();
+            // A press can open a list or a dialog, which then waits for keys.
+            let now = self.state.try_borrow();
+            is_led |= now.is_ok_and(|s| Some(s.content.accessibility_focus()) != focus);
+        }
+        match name {
+            // The view has the focus on the control now, and the page has to have it here.
+            _ if is_led && self.field.holder.get() == Holder::Nothing => self.element.focus()?,
+            "focusin" if !self.field.has_page_focus() => self.field.regain()?,
+            "input" | "change" | "scroll" => mirror.borrow_mut().settle(event),
+            _ => {}
+        }
+        Ok(())
     }
     fn failed(&self, error: WebError) {
         let WebError::Graphics(error) = error else {
@@ -856,8 +985,10 @@ impl Host {
     fn keyboard(&self, name: &str, event: &Event) -> Result<(), WebError> {
         match name {
             "focus" | "blur" if self.field.is_moving.get() => {}
+            // `assist` gives it back.
+            "blur" if self.is_mirrored(event.unchecked_ref()) => {}
             "focus" => {
-                let is_field = event.target().as_ref() == Some(self.field.input.as_ref());
+                let is_field = event.target().as_ref() == Some(self.field.input().as_ref());
                 self.field.holder.set(match is_field {
                     true => Holder::Field,
                     false => Holder::Canvas,
@@ -879,12 +1010,14 @@ impl Host {
             }
             "keydown" | "keyup" => {
                 let event: &KeyboardEvent = event.unchecked_ref();
+                self.hurry();
                 if self.with(|state| state.key(event, name == "keydown")) == Some(true) {
                     event.prevent_default();
                 }
             }
             "copy" | "cut" | "paste" => {
                 let event: &ClipboardEvent = event.unchecked_ref();
+                self.hurry();
                 self.with(|state| state.transfer(name, event));
             }
             // Chromium and WebKit then let the Edit menu copy and paste.
@@ -892,12 +1025,45 @@ impl Host {
         }
         Ok(())
     }
+    /// Whether the focus goes to an element of the mirror.
+    fn is_mirrored(&self, event: &FocusEvent) -> bool {
+        let to = event.related_target();
+        let to = to.and_then(|to| to.dyn_into::<Node>().ok());
+        let mirror = self.mirror.as_ref();
+        to.is_some_and(|to| mirror.is_some_and(|m| m.borrow().root.contains(Some(&to))))
+    }
     fn edit(&self, edit: Edit) -> Result<(), WebError> {
+        self.hurry();
+        let known = self.field.text();
         self.with(|state| {
             let window = &mut state.content;
+            // The places mean nothing in another text.
+            let select = |window: &mut Content, [anchor, caret]: [usize; 2]| {
+                let input = window.focused_input().map(|(e, _)| e);
+                if let Some(e) = input.filter(|e| window.tree.texts[*e as usize].as_str() == known)
+                {
+                    window.go_to(e, anchor, caret);
+                }
+                input.is_some()
+            };
+            let replace = |window: &mut Content, range: Option<std::ops::Range<usize>>| {
+                if let Some(range) = range {
+                    select(window, [range.start, range.end]);
+                }
+            };
             match edit {
-                Edit::Compose(text, caret) => window.composition_changed(&text, caret),
-                Edit::Commit(text) => window.text_committed(&text),
+                Edit::Compose(range, text, caret) => {
+                    replace(window, range);
+                    window.composition_changed(&text, caret)
+                }
+                Edit::Commit(range, text) => {
+                    replace(window, range);
+                    match text.is_empty() {
+                        true => window.key_pressed(Key::Backspace),
+                        false => window.text_committed(&text),
+                    }
+                }
+                Edit::Select(ends) => select(window, ends),
                 Edit::Key(key, by_word) => {
                     let mac = has_mac_keys();
                     window.key_pressed(KeyEvent {
@@ -956,6 +1122,20 @@ async fn sleep(milliseconds: i32) {
     wasm_bindgen_futures::JsFuture::from(promise).await.ok();
 }
 
+/// The input of the window that has the focus.
+fn session(window: &Content) -> Option<Session> {
+    let input = window.focused_input()?;
+    let spec = &window.tree.input(input.0)?.spec;
+    Some(Session {
+        input,
+        kind: match spec.area {
+            _ if spec.is_password => Kind::Password,
+            Some(_) => Kind::Area,
+            None => Kind::Line,
+        },
+        is_read_only: spec.is_read_only(),
+    })
+}
 /// The keys that are held during an event of the pointer or the wheel.
 fn held_keys(event: &MouseEvent) -> Modifiers {
     Modifiers {
@@ -997,10 +1177,13 @@ impl State {
             }
             #[cfg(feature = "wgpu")]
             Output::Gpu => {
-                let gpu = renderer.gpu().expect("it draws this canvas");
-                let (image, view) = gpu.image(size).map_err(GraphicsError::from)?;
-                // The browser shows an image only if something was drawn to it.
-                if renderer.draw(canvas, window, size, scale, &view)?.is_some() {
+                let mut image = None;
+                renderer.draw_into(canvas, window, size, scale, |renderer| {
+                    let gpu = renderer.gpu().expect("it draws this canvas");
+                    let (_, view) = image.insert(gpu.image(size)?);
+                    Ok((&*view).into())
+                })?;
+                if let Some((image, _)) = image {
                     renderer.gpu().expect("as above").present(image);
                 }
             }

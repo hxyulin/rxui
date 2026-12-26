@@ -163,9 +163,14 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Select<T> {
                 .bind_accessibility_value(|this, out| {
                     out.push(this.chosen().map_or("", |i| &this.set.options[i].label))
                 })
-                .on_click(|this, _| match this.state.open.get() {
-                    true => this.state.open.set(false),
-                    false => this.open(),
+                .on_click(|this, cx| {
+                    if this.state.open.get() {
+                        return this.state.open.set(false);
+                    }
+                    this.open();
+                    if let Some(lit) = this.state.lit.get() {
+                        cx.reveal(&this.rows[lit]);
+                    }
                 })
                 .on_focus(|this, inside, _| {
                     if !inside {

@@ -1,5 +1,6 @@
 //! What the values of browser events mean. Nothing here needs a browser, so other systems test it.
 use crate::{Key, KeyCode, Modifiers, PointerButton};
+use std::ops::Range;
 
 /// Logical pixels for a line of a wheel, as on other systems.
 const LINE: f64 = 40.;
@@ -19,10 +20,12 @@ pub fn wheel_distance(delta: [f64; 2], mode: u32, page: [f64; 2]) -> [f32; 2] {
     [0, 1].map(|a| (delta[a] * step[a]) as f32)
 }
 /// The buttons in `MouseEvent.buttons`, with their bits.
-pub const BUTTONS: [(u16, PointerButton); 3] = [
+pub const BUTTONS: [(u16, PointerButton); 5] = [
     (1, PointerButton::Primary),
     (2, PointerButton::Secondary),
     (4, PointerButton::Middle),
+    (8, PointerButton::Back),
+    (16, PointerButton::Forward),
 ];
 
 /// Whether an input method uses the key. Safari tells it only by the number 229 for the key that
@@ -120,6 +123,26 @@ pub fn byte_offset(text: &str, utf16: u32) -> usize {
     });
     at.map_or(text.len(), |(at, _)| at)
 }
+/// Bytes as a position in UTF-16.
+pub fn utf16_offset(text: &str, at: usize) -> u32 {
+    text[..at].encode_utf16().count() as u32
+}
+/// The part of a text that an edit replaced, and what is there now. `selected` is what the browser
+/// replaces first, because equal characters leave the place open.
+pub fn replaced<'a>(old: &str, selected: Range<usize>, new: &'a str) -> (Range<usize>, &'a str) {
+    let (before, after) = (&old[..selected.start], &old[selected.end..]);
+    if let Some(middle) = (new.strip_prefix(before)).and_then(|new| new.strip_suffix(after)) {
+        return (selected, middle);
+    }
+    let same = old.chars().zip(new.chars()).take_while(|(a, b)| a == b);
+    let start = same.map(|(c, _)| c.len_utf8()).sum();
+    let (old_rest, rest) = (&old[start..], &new[start..]);
+    let same = (old_rest.chars().rev()).zip(rest.chars().rev());
+    let end: usize = (same.take_while(|(a, b)| a == b))
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    (start..old.len() - end, &rest[..rest.len() - end])
+}
 /// The key of an edit that a cancelable `beforeinput` event asks for, and whether it deletes a
 /// word. Software keyboards send these in place of keys.
 pub fn edit_key(kind: &str) -> Option<(Key, bool)> {
@@ -211,6 +234,22 @@ mod tests {
     #[test]
     fn positions_count_in_utf_16() {
         assert_eq!([0, 1, 3, 9].map(|at| byte_offset("a🙂b", at)), [0, 1, 5, 6]);
+        assert_eq!(
+            [0, 1, 5, 6].map(|at| utf16_offset("a🙂b", at)),
+            [0, 1, 3, 4]
+        );
+    }
+    #[test]
+    fn an_edit_is_found_in_the_new_text() {
+        // At the caret, also where the same letter follows.
+        assert_eq!(replaced("aab", 1..1, "aaab"), (1..1, "a"));
+        assert_eq!(replaced("one two", 4..7, "one 2"), (4..7, "2"));
+        assert_eq!(replaced("abc", 1..2, "ac"), (1..2, ""));
+        assert_eq!(replaced("", 0..0, "漢"), (0..0, "漢"));
+        // Somewhere else, such as a corrected word.
+        assert_eq!(replaced("teh cat", 7..7, "the cat"), (1..3, "he"));
+        assert_eq!(replaced("aa", 0..0, "a"), (1..2, ""));
+        assert_eq!(replaced("é", 2..2, "è"), (0..2, "è"));
     }
     #[test]
     fn a_browser_gets_the_premultiplied_pixels_back() {

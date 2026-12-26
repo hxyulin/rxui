@@ -27,6 +27,10 @@ pub enum PointerButton {
     Secondary,
     /// The wheel.
     Middle,
+    /// The one at the side that goes back, as in a browser. It clicks nothing.
+    Back,
+    /// The one at the side that goes forward again.
+    Forward,
 }
 /// The pointer moved, or a button changed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -346,6 +350,8 @@ pub(crate) struct Pointer {
     /// From the element under the pointer to the root.
     pub hovered: Vec<Named>,
     pub pressed: Vec<Named>,
+    /// The elements that got the last click. A double click needs the same ones.
+    clicked: Vec<Named>,
     /// Buttons that are down, and the elements that got their press.
     pub held: Vec<(PointerButton, Vec<Named>)>,
     pub captured: Option<Named>,
@@ -867,7 +873,7 @@ impl Window {
         let is_second = match button {
             PointerButton::Primary => has_mac_keys() && self.modifiers == held,
             PointerButton::Secondary => true,
-            PointerButton::Middle => false,
+            _ => false,
         };
         if is_second
             && !state.prevented.get()
@@ -945,9 +951,14 @@ impl Window {
             if !self.dispatch(&pressed[at..], On::Click, &event) {
                 self.choose_clicked(&pressed[at..], self.modifiers);
             }
-            if self.press.count == 2 {
+            let clicked = std::mem::replace(&mut self.pointer.clicked, pressed[at..].to_vec());
+            // Two rows beside each other can each have got one of the clicks.
+            let both = pressed.iter().position(|e| clicked.contains(e));
+            if self.press.count == 2
+                && let Some(both) = both
+            {
                 let event = EventState::new(Data::None);
-                self.dispatch(&pressed[at..], On::DoubleClick, &event);
+                self.dispatch(&pressed[both.max(at)..], On::DoubleClick, &event);
             }
         }
     }

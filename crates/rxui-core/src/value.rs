@@ -439,6 +439,14 @@ impl Inbox {
             }
         }
     }
+    /// Forgets that somebody woke this thread, unless a writer or a sender waits.
+    #[cfg(target_arch = "wasm32")]
+    fn rest(&self) {
+        let is_empty = |list: &Mutex<Vec<u64>>| list.lock().expect("lock poisoned").is_empty();
+        if is_empty(&self.queued) && is_empty(&self.announced) {
+            self.woken.store(false, Ordering::SeqCst);
+        }
+    }
     /// Notes a sender whose queue was empty.
     pub fn announce(&self, id: u64) {
         self.note(id);
@@ -512,6 +520,16 @@ pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
 pub(crate) fn wake() {
     INBOX.with(|inbox| inbox.wake());
 }
+/// Runs `f`, whose changes need no frame.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn without_wake<R>(f: impl FnOnce() -> R) -> R {
+    let was_woken = INBOX.with(|inbox| inbox.woken.swap(true, Ordering::SeqCst));
+    let result = f();
+    if !was_woken {
+        INBOX.with(|inbox| inbox.rest());
+    }
+    result
+}
 /// Whether a writer, a sender or a timer waits for a frame.
 pub(crate) fn is_written() -> bool {
     INBOX.with(|i| i.woken.load(Ordering::SeqCst))
@@ -561,12 +579,7 @@ pub(crate) fn receive(budget: Duration) {
     react::settle();
     // Changes that a handler made just now are done, so they need no other frame.
     #[cfg(target_arch = "wasm32")]
-    INBOX.with(|inbox| {
-        let is_empty = |list: &Mutex<Vec<u64>>| list.lock().expect("lock poisoned").is_empty();
-        if is_empty(&inbox.queued) && is_empty(&inbox.announced) {
-            inbox.woken.store(false, Ordering::SeqCst);
-        }
-    });
+    INBOX.with(|inbox| inbox.rest());
 }
 
 #[cfg(test)]

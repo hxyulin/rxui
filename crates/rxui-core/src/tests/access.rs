@@ -1717,3 +1717,57 @@ fn a_wrap_container_is_a_group_only_with_a_name() {
     t.frame();
     t.compare_access("one tag less");
 }
+
+struct Locked {
+    text: Value<String>,
+    clicks: Value<u32>,
+    is_locked: Value<bool>,
+}
+impl View for Locked {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().disabled(&self.is_locked).show(|ui| {
+            ui.text_input(&self.text).accessibility_label("Name");
+            ui.button("Save")
+                .on_click(|this, _| this.clicks.update(|n| *n += 1));
+        });
+    }
+}
+#[test]
+fn a_disabled_element_takes_nothing_from_assistive_technology() {
+    let mut t = Test::new(Locked {
+        text: Value::new("Ada".into()),
+        clicks: Value::new(0),
+        is_locked: Value::new(false),
+    });
+    t.start();
+    let input = id(t.reader().named("Name"));
+    let button = id(t.reader().named("Save"));
+    let text = |text: &str| Some(ActionData::Value(text.into()));
+    assert!(t.act(input, Action::SetValue, text("Grace")));
+    assert!(t.act(button, Action::Click, None));
+    t.view.read(|v| v.is_locked.set(true));
+    t.frame();
+    assert!(!t.act(button, Action::Focus, None));
+    assert!(!t.act(input, Action::SetValue, text("Alan")));
+    assert!(!t.act(button, Action::Click, None));
+    let state = t.view.read(|v| (v.text.get(), v.clicks.get()));
+    assert_eq!(state, ("Grace".into(), 1));
+    assert!(t.reader().named("Save").is_disabled());
+}
+#[test]
+fn a_character_that_is_too_long_for_the_protocol_leaves_only_the_value() {
+    let long = format!("a{}", "\u{301}".repeat(200));
+    let mut t = Test::new(Locked {
+        text: Value::new(long.clone()),
+        clicks: Value::new(0),
+        is_locked: Value::new(false),
+    });
+    t.start();
+    let node = t.reader().named("Name");
+    assert_eq!(node.value().as_deref(), Some(&*long));
+    assert!(!node.supports_text_ranges());
+    t.view.read(|v| v.text.set("short".into()));
+    t.frame();
+    assert!(t.reader().named("Name").supports_text_ranges());
+    t.compare_access("a text with usual characters");
+}

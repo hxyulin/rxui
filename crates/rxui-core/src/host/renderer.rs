@@ -242,6 +242,18 @@ impl Renderer {
         scale: f32,
         target: impl Into<Target<'a>>,
     ) -> Result<Option<FrameCounts>, GraphicsError> {
+        self.draw_into(canvas, window, size, scale, |_| Ok(target.into()))
+    }
+    /// Like [`Self::draw`], with a target that is made only for a frame with something new. A
+    /// canvas of a page shows the image that it gave last, also if nothing was drawn to it.
+    pub(super) fn draw_into<'a>(
+        &mut self,
+        canvas: &mut WindowCanvas,
+        window: &mut Window,
+        size: [u32; 2],
+        scale: f32,
+        target: impl FnOnce(&mut Self) -> Result<Target<'a>, GraphicsError>,
+    ) -> Result<Option<FrameCounts>, GraphicsError> {
         // A layer gives the size of an image, which can be older than the size of the window.
         let logical = size.map(|v| v as f32 / scale);
         window.resize(logical, scale);
@@ -267,6 +279,7 @@ impl Renderer {
         if is_same {
             return Ok(None);
         }
+        let mut target = target(self)?;
         (canvas.size, canvas.background) = (size, frame.background);
         std::mem::swap(&mut canvas.draws, &mut canvas.new_draws);
         let frame = Frame {
@@ -277,7 +290,6 @@ impl Renderer {
             },
             ..frame
         };
-        let mut target = target.into();
         #[allow(
             irrefutable_let_patterns,
             reason = "some builds have only the CPU backend"

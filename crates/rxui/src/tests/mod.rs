@@ -5,6 +5,7 @@ mod combobox;
 mod data_places;
 mod dock;
 mod field;
+mod kept;
 mod matcher;
 mod menu;
 mod number_field;

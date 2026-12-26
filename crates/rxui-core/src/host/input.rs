@@ -161,7 +161,9 @@ impl Input {
                     MouseButton::Left => PointerButton::Primary,
                     MouseButton::Right => PointerButton::Secondary,
                     MouseButton::Middle => PointerButton::Middle,
-                    _ => return,
+                    MouseButton::Back => PointerButton::Back,
+                    MouseButton::Forward => PointerButton::Forward,
+                    MouseButton::Other(_) => return,
                 };
                 self.button(window, button, *state == ElementState::Pressed);
                 if self.has_left && self.buttons.is_empty() {

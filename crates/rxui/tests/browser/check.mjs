@@ -2,10 +2,12 @@
 //
 //   npm test                     builds the pages and checks them
 //   node check.mjs [--pictures <folder>] [case]
+//   node check.mjs --tree <view>   prints what a screen reader gets
 //
 // It uses the new headless mode of Chromium, which has no window.
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { cases as accessCases } from "./access.mjs";
 import { build, serve } from "./build.mjs";
 
 const option = (name) => {
@@ -13,6 +15,7 @@ const option = (name) => {
   return at < 0 ? undefined : process.argv.splice(at, 2)[1];
 };
 const pictures = option("--pictures");
+const tree = option("--tree");
 const only = process.argv[2];
 
 /** Runs in the page before its scripts and counts what the host does. */
@@ -60,6 +63,36 @@ class Check {
   }
   run(f, argument) {
     return this.page.evaluate(f, argument);
+  }
+  /**
+   * The accessibility tree of the browser, as `role "name" = value [states]`. This is what it
+   * gives to a screen reader.
+   */
+  async tree() {
+    this.devtools ??= await this.page.context().newCDPSession(this.page);
+    const { nodes } = await this.devtools.send("Accessibility.getFullAXTree");
+    const states = ["checked", "pressed", "expanded", "disabled", "invalid", "level", "live",
+      "selected", "modal", "multiline", "readonly", "valuemin", "valuemax", "sort", "focused"];
+    const plain = ["none", "generic", "StaticText", "InlineTextBox", "LineBreak"];
+    const known = new Map(nodes.map((node) => [node.nodeId, node]));
+    // The browser lists them level by level; readers go from child to child.
+    const inOrder = (node) => [node, ...(node.childIds ?? []).filter((id) => known.has(id))
+      .flatMap((id) => inOrder(known.get(id)))];
+    return inOrder(nodes[0]).filter((node) => !node.ignored).map((node) => {
+      const properties = (node.properties ?? []).filter(({ name, value }) =>
+        states.includes(name) && ![undefined, "false", false].includes(value.value));
+      const { role, name, value, description } = node;
+      return {
+        role: role.value,
+        name: name?.value ?? "",
+        text: [role.value, JSON.stringify(name?.value ?? ""),
+          ...(value ? [`= ${value.value}`] : []),
+          ...(description?.value ? [`(${description.value})`] : []),
+          ...properties.map(({ name, value }) => `${name}:${value.value}`),
+        ].join(" "),
+        plain: plain.includes(role.value),
+      };
+    });
   }
   async click(y, x = 40) {
     const canvas = await this.page.locator("#rxui").boundingBox();
@@ -161,7 +194,8 @@ function equal(what, actual, expected) {
   }
 }
 
-// Name, steps and options. All run with each backend unless `only` names some.
+// Name, steps and options. All run with each backend unless `only` names some. Those with
+// `together` use nothing that other pages share.
 const cases = [
   ["a click reaches the button, and the page is idle after it", async (t) => {
     await t.notBlank();
@@ -174,7 +208,7 @@ const cases = [
   }],
   ["typing and selecting", async (t) => {
     await t.click(FIRST);
-    await t.holder("input");
+    await t.holder("rxui-rxui-field");
     await t.press("End", "a", "B", "Space", "2");
     await t.expect("firstaB 2", "second", 0);
     await t.press("Backspace", "ArrowLeft", "Shift+Home", "x");
@@ -301,6 +335,16 @@ const cases = [
     await t.page.keyboard.up("Tab");
     equal("focus after a held Tab", await t.run(() =>
       ["before", "after"].includes(document.activeElement.id)), false);
+  }],
+  ["a frame without a difference keeps the picture", async (t) => {
+    await t.pause(200);
+    const all = { x: 0, y: 0, width: 400, height: 300 };
+    const before = await t.picture(all);
+    // The window has something to do, and then everything looks as before.
+    await t.run(() => { page.set_first("other"); page.set_first("first"); });
+    await t.pause(200);
+    if (await t.picture(all) !== before) throw new Error("the picture is another one");
+    await t.notBlank();
   }],
   ["code of the page changes a value", async (t) => {
     await t.pause(200);
@@ -459,6 +503,7 @@ const cases = [
     equal("color where nothing is", free, [0, 128, 0]);
     await t.notBlank();
   }, { only: "cpu", query: "&above" }],
+  ...accessCases(equal),
 ];
 
 const { origin, close } = await serve(build());
@@ -469,8 +514,9 @@ try {
     const gpu = backend === "cpu" ? "" : "&gpu";
     const run = async ([name, steps, options = {}]) => {
       if (options.only && options.only !== backend || only && !name.includes(only)) return;
+      const [width, height] = options.viewport ?? [700, 500];
       const context = await browser.newContext({
-        viewport: { width: 700, height: 500 }, deviceScaleFactor: 2, hasTouch: options.touch,
+        viewport: { width, height }, deviceScaleFactor: 2, hasTouch: options.touch,
         permissions: ["clipboard-read", "clipboard-write"],
       });
       try {
@@ -495,10 +541,26 @@ try {
         await context.close();
       }
     };
-    // The clipboard is one for all pages, so these run one after the other.
-    for (const one of cases) await run(one);
+    if (tree) {
+      // Shows what a view is for a screen reader, and checks nothing.
+      if (backend !== "cpu") break;
+      const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+      page.on("console", (message) => console.log(message.text()));
+      await page.goto(`${origin}/?view=${tree}&size=1000x800`);
+      await page.waitForTimeout(700);
+      const all = await new Check(page, backend).tree();
+      console.log(all.filter((node) => node.role !== "InlineTextBox")
+        .map((node) => node.text).join("\n"));
+      break;
+    }
+    // The clipboard is one for all pages, so only cases that say so run at the same time.
+    for (const one of cases) if (!one[2]?.together) await run(one);
+    const rest = cases.filter((one) => one[2]?.together);
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (rest.length) await run(rest.shift());
+    }));
   }
-  if (!only) {
+  if (!only && !tree) {
     // The same dashboard from each backend.
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     const all = [];
