@@ -242,3 +242,34 @@ fn a_text_that_did_not_change_is_not_drawn_again() {
     t.view.peek(|v| v.count.update(|c| *c = 0));
     assert_eq!(t.frame().texts, 0);
 }
+
+/// A text in one style, from a span and from the element.
+struct OneStyle(bool);
+impl View for OneStyle {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let is_span = self.0;
+        for (width, wraps) in [(200., false), (40., false), (60., true)] {
+            let text = ui.text(move |_, out| match is_span {
+                true => out.bold().color(theme::DANGER).push("one style, "),
+                false => out.push("one style, "),
+            });
+            let text = text.width(width);
+            let text = if wraps { text.wrap() } else { text };
+            let text = text.text_align(crate::Align::Center);
+            if !is_span {
+                text.font_weight(700).color(theme::DANGER);
+            }
+        }
+    }
+}
+#[test]
+fn a_text_in_one_style_looks_like_a_label_with_it() {
+    let picture = |is_span| {
+        let view = Entity::new(OneStyle(is_span));
+        let mut t = TestUi::with_engine(&view, [220., 120.], crate::engine::tests::engine());
+        t.picture(2.)
+    };
+    let [span, label] = [true, false].map(picture);
+    assert_eq!(span.size, label.size);
+    assert!(span.pixels == label.pixels, "the pictures differ");
+}

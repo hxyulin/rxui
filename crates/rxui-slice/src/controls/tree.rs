@@ -1,11 +1,11 @@
 //! A list whose rows have other rows inside.
 use super::{
-    rows::{RowKeys, RowSelection, RowText},
+    rows::{RowKeys, RowRule, RowSelection, RowText},
     typed::Typed,
 };
 use crate::{
-    Align, Control, Cx, Derived, DerivedList, ElementRef, Icon, Key, KeyEvent, ListValue, Listener,
-    Modifiers, Role, Row, RowHeight, RowId, RowUi, Ui, Value, derive, theme,
+    Align, Control, Cx, Derived, DerivedList, ElementRef, Icon, Key, KeyEvent, Listener, Modifiers,
+    Role, Row, RowHeight, RowId, RowUi, Ui, Value, derive, theme,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -155,8 +155,42 @@ impl<T: 'static, K: Hash + Eq + Clone + 'static> TreeState<T, K> {
     ///
     /// A change of the list goes through all nodes again. Opening a node only goes through those
     /// that show.
+    ///
+    /// `nodes` is a [`ListValue`](crate::ListValue) or a [`DerivedList`]. So a filter for the tree is a
+    /// [`ListValue::derive_list`](crate::ListValue::derive_list). It keeps the nodes around those that fit, because a node without
+    /// its parent moves to the top. [`Self::replace_open`] opens them:
+    ///
+    /// ```
+    /// # use rxui_slice::{ListValue, Row, Value, controls::TreeState};
+    /// # use std::collections::HashSet;
+    /// struct File {
+    ///     path: &'static str,
+    ///     parent: Option<&'static str>,
+    /// }
+    /// let files = ListValue::from([
+    ///     File { path: "src", parent: None },
+    ///     File { path: "src/a.rs", parent: Some("src") },
+    ///     File { path: "docs", parent: None },
+    /// ]);
+    /// let query = Value::new(String::from("a.rs"));
+    /// let fitting = files.derive_list(move |rows| {
+    ///     let mut kept = HashSet::new();
+    ///     // Here, each node comes after its parent.
+    ///     for at in (0..rows.len()).rev() {
+    ///         let file = &rows[at];
+    ///         if query.with(|query| file.path.contains(&**query)) || kept.contains(file.path) {
+    ///             kept.extend(file.parent);
+    ///             kept.insert(file.path);
+    ///         }
+    ///     }
+    ///     rows.retain(|file| kept.contains(file.path));
+    /// });
+    /// let tree = TreeState::new(&fitting, |file| file.path, |file| file.parent);
+    /// tree.replace_open(["src"]);
+    /// assert_eq!(tree.rows().len(), 2);
+    /// ```
     pub fn new(
-        nodes: &ListValue<T>,
+        nodes: impl Into<DerivedList<T>>,
         key: impl Fn(&T) -> K + 'static,
         parent: impl Fn(&T) -> Option<K> + 'static,
     ) -> Self {
@@ -165,11 +199,12 @@ impl<T: 'static, K: Hash + Eq + Clone + 'static> TreeState<T, K> {
     /// Like [`Self::new`], for nodes that can be open without having something inside, such as an
     /// empty folder or one whose content is not loaded yet. `is_branch` names them.
     pub fn with_branches(
-        nodes: &ListValue<T>,
+        nodes: impl Into<DerivedList<T>>,
         key: impl Fn(&T) -> K + 'static,
         parent: impl Fn(&T) -> Option<K> + 'static,
         is_branch: impl Fn(&T) -> bool + 'static,
     ) -> Self {
+        let nodes = nodes.into();
         let open: Value<HashSet<K>> = Value::new(HashSet::new());
         let links =
             nodes.derive(move |nodes| Same(Rc::new(Links::new(nodes, &key, &parent, &is_branch))));
@@ -255,6 +290,7 @@ pub struct Tree<V: 'static, T: 'static, K: 'static> {
     propose: Option<Listener<(K, bool)>>,
     open: Option<Listener<RowId>>,
     text: Option<RowText<T>>,
+    rule: Option<RowRule<T>>,
 }
 /// Shows the nodes of a [`TreeState`]. `f` writes the content of a row, to the right of the mark
 /// that opens it. Only the rows near the visible ones exist, as in [`Ui::list`].
@@ -306,6 +342,7 @@ pub fn tree<V: 'static, T: 'static, K: Hash + Eq + Clone + 'static>(
         propose: None,
         open: None,
         text: None,
+        rule: None,
     }
 }
 impl<V: 'static, T: 'static, K: Hash + Eq + Clone + 'static> Tree<V, T, K> {
@@ -322,6 +359,12 @@ impl<V: 'static, T: 'static, K: Hash + Eq + Clone + 'static> Tree<V, T, K> {
     /// is chosen instead.
     pub fn selection(mut self, selection: impl Into<RowSelection>) -> Self {
         self.selection = Some(selection.into());
+        self
+    }
+    /// Names the rows that the user can choose, such as all but headings of groups. See
+    /// [`RowUi::selectable_by`]. The keys go past the others, so they do not open or close them.
+    pub fn selectable_by(mut self, condition: impl Fn(&T) -> bool + 'static) -> Self {
+        self.rule = Some(Rc::new(condition));
         self
     }
     /// Gets a node and whether it should open, instead of the state. It calls
@@ -349,6 +392,7 @@ struct Acts<T: 'static, K: 'static> {
     state: TreeState<T, K>,
     selection: Option<RowSelection>,
     propose: Option<Listener<(K, bool)>>,
+    rule: Option<RowRule<T>>,
     list: ElementRef,
 }
 impl<T: 'static, K: Hash + Eq + Clone + 'static> Acts<T, K> {
@@ -372,10 +416,19 @@ impl<T: 'static, K: Hash + Eq + Clone + 'static> Acts<T, K> {
             let active = links.ids.iter().position(|id| *id == active)?;
             links.above(active).find(|above| *above == at)
         });
-        // The active row is no longer visible.
-        if active.is_some() {
+        // The active row is no longer visible. Without this, the list chooses the next one.
+        if active.is_some()
+            && self
+                .state
+                .rows
+                .find(row)
+                .is_some_and(|row| self.can_choose(&row))
+        {
             self.select(row);
         }
+    }
+    fn can_choose(&self, row: &T) -> bool {
+        self.rule.as_ref().is_none_or(|rule| rule(row))
     }
     fn select(&self, row: RowId) {
         if let (Some(selection), Some(row)) = (&self.selection, self.state.rows.find(row)) {
@@ -408,22 +461,31 @@ impl<T: 'static, K: Hash + Eq + Clone + 'static> Acts<T, K> {
             (Key::Enter, None) => return false,
             (Key::Right, Some(true)) => {
                 let next = self.state.rows.position(row).map(|at| at + 1);
-                let rows = &self.state.rows;
-                let is_inside = |at: &usize| {
-                    let next = rows.get(*at).and_then(|row| self.state.node(Row::id(&row)));
-                    next.is_some_and(|next| next.depth > node.depth)
-                };
-                if let Some(next) = next.filter(is_inside) {
-                    self.go(next, cx);
+                let inside = self.state.rows.with(|rows| {
+                    let from = next?;
+                    let is_inside = |row: &&Row<T>| {
+                        let next = self.state.node(Row::id(row));
+                        next.is_some_and(|next| next.depth > node.depth)
+                    };
+                    let mut inside = rows[from..].iter().take_while(is_inside);
+                    Some(from + inside.position(|row| self.can_choose(row))?)
+                });
+                if let Some(inside) = inside {
+                    self.go(inside, cx);
                 }
             }
             (Key::Left, _) if node.depth > 0 => {
                 // The node around it is the closest one above that is less deep.
                 let around = self.state.rows.with(|rows| {
                     let at = rows.iter().position(|r| Row::id(r) == row)?;
+                    let mut depth = node.depth;
                     rows[..at].iter().rposition(|row| {
                         let above = self.state.node(Row::id(row));
-                        above.is_some_and(|above| above.depth < node.depth)
+                        let is_around = above.is_some_and(|above| above.depth < depth);
+                        depth = above
+                            .filter(|_| is_around)
+                            .map_or(depth, |above| above.depth);
+                        is_around && self.can_choose(row)
                     })
                 });
                 if let Some(around) = around {
@@ -443,6 +505,7 @@ impl<V: 'static, T: 'static, K: Hash + Eq + Clone + 'static> Control<V> for Tree
             selection: self.selection.clone(),
             open: self.open.clone(),
             text: self.text,
+            rule: self.rule.clone(),
             typed: ui.keep("typed", Typed::default),
             list: list.clone(),
         };
@@ -450,11 +513,16 @@ impl<V: 'static, T: 'static, K: Hash + Eq + Clone + 'static> Control<V> for Tree
             state: self.state.clone(),
             selection: self.selection.clone(),
             propose: self.propose,
+            rule: self.rule.clone(),
             list: list.clone(),
         });
         let (state, content, open) = (self.state.clone(), self.content, self.open);
         let by_pointer = acts.clone();
+        let (rule, by_reader) = (self.rule, acts.clone());
         let shown = ui.list(&self.state.rows, self.height, |ui| {
+            if let Some(rule) = rule {
+                ui.selectable_by(move |row| rule(row));
+            }
             let node = move |row: &Row<T>| state.node(Row::id(row));
             let [indent, level, expanded, shows, icon] = std::array::from_fn(|_| node.clone());
             let by_mark = by_pointer.clone();
@@ -470,6 +538,7 @@ impl<V: 'static, T: 'static, K: Hash + Eq + Clone + 'static> Control<V> for Tree
                 .accessibility_role(Role::TreeItem)
                 .bind_accessibility_level(move |_, row| level(row).map_or(1, |n| n.depth + 1))
                 .bind_accessibility_expanded(move |_, row| expanded(row).and_then(|n| n.is_open))
+                .on_accessibility_expand(move |_, row, _, _| by_reader.toggle(Row::id(row)))
                 .show(|ui| {
                     ui.block().bind_width(move |_, row| {
                         indent(row).map_or(0., |n| n.depth as f32 * INDENT)

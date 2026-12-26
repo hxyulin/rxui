@@ -1,6 +1,6 @@
 //! The strip of tabs above the pages that it switches.
 use super::options::{GroupState, Keys, Options, group};
-use crate::{Align, Binding, Color, Control, Icon, Listener, Role, Text, Ui, theme};
+use crate::{Align, Binding, Color, Control, Icon, Listener, Role, StandardText, Text, Ui, theme};
 
 /// A strip of tabs, from [`tabs`].
 pub struct Tabs<T: 'static>(Options<T>);
@@ -83,7 +83,7 @@ fn tab<T: Clone + PartialEq + 'static>(ui: &mut Ui<'_, Options<T>>, this: &Optio
                             });
                         if this.close.is_some() {
                             // The keys close the tab too, so it is no Tab stop.
-                            ui.icon_button(Icon::X, "Close")
+                            ui.icon_button(Icon::X, StandardText::Close)
                                 .focusable(false)
                                 .icon_size(12.)
                                 .min_width(16.)

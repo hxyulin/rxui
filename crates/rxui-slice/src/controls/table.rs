@@ -1,6 +1,6 @@
 //! Rows with columns below a row of headers.
 use super::{
-    rows::{RowKeys, RowSelection, RowText, TableRows},
+    rows::{RowKeys, RowRule, RowSelection, RowText, TableRows},
     typed::Typed,
 };
 use crate::{
@@ -8,7 +8,7 @@ use crate::{
     Modifiers, Out, PointerButton, Role, Row, RowHeight, RowId, RowUi, ScrollAxes, ScrollHandle,
     Text, Ui, Value, derive, theme,
 };
-use std::fmt;
+use std::{fmt, rc::Rc};
 
 /// The smallest width that the user can give to a column.
 const MIN: f32 = 40.;
@@ -114,6 +114,7 @@ pub struct Table<V: 'static, R: TableRows, K: 'static> {
     selection: Option<RowSelection>,
     open: Option<Listener<RowId>>,
     text: Option<RowText<R::Item>>,
+    rule: Option<RowRule<R::Item>>,
 }
 /// Shows the rows of a list in columns, below a row of headers. Only the rows near the visible ones
 /// exist, as in [`Ui::list`], which also explains `row_height`.
@@ -181,6 +182,7 @@ pub fn table<V: 'static, R: TableRows, K: Clone + PartialEq + 'static>(
         selection: None,
         open: None,
         text: None,
+        rule: None,
     }
 }
 impl<V: 'static, R: TableRows, K: Clone + PartialEq + 'static> Table<V, R, K> {
@@ -259,6 +261,12 @@ impl<V: 'static, R: TableRows, K: Clone + PartialEq + 'static> Table<V, R, K> {
         self.selection = Some(selection.into());
         self
     }
+    /// Names the rows that the user can choose, such as all but headings of groups. See
+    /// [`RowUi::selectable_by`]. A double click on another row still calls [`Self::on_open`].
+    pub fn selectable_by(mut self, condition: impl Fn(&R::Item) -> bool + 'static) -> Self {
+        self.rule = Some(Rc::new(condition));
+        self
+    }
     /// A double click on a row, or Enter with a [`Self::selection`].
     pub fn on_open(mut self, f: Listener<RowId>) -> Self {
         self.open = Some(f);
@@ -280,6 +288,7 @@ impl<V: 'static, R: TableRows, K: Clone + PartialEq + 'static> Control<V> for Ta
             selection: self.selection.clone(),
             open: self.open.clone(),
             text: self.text,
+            rule: self.rule.clone(),
             typed: ui.keep("typed", Typed::default),
             list: list.clone(),
         };
@@ -307,7 +316,11 @@ impl<V: 'static, R: TableRows, K: Clone + PartialEq + 'static> Control<V> for Ta
             .accessibility_role(Role::Group)
             .show(|ui| {
                 ui.add(head).width(&width);
+                let rule = self.rule;
                 let shown = rows.list(ui, height, |ui| {
+                    if let Some(rule) = rule {
+                        ui.selectable_by(move |row| rule(row));
+                    }
                     let row = ui
                         .row()
                         .fill_width()

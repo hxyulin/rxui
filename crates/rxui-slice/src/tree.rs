@@ -31,6 +31,8 @@ pub(crate) const NONE: u32 = u32::MAX;
 pub(crate) enum Kind {
     Row,
     Column,
+    /// Children side by side, in as many lines as they need.
+    Wrap,
     Stack,
     Label,
     Button,

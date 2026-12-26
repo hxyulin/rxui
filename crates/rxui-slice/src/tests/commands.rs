@@ -350,3 +350,35 @@ fn enter_presses_the_default_button_after_a_click_on_another_one() {
     t.key(Key::Enter);
     assert_eq!(t.read(|f| f.seen.last().copied()), Some("+"));
 }
+
+struct Panes(Command, Command);
+impl View for Panes {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().show(|ui| {
+            ui.row().on_command(&self.0, |_, _| {}).show(|ui| {
+                ui.button("Left");
+            });
+            ui.row().on_command(&self.1, |_, _| {}).show(|ui| {
+                ui.button("Run").on_click(|_, _| {});
+            });
+        });
+    }
+}
+#[test]
+#[cfg(debug_assertions)]
+fn a_command_that_needs_a_focus_says_so() {
+    let save = Command::new("Save").with_shortcut(Key::Char('s').with_command());
+    let run = Command::new("Run");
+    let mut t = TestUi::new(Panes(save, run.clone()), [300., 200.]);
+    t.key(Key::Char('x').with_command());
+    assert_eq!(t.warnings().len(), 0);
+    for _ in 0..2 {
+        assert!(!t.key(Key::Char('s').with_command()));
+    }
+    let warnings = t.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].message.contains("nothing has the focus"));
+    assert!(warnings[0].place.contains("commands.rs"));
+    assert!(!t.window().run_command(&run));
+    assert_eq!(t.warnings().len(), 2);
+}

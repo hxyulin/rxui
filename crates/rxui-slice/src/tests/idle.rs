@@ -85,9 +85,9 @@ const CONTROLS: [(&str, Fill); 24] = [
         ui.add(context_menu(&this.point, &this.menu));
     }),
     ("field", |ui, this| {
-        ui.add(field("Name", |ui| {
+        field("Name").show(ui, |ui| {
             ui.text_input(&this.text);
-        }));
+        });
     }),
     ("menu", |ui, this| {
         ui.button("open").on_click(|this, _| this.on.set(true));
@@ -193,7 +193,8 @@ fn a_window_rests_again_after_its_controls_were_used() {
             t.click_at(at);
             for key in [Key::Other, Key::Down, Key::Right, Key::Tab, Key::Escape] {
                 t.key(key);
-                was_open |= !t.window().tree.popups.is_empty();
+                let popups = &t.window().tree.popups;
+                was_open |= popups.iter().any(|p| !p.spec.is_overlay);
             }
             t.advance(Duration::from_millis(50));
         }

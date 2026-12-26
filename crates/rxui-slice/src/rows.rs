@@ -135,6 +135,8 @@ pub(crate) trait Pull<T> {
     fn position(&self, id: RowId, last: usize) -> Option<usize>;
     /// The rows that should exist now, and no others.
     fn pull(&self, places: &[usize]) -> Vec<Row<T>>;
+    /// A row that does not have to exist after this.
+    fn look(&self, at: usize) -> Row<T>;
 }
 /// What one list has of a source.
 struct Pulls<S: RowSource> {
@@ -180,6 +182,14 @@ impl<S: RowSource> Pull<S::Item> for Pulls<S> {
         let rows: Vec<_> = places.iter().map(pull).collect();
         *known = rows.iter().map(|row| (Row::id(row), row.clone())).collect();
         rows
+    }
+    fn look(&self, at: usize) -> Row<S::Item> {
+        let is_same = self.pulled.get() == Some(self.rows.0.version.get());
+        let id = self.id(at);
+        let known = is_same.then(|| self.known.borrow().get(&id).cloned());
+        known
+            .flatten()
+            .unwrap_or_else(|| Row::new(id, self.rows.0.source.borrow().row(at)))
     }
 }
 

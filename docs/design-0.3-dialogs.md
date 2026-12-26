@@ -96,6 +96,22 @@ inside it goes too.
 | The first button gets the focus | Enter would press "Cancel" or "Delete", whichever comes first |
 | A press on the backdrop closes | It loses what was typed |
 
+## Overlays
+
+```rust,ignore
+ui.overlay(|this, ui| { ui.label(&this.message); })
+    .align_self(Align::End, Align::Start)
+    .margin(16.);
+```
+
+An overlay shows content above everything else in the window, also above popups and dialogs that open later. Toasts are
+one. It can be written anywhere in a view, and takes no room there.
+
+- `align_self` places it in the window, and `margin` is its distance to the edges.
+- The window stays usable around it, and a press on it closes no popup.
+- Tab reaches it after the other elements. A dialog keeps the focus, so above one only the pointer and assistive
+  technology use it.
+
 ## The order of keys
 
 One rule holds for all controls: **the control with the focus uses its keys before the elements

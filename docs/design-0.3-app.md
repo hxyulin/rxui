@@ -182,6 +182,27 @@ cx.set_menus(MenuBar::standard().menu(file));
 - `TestUi::choose_menu` chooses an item by its title.
 - An item that is disabled does not take its key from the elements.
 
+### Texts of RXUI
+
+RXUI has 22 texts of its own, such as "More", "Dismiss", "No results", "Quit {name}" and "Undo". They are English. An
+application gives others once:
+
+```rust,ignore
+App::new("org.example.editor").texts(|text| match text {
+    StandardText::More => "Mehr",
+    StandardText::Quit => "{name} beenden",
+    text => text.english(),
+});
+```
+
+- `cx.set_texts(..)` does the same later, for example after a change of the language. Controls on the screen and the
+  menu bar follow.
+- `{name}` stands for the name of the application.
+- `StandardText::ALL` has all of them, for a test that none was forgotten.
+- An own control can show one: `ui.label(StandardText::More)`.
+
+The names of keys in shortcuts, such as "Ctrl", stay English.
+
 The Dock and the end of a session call `applicationShouldTerminate:`. winit 0.30 has no such method, so the
 host adds it to the class of its delegate.
 
@@ -251,6 +272,26 @@ cx.pick_file(dialog, |this, path, cx| { /* Option<PathBuf> */ });
 - `TestUi::file_dialog` shows what the application asked for, and `TestUi::choose_files` answers.
 - `rfd` shows the dialogs. On Linux it uses the portal of the desktop, or the program `zenity` without one.
 - A browser has no such dialogs in RXUI. The answer there is `None`.
+
+## Addresses and files in other programs
+
+```rust,ignore
+cx.open_url("https://example.org/manual");
+cx.open_file(&self.report);
+cx.reveal_file(&self.report);
+```
+
+- `open_url` opens an address with the browser, or with the program for its scheme. `open_file` opens a file
+  or a folder with the program for its kind. `reveal_file` shows it in the file manager.
+- RXUI checks only that an address has a scheme and no control characters. Each scheme works, and `open_file`
+  can start a program. So an application checks what comes from others.
+- No answer comes back, because the systems tell only that they took the request. RXUI logs what it knows of an
+  error.
+- macOS does it with `NSWorkspace`. Linux uses the portal of the desktop, and `xdg-open` and the file manager
+  without one. Neither goes through a shell.
+- On Wayland, the other program does not always come to the front, because RXUI gives it no activation token.
+- In a browser, only `open_url` works, in a listener for a click or a key. An embedded view opens nothing.
+- `TestUi::opened` has what the application opened. A test opens nothing.
 
 ## Settings of the system
 
@@ -333,7 +374,7 @@ same time as before this work: 35 ms with an integrated GPU and 9 ms on a fast d
 
 | What | How |
 | --- | --- |
-| Opening from a listener, refusing, quitting with several windows, hidden tabs, menus, the clipboard, settings, dialogs for files | Tests with `TestUi` |
+| Opening from a listener, refusing, quitting with several windows, hidden tabs, menus, the clipboard, settings, dialogs for files, addresses and files for other programs | Tests with `TestUi` |
 | A second window that opens later, a panel that moves into it, the button of the title bar, refusing, quitting while a task runs, saved places | `examples/app_window.rs` in GNOME on Wayland and in KWin on Wayland and X11, without a screen, with the CPU and the GPU. A script used the close request of the desktop |
 | A drag from one window to another that opened later, in both directions | A virtual pointer in GNOME on Wayland |
 | "Quit" in the Dock and the end of a session on macOS | A program without a visible window sends itself the events of the system. `tests/macos_quit.rs` |
@@ -342,7 +383,7 @@ same time as before this work: 35 ms with an integrated GPU and 9 ms on a fast d
 
 **Not tried:** visible windows on macOS, so the look of the menus, the Dock itself, the dialogs for files and
 saved places there. A script for a person exists. The portal for files was not there in the desktops without
-a screen, so only its missing was tried. Other browsers than Chromium were not tried.
+a screen, so only its missing was tried. No address or file was opened on a desktop yet. Other browsers than Chromium were not tried.
 
 ## Not part of this
 

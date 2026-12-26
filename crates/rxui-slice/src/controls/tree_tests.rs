@@ -1,6 +1,8 @@
 //! A tree with pointer and keys.
 use super::{RowSelection, TreeState, tree};
-use crate::{ElementRef, Key, ListValue, MultiSelection, Role, Selection, TestUi, Ui, Value, View};
+use crate::{
+    ElementRef, Key, ListValue, MultiSelection, Role, RowUi, Selection, TestUi, Ui, Value, View,
+};
 use std::time::Duration;
 
 struct File {
@@ -248,4 +250,74 @@ fn nodes_can_come_move_and_go() {
     });
     t.settle();
     assert!(!t.has("Snake"));
+}
+
+/// A tree of a list that a filter made, in which nobody can choose the folders.
+struct Filtered {
+    state: TreeState<File, u32>,
+    chosen: Selection,
+}
+impl View for Filtered {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let content = |ui: &mut RowUi<'_, Self, File>| {
+            ui.text(|_, file, out| out.push(&file.name));
+        };
+        ui.add(
+            tree(&self.state, content)
+                .selection(&self.chosen)
+                .selectable_by(|file| !file.is_folder)
+                .search_by(|file| file.name.clone()),
+        );
+    }
+}
+#[test]
+fn a_tree_can_show_a_derived_list_and_skip_nodes() {
+    let folder = |id, parent, name: &str| File {
+        is_folder: true,
+        ..file(id, parent, name)
+    };
+    let files = ListValue::from([
+        folder(0, None, "Alpha"),
+        file(1, Some(0), "Apple"),
+        folder(2, Some(0), "Berries"),
+        file(3, Some(2), "Blueberry"),
+        file(4, None, "Zebra"),
+    ]);
+    let hides = Value::new(false);
+    let shown = {
+        let hides = hides.clone();
+        files.derive_list(move |rows| rows.retain(|file| !hides.get() || file.id != 1))
+    };
+    let state = TreeState::new(&shown, |f| f.id, |f| f.parent);
+    state.replace_open([0, 2]);
+    let chosen = Selection::new();
+    let view = Filtered {
+        state: state.clone(),
+        chosen: chosen.clone(),
+    };
+    let mut t = TestUi::new(view, [300., 200.]);
+    let now = move || {
+        let file = chosen.get().and_then(|id| files.find(id));
+        file.map(|file| file.name.clone()).unwrap_or_default()
+    };
+    t.click("Alpha");
+    assert_eq!(now(), "");
+    t.key(Key::Down);
+    assert_eq!(now(), "Apple");
+    t.key(Key::Down);
+    assert_eq!(now(), "Blueberry");
+    // Both nodes around it cannot be chosen.
+    t.key(Key::Left);
+    assert_eq!(now(), "Blueberry");
+    // Typing goes past them too.
+    t.key(Key::Char('a'));
+    assert_eq!(now(), "Apple");
+    hides.set(true);
+    t.settle();
+    assert!(!t.has("Apple"));
+    assert_eq!(now(), "Blueberry");
+    // The chosen row goes with its folder.
+    state.set_open(0, false);
+    t.settle();
+    assert_eq!(now(), "Zebra");
 }

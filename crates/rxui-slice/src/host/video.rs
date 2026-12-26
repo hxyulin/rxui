@@ -221,7 +221,10 @@ impl fmt::Debug for VideoStream {
     }
 }
 impl VideoStream {
-    /// Makes a stream. `wake` runs on the thread of the writer when a picture waits.
+    /// Makes a stream for a [`Renderer`](super::Renderer) of the application. `wake` runs on the
+    /// thread of the writer when a picture waits.
+    ///
+    /// `id` is a number that no other stream has. Those from 2³¹ on belong to [`stream`].
     pub fn new(id: VideoId, wake: impl Fn() + Send + Sync + 'static) -> (Self, VideoWriter) {
         Self::with(id, None, None, Box::new(wake))
     }
@@ -469,7 +472,8 @@ pub(super) fn take_new(all: &mut Vec<Weak<VideoStream>>) {
 pub fn stream() -> (Rc<VideoStream>, VideoWriter) {
     STUDIO.with_borrow_mut(|studio| {
         studio.count += 1;
-        let id = VideoId(studio.count);
+        // An application that names streams itself starts at a small number.
+        let id = VideoId(1 << 31 | studio.count);
         let (stream, writer) = match &studio.maker {
             Some((maker, wake)) => maker(id, wake()),
             None => VideoStream::new(id, || ()),

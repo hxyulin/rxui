@@ -41,6 +41,7 @@ mod library;
 mod lists;
 mod look;
 mod names;
+mod overlays;
 mod page;
 mod places;
 mod popups;

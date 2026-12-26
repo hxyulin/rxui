@@ -54,6 +54,12 @@ pub(crate) trait RowSet {
     fn ids(&self, range: Range<usize>) -> Vec<RowId>;
     /// The place of a row, which is probably still `last`.
     fn position(&self, id: RowId, last: usize) -> Option<usize>;
+    /// Whether the user can choose all rows.
+    fn can_choose_all(&self) -> bool;
+    /// Whether the user can choose the row at a place, which exists.
+    fn can_choose(&self, at: usize) -> bool;
+    /// The same for a row on the screen.
+    fn can_choose_record(&self, record: u32) -> bool;
     /// Runs a function for assistive technology.
     fn fact(&self, fact: u16, record: u32, out: &mut Out) -> Fact;
     /// The template for row `pulled` of the last pull.
@@ -106,6 +112,8 @@ pub struct RowFns<V: 'static, T> {
     pub(crate) facts: Vec<RowFact<V, T>>,
     /// The first one that is true for a row chooses its template. Without any, it is the last one.
     pub(crate) variants: Vec<RowTest<T>>,
+    /// Whether the user can choose a row. Without it, all of them.
+    pub(crate) can_choose: Option<RowTest<T>>,
 }
 /// Whether a row has a variant.
 pub(crate) type RowTest<T> = Box<dyn Fn(&T) -> bool>;
@@ -117,6 +125,7 @@ impl<V, T> Default for RowFns<V, T> {
             parts: Vec::new(),
             facts: Vec::new(),
             variants: Vec::new(),
+            can_choose: None,
         }
     }
 }
@@ -335,6 +344,22 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             }
             Shown::Source(source) => source.position(id, last),
         }
+    }
+    fn can_choose_all(&self) -> bool {
+        self.fns.can_choose.is_none()
+    }
+    fn can_choose(&self, at: usize) -> bool {
+        let Some(test) = &self.fns.can_choose else {
+            return true;
+        };
+        match &self.list {
+            Shown::List(list) => list.with(|rows| test(&rows[at])),
+            Shown::Source(source) => test(&source.look(at)),
+        }
+    }
+    fn can_choose_record(&self, record: u32) -> bool {
+        let test = self.fns.can_choose.as_ref();
+        test.is_none_or(|test| test(&self.row(record)))
     }
     fn fact(&self, fact: u16, record: u32, out: &mut Out) -> Fact {
         let row = self.row(record);
