@@ -4,11 +4,11 @@ use super::{
     area::Area,
     image::ImageRows,
     kernel,
-    light::{Ink, Light, ONE, part, share},
+    light::{Ink, Light, ONE, Over, part, share},
     ready::Ready,
     scene::{CpuScene, Found, corners, is_cut},
     series::Near,
-    shape::{CornerKey, Corners, Image, Shape, kind, space},
+    shape::{CornerKey, Corners, Image, Plain, Shape, kind, space},
     stroke::{Field, Shares},
     video::{VideoPlace, VideoRows},
 };
@@ -322,10 +322,10 @@ impl Painter {
                         let row = canvas.row(y, x, x + width as i32);
                         match shares {
                             Shares::Fill(shares) => {
-                                kernel::mix_shares(light, row, &fill.light, shares);
+                                kernel::mix_shares(light, row, &fill, shares);
                             }
                             Shares::Line(shares) => {
-                                kernel::mix_shares(light, row, &border.light, shares);
+                                kernel::mix_shares(light, row, &border, shares);
                             }
                             Shares::Both(pairs) => mix_pairs(light, row, [&fill, &border], pairs),
                         }
@@ -333,6 +333,9 @@ impl Painter {
                 );
             }
             Kind::Box | Kind::Shadow => {
+                if let Some(plain) = Plain::new(instance, place) {
+                    return square(light, plain, &fill, area, canvas);
+                }
                 let Some(shape) = Shape::new(instance, place) else {
                     return;
                 };
@@ -365,8 +368,8 @@ impl Painter {
         area: Area,
         canvas: &mut Canvas<'_>,
     ) {
-        if shape.is_square() && shape.border == 0. {
-            square(light, shape, fill, area, canvas);
+        if let Some(plain) = shape.plain() {
+            square(light, plain, fill, area, canvas);
         } else if let Some(corners) = shape.corners() {
             self.cornered(light, &corners, [fill, border], area, canvas);
         } else if shape.is_shadow {
@@ -545,9 +548,9 @@ impl Painter {
                 is_same = (rows[0]..rows[1]).contains(&y);
             }
             let (before, after) = self.shares.split_at((start - left) as usize);
-            kernel::mix_shares(light, canvas.row(y, left, start), &fill.light, before);
+            kernel::mix_shares(light, canvas.row(y, left, start), fill, before);
             kernel::mix_even(light, canvas.row(y, start, end), &fill.light, middle);
-            kernel::mix_shares(light, canvas.row(y, end, right), &fill.light, after);
+            kernel::mix_shares(light, canvas.row(y, end, right), fill, after);
         }
     }
     /// A box with several radii or edges between pixels.
@@ -746,6 +749,8 @@ pub(super) fn glyph_share(ink: &Ink, cover: u8) -> u32 {
 }
 /// Puts a fill and a border above a row, each with a share for each pixel.
 fn mix_pairs(light: &Light, row: &mut [u32], [fill, border]: [&Ink; 2], pairs: &[[u32; 2]]) {
+    // Few pixels have a part of the border. Those of a shadow never do.
+    let mut over = Over::new(light, fill, u32::MAX);
     let mut last = (0, [0; 2]);
     let mut out = 0;
     for (pixel, [inner, outer]) in row.iter_mut().zip(pairs) {
@@ -755,7 +760,7 @@ fn mix_pairs(light: &Light, row: &mut [u32], [fill, border]: [&Ink; 2], pairs: &
         if last != (*pixel, [*inner, *outer]) {
             last = (*pixel, [*inner, *outer]);
             out = match outer {
-                0 => light.mix(*pixel, &fill.light, *inner),
+                0 => over.mix(light, fill, *pixel, *inner),
                 _ => {
                     let layers = [(&fill.light, *inner), (&border.light, *outer)];
                     light.layers(*pixel, layers)
@@ -782,8 +787,10 @@ fn even(light: &Light, ink: &Ink, share: u32, area: Area, canvas: &mut Canvas<'_
         // The pixels above each other are often the same.
         let mut last = 0;
         let mut out = light.mix(last, &ink.light, share);
-        for y in top..bottom {
-            for pixel in canvas.row(y, left, right) {
+        let stride = canvas.stride;
+        let rows = (bottom - top) as usize;
+        for x in left..right {
+            for pixel in canvas.column(x, top).iter_mut().step_by(stride).take(rows) {
                 if *pixel != last {
                     last = *pixel;
                     out = light.mix(last, &ink.light, share);
@@ -799,9 +806,9 @@ fn even(light: &Light, ink: &Ink, share: u32, area: Area, canvas: &mut Canvas<'_
 }
 /// A box without radii and border. Most are bars of a chart or lines, so a part that is narrow has
 /// to cost little.
-fn square(light: &Light, shape: &Shape, fill: &Ink, area: Area, canvas: &mut Canvas<'_>) {
+fn square(light: &Light, plain: Plain, fill: &Ink, area: Area, canvas: &mut Canvas<'_>) {
     let alpha = fill.alpha as f32 / ONE as f32;
-    let [columns, rows] = [shape.bands(0), shape.bands(1)];
+    let [columns, rows] = [plain.bands(0), plain.bands(1)];
     for ([left, right], width) in columns {
         if left == right {
             continue;

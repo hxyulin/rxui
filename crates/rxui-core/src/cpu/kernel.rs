@@ -1,7 +1,7 @@
 //! The loops over pixels that take most of the time.
 use super::{
     Format,
-    light::{Ink, Light, ONE, part},
+    light::{Ink, Light, ONE, Over, part},
     paint::glyph_share,
     simd,
 };
@@ -15,7 +15,8 @@ pub(super) fn mix_even(light: &Light, row: &mut [u32], color: &[u32; 4], share: 
     }
 }
 /// Puts one color with a share for each pixel above a row.
-pub(super) fn mix_shares(light: &Light, row: &mut [u32], color: &[u32; 4], shares: &[u32]) {
+pub(super) fn mix_shares(light: &Light, row: &mut [u32], ink: &Ink, shares: &[u32]) {
+    let mut over = Over::new(light, ink, u32::MAX);
     let mut last = (0, 0);
     let mut out = 0;
     for (pixel, share) in row.iter_mut().zip(shares) {
@@ -24,7 +25,7 @@ pub(super) fn mix_shares(light: &Light, row: &mut [u32], color: &[u32; 4], share
         }
         if last != (*pixel, *share) {
             last = (*pixel, *share);
-            out = light.mix(*pixel, color, *share);
+            out = over.mix(light, ink, *pixel, *share);
         }
         *pixel = out;
     }

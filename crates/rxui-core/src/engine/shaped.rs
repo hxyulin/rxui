@@ -176,7 +176,7 @@ pub(super) fn push_carets(laid: &[rxui_text::LayoutLine], text: &str, out: &mut 
     for (n, line) in laid.iter().enumerate() {
         let next = laid[n + 1..].iter().find_map(first);
         let end = next.unwrap_or(text.len()).max(start);
-        let mut carets = Vec::new();
+        let mut carets = Vec::with_capacity(line.glyphs.len() + 1);
         line_carets(line, &text[start..end], start, &mut carets);
         out.push(CaretLine {
             range: start..end,
@@ -188,7 +188,7 @@ pub(super) fn push_carets(laid: &[rxui_text::LayoutLine], text: &str, out: &mut 
 /// Appends the places of the characters in one line, whose first byte is `first`.
 fn line_carets(line: &rxui_text::LayoutLine, text: &str, first: usize, out: &mut Vec<Caret>) {
     // Start, end, left, right and direction of what is drawn for the same characters.
-    let mut clusters: Vec<(usize, usize, f32, f32, bool)> = Vec::new();
+    let mut clusters: Vec<(usize, usize, f32, f32, bool)> = Vec::with_capacity(line.glyphs.len());
     for glyph in &line.glyphs {
         let (left, right) = (glyph.x, glyph.x + glyph.w);
         match clusters.last_mut() {
@@ -216,22 +216,26 @@ fn line_carets(line: &rxui_text::LayoutLine, text: &str, first: usize, out: &mut
             });
             continue;
         };
-        let mut inside = vec![at];
-        while let Some(more) = characters.next_if(|next| *next < end) {
-            inside.push(more);
-        }
+        // Their places follow when their number is known.
+        let begin = out.len();
+        let more = std::iter::from_fn(|| characters.next_if(|next| *next < end));
+        out.extend(
+            std::iter::once(at)
+                .chain(more)
+                .map(|at| Caret { at, x: 0., end: 0. }),
+        );
         // The first one usually starts the cluster. A mark of its own can come before.
         debug_assert!(start <= at);
         let edge = |part: f32| match rtl {
             true => right - (right - left) * part,
             false => left + (right - left) * part,
         };
+        let inside = &mut out[begin..];
         let count = inside.len() as f32;
-        out.extend(inside.into_iter().enumerate().map(|(n, at)| Caret {
-            at,
-            x: edge(n as f32 / count),
-            end: edge((n + 1) as f32 / count),
-        }));
+        for (n, caret) in inside.iter_mut().enumerate() {
+            caret.x = edge(n as f32 / count);
+            caret.end = edge((n + 1) as f32 / count);
+        }
         last = edge(1.);
     }
 }

@@ -4,7 +4,7 @@ use super::{
     area::{Area, Damage},
     image::{Copies, Shown},
     light::{Ink, Light},
-    shape::{Image, Place, Shape, kind, space},
+    shape::{Image, Place, Plain, Shape, kind, space},
     stroke,
     video::{Picture, VideoPlace},
 };
@@ -321,19 +321,26 @@ impl CpuScene {
     }
     /// The pixels that an instance can change, and whether its picture only moved if its space
     /// moved by whole pixels.
-    #[inline]
+    #[inline(always)]
     fn area_after(&self, instance: &Instance, by: [i32; 2]) -> (Area, bool) {
         let Some(place) = self.places.get(space(instance)) else {
             return (Area::NONE, true);
         };
-        let (area, is_exact) = match kind(instance) {
+        if let Some(area) = Plain::new(instance, place).and_then(|p| p.area_after(by)) {
+            return (area.and(place.clip), true);
+        }
+        self.area_of_any(instance, place, by)
+    }
+    fn area_of_any(&self, instance: &Instance, place: &Place, by: [i32; 2]) -> (Area, bool) {
+        let kind = kind(instance);
+        let (area, is_exact) = match kind {
             Kind::Empty => return (Area::NONE, true),
             Kind::Box | Kind::Shadow | Kind::Gradient | Kind::Image => {
                 match Shape::new(instance, place) {
                     Some(shape) => {
                         let old = || {
                             let old = self.old_place(space(instance));
-                            (kind(instance) != Kind::Image).then(|| Shape::new(instance, old))?
+                            (kind != Kind::Image).then(|| Shape::new(instance, old))?
                         };
                         let is_exact = by == [0; 2] || shape.moves_exactly(by, old);
                         (shape.area(), is_exact)
@@ -399,13 +406,9 @@ impl CpuScene {
         }
         for at in instances.start / CHUNK..=(instances.end - 1) / CHUNK {
             let range = at * CHUNK..((at + 1) * CHUNK).min(self.instances.len());
-            let mut all = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
-            // What draws nothing has no area.
-            for Area([l, t, r, b]) in self.areas[range].iter().filter(|a| a.0[2] > a.0[0]) {
-                let [left, top, right, bottom] = all;
-                all = [left.min(*l), top.min(*t), right.max(*r), bottom.max(*b)];
-            }
-            self.chunks[at] = Area(all).checked();
+            let mut all = Bounds::NONE;
+            self.areas[range].iter().for_each(|area| all.add(area));
+            self.chunks[at] = all.area();
         }
     }
     /// Takes a frame, and collects where it differs from the last one.
@@ -646,28 +649,50 @@ impl CpuScene {
     /// Whether moving pixels saves more than it costs. All that stays at its place in the area
     /// has to be drawn again, and the area of an element without a clip is the whole window.
     fn is_worth(&self, shift: &Shift) -> bool {
-        let mut moving = Area::NONE;
+        let instances = |chunk: usize| {
+            let range = chunk * CHUNK..((chunk + 1) * CHUNK).min(self.instances.len());
+            self.areas[range.clone()].iter().zip(&self.instances[range])
+        };
+        let mut moving = Bounds::NONE;
+        for [first, last] in self.changed_chunks() {
+            for chunk in first as usize..=last as usize {
+                for (area, instance) in instances(chunk) {
+                    if self.moves(space(instance)) {
+                        moving.add(area);
+                    }
+                }
+            }
+        }
+        let moving = moving.area().and(shift.area);
+        let moving = moving.around(moving.moved(shift.by)).and(shift.area);
+        let uncovered = shift.area.pixels() - shift.target().pixels();
         let mut staying = Damage::default();
+        let is_worth = |staying: &Damage| {
+            let cost = staying.areas.iter().map(|a| a.pixels()).sum::<usize>() + uncovered;
+            cost < moving.pixels()
+        };
         for chunk in (0..self.chunks.len()).filter(|&c| self.chunks[c].meets(shift.area)) {
-            for i in chunk * CHUNK..((chunk + 1) * CHUNK).min(self.instances.len()) {
-                let (area, space) = (self.areas[i].and(shift.area), space(&self.instances[i]));
-                if area.is_empty() {
-                } else if self.moves(space) {
-                    moving = moving.around(area);
-                } else if kind(&self.instances[i]) != Kind::Glyph
-                    && is_flat(&self.instances[i], self.old_place(space), shift.area)
+            // A page can have very many instances below a small popup that moves.
+            if !is_worth(&staying) {
+                return false;
+            }
+            for (area, instance) in instances(chunk) {
+                let space = space(instance);
+                if self.moves(space) {
+                    continue;
+                }
+                let area = area.and(shift.area);
+                // What is flat looks the same after a move.
+                if !area.is_empty()
+                    && (kind(instance) == Kind::Glyph
+                        || !is_flat(instance, self.old_place(space), shift.area))
                 {
-                    // It looks the same after a move.
-                } else {
                     staying.add(area);
                     staying.add(area.moved(shift.by).and(shift.area));
                 }
             }
         }
-        let moving = moving.around(moving.moved(shift.by)).and(shift.area);
-        let uncovered = shift.area.pixels() - shift.target().pixels();
-        let cost = staying.areas.iter().map(|a| a.pixels()).sum::<usize>() + uncovered;
-        cost < moving.pixels()
+        is_worth(&staying)
     }
     /// The chunks that can have an instance in a changed space, as ranges in order.
     fn changed_chunks(&self) -> Vec<[u32; 2]> {
@@ -694,7 +719,7 @@ impl CpuScene {
         for (space, _) in &self.old {
             self.homes[*space as usize] = NOWHERE;
         }
-        let mut known = NO_HOME;
+        let by = shift.as_ref().map_or([0; 2], |s| s.by);
         // Without a shift, nothing else matters. The buffer can have become shorter.
         let mut at = 0;
         while at < self.chunks.len() {
@@ -715,40 +740,43 @@ impl CpuScene {
                 continue;
             }
             let range = at * CHUNK..((at + 1) * CHUNK).min(self.instances.len());
+            // Neighbors often have the same space.
+            let (mut last, mut mark) = (usize::MAX, 0);
             for i in range.clone() {
-                let instance = self.instances[i];
-                if kind(&instance) == Kind::Empty {
+                let instance = &self.instances[i];
+                let kind = kind(instance);
+                if kind == Kind::Empty {
                     continue;
                 }
-                let space = space(&instance);
+                let space = space(instance);
+                if space != last {
+                    last = space;
+                    mark = self.marks.get(space).copied().unwrap_or(0);
+                    if mark & mark::CHANGED != 0 {
+                        let [first, last] = &mut self.homes[space];
+                        (*first, *last) = ((*first).min(at as u32), (*last).max(at as u32));
+                    }
+                }
                 let before = self.areas[i];
-                let is_changed = (self.marks.get(space)).is_some_and(|m| m & mark::CHANGED != 0);
-                let by = shift.as_ref().map_or([0; 2], |s| s.by);
-                let (after, is_exact) = match is_changed {
-                    true => self.area_after(&instance, by),
-                    false => (before, true),
-                };
-                self.areas[i] = after;
-                if is_changed {
-                    self.note_home(i, &mut known);
-                }
-                let Some(shift) = shift else {
-                    if is_changed {
+                if mark & mark::CHANGED == 0 {
+                    if let Some(shift) = shift
+                        && before.meets(shift.area)
+                        && !is_flat(instance, &self.places[space], shift.area)
+                    {
+                        damage.add(before.and(shift.area).moved(shift.by).and(shift.area));
                         damage.add(before);
-                        damage.add(after);
                     }
                     continue;
+                }
+                let (after, is_exact) = self.area_after(instance, by);
+                self.areas[i] = after;
+                let Some(shift) = shift else {
+                    damage.add(before);
+                    damage.add(after);
+                    continue;
                 };
-                let moves = self.moves(space);
-                let stays_right = match moves {
-                    true => is_exact,
-                    false => {
-                        !is_changed
-                            && (!before.meets(shift.area)
-                                || is_flat(&instance, &self.places[space], shift.area))
-                    }
-                };
-                if !stays_right {
+                let moves = mark & mark::MOVES != 0;
+                if !(moves && is_exact) {
                     damage.add(before.and(shift.area).moved(shift.by).and(shift.area));
                     damage.add(after);
                     if !moves {
@@ -810,6 +838,22 @@ pub(super) enum Found<'a> {
     Video(VideoId, &'a VideoPlace, u32),
 }
 
+/// The smallest area around many others.
+struct Bounds([i32; 4]);
+impl Bounds {
+    const NONE: Self = Self([i32::MAX, i32::MAX, i32::MIN, i32::MIN]);
+    #[inline(always)]
+    fn add(&mut self, Area([l, t, r, b]): &Area) {
+        // What draws nothing has no area.
+        if r > l {
+            let [left, top, right, bottom] = self.0;
+            self.0 = [left.min(*l), top.min(*t), right.max(*r), bottom.max(*b)];
+        }
+    }
+    fn area(self) -> Area {
+        Area(self.0).checked()
+    }
+}
 /// Makes an area larger by another one, if that adds few pixels. Returns whether it did.
 #[inline]
 fn join(area: &mut Area, other: Area) -> bool {

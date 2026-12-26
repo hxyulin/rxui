@@ -131,14 +131,15 @@ impl Lines {
     fn paragraph_at(&self, at: usize) -> Option<(Found, &Paragraph)> {
         self.all().find(|(found, p)| at <= found.start + p.len)
     }
-    /// Finds the places in the paragraphs of some lines and next to some positions, and forgets
-    /// those of all others.
+    /// Finds the places in the paragraphs of some lines and next to some positions. With `forgets`,
+    /// it forgets those of all others.
     pub fn need(
         &mut self,
         engine: &mut dyn TextEngine,
         text: &str,
         lines: &Range<usize>,
         positions: &[usize],
+        forgets: bool,
     ) {
         let Some(shape) = self.shape else {
             return;
@@ -151,7 +152,9 @@ impl Lines {
             let is_near = line < lines.end && line + p.count > lines.start
                 || carets.iter().any(|caret| caret.abs_diff(index) <= 1);
             if !is_near {
-                p.lines = Vec::new();
+                if forgets {
+                    p.lines = Vec::new();
+                }
             } else if p.lines.is_empty() {
                 let text = &text[start..start + p.len];
                 engine.caret_lines(text, &shape.style, shape.fit(), shape.share, &mut p.lines);
