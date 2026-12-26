@@ -1,7 +1,7 @@
 //! Controls in a real window: inputs, a combobox, a long list with a filter, and a dashboard.
 //!
 //! ```sh
-//! cargo run --release -p rxui-slice --features window --example controls_window
+//! cargo run --release -p rxui --features native --example controls_window
 //! ```
 //!
 //! `--backend cpu` draws without the GPU. `--seconds` stops after this time and prints the
@@ -9,7 +9,7 @@
 //! changes with each frame, and its chart moves ten times a second. With `--list`, there is only
 //! one window with the list, which scrolls by 8 pixels with each frame. `--fullscreen` lets it
 //! cover the screen.
-use rxui_slice::Entity;
+use rxui::Entity;
 
 #[path = "shared/backend.rs"]
 mod backend;
@@ -28,7 +28,7 @@ mod usage;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
-    use rxui_slice::{
+    use rxui::{
         WindowOptions,
         embed::{Report, TestInput, now},
     };
@@ -39,7 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = |title: &str, size| {
         WindowOptions::new(title)
             .size(size)
-            .background(rxui_slice::Color::rgb(23, 26, 33))
+            .background(rxui::Color::rgb(23, 26, 33))
             .fullscreen(has("--fullscreen"))
     };
     if has("--list") {

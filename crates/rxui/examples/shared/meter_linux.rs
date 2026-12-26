@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 use super::Process;
 use crate::usage;
-use rxui_slice::embed::{TestInput, Tester, now};
+use rxui::embed::{TestInput, Tester, now};
 use std::{
     cell::OnceCell,
     fs::File,

@@ -1,7 +1,7 @@
 //! A HUD over generated video with 60 pictures per second from another thread.
 //!
 //! ```sh
-//! cargo run --release -p rxui-slice --features window --example hud_window -- --seconds 30
+//! cargo run --release -p rxui --features native --example hud_window -- --seconds 30
 //! ```
 //!
 //! With `--seconds`, it stops the video after this time, waits five seconds to measure the idle
@@ -18,7 +18,7 @@
 //! To compare versions, `--samples FILE` writes all times to a file in place of the results, and
 //! `--table DIRECTORY` prints a table from such files with names as `video.metal.1`.
 use hud::Hud;
-use rxui_slice::{Entity, Value, Writer};
+use rxui::{Entity, Value, Writer};
 
 #[path = "shared/backend.rs"]
 mod backend;
@@ -37,7 +37,7 @@ mod usage;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
     use meter::{Load, Mover, meter, process};
-    use rxui_slice::{WindowOptions, embed::Report, video::stream};
+    use rxui::{WindowOptions, embed::Report, video::stream};
     use std::{
         sync::{
             Arc,
@@ -96,7 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             meter.report(report);
             // The window opens with an animation of the system.
             if is_table && opened != Some(f64::INFINITY) && meter.is_open() {
-                let now = rxui_slice::embed::now();
+                let now = rxui::embed::now();
                 if now - *opened.get_or_insert(now) > 0.4 {
                     opened = Some(f64::INFINITY);
                     meter.restart();
@@ -157,9 +157,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// The work of the UI thread per frame, without a window and its events.
 #[cfg(target_os = "macos")]
-fn offscreen(rendering: rxui_slice::Rendering) -> Result<(), Box<dyn std::error::Error>> {
+fn offscreen(rendering: rxui::Rendering) -> Result<(), Box<dyn std::error::Error>> {
     use meter::{percentile, thread_usage};
-    use rxui_slice::{
+    use rxui::{
         embed::{Renderer, Window, WindowCanvas, now},
         render::{
             cpu::{CpuTarget, Format},
@@ -178,7 +178,7 @@ fn offscreen(rendering: rxui_slice::Rendering) -> Result<(), Box<dyn std::error:
         ("both", true, true),
     ] {
         // A layer shows the video of the CPU backend, so it draws nothing for a new picture.
-        if rendering != rxui_slice::Rendering::Gpu && has_picture {
+        if rendering != rxui::Rendering::Gpu && has_picture {
             continue;
         }
         let mut renderer = Renderer::new(usage::engine(), rendering)?;
@@ -254,17 +254,13 @@ fn offscreen(rendering: rxui_slice::Rendering) -> Result<(), Box<dyn std::error:
 }
 
 #[cfg(target_os = "linux")]
-fn offscreen(_: rxui_slice::Rendering) -> Result<(), Box<dyn std::error::Error>> {
+fn offscreen(_: rxui::Rendering) -> Result<(), Box<dyn std::error::Error>> {
     Err("the example whole_frame measures this on Linux".into())
 }
 
 /// Sends 60 moving pictures a second, and changes a value for every sixth.
-fn play(
-    video: &rxui_slice::video::VideoWriter,
-    values: &[Writer<String>],
-    seconds: Option<f64>,
-) -> u32 {
-    use rxui_slice::video::Picture;
+fn play(video: &rxui::video::VideoWriter, values: &[Writer<String>], seconds: Option<f64>) -> u32 {
+    use rxui::video::Picture;
     use std::time::{Duration, Instant};
     const WIDTH: usize = 1920;
     const HEIGHT: usize = 1080;

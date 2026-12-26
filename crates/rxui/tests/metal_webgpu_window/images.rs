@@ -1,7 +1,7 @@
 //! Images: all backends draw the same, and a window that changes looks like a new one.
 use super::{SIZE, assert_close, below, engine, show};
 use crate::{pixel, save, screens as all_screens};
-use rxui_slice::{
+use rxui::{
     Color, Entity, Image, ImageFit, ListValue, Theme, Ui, Value, View,
     embed::Window,
     render::{
@@ -309,7 +309,7 @@ fn the_cpu_draws_all_images_that_changed() {
                 target_of(&mut pixels, size, format, (step > 0) as usize),
             )
             .unwrap();
-            let again = rxui_slice::render::scene::Frame {
+            let again = rxui::render::scene::Frame {
                 writes: &[],
                 data: &[],
                 changed_spaces: &[],

@@ -1,5 +1,5 @@
 //! Regression tests for stale.
-use rxui_slice::{embed::Windows, *};
+use rxui::{embed::Windows, *};
 struct Text(Value<String>);
 impl View for Text {
     fn build(&self, ui: &mut Ui<'_, Self>) {

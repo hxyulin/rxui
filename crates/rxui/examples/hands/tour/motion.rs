@@ -1,6 +1,6 @@
 //! Things that move until the system asks for less motion.
 use super::{Check, Checks, open_settings};
-use rxui_slice::{Cx, Entity, Icon, Pose, Spring, Ui, Value, View, theme};
+use rxui::{Cx, Entity, Icon, Pose, Spring, Ui, Value, View, theme};
 use std::time::Duration;
 
 /// Between two movements.

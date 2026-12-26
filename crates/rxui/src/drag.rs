@@ -737,7 +737,7 @@ impl Windows {
         }
     }
     /// Whether the drag is above one of the windows.
-    #[cfg(all(target_os = "linux", feature = "window"))]
+    #[cfg(all(target_os = "linux", feature = "native"))]
     pub(crate) fn has_drag_above(&mut self) -> bool {
         let ids: Vec<_> = self.ids().collect();
         ids.into_iter()

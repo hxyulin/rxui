@@ -1,6 +1,6 @@
 //! Every way to quit asks because of changes that nobody saved.
 use super::{Check, Checks, Record};
-use rxui_slice::{
+use rxui::{
     CloseRequest, Command, Cx, Entity, FileDialog, Key, Menu, MenuBar, MenuItem, TextRole, Ui,
     Value, View, WindowHandle, WindowOptions, theme,
 };

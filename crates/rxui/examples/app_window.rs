@@ -1,7 +1,7 @@
 //! An application with several windows, menus, and changes that nobody saved.
 //!
 //! ```sh
-//! cargo run --release -p rxui-slice --features window --example app_window
+//! cargo run --release -p rxui --features native --example app_window
 //! ```
 //!
 //! What to look at: write into the text and close the window in any way. The window asks first, and
@@ -10,7 +10,7 @@
 //!
 //! `--backend cpu|gpu` selects what draws. With `--listen`, each line of the standard input is a
 //! command, and the answer is the state of the application. A script can play the user that way.
-use rxui_slice::{
+use rxui::{
     CloseRequest, Color, ColorScheme, Command, Cx, Entity, FileDialog, Key, Listener, Menu,
     MenuBar, MenuItem, Movable, Ui, Value, View, WindowHandle, WindowOptions,
 };
@@ -203,7 +203,7 @@ impl View for Document {
                 button(ui, "Quit").on_click(|_, cx| cx.request_quit());
             });
             ui.label(&self.message);
-            ui.label(rxui_slice::derive(system));
+            ui.label(rxui::derive(system));
             ui.when(
                 |this| !this.is_torn.get(),
                 |this, ui| {
@@ -242,7 +242,7 @@ impl View for Document {
 fn button<'u, 'a, V: 'static>(
     ui: &'u mut Ui<'a, V>,
     text: &'static str,
-) -> rxui_slice::Element<'u, Ui<'a, V>, rxui_slice::kinds::Button> {
+) -> rxui::Element<'u, Ui<'a, V>, rxui::kinds::Button> {
     ui.button(text)
         .padding(8.)
         .radius(6.)
@@ -270,7 +270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if backend::has("--listen") {
         let mut first = [true; 8];
         host.on_report(move |report| {
-            if let rxui_slice::embed::Report::Frame { window, .. } = report
+            if let rxui::embed::Report::Frame { window, .. } = report
                 && let Some(is_first) = first.get_mut(window)
                 && std::mem::take(is_first)
             {
@@ -304,7 +304,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let title = document.update(|this, _| {
             let (text, saved) = (this.text.clone(), this.saved.clone());
-            rxui_slice::derive(move || {
+            rxui::derive(move || {
                 let mut title = String::from("Document");
                 if text.get() != saved.get() {
                     write!(title, " (changed)").expect("a String takes everything");

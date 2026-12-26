@@ -1,4 +1,4 @@
-// Runs the web host of the slice in headless Chromium and compares the state of the view.
+// Runs the web host in headless Chromium and compares the state of the view.
 //
 //   npm test                     builds the pages and checks them
 //   node check.mjs [--pictures <folder>] [case]

@@ -103,7 +103,7 @@ impl DockPanel {
     /// its least one:
     ///
     /// ```
-    /// # use rxui_slice::{Entity, Ui, View, controls::DockPanel};
+    /// # use rxui::{Entity, Ui, View, controls::DockPanel};
     /// # struct Log;
     /// # impl View for Log {
     /// #     fn build(&self, _: &mut Ui<'_, Self>) {}

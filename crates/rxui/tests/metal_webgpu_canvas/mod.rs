@@ -1,6 +1,6 @@
 //! The shapes of a canvas look the same on each backend, at the start and after changes.
 use super::{Screen, assert_close, difference, engine, new_screen, pixel, save, screens};
-use rxui_slice::{
+use rxui::{
     Canvas, Color, Entity, Plot, Series, Stroke, Transform, Ui, View,
     embed::Window,
     render::{engine::Engine, text::TextEngine},

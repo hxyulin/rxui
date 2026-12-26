@@ -11,7 +11,7 @@ mod system;
 #[path = "meter_macos.rs"]
 mod system;
 
-use rxui_slice::{
+use rxui::{
     embed::{Host, Report, TestInput, now},
     video::Arrival,
 };

@@ -146,7 +146,7 @@ impl Cpu {
     pub fn set_video_below(&mut self, video: VideoId, size: [u32; 2]) {
         self.stock.videos.entry(video).or_default().put_below(size);
     }
-    #[cfg(all(test, feature = "window"))]
+    #[cfg(all(test, feature = "native"))]
     pub(crate) fn video_count(&self) -> usize {
         self.stock.videos.len()
     }

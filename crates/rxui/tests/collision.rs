@@ -1,5 +1,5 @@
 //! Regression tests for collision.
-use rxui_slice::*;
+use rxui::*;
 #[test]
 fn collision() {
     // IDs start at one on each thread. Exercise both the original signature and

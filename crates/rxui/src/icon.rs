@@ -30,7 +30,7 @@ const MOST: usize = FILL as usize - 1;
 /// are two units wide in a box of 24 by 24.
 ///
 /// ```
-/// use rxui_slice::{Icon, Ui, Value, View};
+/// use rxui::{Icon, Ui, Value, View};
 ///
 /// struct Bar(Value<bool>);
 /// impl View for Bar {
@@ -65,7 +65,7 @@ impl Icon {
     /// always differs.
     ///
     /// ```
-    /// use rxui_slice::Icon;
+    /// use rxui::Icon;
     /// use std::sync::LazyLock;
     ///
     /// static PROBE: LazyLock<Icon> =

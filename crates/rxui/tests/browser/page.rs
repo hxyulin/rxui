@@ -1,7 +1,7 @@
 //! The page of the browser check and of the measurements in a browser: views, and functions that
 //! tell the scripts their state. `check.mjs` builds, serves and drives it.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-use rxui_slice::{
+use rxui::{
     Canvas, Color, ElementRef, Gradient, Image, KeyCode, ListValue, Plot, Series, Stroke, Ui,
     Value, View,
 };
@@ -173,7 +173,7 @@ impl View for Native {
 #[cfg(target_arch = "wasm32")]
 mod page {
     use super::{Form, Grid, Native, Rows, Shapes};
-    use rxui_slice::{
+    use rxui::{
         ElementRef, Entity, ListValue, Rendering, Sender, Series, Value,
         web::{WebApp, WebCanvas, WebError, log_panics},
     };
@@ -200,11 +200,9 @@ mod page {
         log_panics();
         let rendering = if gpu { Rendering::Gpu } else { Rendering::Auto };
         let mut canvas = WebCanvas::new("rxui")
-            .font(include_bytes!(
-                "../fonts/SourceSans3-Regular.otf"
-            ))
-            .theme_mode(rxui_slice::ThemeMode::Dark)
-            .background(rxui_slice::Color::rgb(23, 26, 33))
+            .font(include_bytes!("../fonts/SourceSans3-Regular.otf"))
+            .theme_mode(rxui::ThemeMode::Dark)
+            .background(rxui::Color::rgb(23, 26, 33))
             .rendering(rendering);
         if above {
             canvas = canvas.above_page();

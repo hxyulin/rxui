@@ -1,4 +1,4 @@
-//! Measures a dock without a GPU: `cargo run --release -p rxui-slice --example docking_cost`.
+//! Measures a dock without a GPU: `cargo run --release -p rxui --example docking_cost`.
 //!
 //! The numbers are thousands of CPU instructions, the median of many steps. As in `core_cost`,
 //! a stand-in for text looks up glyphs of a fixed width, so shaping, the backend and the GPU
@@ -7,7 +7,7 @@
 #[path = "shared/usage.rs"]
 mod usage;
 
-use rxui_slice::{
+use rxui::{
     Entity, Key, PointerButton, TestUi, Ui, Value, View,
     controls::*,
     embed::FrameCounts,

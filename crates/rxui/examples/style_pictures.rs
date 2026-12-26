@@ -1,7 +1,7 @@
 //! Draws a page in all looks with the CPU and Metal into PNG files.
 //!
 //! ```sh
-//! cargo run -p rxui-slice --example style_pictures -- folder
+//! cargo run -p rxui --example style_pictures -- folder
 //! ```
 #[cfg(target_os = "macos")]
 #[cfg(target_os = "macos")]
@@ -13,7 +13,7 @@ mod style_page;
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use rxui_slice::{Density, Theme, render::engine::Engine};
+    use rxui::{Density, Theme, render::engine::Engine};
     use std::path::PathBuf;
 
     let folder = PathBuf::from(
@@ -43,7 +43,7 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod draw {
     use super::{states_page::States, style_page::Page};
-    use rxui_slice::{
+    use rxui::{
         Density, Entity, Key, PointerButton, Theme, View,
         embed::Window,
         render::{
@@ -179,7 +179,7 @@ mod draw {
 #[cfg(target_os = "macos")]
 mod contrast {
     use super::{draw, style_page::picture};
-    use rxui_slice::{Canvas, Color, Shadow, Ui, View, render::engine::Engine, theme};
+    use rxui::{Canvas, Color, Shadow, Ui, View, render::engine::Engine, theme};
 
     const SIZE: [f32; 2] = [340., 60.];
     #[derive(Clone, Copy)]

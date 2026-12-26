@@ -1,6 +1,6 @@
 //! The themes, the density, and the system that switches to dark.
 use super::{Check, Checks, open_settings};
-use rxui_slice::{
+use rxui::{
     Align, ColorScheme, Cx, Density, Entity, Icon, TextRole, ThemeMode, Ui, Value, View, theme,
 };
 
@@ -184,7 +184,7 @@ impl View for Looks {
         });
     }
 }
-fn chosen(is_chosen: bool) -> rxui_slice::Color {
+fn chosen(is_chosen: bool) -> rxui::Color {
     match is_chosen {
         true => theme::ACCENT,
         false => theme::BORDER,

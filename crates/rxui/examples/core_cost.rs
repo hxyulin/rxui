@@ -1,11 +1,11 @@
-//! Measures the core without a GPU: `cargo run --release -p rxui-slice --example core_cost`.
+//! Measures the core without a GPU: `cargo run --release -p rxui --example core_cost`.
 //!
 //! The numbers are thousands of CPU instructions per frame, the median of all frames. They
 //! contain setting the values, bindings, layout and writing the scene, with a stand-in for text
 //! that only looks up glyphs of a fixed width. Shaping, the backend and the GPU driver are
 //! not included.
 #![allow(unsafe_code, reason = "counts instructions and memory of this program")]
-use rxui_slice::{
+use rxui::{
     Entity, ListValue, Ui, Value, View,
     embed::{FrameCounts, Window},
     render::{

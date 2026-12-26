@@ -1,6 +1,6 @@
 //! A text area with input methods, undo and the clipboard, and labels whose text can be selected.
 use super::{Check, Checks};
-use rxui_slice::{Entity, Ui, Value, View, theme};
+use rxui::{Entity, Ui, Value, View, theme};
 
 pub const CITIES: [&str; 2] = ["Bergen 4.2 °C", "Lisbon 17.9 °C"];
 

@@ -87,7 +87,7 @@ pub(crate) fn end(key: u64) {
 /// it, such as an open document, keeps [`Self::into_task`] with it:
 ///
 /// ```
-/// # use rxui_slice::{Cx, Entity, Task, Value};
+/// # use rxui::{Cx, Entity, Task, Value};
 /// struct Editor {
 ///     open: Vec<(Value<String>, Task)>,
 ///     is_changed: bool,

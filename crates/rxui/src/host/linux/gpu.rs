@@ -19,7 +19,7 @@ pub(in crate::host) struct Gpu {
     pub backend: WebGpu,
 }
 impl Gpu {
-    /// Uses the GPU whose name contains `RXUI_SLICE_GPU`, or the one that the system prefers.
+    /// Uses the GPU whose name contains `RXUI_GPU`, or the one that the system prefers.
     pub fn new() -> Result<Self, WebGpuError> {
         Self::with_instance(wgpu::Instance::default())
     }
@@ -55,7 +55,7 @@ impl Gpu {
     }
     fn with_instance(instance: wgpu::Instance) -> Result<Self, WebGpuError> {
         let no_gpu = |error: &dyn std::fmt::Display| WebGpuError::Gpu(error.to_string());
-        let adapter = match std::env::var("RXUI_SLICE_GPU") {
+        let adapter = match std::env::var("RXUI_GPU") {
             Ok(name) => pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY))
                 .into_iter()
                 .find(|adapter| adapter.get_info().name.contains(&name))

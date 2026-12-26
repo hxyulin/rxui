@@ -79,7 +79,7 @@ const _: () = assert!(size_of::<Span>() == 12);
 /// Writes a part of a text with a style of its own; see [`Out::bold`].
 ///
 /// ```
-/// # use rxui_slice::{theme, Out};
+/// # use rxui::{theme, Out};
 /// # use std::fmt::Write;
 /// # fn text(out: &mut Out) -> std::fmt::Result {
 /// out.push("Saved ")?;

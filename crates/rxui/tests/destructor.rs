@@ -1,5 +1,5 @@
 //! Regression tests for destructor.
-use rxui_slice::*;
+use rxui::*;
 use std::{sync::mpsc, time::Duration};
 struct Packet(Option<Writer<Packet>>);
 impl PartialEq for Packet {

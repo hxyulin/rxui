@@ -1,13 +1,13 @@
 //! All backends with an offscreen target. That of the CPU has two pictures in turn, as a window.
 //!
-//! `RXUI_SLICE_GPU` is a part of the name of the GPU to use. `RXUI_SLICE_BACKENDS` has the names
+//! `RXUI_GPU` is a part of the name of the GPU to use. `RXUI_BACKENDS` has the names
 //! of the backends to measure, with commas between them.
 #![allow(dead_code, reason = "not every example needs all of it")]
 #[cfg(target_os = "macos")]
-use rxui_slice::render::metal::{Metal, MetalScene, OffscreenTexture};
+use rxui::render::metal::{Metal, MetalScene, OffscreenTexture};
 #[cfg(feature = "wgpu")]
-use rxui_slice::render::webgpu::{WebGpu, WebGpuScene};
-use rxui_slice::{
+use rxui::render::webgpu::{WebGpu, WebGpuScene};
+use rxui::{
     render::{
         cpu::{Cpu, CpuScene, CpuTarget, Format},
         engine::Engine,
@@ -68,7 +68,7 @@ impl Gpu {
             #[cfg(feature = "wgpu")]
             "wgpu",
         ];
-        let chosen = std::env::var("RXUI_SLICE_BACKENDS").ok();
+        let chosen = std::env::var("RXUI_BACKENDS").ok();
         let is_chosen =
             |name: &&str| (chosen.as_ref()).is_none_or(|c| c.split(',').any(|c| c == *name));
         all.into_iter().filter(is_chosen).collect()
@@ -171,11 +171,11 @@ impl Gpu {
     }
 }
 
-/// The same device as in 0.2, or the one in `RXUI_SLICE_GPU`.
+/// The same device as in 0.2, or the one in `RXUI_GPU`.
 #[cfg(feature = "wgpu")]
 fn device() -> (wgpu::Device, wgpu::Queue) {
     let instance = wgpu::Instance::default();
-    let adapter = match std::env::var("RXUI_SLICE_GPU") {
+    let adapter = match std::env::var("RXUI_GPU") {
         Ok(name) => {
             let all = instance.enumerate_adapters(wgpu::Backends::PRIMARY);
             (pollster::block_on(all).into_iter())

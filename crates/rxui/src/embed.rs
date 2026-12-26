@@ -5,7 +5,7 @@
 //! readers, the clipboard of the system, and popups outside of the picture.
 //!
 //! ```
-//! use rxui_slice::{
+//! use rxui::{
 //!     Entity, PointerButton, Ui, Value, View,
 //!     embed::{Embedded, Painter},
 //!     render::{cpu::{CpuTarget, Format}, engine::Engine},
@@ -45,7 +45,7 @@
 //! panel.pointer_released(PointerButton::Primary);
 //! assert_eq!(count.get(), 1);
 //! ```
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
 pub use crate::host::{
     GraphicsError, Host, Refresh, Renderer, Report, Stopper, Target, TestInput, Tester,
     WindowCanvas, now,

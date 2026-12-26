@@ -123,7 +123,7 @@ pub struct Table<V: 'static, R: TableRows, K: 'static> {
 /// height, it is as high as its rows.
 ///
 /// ```
-/// use rxui_slice::{ListValue, Selection, TestUi, Ui, Value, View, controls::*};
+/// use rxui::{ListValue, Selection, TestUi, Ui, Value, View, controls::*};
 ///
 /// struct File {
 ///     name: String,

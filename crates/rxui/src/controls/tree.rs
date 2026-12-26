@@ -161,7 +161,7 @@ impl<T: 'static, K: Hash + Eq + Clone + 'static> TreeState<T, K> {
     /// its parent moves to the top. [`Self::replace_open`] opens them:
     ///
     /// ```
-    /// # use rxui_slice::{ListValue, Row, Value, controls::TreeState};
+    /// # use rxui::{ListValue, Row, Value, controls::TreeState};
     /// # use std::collections::HashSet;
     /// struct File {
     ///     path: &'static str,
@@ -299,7 +299,7 @@ pub struct Tree<V: 'static, T: 'static, K: 'static> {
 /// goes to the node around it. The other keys are those of a list.
 ///
 /// ```
-/// use rxui_slice::{ListValue, Selection, TestUi, Ui, View, controls::*};
+/// use rxui::{ListValue, Selection, TestUi, Ui, View, controls::*};
 ///
 /// struct Folder {
 ///     path: &'static str,
@@ -327,7 +327,7 @@ pub struct Tree<V: 'static, T: 'static, K: 'static> {
 /// let mut t = TestUi::new(Files { folders, chosen: Selection::new() }, [400., 300.]);
 /// assert!(!t.has("src/host"));
 /// t.click("src");
-/// t.key(rxui_slice::Key::Right);
+/// t.key(rxui::Key::Right);
 /// assert!(t.has("src/host"));
 /// ```
 pub fn tree<V: 'static, T: 'static, K: Hash + Eq + Clone + 'static>(

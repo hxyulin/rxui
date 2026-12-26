@@ -1,6 +1,6 @@
 //! A touchpad above a long list, and above an area with both axes that contains another list.
 use super::{Check, Checks};
-use rxui_slice::{
+use rxui::{
     Canvas, Entity, ListValue, ScrollAxes, ScrollHandle, Ui, Value, View, WheelPhase, derive, theme,
 };
 use std::{

@@ -21,7 +21,7 @@ pub struct Match {
 /// result for the same inputs.
 ///
 /// ```
-/// use rxui_slice::controls::{Match, Matcher};
+/// use rxui::controls::{Match, Matcher};
 /// /// Keeps labels that start with the query, case-sensitively.
 /// struct Prefix;
 /// impl Matcher for Prefix {
@@ -54,7 +54,7 @@ pub trait Matcher: 'static {
 /// lowercase form.
 ///
 /// ```
-/// use rxui_slice::controls::{FuzzyMatcher, Matcher};
+/// use rxui::controls::{FuzzyMatcher, Matcher};
 /// let theme = FuzzyMatcher.score("thm", "theme.rs").unwrap();
 /// let main = FuzzyMatcher.score("thm", "src/the_main.rs").unwrap();
 /// assert!(theme.score > main.score);

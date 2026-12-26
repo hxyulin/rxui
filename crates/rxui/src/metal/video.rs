@@ -113,7 +113,7 @@ impl Video {
         Ok(video)
     }
     /// A stream with a picture of somebody else.
-    #[cfg(feature = "window")]
+    #[cfg(feature = "native")]
     pub fn with(lent: Lent) -> Self {
         Self {
             size: lent.size,

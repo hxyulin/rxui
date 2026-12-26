@@ -1,6 +1,6 @@
 //! Five things that VoiceOver says.
 use super::{Check, Checks, check};
-use rxui_slice::{
+use rxui::{
     Align, Binding, Control, Entity, Icon, ListValue, Role, Selection, Ui, Value, View, theme,
 };
 
@@ -38,7 +38,7 @@ impl<V: 'static> Control<V> for Checkbox {
                                 .align_self(Align::Center, Align::Center)
                                 .bind_color(|this| match this.on.get() {
                                     true => theme::ACCENT_TEXT,
-                                    false => rxui_slice::Color::NONE,
+                                    false => rxui::Color::NONE,
                                 });
                         });
                     ui.label(this.label);
@@ -90,7 +90,7 @@ impl Voice {
             off: checks.judged("off", "Press Cmd+F5 again. VoiceOver is off."),
         };
         let (wraps, name, city) = (page.wraps.clone(), page.name.clone(), page.city.clone());
-        let city = rxui_slice::derive(move || city.get());
+        let city = rxui::derive(move || city.get());
         let page = Entity::new(page);
         page.update(|_, cx| {
             cx.on_change(&wraps, |this: &mut Self, _, _| {

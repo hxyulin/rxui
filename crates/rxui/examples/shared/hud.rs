@@ -1,5 +1,5 @@
 //! A HUD for the examples.
-use rxui_slice::{Align, Color, Ui, Value, View};
+use rxui::{Align, Color, Ui, Value, View};
 
 /// Eight panels with a shadow, a bar of 13 cells and six numbers.
 pub struct Hud {
@@ -61,7 +61,7 @@ fn panel(ui: &mut Ui<'_, Hud>, health: &Value<String>) {
         .border(0.75)
         .border_color(Color::rgba(128, 153, 182, 90))
         .background(Color::rgba(14, 22, 34, 231))
-        .shadow(rxui_slice::Shadow::new(Color::rgba(0, 0, 0, 120)).blur(8.))
+        .shadow(rxui::Shadow::new(Color::rgba(0, 0, 0, 120)).blur(8.))
         .show(|ui| {
             let label = ui.label(health).font_size(22.).font_weight(600).tabular();
             label.width(200.).height(28.);

@@ -9,7 +9,7 @@ pub struct Disclosure {
 /// A header that opens and closes what is below it. This is only the header:
 ///
 /// ```
-/// # use rxui_slice::{Ui, Value, View, controls::disclosure};
+/// # use rxui::{Ui, Value, View, controls::disclosure};
 /// # struct Page { more: Value<bool> }
 /// # impl View for Page {
 /// #     fn build(&self, ui: &mut Ui<'_, Self>) {

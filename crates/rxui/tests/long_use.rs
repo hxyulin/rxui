@@ -1,6 +1,6 @@
 //! A program that opens and closes the same things for days needs no more memory for it.
 #![allow(unsafe_code, reason = "counts the memory of this program")]
-use rxui_slice::{ListValue, Menu, MenuItem, TestUi, Ui, Value, View, WindowId, controls::*};
+use rxui::{ListValue, Menu, MenuItem, TestUi, Ui, Value, View, WindowId, controls::*};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -152,7 +152,7 @@ fn windows() {
     let (mut t, shared) = page();
     let first = t.current();
     stays_flat(|i| {
-        let view = rxui_slice::Entity::new(Second(shared.clone()));
+        let view = rxui::Entity::new(Second(shared.clone()));
         let id: WindowId = t.open(&view, [400., 600.]);
         t.switch_to(id);
         use_controls(&mut t, &shared, i);

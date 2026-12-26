@@ -1,5 +1,5 @@
 //! Measures what a frame of a running animation costs beside other elements:
-//! `cargo run --release -p rxui-slice --example animation_cost`.
+//! `cargo run --release -p rxui --example animation_cost`.
 //!
 //! The numbers are thousands of CPU instructions, the median of all frames: of the core, and then of
 //! each backend without the wait for the GPU.
@@ -25,7 +25,7 @@ mod measure {
         gpu::Gpu,
         usage::{self, instructions},
     };
-    use rxui_slice::{Color, Entity, Spring, Ui, Value, View, embed::Window};
+    use rxui::{Color, Entity, Spring, Ui, Value, View, embed::Window};
     use std::time::Duration;
 
     const SIZE: [u32; 2] = [900, 520];

@@ -100,7 +100,7 @@ pub const GAP: f32 = 1e30;
 /// A color of your own, or one of the [`theme`](crate::theme) by its name.
 ///
 /// ```
-/// use rxui_slice::{Color, theme};
+/// use rxui::{Color, theme};
 /// const ORANGE: Color = Color::hex(0xff8800);
 /// assert_eq!(ORANGE, Color::rgb(255, 136, 0));
 /// let pale = ORANGE.with_alpha(0.5);
@@ -127,7 +127,7 @@ impl Color {
     /// there, this is a share of that. The result still follows the theme:
     ///
     /// ```
-    /// use rxui_slice::{Theme, theme};
+    /// use rxui::{Theme, theme};
     /// let pale = theme::ACCENT.with_alpha(0.);
     /// assert_eq!(Theme::dark().color(pale)[3], 0.);
     /// ```
@@ -190,7 +190,7 @@ pub struct Space {
     /// Scale of positions and sizes.
     pub scale: f32,
     /// Multiplies the alpha of each instance. Instances that overlap show through each other;
-    /// a group that must not do that needs a layer of its own, which the slice leaves out.
+    /// a group that must not do that needs a layer of its own, which RXUI leaves out.
     pub opacity: f32,
     /// Left, top, right and bottom of the visible area, in logical pixels of the window.
     pub clip: [f32; 4],

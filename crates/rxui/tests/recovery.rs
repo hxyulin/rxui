@@ -1,5 +1,5 @@
 //! Regression tests for recovery.
-use rxui_slice::*;
+use rxui::*;
 struct Rows(ListValue<u32>, Value<bool>);
 impl View for Rows {
     fn build(&self, ui: &mut Ui<'_, Self>) {

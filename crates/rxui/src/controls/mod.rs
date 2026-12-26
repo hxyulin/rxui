@@ -5,7 +5,7 @@
 //! as its own code, so it does not build if a control uses something else.
 //!
 //! ```
-//! use rxui_slice::{Ui, Value, View, controls::*};
+//! use rxui::{Ui, Value, View, controls::*};
 //! struct Settings {
 //!     wrap: Value<bool>,
 //!     size: Value<f32>,

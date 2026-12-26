@@ -5,7 +5,7 @@
     unused_imports,
     reason = "not every example needs all of it"
 )]
-use rxui_slice::render::engine::Engine;
+use rxui::render::engine::Engine;
 
 #[cfg(target_os = "macos")]
 mod system {
@@ -151,9 +151,9 @@ pub fn clock(number: i32) -> f64 {
     time[0] as f64 * 1e6 + time[1] as f64 / 1e3
 }
 
-/// An engine with [`font`], or with the installed fonts if `RXUI_SLICE_FONT` is `system`.
+/// An engine with [`font`], or with the installed fonts if `RXUI_FONT` is `system`.
 pub fn engine() -> Engine {
-    if std::env::var("RXUI_SLICE_FONT").is_ok_and(|font| font == "system") {
+    if std::env::var("RXUI_FONT").is_ok_and(|font| font == "system") {
         let mut engine = Engine::new();
         engine.load_system_fonts();
         return engine;
@@ -164,10 +164,10 @@ pub fn engine() -> Engine {
     engine.set_family(family);
     engine
 }
-/// The path of a font of this computer, or the one in `RXUI_SLICE_FONT`, with the name of its family. The
+/// The path of a font of this computer, or the one in `RXUI_FONT`, with the name of its family. The
 /// variable has a path, a colon and the name.
 pub fn font() -> (String, String) {
-    let chosen = std::env::var("RXUI_SLICE_FONT").ok();
+    let chosen = std::env::var("RXUI_FONT").ok();
     let known = [
         ("/System/Library/Fonts/SFNS.ttf", "System Font"),
         (
@@ -179,6 +179,6 @@ pub fn font() -> (String, String) {
     let mut fonts = (chosen.iter().filter_map(|font| font.split_once(':'))).chain(known);
     let (font, family) = fonts
         .find(|(path, _)| std::path::Path::new(path).exists())
-        .expect("no known font, set RXUI_SLICE_FONT to `path:family`");
+        .expect("no known font, set RXUI_FONT to `path:family`");
     (font.to_owned(), family.to_owned())
 }

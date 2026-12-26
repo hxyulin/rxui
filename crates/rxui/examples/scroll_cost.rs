@@ -1,10 +1,10 @@
-//! Measures lists with 100,000 rows: `cargo run --release -p rxui-slice --example scroll_cost`.
+//! Measures lists with 100,000 rows: `cargo run --release -p rxui --example scroll_cost`.
 //!
 //! The numbers are thousands of CPU instructions, the median of all frames. They contain the
 //! event or the change and the whole frame of the core, with a stand-in for text. The bytes are
 //! those that the window needs for each row, without the data of the application.
 #![allow(unsafe_code, reason = "counts instructions and memory of this program")]
-use rxui_slice::{
+use rxui::{
     Entity, LazyList, ListValue, RowHeight, RowSource, RowUi, Ui, View,
     embed::Window,
     render::{

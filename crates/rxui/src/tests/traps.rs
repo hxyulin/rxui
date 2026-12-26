@@ -1,4 +1,4 @@
-//! Mistakes that trial applications made with an earlier version of the slice. The tests use only
+//! Mistakes that trial applications made with an earlier version of the API. The tests use only
 //! what that version had too, so they can show that it fails.
 use super::Test;
 use crate::{Key, Ui, Value, View};

@@ -370,7 +370,7 @@ mod tests {
             ("SFNS.ttf", ".SF NS"),
             ("SFNSItalic.ttf", ".SF NS"),
             ("SF-Pro-Text-Bold.otf", "SF Pro Text"),
-            ("Ubuntu[wdth,wght].ttf", "Ubuntu"),
+            ("Ubuntu[width,wght].ttf", "Ubuntu"),
             ("Ubuntu-R.ttf", "Ubuntu"),
             ("DejaVuSans.ttf", "DejaVu Sans"),
             ("Helvetica Neue.TTC", "Helvetica Neue"),

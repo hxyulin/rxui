@@ -86,4 +86,3 @@ without optimization. Of this, 0.12 to 0.14 s is Cargo when nothing changed.
 A Rust `dylib` works only with the exact compiler and features it was built with, and it is
 larger because it exports everything. We may offer it as a `dynamic` feature for development, as
 Bevy does. Applications ship statically linked.
-

@@ -3,8 +3,8 @@
 This page is the reference of the finished API. Someone who has read only this page should be able to write an
 application.
 
-Everything on it is built in `crates/rxui-slice` with these names, except what is under
-[Not built yet](#not-built-yet). The crate has the name `rxui_slice` until it replaces `rxui`.
+Everything on it is built in `crates/rxui` with these names, except what is under
+[Not built yet](#not-built-yet).
 
 ## The ideas
 
@@ -132,7 +132,7 @@ fn a_task_can_be_added() {
 example of the crate, `examples/tasks.rs`. Four more programs show a form that checks its fields (`sign_up`), a list
 with a search, details and undo (`contacts`), a dialog with own controls (`settings`), and a chart with numbers from
 a thread (`monitor`). Their
-tests run with `cargo test -p rxui-slice --all-features`.
+tests run with `cargo test -p rxui --all-features`.
 
 ## Naming rules
 

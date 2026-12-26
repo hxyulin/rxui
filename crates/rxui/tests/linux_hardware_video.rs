@@ -2,10 +2,10 @@
 //!
 //! This needs a Wayland session and the main thread, so it only runs with
 //! `RXUI_TEST_NATIVE_WINDOW=1`. It shows a window for a moment.
-#[cfg(not(all(target_os = "linux", feature = "window")))]
+#[cfg(not(all(target_os = "linux", feature = "native")))]
 fn main() {}
 
-#[cfg(all(target_os = "linux", feature = "window"))]
+#[cfg(all(target_os = "linux", feature = "native"))]
 fn main() {
     if std::env::var("RXUI_TEST_NATIVE_WINDOW").as_deref() != Ok("1") {
         println!("skipped, set RXUI_TEST_NATIVE_WINDOW=1 to run");
@@ -15,9 +15,9 @@ fn main() {
     println!("ok");
 }
 
-#[cfg(all(target_os = "linux", feature = "window"))]
+#[cfg(all(target_os = "linux", feature = "native"))]
 mod linux {
-    use rxui_slice::{
+    use rxui::{
         App, Entity, Ui, View, WindowOptions,
         embed::Report,
         video::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix, Picture, VideoError, stream},

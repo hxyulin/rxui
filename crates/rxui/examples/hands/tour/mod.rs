@@ -13,7 +13,7 @@ mod writing;
 
 pub use check::{Check, Checks};
 pub use record::Record;
-use rxui_slice::{Align, Cx, Entity, Icon, TextRole, Ui, Value, View, theme};
+use rxui::{Align, Cx, Entity, Icon, TextRole, Ui, Value, View, theme};
 use std::{fmt, rc::Rc, time::Instant};
 
 /// A step of the tour.

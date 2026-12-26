@@ -1,6 +1,6 @@
 # Accessibility in RXUI 0.3
 
-Status: built and tested in `crates/rxui-slice`, with the limits [below](#limits). The code is in
+Status: built and tested in `crates/rxui`, with the limits [below](#limits). The code is in
 `src/access.rs` and `src/access/`, and that of the host in `src/host/access.rs`.
 
 This page completes two sentences of the [design](design-0.3.md): roles and names are in the

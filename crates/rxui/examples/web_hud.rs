@@ -1,7 +1,7 @@
 //! The HUD over a video of the page, which is an element below the canvas.
 //!
 //! ```sh
-//! node crates/rxui-slice/tests/browser/serve.mjs
+//! node crates/rxui/tests/browser/serve.mjs
 //! ```
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code, unused_imports))]
 
@@ -10,7 +10,7 @@ mod hud;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    use rxui_slice::{
+    use rxui::{
         Entity,
         web::{WebCanvas, log_panics},
     };
@@ -31,9 +31,7 @@ fn main() {
     }
     change.forget();
     WebCanvas::new("app")
-        .font(include_bytes!(
-            "../tests/fonts/SourceSans3-Regular.otf"
-        ))
+        .font(include_bytes!("../tests/fonts/SourceSans3-Regular.otf"))
         .above_page()
         .spawn(|| Entity::new(hud));
 }

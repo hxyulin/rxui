@@ -1,7 +1,7 @@
 //! One entity in two windows, and a panel that goes from one window to the other.
 //!
 //! ```sh
-//! cargo run --release -p rxui-slice --features window --example two_windows
+//! cargo run --release -p rxui --features native --example two_windows
 //! ```
 //!
 //! What to look at: write into the note and press "Move". The panel is in the other window at once,
@@ -15,7 +15,7 @@
 //! leaves out the panel. `--moves N` moves the panel N times a second, with and without its dialog,
 //! and fails if anything stayed behind. On Linux, `--decoder "PROGRAM FILE"` shows the pictures of
 //! a hardware decoder without a copy, see `shared/decoder.c`.
-use rxui_slice::{
+use rxui::{
     Color, ElementRef, Entity, Movable, Task, Ui, Value, View, WindowEvent, video::VideoStream,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
@@ -124,7 +124,7 @@ impl View for Panel {
 }
 impl Panel {
     /// One step of `--moves`.
-    fn next(&mut self, cx: &mut rxui_slice::Cx<'_, Self>) {
+    fn next(&mut self, cx: &mut rxui::Cx<'_, Self>) {
         let (count, lost) = self.moves.get();
         // A dialog has the focus while it is open, and gives it back.
         let is_lost = !self.is_asked.get() && !self.has_focus.get();
@@ -138,7 +138,7 @@ impl Panel {
 fn button<'u, 'a, V: 'static>(
     ui: &'u mut Ui<'a, V>,
     text: &'static str,
-) -> rxui_slice::Element<'u, Ui<'a, V>, rxui_slice::kinds::Button> {
+) -> rxui::Element<'u, Ui<'a, V>, rxui::kinds::Button> {
     ui.button(text)
         .padding(8.)
         .radius(6.)
@@ -204,7 +204,7 @@ impl View for Counter {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
-    use rxui_slice::{WindowOptions, embed::Report, video::stream};
+    use rxui::{WindowOptions, embed::Report, video::stream};
     use std::cell::RefCell;
 
     meter::start();
@@ -303,8 +303,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 /// Sends 60 pictures a second with a moving wave.
-fn play(video: &rxui_slice::video::VideoWriter) {
-    use rxui_slice::video::Picture;
+fn play(video: &rxui::video::VideoWriter) {
+    use rxui::video::Picture;
     #[cfg(target_os = "linux")]
     if let Some(command) = backend::value("--decoder") {
         if let Err(error) = decoder::play(video, &command, true, |_| true) {

@@ -1,6 +1,6 @@
 //! A screen like that of one large dashboard application: navigation, tools, cards, charts, a
 //! table with states, tabs, and content above other content.
-use rxui_slice::{Align, Color, Justify, ListValue, Role, Selection, Ui, Value, View};
+use rxui::{Align, Color, Justify, ListValue, Role, Selection, Ui, Value, View};
 
 const BACK: Color = Color::rgba(16, 18, 23, 255);
 const CARD: Color = Color::rgba(27, 30, 38, 255);
@@ -174,7 +174,7 @@ fn card(ui: &mut Ui<'_, Dashboard>, card: &Card, shadow: f32) {
                 .padding(12.)
                 .gap(6.)
                 .radius(8.)
-                .shadow(rxui_slice::Shadow::new(Color::rgba(0, 0, 0, color)).blur(shadow * 2.))
+                .shadow(rxui::Shadow::new(Color::rgba(0, 0, 0, color)).blur(shadow * 2.))
                 .clip()
                 .border(1.)
                 .border_color(LINE)

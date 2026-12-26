@@ -29,7 +29,7 @@ enum Opening {
 /// the menu, Right and Left open and close a submenu, and Enter and Space choose.
 ///
 /// ```
-/// use rxui_slice::{Menu, MenuItem, TestUi, Ui, Value, View, controls::*};
+/// use rxui::{Menu, MenuItem, TestUi, Ui, Value, View, controls::*};
 ///
 /// #[derive(Default)]
 /// struct Page {

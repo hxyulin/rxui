@@ -1,6 +1,6 @@
 //! One page with the ready-made controls in their states.
 use crate::controls::*;
-use rxui_slice::*;
+use rxui::*;
 
 pub const SIZE: [f32; 2] = [860., 740.];
 

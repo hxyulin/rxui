@@ -1,6 +1,6 @@
 //! What a table, a tree, menus, a toolbar and toasts cost.
 use super::{LIVE, median, usage::instructions};
-use rxui_slice::{
+use rxui::{
     Entity, ListValue, Menu, MenuItem, Row, Selection, Ui, Value, View,
     controls::*,
     embed::Window,
@@ -90,7 +90,7 @@ fn records() -> Records {
         chosen: Selection::new(),
     }
 }
-fn cell(column: usize, row: &Record, out: &mut rxui_slice::Out) -> std::fmt::Result {
+fn cell(column: usize, row: &Record, out: &mut rxui::Out) -> std::fmt::Result {
     match column {
         0 => write!(out, "{}", row.number),
         1 => write!(out, "{}", row.level.get()),
@@ -186,7 +186,7 @@ fn items(on: &Value<bool>) -> impl Iterator<Item = MenuItem> {
 /// Rows with texts in one style, with the fonts of the system. Styles should cost little more than
 /// a plain text.
 fn styled_cells() {
-    type Fill = fn(&str, &mut rxui_slice::Out) -> std::fmt::Result;
+    type Fill = fn(&str, &mut rxui::Out) -> std::fmt::Result;
     let kinds: [(&str, Fill); 4] = [
         ("plain", |text, out| out.push(text)),
         ("one color", |text, out| out.color(theme::DANGER).push(text)),

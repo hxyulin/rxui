@@ -25,7 +25,7 @@ body:
       label: Reproduction
       description: >-
         The smallest view that shows the problem, or the example and steps that
-        trigger it, such as `cargo run -p rxui --example gallery --features native`.
+        trigger it, such as `cargo run -p rxui --example tasks`.
       render: rust
     validations:
       required: true

@@ -1,9 +1,9 @@
 # RXUI 0.3 design
 
-Status: agreed and tried. The core and the ready-made controls work in `crates/rxui-slice`. The tools and the move of `rxui`
-to this core are open.
+Status: agreed and built in `crates/rxui`. The tools, the examples and the documents of 0.2 have not moved yet. See
+[what is open](design-0.3-open.md).
 
-These parts have a page of their own. "Built" means that it works in the slice and has tests.
+These parts have a page of their own. "Built" means that it works and has tests.
 
 | Page | Content | State |
 | --- | --- | --- |
@@ -27,6 +27,7 @@ These parts have a page of their own. "Built" means that it works in the slice a
 | [Migration](design-0.3-migration.md) | Moving an application from 0.2 | Proposal |
 | [Tools](design-0.3-tools.md) | Hot reload, inspecting, profiling | Designed |
 | [Other languages](design-0.3-bindings.md) | C++ and Python | Tried |
+| [What is open](design-0.3-open.md) | What 0.2 had and 0.3 does not have yet, and old documents and examples | |
 
 RXUI 0.3 replaces the parts below the view API: change tracking, layout, text layout, painting
 and the GPU layer. It also changes the API: values that elements follow, an own type for each

@@ -36,7 +36,7 @@ pub struct Dock(Settings);
 /// room of the dock.
 ///
 /// ```
-/// use rxui_slice::{Entity, TestUi, Ui, View, controls::*};
+/// use rxui::{Entity, TestUi, Ui, View, controls::*};
 ///
 /// struct Text(&'static str);
 /// impl View for Text {

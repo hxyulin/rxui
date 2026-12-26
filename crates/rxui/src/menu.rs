@@ -91,7 +91,7 @@ impl fmt::Debug for MenuItem {
 }
 impl MenuItem {
     /// Runs the item without a window.
-    #[cfg(all(target_os = "macos", feature = "window"))]
+    #[cfg(all(target_os = "macos", feature = "native"))]
     pub(crate) fn run(&self) {
         if let Some(run) = self.run.as_ref().filter(|_| !self.is_disabled.now()) {
             run.call(());
@@ -329,7 +329,7 @@ impl MenuBar {
 
 /// Shows the menus again when a command has another key or something else handles it, or when a
 /// check mark changes.
-#[cfg(all(target_os = "macos", feature = "window"))]
+#[cfg(all(target_os = "macos", feature = "native"))]
 fn follow(menus: &MenuBar) {
     thread_local! {
         static FOLLOWER: RefCell<Option<crate::Entity<()>>> = const { RefCell::new(None) };
@@ -424,7 +424,7 @@ impl<V: 'static> Cx<'_, V> {
     /// function.
     ///
     /// ```
-    /// use rxui_slice::{Command, Cx, Key, Menu, MenuBar, MenuItem, TestUi, Ui, Value, View};
+    /// use rxui::{Command, Cx, Key, Menu, MenuBar, MenuItem, TestUi, Ui, Value, View};
     ///
     /// struct Page {
     ///     has_grid: Value<bool>,
@@ -453,7 +453,7 @@ impl<V: 'static> Cx<'_, V> {
     /// assert!(!t.read(|page| page.has_grid.get()));
     /// ```
     pub fn set_menus(&mut self, menus: MenuBar) {
-        #[cfg(all(target_os = "macos", feature = "window"))]
+        #[cfg(all(target_os = "macos", feature = "native"))]
         follow(&menus);
         let old = MENUS.replace(Some(menus));
         IS_NEW.set(true);

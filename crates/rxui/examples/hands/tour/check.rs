@@ -1,6 +1,6 @@
 //! The things to try in a step.
 use super::Record;
-use rxui_slice::{Icon, Live, Ui, Value, theme};
+use rxui::{Icon, Live, Ui, Value, theme};
 use std::{fmt::Display, rc::Rc, sync::LazyLock};
 
 static OPEN: LazyLock<Icon> = LazyLock::new(|| {

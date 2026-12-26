@@ -75,7 +75,10 @@ thread_local! {
 /// The host reads the settings when something uses them for the first time. So an application that
 /// does not need them pays nothing.
 #[cfg_attr(
-    not(any(feature = "window", all(target_arch = "wasm32", feature = "web"))),
+    not(any(
+        all(any(target_os = "macos", target_os = "linux"), feature = "native"),
+        all(target_arch = "wasm32", feature = "web")
+    )),
     allow(dead_code, reason = "only hosts know the system")
 )]
 pub(crate) fn on_first_use(start: impl FnOnce(&Value<SystemState>, bool) + 'static) {
@@ -123,7 +126,7 @@ impl<V: 'static> Ui<'_, V> {
     /// What the user set in the system.
     ///
     /// ```
-    /// use rxui_slice::{ColorScheme, SystemState, TestUi, Ui, View};
+    /// use rxui::{ColorScheme, SystemState, TestUi, Ui, View};
     ///
     /// struct Page;
     /// impl View for Page {

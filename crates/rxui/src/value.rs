@@ -53,7 +53,7 @@ impl<T> Followed for Inner<T> {
 /// `Rc` differs here. To compare the content, write `a.get() == b.get()`.
 ///
 /// ```
-/// use rxui_slice::Value;
+/// use rxui::Value;
 /// let (a, b) = (Value::new(1), Value::new(1));
 /// assert!(a == a.clone() && a != b);
 /// assert!(a.get() == b.get());
@@ -519,7 +519,10 @@ pub(crate) fn is_written() -> bool {
         || animation::is_due()
 }
 /// How often [`receive`] ran.
-#[cfg(any(feature = "window", all(target_arch = "wasm32", feature = "web")))]
+#[cfg(any(
+    all(any(target_os = "macos", target_os = "linux"), feature = "native"),
+    all(target_arch = "wasm32", feature = "web")
+))]
 pub(crate) fn received() -> u32 {
     RECEIVED.get()
 }

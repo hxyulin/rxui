@@ -1,6 +1,6 @@
 //! What a window shows only while the user does something: chosen rows, scroll bars, selected text,
 //! a tooltip, popups, and a drag above a dock.
-use rxui_slice::{
+use rxui::{
     Align, AnySelection, Entity, ListValue, MultiSelection, ScrollBars, Selection, Ui, Value, View,
     controls::*, theme,
 };

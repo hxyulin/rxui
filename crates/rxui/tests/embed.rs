@@ -1,5 +1,5 @@
 //! Views inside of another program, without a window.
-use rxui_slice::{
+use rxui::{
     Color, Entity, PointerButton, TestUi, Ui, Value, View,
     embed::{Embedded, Painter},
     render::{
