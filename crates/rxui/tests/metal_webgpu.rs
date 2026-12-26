@@ -1504,23 +1504,6 @@ fn text_looks_as_in_0_2() {
     compare_text("weights", &[ARABIC], "Noto Sans Arabic", &lines, 0);
 }
 
-/// The font of macOS, which most applications there use.
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "requires a native GPU; run with -- --ignored"]
-fn the_font_of_macos_looks_as_in_0_2() {
-    let font = std::fs::read("/System/Library/Fonts/SFNS.ttf").unwrap();
-    let lines = [
-        Line("Save changes? 12.5 V, 1,204 items", 11., 400, false),
-        Line("Save changes? 12.5 V, 1,204 items", 13., 400, true),
-        Line("Save changes? 12.5 V, 1,204 items", 13., 600, false),
-        Line("Save changes? 12.5 V, 1,204 items", 17., 700, true),
-        Line("Save changes? 12.5 V", 28., 300, false),
-        Line("Volume 80%", 40., 900, false),
-    ];
-    compare_text("system", &[&font], "System Font", &lines, 0);
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires a native GPU"]

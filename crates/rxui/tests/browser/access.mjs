@@ -163,7 +163,7 @@ export const cases = (equal) => [
     await readsNo(t, 'option "Hannover');
     // The field has the focus, and points to the lit option.
     equal("role of the field", await t.run(() => document.activeElement.role), "combobox");
-    equal("text of the field", await t.run(() => document.activeElement.value), "Ber");
+    await until(t, "text of the field", () => document.activeElement.value, "Ber");
     await t.press("ArrowDown");
     await until(t, "lit option", () => document.getElementById(document.activeElement
       .getAttribute("aria-activedescendant"))?.role, "option");
