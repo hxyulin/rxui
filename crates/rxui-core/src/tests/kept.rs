@@ -268,29 +268,29 @@ fn a_composition_goes_on_in_a_text_from_elsewhere() {
     t.key(Key::End);
     t.window().composition_changed("ni", 2);
     t.settle();
-    text.set("other".to_owned());
+    text.set("boats".to_owned());
     t.settle();
     // The keys belong to the input method until it is done.
     t.key(Key::Backspace);
-    assert_eq!(text.get(), "other");
+    assert_eq!(text.get(), "boats");
     t.window().text_committed("你");
-    assert_eq!(text.get(), "other你");
+    assert_eq!(text.get(), "boats你");
     t.key(Key::Backspace);
     t.key(Key::Backspace);
-    assert_eq!(text.get(), "othe");
+    assert_eq!(text.get(), "boat");
     // A place outside of the text, and one inside of a character.
     t.window().composition_changed("你好", 100);
     t.window().composition_changed("你好", 1);
     t.settle();
     t.window().text_committed("你好");
-    assert_eq!(text.get(), "othe你好");
+    assert_eq!(text.get(), "boat你好");
     // A disabled input takes nothing, and its unfinished text is gone.
     t.window().composition_changed("ma", 2);
     set(&mut t, 1);
     assert!(!t.window().text_committed("妈"));
     set(&mut t, 0);
-    assert_eq!(text.get(), "othe你好");
-    assert_eq!(t.find(Role::TextInput).text, "othe你好");
+    assert_eq!(text.get(), "boat你好");
+    assert_eq!(t.find(Role::TextInput).text, "boat你好");
 }
 
 #[test]
