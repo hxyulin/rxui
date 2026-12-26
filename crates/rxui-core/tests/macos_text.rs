@@ -142,6 +142,10 @@ mod macos {
             }
         }
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+            // macOS can end one more turn after `exit`.
+            if self.is_done {
+                return;
+            }
             // Events of winit come after the handler that caused them.
             self.step += 1;
             self.run(self.step);
