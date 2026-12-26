@@ -13,6 +13,7 @@ use std::{
 #[path = "access.rs"]
 mod access;
 #[path = "../../examples/code_editor/editor.rs"]
+#[allow(dead_code, reason = "the example has a longer text")]
 mod code_editor;
 // `controls_states.rs` has them as its own.
 use rxui::controls;

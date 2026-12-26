@@ -379,6 +379,10 @@ impl View for Editor {
             });
     }
 }
+pub(crate) fn sample(lines: usize) -> String {
+    let line = |n| format!("    let value_{n} = compute(\"line\", {n}); // the comment of {n}");
+    (1..=lines).map(line).collect::<Vec<_>>().join("\n")
+}
 
 #[cfg(test)]
 #[path = "tests.rs"]

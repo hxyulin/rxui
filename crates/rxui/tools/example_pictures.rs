@@ -61,7 +61,7 @@ fn main() {
     t.write("the");
     save("command-palette", shot(&mut t));
 
-    let text = code_editor::sample(100_000);
+    let text = code_editor::editor::sample(100_000);
     let mut t = start(
         &Entity::new(code_editor::editor::Editor::new(text)),
         [720., 300.],

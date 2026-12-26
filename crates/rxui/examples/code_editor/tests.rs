@@ -1,5 +1,4 @@
 use super::*;
-use crate::sample;
 
 fn open(text: &str) -> TestUi<Editor> {
     let mut t = TestUi::new(Editor::new(text.into()), [600., 400.]);
