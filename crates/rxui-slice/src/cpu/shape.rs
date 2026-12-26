@@ -181,6 +181,10 @@ impl Shape {
     }
     /// The pixels that it can cover.
     pub fn area(&self) -> Area {
+        if self.is_square() {
+            let ([l, t], [r, b]) = (self.low, self.high);
+            return Area::new([l.floor(), t.floor(), r.ceil(), b.ceil()]);
+        }
         let more = if self.is_shadow {
             1. + 3. * self.border
         } else {

@@ -883,7 +883,7 @@ mod tests {
             ..unchanged(&draws, &spaces)
         };
         next(&mut scene, frame);
-        let around = |x, y| Area([x - 1, y - 1, x + 21, y + 21]);
+        let around = |x, y| Area([x, y, x + 20, y + 20]);
         assert_eq!(scene.damage(), [around(150, 30), around(30, 150)]);
         // An instance can leave the draw list without a write.
         next(&mut scene, unchanged(&[Draw::Instances(0..101)], &spaces));
