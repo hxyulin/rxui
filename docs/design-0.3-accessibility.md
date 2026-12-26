@@ -141,7 +141,7 @@ is missing.
 
 ### The cost
 
-Thousands of instructions on an M-series Mac, from the example `core_cost` with the feature
+Thousands of instructions on an M-series Mac, from the tool `core_cost` with the feature
 `accessibility` and one codegen unit. The counter itself takes 6.5 of each number.
 
 | Work | Frame | Update | Nodes |

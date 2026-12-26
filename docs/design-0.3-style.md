@@ -3,7 +3,7 @@
 Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-core`.
 
 This page covers the theme, density, icons, fonts, text with several styles, shadows, gradients and
-borders. `examples/style_pictures.rs` draws all of it with the CPU and with Metal. In light, dark, high contrast
+borders. `tools/style_pictures.rs` draws all of it with the CPU and with Metal. In light, dark, high contrast
 and compact, the two pictures differ by at most 3 of 255.
 
 ## Summary
@@ -48,7 +48,7 @@ Some names say where RXUI itself uses them:
 | `SCRIM` | The window behind a dialog |
 
 Popups, dialogs, hover cards and previews of a drag show only what the application puts into them. They have no
-background of their own.
+background of their own. `raised()` at their outermost element gives them the look of a menu.
 
 The border of the focus of a list or a scroll area is above its content. Otherwise the rows would cover it. With
 `ScrollBars::None` it is below the content, as for other elements.
@@ -142,7 +142,7 @@ The first trial cost up to 5% more when everything was created or changed. There
 - A recorded element grew from 376 to 424 bytes. The list of them is copied when it grows, so it now
   grows in larger steps.
 
-These are thousands of instructions of `examples/core_cost.rs`, the middle of three runs. "Before" is the crate
+These are thousands of instructions of `tools/core_cost.rs`, the middle of three runs. "Before" is the crate
 without this page.
 
 | | Before | With style |
@@ -387,7 +387,7 @@ Several shadows on one box are left out.
 ### Text above video
 
 A sharp copy of the text, as in 0.2, does not make it readable. The copy lies at one side, and the other
-sides of each letter touch the video. `examples/style_pictures.rs` draws white text above a white picture and above a
+sides of each letter touch the video. `tools/style_pictures.rs` draws white text above a white picture and above a
 busy one with many small boxes of random colors. The numbers are the contrast of white with the pixels directly
 beside the letters: the middle and the worst 5%. The usual minimum is 3 for large text and 4.5 for small text.
 

@@ -1,147 +1,81 @@
-# Images and application GPU output
+# Images and video
 
-`Image` is a shared source; `image(source)` describes a placement. Keep handles in
-state or an asset cache, then clone them inside views. Creating a new handle for
-the same bytes gives it a new identity and requires a new upload. Views perform no
-implicit decoding, I/O or GPU work.
+## Images
 
 ```rust
-let source = Image::from_rgba8(width, height, rgba)?;
-image(source.clone()).width(240.).height(160.)
-    .fit(ImageFit::Cover).image_align(0.5, 0.5)
-    .accessibility_label("Landscape photograph")
+use rxui::*;
+
+struct Photo {
+    photo: Value<Option<Image>>,
+}
+
+impl View for Photo {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.image(&self.photo)
+            .fit(ImageFit::Cover)
+            .width(320.)
+            .height(200.)
+            .radius(theme::RADIUS)
+            .accessibility_label("The harbor in the morning");
+    }
+}
+
+let checker = [255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255];
+let image = Image::from_rgba8(2, 2, checker).expect("four bytes for each pixel");
+let view = Entity::new(Photo { photo: Value::new(Some(image)) });
 ```
 
-RGBA sources require nonzero dimensions and exactly width × height × 4 bytes.
-Pixels are straight-alpha sRGB RGBA8. Upload uses an sRGB texture; tints and UI
-colors use linear RGBA. `.image_alpha(ImageAlpha::Premultiplied)` selects already
-premultiplied RGB for custom sources. GPU framebuffer output defaults to
-premultiplied alpha, matching RXUI drawing blending into a transparent destination.
-Shaders that write straight RGB should select Straight explicitly.
+- `Image::from_rgba8(width, height, pixels)` takes pixels. `Image::decode(&bytes)` reads a PNG or JPEG file, and
+  needs the feature `image-decoding`.
+- **Decode in a [task](tasks.md).** An `Image` can go to other threads.
+- An image is a handle, and its pixels never change. For a new picture, set a `Value` to another image.
+- `ImageFit` is `Contain` by default. `Cover` fills the space and cuts, and `Fill` stretches.
+- One pixel of the image is one logical pixel, unless the element has a size.
+- `c.image(..)` draws an image in a [canvas](drawing.md).
 
-The optional `image-decoding` feature adds `Image::decode(&encoded_bytes)` for PNG and JPEG.
-It uses ImageReader's default allocation limits, decodes on the calling thread and converts to
-RGBA8. It performs no file/network I/O. Load/decode large assets with `cx.spawn_blocking`,
-store the resulting handle in the completion, and let normal model invalidation request
-drawing. The decoder does not apply EXIF orientation or ICC color-profile conversion. Other
-formats remain an application concern; they can supply RGBA pixels directly.
+**Limits.** `Image::decode` refuses a picture with more than `Image::MAX_DECODED_PIXELS`, which are 67 million.
+RXUI ignores color profiles and the rotation in the metadata of a photo. An animated file shows its first
+picture.
 
-## Placement and layout
+## Video
 
-One source pixel is one intrinsic logical unit. Explicit sizing is normally
-appropriate for high-DPI UI assets. With one auto dimension, measurement preserves
-the cropped source aspect ratio; two explicit dimensions avoid layout changes
-when a framebuffer changes its backing resolution.
-
-- Contain preserves the aspect ratio and leaves space around the destination.
-- Cover preserves aspect and crops the source to fill the content box.
-- Stretch fills both dimensions independently.
-
-`.image_align(x, y)` uses normalized 0/start, 0.5/center and 1/end alignment.
-`.source_region([u, v, width, height])` restricts the normalized source rectangle
-before fitting. Regions must be finite, nonempty and contained in [0, 1].
-`.filter(ImageFilter::Nearest)` selects pixel-art/unfilterable sampling instead of
-the default Linear. `.tint(...)` accepts literals or theme tokens; it does not
-inherit text color. Fit, tint and sampling changes do not remeasure text or run
-layout. Crop/aspect changes can reflow auto-sized images.
-
-Images are clipped to the element content box, ancestor clips and the caller's
-scissor. The radius of an image element rounds its background and border, but not
-the image. For an image with rounded corners, put it in a container with `.radius(r).clip()`.
-Name meaningful images with `accessibility_label`; decorative icons should use
-`accessibility_hidden(true)`. Image roles do not create pointer or keyboard actions.
-
-## GPU sources
-
-With `rendering`, sources also include:
+A video stream has two ends. The view shows the stream, and a thread sends the pictures:
 
 ```rust
-let a = Image::from_texture(&texture);
-let b = Image::from_view(custom_view, [width, height])?;
-let c = Image::from_framebuffer(&framebuffer);
-// Or retain only its live color source:
-let d = Image::from_sampled(framebuffer.sampled_color());
+use rxui::{video::{Picture, VideoStream}, *};
+use std::rc::Rc;
+
+struct Camera {
+    stream: Rc<VideoStream>,
+}
+
+impl View for Camera {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.video(&self.stream).height(180.);
+    }
+}
+
+let (stream, writer) = video::stream();
+std::thread::spawn(move || {
+    let size = [64, 64];
+    let gray = Picture { size, luma: vec![128; 64 * 64], chroma: vec![128; 64 * 32] };
+    writer.send(gray);
+});
+let camera = Entity::new(Camera { stream });
 ```
 
-GPU sources must belong to UiPainter's graphics device. Textures/views must be
-single-sampled 2D color outputs with TEXTURE_BINDING usage and sampling-compatible
-formats. RXUI drawing validates format/usage/sample requirements; wgpu validates raw
-texture/view device ownership. Managed framebuffer sources return DeviceMismatch
-before constructing their binding. Depth/stencil output and arbitrary storage
-textures require an application shader producing a sampleable color image.
+- A `Picture` has one byte of brightness for each pixel, and two bytes of color for each four pixels. Video decoders
+  call this format NV12.
+- `WindowOptions::video` fills a whole window with a stream, below all elements. The example
+  [`hud`](../crates/rxui/examples/hud.rs) does it.
+- A new picture runs no code of the view.
+- RXUI contains no decoder and plays no sound.
+- `video::stream()` needs the feature `native`.
 
-Texture/raw-view handles retain their original storage. Pixel writes require a
-redraw, without changing identity. A new raw view requires a new Image handle.
-Framebuffer handles instead follow the live resolved output across resize and
-MSAA changes. MSAA output is resolved before sampling. Configure/resize storage
-before UiPainter preparation, then render before the UI pass samples it.
-Suspended output draws nothing and keeps its last intrinsic size; recovery refreshes
-bindings. A newly suspended source has zero intrinsic size until output exists.
-Framebuffer contents must be initialized by a prior submission or earlier pass in
-the current frame. Sampling a texture being written in the same pass is rejected.
+**From a hardware decoder,** a picture can reach the screen without a copy. `writer.import(..)` takes a
+`CVPixelBuffer` on macOS and a dmabuf on Linux, and `writer.show(..)` shows it. `import` returns an error if the
+system cannot show the format. Then copy the picture with `send`.
 
-The application owns rendering policy and the framebuffer rendering owner; RXUI
-holds shared sampling handles. Source handles retain their GPU storage until their
-last reference disappears. The source and element do not submit work or continuously
-redraw by themselves.
+**With the CPU on macOS and Wayland,** a window shows only one stream at a time. Use `Rendering::Gpu` for several.
 
-## Hosting custom graphics
-
-`Application::prepare_graphics` receives a GraphicsPrepareContext with the source
-window, compatible GraphicsContext, WindowMetrics and surface RenderFormat,
-plus mutable AppContext. Create/resize targets, upload changed data, prepare
-pipelines and publish Image handles here. Updates are flushed and reconciled
-before UI GPU preparation. The callback can run during acquisition retries without
-a presentation, so avoid unconditional model mutations. There is no implicit
-`cx.window()` in this callback; use its explicit source-window handle.
-
-`Application::render_graphics` receives the source window, WindowInfo and the host's
-Frame. It records before the UI pass, using the same command encoder and submission:
-
-```rust
-let mut pass = frame.render_to(&mut framebuffer)
-    .clear_color(drawing::wgpu::Color::TRANSPARENT).begin()?;
-// Draw with application-owned renderers.
-```
-
-Drop the pass before the callback returns. The host clears/draws its UI pass and
-finishes/presents the frame. Do not finish the host frame, mutate prepared models,
-or resize sampled sources during recording. A custom host can perform the same
-sequence directly through Ui/UiPainter/RXUI drawing without either Application hook.
-Applications with several windows can key their resources by WindowId and retain
-WindowHandles to prune closed-window resources. Hooks receive no automatic
-per-window resource container. Request redraw on external GPU writes with
-`cx.request_redraw(&window)`; use the runner's continuous policy for animation.
-
-## Caching
-
-Each UiPainter caches uploaded RGBA storage by ImageId and bindings by source,
-filter and alpha encoding. Repeated placements/clones share uploads. Fit, tint,
-layout and scrolling do not upload pixels again. GPU sources have no CPU upload.
-Framebuffer replacement refreshes bindings without changing source identity.
-Removed placements release unused cached resources; `painter.forget(&ui)` releases
-one UI while preserving resources referenced by other prepared UIs. Counters from
-`painter.image_stats()` report cumulative uploads, bytes and binding creations;
-reintroducing an evicted source may upload it again.
-
-Immutable images introduce no idle dimension scan. Live framebuffer placements are checked for
-dimension changes; bindings/storage are checked during GPU preparation. GPU preparation and
-drawing remain O(retained elements), and each image placement is currently an individual draw.
-There is no automatic atlas, hashing of encoded bytes or cache across devices.
-
-Run the standalone examples:
-
-```sh
-cargo run -p rxui --example images_window --features native --locked
-cargo run -p rxui --example framebuffer_window --features native --locked
-```
-
-The first demonstrates shared RGBA assets, fitting, tint, sampling, composed
-buttons and a shared second window. The second owns a 4,096-point offscreen chart,
-updates only changed point data, follows window DPI and toggles supported MSAA.
-Its preparation and render hooks keep UI code independent of GPU resource mutation.
-
-See [the measurements](performance/images.md) for CPU costs.
-
-![Image gallery in the dark theme](images/images-dark-validation.png)
-![Offscreen chart](images/framebuffer-validation.png)
+**In a browser,** put a `<video>` below the canvas, and call `WebCanvas::above_page()`.

@@ -53,6 +53,39 @@ thread_local! {
 ///
 /// A handle inside of the view that it shows keeps both forever. A movable can only move between
 /// windows of the same [`Windows`](crate::Windows). In any other window, it starts anew.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// struct Player;
+///
+/// impl View for Player {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.label("Song");
+///     }
+/// }
+///
+/// struct Page {
+///     player: Movable,
+///     is_large: Value<bool>,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.when(|this| !this.is_large.get(), |this, ui| {
+///             ui.movable(&this.player);
+///         });
+///         ui.when(|this| this.is_large.get(), |this, ui| {
+///             ui.column().padding(80.).show(|ui| {
+///                 ui.movable(&this.player); // the same elements
+///             });
+///         });
+///     }
+/// }
+///
+/// let player = Movable::new(&Entity::new(Player));
+/// let page = Entity::new(Page { player, is_large: Value::new(false) });
+/// ```
 #[derive(Clone)]
 pub struct Movable(Rc<Inner>);
 identity! {

@@ -98,7 +98,7 @@ impl View for Tasks {
             ui.text(|this, out| write!(out, "{} open", this.open.get()));
         });
         ui.dialog(&self.draft, |_, draft, ui| {
-            ui.column().width(320.).padding(16.).gap(8.).show(|ui| {
+            ui.column().raised().width(320.).padding(16.).gap(8.).show(|ui| {
                 draft.read(|draft| {
                     ui.text_input(&draft.name).placeholder("Name");
                 });
@@ -108,7 +108,8 @@ impl View for Tasks {
                     ui.button("Add").default_button().on_click(|this, _| this.add());
                 });
             });
-        });
+        })
+        .backdrop(theme::SCRIM);
     }
 }
 
@@ -129,10 +130,8 @@ fn a_task_can_be_added() {
 ```
 
 `use rxui::*` brings all names of this page, and nothing that only a host or a renderer needs. The program is an
-example of the crate, `examples/tasks.rs`. Four more programs show a form that checks its fields (`sign_up`), a list
-with a search, details and undo (`contacts`), a dialog with own controls (`settings`), and a chart with numbers from
-a thread (`monitor`). Their
-tests run with `cargo test -p rxui --all-features`.
+example of the crate, `examples/tasks.rs`. The [README](../README.md#documents) lists the others. Their tests run with
+`cargo test -p rxui --all-features`.
 
 ## Naming rules
 
@@ -245,13 +244,14 @@ a row takes its height. Along the direction it is as large as its content. `alig
 | Property | Live | Meaning |
 | --- | :---: | --- |
 | `background(color)` | Yes | Also takes a `Gradient::down(top, bottom)` or `Gradient::right(left, right)` |
-| `color(color)` | Yes | Of text and icons |
+| `color(color)` | Yes | Of a text or an icon. On a container it does not reach the texts inside |
 | `border(n)`, `border_color(color)` | Yes | Both are needed |
 | `border_top(n)`, `border_right`, `border_bottom`, `border_left` | | One side. The others then have none |
 | `radius(n)` | Yes | `radii([..])` for each corner |
 | `opacity(f)` | Yes | Of the element with its content |
 | `shadow(shadow)`, `text_shadow(shadow)` | | `Shadow::new(color).offset([x, y]).blur(n).spread(n)`, or `theme::POPOVER_SHADOW` |
 | `hover_background`, `pressed_background`, `focus_border_color` | | The look in a state |
+| `raised()` | | The background, border, corners and shadow of a popup or a dialog, which have no look of their own |
 | `clip()` | | Cuts the content at the edge, and at round corners |
 | `cursor(Cursor::Hand)` | | The pointer above the element |
 
@@ -610,7 +610,7 @@ To ask before a window closes or the application quits, a view adds
 | `.on_command(&command, \|this, cx\| ..)` | An element does it. The one with the focus and those around it come first. Without a focus, only the outermost element of a view gets commands |
 | `.on_command_when(&command, \|this\| bool, ..)` | The same while the condition is true. Else the command is disabled |
 | `ui.button("Save").command(&command)` | Runs it, and is disabled with it |
-| `command.hint()` | The key as a text, for a label |
+| `command.hint()`, `command.shortcut()` | The name with the key, for a tooltip, and only the key |
 | `cx.set_menus(MenuBar::standard().menu(Menu::new("View").item(MenuItem::command(&zoom))))` | The menu bar of macOS |
 | `MenuItem::new(title).on_click(listener)` | An item without a command |
 | `Menu::new("View").heading("Panels")` | A heading above the next items |
@@ -653,6 +653,7 @@ An `Entity`, a `Value` and the other handles stay on the thread of the windows. 
 | `clipboard()`, `copy(text)`, `file_dialog()`, `choose_files(paths)`, `opened()`, `drop_files(paths, x)`, `choose_menu(title)`, `set_system(state)` | The system, without a real one |
 | `request_close()`, `request_quit()`, `has_quit()` | |
 | `window_event(event)`, `wishes()` | What the system reports, and what the view asked of it |
+| `raw_key(event)`, `raw_motion(event)` | Input for `on_raw_key` and `on_raw_motion` |
 | `scroll_in(x, phase, delta)` | A step of a touchpad gesture |
 
 A string finds visible text, and only the text itself. An input, an icon button and all else with a name for
@@ -729,7 +730,6 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | What | Calls |
 | --- | --- |
 | Layout | `ui.grid()`, `ui.divider()` |
-| Pictures from a file | No name yet. `ui.icon` shows an SVG, and `ui.canvas` shows what you draw |
 
 The macro `ui!` is a shorter form of the same calls and is not decided. See
 [Templates](design-0.3-templates.md#the-macro).

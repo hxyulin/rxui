@@ -3,8 +3,8 @@
 
 default_install_hook_types = ["pre-commit", "pre-push"]
 
-# Benchmark inputs and output, and third-party license texts are kept byte for byte.
-exclude = '^(docs/performance/.*\.(csv|log|rs)|crates/rxui/tests/fonts/.*(?:-OFL\.(?:md|txt)|\.(?:otf|ttf)))$'
+# Benchmark inputs and output, texts of tests, and third-party license texts are kept byte for byte.
+exclude = '^(docs/performance/.*\.(csv|log|rs)|crates/rxui-text/fonts/.*-LICENSE|crates/rxui-text/tests/common/scripts\.txt|crates/rxui/tests/fonts/.*(?:-OFL\.(?:md|txt)|\.(?:otf|ttf)))$'
 
 [[repos]]
 repo = "builtin"

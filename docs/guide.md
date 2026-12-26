@@ -1,406 +1,262 @@
-# RXUI guide
+# Guide
 
-This guide builds an application in the order in which you meet the parts: a window, state,
-layout, controls, lists, styling, commands, more windows, background work and tests. Each
-section has one example and a link to the page with the details.
+This guide starts with a counter and ends with an application that has several windows. It needs Rust
+1.98.1 or newer, on macOS or Linux. RXUI has no windows on Microsoft Windows yet.
 
-RXUI needs Rust 1.98.1 or newer. Add it with the `native` feature, which opens windows on
-macOS, Windows and Linux:
+## The first program
 
-```toml
-[dependencies]
-rxui = { version = "0.2", features = ["native"] }
+```sh
+cargo new notes
+cd notes
+cargo add rxui
 ```
 
-The examples in this guide import `rxui::prelude::*`. It has the names that most
-applications use.
+Put this into `src/main.rs`, and start it with `cargo run`:
 
-## A window with a view
+```rust,no_run
+use rxui::*;
 
-A view is a struct that describes the UI for its current state. `Application` runs the
-event loop and opens windows:
+struct Counter {
+    count: Value<i32>,
+}
 
-```rust
-use rxui::prelude::*;
-
-struct Hello { name: String }
-
-impl View for Hello {
-    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        column().padding(24.).gap(12.)
-            .child(label(format!("Hello, {}", self.name)))
-            .child(button("Continue"))
+impl View for Counter {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.row()
+            .padding(16.)
+            .gap(12.)
+            .align(Align::Center)
+            .show(|ui| {
+                ui.button("Less")
+                    .on_click(|this, _| this.count.update(|n| *n -= 1));
+                ui.text(|this, out| write!(out, "{}", this.count.get()));
+                ui.button("More")
+                    .on_click(|this, _| this.count.update(|n| *n += 1));
+            });
     }
 }
 
-fn main() -> Result<(), ApplicationError> {
-    Application::new().run(|cx| {
-        let hello = cx.new(|_| Hello { name: "Ada".into() });
-        cx.open_window(WindowOptions::new().title("Hello").size(480., 320.), hello)?;
-        Ok(())
+fn main() -> Result<(), AppError> {
+    App::new("org.example.counter").run(|cx| {
+        let counter = Entity::new(Counter {
+            count: Value::new(0),
+        });
+        cx.open_window(WindowOptions::new("Counter").size([240., 80.]), &counter);
     })
 }
 ```
 
-`cx.new` stores the struct in the runtime and returns an `Entity<Hello>`, a handle to it.
-`column`, `label` and `button` return elements, and builder methods configure them. Sizes
-are logical pixels, so a window looks the same at every display scale.
+- **The state is a struct.** `Counter` has a number that can change, so the number is in a `Value`.
+- **`build` creates the elements. It runs once.** It does not run again when the number changes.
+- **`ui.text` follows what its function reads.** When `count` changes, only this function runs again.
+- **A listener changes the state.** It gets the struct as `this`.
+- **An `Entity` holds the struct.** The window shows it.
 
-RXUI calls `view` again when the state that it read has changed. It compares the new
-description with the old one, and keeps focus, scroll positions and prepared text of the
-elements that stayed.
+There is one mistake that everybody makes once. `ui.label(self.name.get())` reads the value while `build`
+runs, so the label never changes. Write `ui.label(&self.name)` and pass the value itself. Debug builds log a
+warning when they find such a label.
 
-More: [application](application.md) and [how views are kept](declarative-core.md).
+## A list and an input
 
-## State and listeners
-
-A listener changes the state. `cx.listener` connects a closure to the view that creates it,
-and passes it the current state:
+The next program keeps notes. A note has a title and a text:
 
 ```rust
-use rxui::prelude::*;
+use rxui::*;
 
-struct Counter { value: i32 }
+struct Note {
+    title: Value<String>,
+    text: Value<String>,
+}
 
-impl View for Counter {
-    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        row().padding(24.).gap(12.)
-            .child(label(format!("Count: {}", self.value)))
-            .child(button("Increase").key("increase")
-                .on_click(cx.listener(|this, _, _| this.value += 1)))
+struct Notes {
+    notes: ListValue<Entity<Note>>,
+    title: Value<String>, // of the next note
+}
+
+impl Notes {
+    fn add(&mut self) {
+        let title = self.title.get();
+        if !title.is_empty() {
+            self.notes.push(Entity::new(Note {
+                title: Value::new(title),
+                text: Value::default(),
+            }));
+            self.title.set(String::new());
+        }
+    }
+}
+
+impl View for Notes {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().fill_height().padding(16.).gap(8.).show(|ui| {
+            ui.row().gap(8.).show(|ui| {
+                ui.text_input(&self.title)
+                    .placeholder("New note")
+                    .on_submit(|this, _| this.add())
+                    .fill_width();
+                ui.button("Add")
+                    .bind_disabled(|this| this.title.with(String::is_empty))
+                    .on_click(|this, _| this.add());
+            });
+            ui.list(&self.notes, 36., |ui| {
+                ui.text(|_, note, out| note.read(|note| out.push(&note.title.get())));
+            })
+            .fill_height();
+        });
     }
 }
 ```
 
-After the listener returns, RXUI evaluates every view that read the changed entity. You do
-not send a notification.
+- **`ui.row()` and `ui.column()` place their children.** `fill_width()` takes the space that is left.
+- **`ui.text_input` writes into its value.** No listener is necessary.
+- **Most properties can follow a value.** `disabled(..)` takes a value, and `bind_disabled(..)` takes a function.
+- **`ListValue` is a list that rows can follow.** The function of `ui.list` describes one row, and runs once
+  for all rows. What belongs to a row comes as the argument `note`.
+- **`ui.list` scrolls,** and only the visible rows have elements. So it can have a million rows.
 
-- **Shared state.** Clone an `Entity<T>` to give several views the same data. Read it with
-  `entity.read(cx)` and change it with `entity.update(cx, |value, cx| ...)`. A view that
-  reads it in `view` follows its changes.
-- **Child views.** Pass an `Entity` of another view to `.child(...)`. It is evaluated on its
-  own, so an expensive part of a window does not run when its neighbor changes.
-- **Local state.** `cx.use_state(|_| false)` keeps a value for one place in one window, such
-  as whether a section is open.
-- **Keys.** Give the children of a changing list a `.key(id)`, so that each one keeps its
-  state when the order changes.
+## A window for each note
 
-More: [views, identity and hosting](declarative-core.md) and
-[listeners and input](interaction.md).
+A note is an `Entity` with a state of its own. It becomes something that a window can show when it implements
+`View`. This is the whole program:
 
-## Layout
+```rust,no_run
+use rxui::*;
 
-Rows and columns use flexbox. `stack` puts its children on top of each other:
+struct Note {
+    title: Value<String>,
+    text: Value<String>,
+    window: Option<WindowHandle>,
+}
 
-```rust
-use rxui::prelude::*;
-
-struct Workspace { files: ScrollHandle }
-
-impl View for Workspace {
-    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        row().fill_width().fill_height()
-            .child(scroll_area(column().padding(8.).child(label("Files")))
-                .handle(self.files.clone())
-                .width(200.))
-            .child(column().flex_grow(1.).flex_basis(0.).min_width(0.).padding(16.).gap(8.)
-                .child(row().fill_width()
-                    .child(label("main.rs"))
-                    .child(button("Close").margin_left_auto()))
-                .child(label("The editor takes the space that the sidebar leaves.")))
+impl Note {
+    fn new(title: &str) -> Entity<Self> {
+        Entity::new(Self {
+            title: Value::new(title.into()),
+            text: Value::default(),
+            window: None,
+        })
     }
+}
+
+impl View for Note {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().fill_height().padding(16.).gap(8.).show(|ui| {
+            ui.text_input(&self.title).placeholder("Title");
+            ui.text_area(&self.text).placeholder("Text").fill_height();
+        });
+    }
+}
+
+struct Notes {
+    notes: ListValue<Entity<Note>>,
+    title: Value<String>,
+}
+
+impl Notes {
+    fn new() -> Self {
+        Self {
+            notes: ListValue::from(vec![Note::new("Shopping"), Note::new("Ideas")]),
+            title: Value::default(),
+        }
+    }
+    fn add(&mut self) {
+        let title = self.title.get();
+        if !title.is_empty() {
+            self.notes.push(Note::new(&title));
+            self.title.set(String::new());
+        }
+    }
+    fn open(note: &Entity<Note>, cx: &mut Cx<'_, Self>) {
+        let (title, window) = note.read(|note| (note.title.clone(), note.window.clone()));
+        match window {
+            Some(window) if window.is_open() => window.focus(),
+            _ => {
+                let options = WindowOptions::new(&title).size([360., 280.]);
+                let window = cx.open_window(options, note);
+                note.update(|note, _| note.window = Some(window));
+            }
+        }
+    }
+}
+
+impl View for Notes {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().fill_height().padding(16.).gap(8.).show(|ui| {
+            ui.row().gap(8.).show(|ui| {
+                ui.text_input(&self.title)
+                    .placeholder("New note")
+                    .on_submit(|this, _| this.add())
+                    .fill_width();
+                ui.button("Add")
+                    .bind_disabled(|this| this.title.with(String::is_empty))
+                    .on_click(|this, _| this.add());
+            });
+            ui.list(&self.notes, 36., |ui| {
+                ui.row().fill_height().align(Align::Center).show(|ui| {
+                    ui.text(|_, note, out| note.read(|note| out.push(&note.title.get())))
+                        .fill_width();
+                    ui.button("Open")
+                        .on_click(|_, note, cx| Self::open(note, cx));
+                });
+            })
+            .fill_height();
+        });
+    }
+}
+
+fn main() -> Result<(), AppError> {
+    App::new("org.example.notes").run(|cx| {
+        let notes = Entity::new(Notes::new());
+        cx.open_window(WindowOptions::new("Notes").size([360., 480.]), &notes);
+    })
 }
 ```
 
-`fill_width` means the full width of the parent. Use `flex_grow(1.)` with `flex_basis(0.)`
-for the space that siblings leave. A scroll area needs a parent of limited size, otherwise
-it grows to its content and has nothing to scroll.
+- **`cx.open_window` works in every listener.** It returns a `WindowHandle`, which the note keeps. So a second click
+  brings the open window to the front.
+- **The title of the window is a value too.** The title bar, the input and the row in the list show the same
+  `Value`. When the user types a new title, all three change.
+- **A window keeps its view alive.** The application quits when its last window is closed.
 
-`split_row` and `split_column` add a divider that the user can drag, and
-[docking](docking.md) arranges panels in tabs and splits. `cx.window_size()` and
-`cx.container_width(...)` choose content by the space there is.
+This program is the example [`notes`](../crates/rxui/examples/notes.rs).
 
-More: [layout](layout.md) and [scroll areas and
-splits](interaction.md#scroll-references-and-visible-controls).
+## A test
 
-## Controls
+`TestUi` runs a view without a window, so a test needs no screen:
 
-The application owns every value. A control shows the value it is given and proposes a new
-one through `on_change`. Store the proposal to accept it, or ignore it to refuse:
-
-```rust
-use rxui::prelude::*;
-
-struct Settings { name: String, wrap: bool, zoom: f32 }
-
-impl View for Settings {
-    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        column().padding(24.).gap(12.).width(320.)
-            .child(field("Name", text_input(self.name.clone())
-                .on_change(cx.listener(|s, e: &TextChangeEvent, _| s.name = e.value.clone()))))
-            .child(checkbox(self.wrap, "Wrap lines")
-                .on_change(cx.listener(|s, e: &ToggleEvent, _| s.wrap = e.checked)))
-            .child(slider(self.zoom).range(50., 200.).step(10.)
-                .accessibility_label("Zoom")
-                .on_change(cx.listener(|s, e: &SliderEvent, _| s.zoom = e.value)))
-            .child(tooltip(cx, button("Reset").leading_icon(Icon::ROTATE_CCW)
-                .on_click(cx.listener(|s, _, _| s.zoom = 100.)), "Set the zoom to 100%"))
-    }
-}
-```
-
-A closure needs the event type, such as `e: &ToggleEvent`, when it reads a field of the
-event.
-
-Buttons and check boxes take their accessible name from their caption, and `field` names the
-control in it. Give other controls an `.accessibility_label(...)`.
-
-More: [standard controls](controls.md), [forms and feedback](forms-and-feedback.md),
-[text input](text-input.md), [rich text and links](rich-text.md), [icons](icons.md) and
-[accessibility](semantics.md).
-
-## Lists and tables
-
-`list_view` shows rows that can be selected and opened, and builds only the visible ones:
-
-```rust
-use rxui::prelude::*;
-
-struct Files { names: Vec<String>, selection: ListSelection, opened: Option<Key> }
-
-impl View for Files {
-    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        list_view(cx)
-            .accessibility_label("Files")
-            .height(240.)
-            .selection(&self.selection)
-            .items(self.names.len(), |i| ListItem::new(i, &self.names[i]).icon(Icon::FILE))
-            .on_change(cx.listener(|s, e: &ListSelectionEvent, _| {
-                s.selection = e.selection.clone();
-            }))
-            .on_open(cx.listener(|s, e: &OpenEvent, _| s.opened = Some(e.key.clone())))
-    }
-}
-```
-
-Create the selection with `ListSelection::new(SelectionMode::Single)` or `Multiple`. The
-arrow keys, type-ahead and range selection work without more code.
-
-| To show | Use |
-| --- | --- |
-| Rows under a header, sorted and resized by column | [`table`](tables.md) |
-| A hierarchy | [`virtual_tree`](virtual-trees.md) |
-| Results that follow a query | [`combobox`](search-and-lists.md#combobox) |
-| Rows with your own content or different heights | [`virtual_list` and `variable_list`](virtual-lists.md) |
-
-More: [search and lists](search-and-lists.md).
-
-## Styling
-
-Colors, sizes and fonts come from a theme. Applications follow the light or dark appearance
-and the accent color of the system by default. Use theme tokens, so that your own elements
-follow it too:
-
-```rust
-use rxui::prelude::*;
-
-struct Card { active: bool }
-
-impl View for Card {
-    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        let width = cx.animate("width", if self.active { 320. } else { 240. }, Transition::Theme);
-        column().width(width).padding(16.).gap(4.)
-            .background(ThemeColor::Surface)
-            .border(1., ThemeColor::Border)
-            .radius(8.)
-            .child(label("Motor").text_role(TextRole::Heading))
-            .child(label("3 warnings").color(ThemeColor::TextMuted))
-            .child(button("Stop").variant(ButtonVariant::Danger))
-    }
-}
-```
-
-`Application::theme(Theme::dark())` fixes a theme, and `Theme::compact` makes one denser.
-`.theme(...)` on an element changes it for everything inside. Text color, font and size are
-inherited; backgrounds, borders and sizes are not.
-
-Hover, press and theme changes animate by themselves. `cx.animate` moves any other value.
-
-More: [styling](styling.md), [fonts](fonts.md), [animation](animation.md),
-[images](images.md) and [group opacity](compositing.md).
-
-## Commands and menus
-
-A command is a type that names an action. Buttons, menu items and keys can all run it:
-
-```rust
-use rxui::{AppContext, prelude::*};
-
-struct Save;
-impl Command for Save {}
-
-struct Document { text: String, saved: bool }
-
-impl View for Document {
-    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        let save = cx.command(Save, |s, _, _| s.saved = true)
-            .label("Save")
-            .enabled(!self.saved);
-        column().padding(16.).gap(8.)
-            .on_command(save.clone())
-            .child(row().gap(8.)
-                .child(save.button())
-                .child(menu_button(cx, button("File"), || Menu::new("File").item(&save))))
-            .child(text_area(self.text.clone()).accessibility_label("Text")
-                .on_change(cx.listener(|s, e: &TextChangeEvent, _| {
-                    s.text = e.value.clone();
-                    s.saved = false;
-                })))
-    }
-}
-
-fn bind_keys(cx: &mut AppContext<'_>) {
-    cx.set_keymap(Keymap::new().bind::<Save>(Shortcut::primary("s")));
-}
-```
-
-Call `bind_keys` in the closure given to `Application::run`. `Shortcut::primary` is Command
-on macOS and Control elsewhere. The button and the menu item show the caption and the state
-of the command, and the menu item shows its shortcut.
-
-`popover` and `modal` show your own content above the window. They are part of the view
-while they are open, so the application owns the open state.
-
-More: [overlays and commands](overlays-and-commands.md),
-[native menu bars](native-menus.md) and [focus and tabs](focus-and-tabs.md).
-
-## Several windows
-
-Any listener can open a window. Two windows can show the same data:
-
-```rust
-use rxui::prelude::*;
-
-struct Project { title: String }
-
-struct Editor { project: Entity<Project> }
-
-impl View for Editor {
-    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        let title = self.project.read(cx).title.clone();
-        column().padding(16.).gap(8.)
-            .child(label(title))
-            .child(button("New window").on_click(cx.listener(|s, _, cx| {
-                let project = s.project.clone();
-                let editor = cx.new(|_| Editor { project });
-                if let Err(error) = cx.open_window(WindowOptions::new().title("Editor"), editor) {
-                    eprintln!("cannot open a window: {error}");
-                }
-            })))
-    }
-}
-```
-
-Each window has its own `Editor`, and all of them follow the one `Project`. Focus, scroll
-positions and text selections belong to a window, even if two windows show the same entity.
-
-`cx.window()` returns the window of the current event. Its `WindowHandle` changes the title,
-size and state. The application ends when its last window closes. `close_requested` can keep
-a window open, for example to ask about unsaved changes.
-
-More: [windows](application.md), [saving their position](window-state-and-files.md),
-[file dialogs and the clipboard](native-services.md) and
-[title bars, cursors and system settings](native-feel.md).
-
-## Async work
-
-A listener must return quickly. `cx.spawn` runs a future on a worker thread and delivers its
-result as an update of the state:
-
-```rust
-use rxui::{Task, prelude::*};
-use std::time::Duration;
-
-struct Report { total: Option<u64>, task: Option<Task> }
-
-impl Report {
-    fn load(&mut self, _: &ClickEvent, cx: &mut Context<'_, Self>) {
-        self.task = Some(cx.spawn(
-            async {
-                rxui::sleep(Duration::from_millis(500)).await;
-                42
-            },
-            |this, result, _| this.total = result.ok(),
-        ));
-    }
-}
-
-impl View for Report {
-    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        let text = self.total.map_or("No total yet".into(), |total| format!("Total: {total}"));
-        column().padding(16.).gap(8.)
-            .child(label(text))
-            .child(button("Load").on_click(cx.listener(Self::load)))
-    }
-}
-```
-
-Keep the `Task`: dropping it cancels the work. The future cannot borrow the state, so give
-it copies of what it needs. Use `cx.spawn_blocking` for file access and long calculations.
-A service with its own threads wakes the application through `cx.wake_handle()`.
-
-More: [tasks](async.md).
-
-## Testing
-
-`TestUi` runs a view without a window. Find elements by key, send input and look at the
-state:
-
-```rust
-use rxui::{FixedMeasure, TestUi, UiError, prelude::*};
-
-struct Counter { value: i32 }
-
-impl View for Counter {
-    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        button(format!("Count: {}", self.value)).key("increase")
-            .on_click(cx.listener(|this, _, _| this.value += 1))
-    }
-}
-
+```rust,ignore
 #[test]
-fn a_click_increases_the_value() -> Result<(), UiError> {
-    let mut test = TestUi::with_measure([200, 80], Counter { value: 0 }, FixedMeasure)?;
-    test.click("increase")?;
-    test.settle()?;
-    assert_eq!(test.read(|counter| counter.value), 1);
-    assert_eq!(test.clipped_controls()?, []);
-    Ok(())
+fn a_note_can_be_added() {
+    let mut t = TestUi::new(Notes::new(), [360., 480.]);
+    t.click((Role::TextInput, "New note"));
+    t.write("Plan");
+    t.key(Key::Enter);
+    t.find("Plan");
 }
 ```
 
-This needs no GPU and no fonts. `TestUi::with_fonts` shapes text with your own fonts, and
-`TestUi::render` returns pixels.
+`find` fails if there is not exactly one such text, and lists the texts that are there.
 
-To look into a running application, use the [inspector](inspector.md) or the
-[`rxui` command](devtools-cli.md). On macOS and Linux, `rxui dev` applies your edits
-while the application [runs](hot-reload.md).
+## Where to go on
 
-More: [headless testing](application.md#headless-testing).
+| Topic | Page |
+| --- | --- |
+| Values, computed values, and content that comes and goes | [State](state.md) |
+| Files, long computations and messages from threads | [Tasks and threads](tasks.md) |
+| Rows, columns, sizes and scrolling | [Layout](layout.md) |
+| Selection, trees, tables and long lists | [Lists](lists.md) |
+| Checkboxes, sliders, tabs, menus, and controls of your own | [Controls](controls.md) |
+| Inputs, wrapping, several styles, fonts | [Text](text.md) |
+| The pointer, keys, commands, popups, dialogs and dragging | [Interaction](interaction.md) |
+| Themes, colors, icons and density | [Style](style.md) |
+| Movement | [Animation](animation.md) |
+| Charts and other drawings | [Drawing](drawing.md) |
+| Pictures and live video | [Images and video](images.md) |
+| Panels that the user can arrange | [Docking](docking.md) |
+| Windows, closing, menus, files and the clipboard | [Application](application.md) |
+| Screen readers | [Accessibility](accessibility.md) |
+| Tests | [Testing](testing.md) |
+| A canvas of a page | [Browsers](web.md) |
+| A view inside of another program | [Embedding](embedding.md) |
 
-## Where to read on
-
-- The [examples](../crates/rxui/examples) are complete programs in one file each. Start with
-  [`counter_window`](../crates/rxui/examples/counter_window.rs) and
-  [`gallery`](../crates/rxui/examples/gallery.rs):
-
-  ```sh
-  cargo run -p rxui --example gallery --features native
-  ```
-
-- [Interaction](interaction.md) has pointer, keyboard, wheel and drag and drop events.
-- [Custom elements](custom-elements.md) measure and paint themselves, for charts and editors.
-- [Embedding](wgpu-embedding.md) draws RXUI into an application that has its own wgpu device,
-  and the [browser host](web.md) draws it into a canvas.
-- [Release builds](application.md#release-builds) covers the size of the program.
-- [Design](design.md) explains why RXUI works this way.
+The [examples](../crates/rxui/examples) are complete programs, and each has a test.

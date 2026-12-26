@@ -11,7 +11,7 @@ window that rests with an open tooltip, a selection or a finished animation asks
 
 ## Scrolling
 
-`examples/scroll_cost.rs` measures the costs in this section. All numbers are thousands of instructions on an M5
+`tools/scroll_cost.rs` measures the costs in this section. All numbers are thousands of instructions on an M5
 Max, at `dfe152e` with one codegen unit, for the event and its whole frame in the core, with 100,000 rows.
 
 ### The offset

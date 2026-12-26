@@ -561,11 +561,11 @@ try {
     }));
   }
   if (!only && !tree) {
-    // The same dashboard from each backend.
+    // The same page from each backend. Nothing moves in it.
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     const all = [];
-    for (const name of ["web_dashboard.html", "web_dashboard.html?gpu"]) {
-      await page.goto(`${origin}/${name}`);
+    for (const gpu of ["", "&gpu"]) {
+      await page.goto(`${origin}/?view=dashboard&size=1260x760${gpu}`);
       await page.waitForTimeout(1000);
       all.push((await page.screenshot()).toString("base64"));
     }
@@ -590,8 +590,7 @@ try {
   }
   if (pictures) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    for (const name of ["web_dashboard.html", "web_dashboard.html?gpu", "web_dashboard.html?controls",
-      "web_hud.html"]) {
+    for (const name of ["web_dashboard.html", "web_dashboard.html?gpu", "web_hud.html"]) {
       await page.goto(`${origin}/${name}`);
       await page.waitForTimeout(1500);
       await page.screenshot({ path: join(pictures, `${name.replace(/\.html\??/, "-")}.png`) });

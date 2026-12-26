@@ -47,6 +47,18 @@ impl<V> Followed for Inner<V> {
 }
 
 /// Shared state, usually a view. It ends with its last handle, and `Drop` cleans up.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// struct Counter {
+///     count: Value<i32>,
+/// }
+///
+/// let counter = Entity::new(Counter { count: Value::new(1) });
+/// counter.update(|counter, _cx| counter.count.set(2));
+/// assert_eq!(counter.read(|counter| counter.count.get()), 2);
+/// ```
 pub struct Entity<V>(Rc<Inner<V>>);
 impl<V> Clone for Entity<V> {
     fn clone(&self) -> Self {

@@ -1,7 +1,7 @@
 # What a frame costs in 0.3
 
 These are the costs of the trial of 0.3 at `dfe152e`, from 2026-12-26. All numbers are millions of CPU
-instructions of the whole process per frame, as medians. They come from the examples `whole_frame` and
+instructions of the whole process per frame, as medians. They come from the tools `whole_frame` and
 `core_cost` with one codegen unit. Small differences of up to 0.005 are noise. With wgpu on macOS they
 are up to 0.04.
 

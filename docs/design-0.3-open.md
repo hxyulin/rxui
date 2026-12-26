@@ -1,7 +1,7 @@
 # What is open in RXUI 0.3
 
 Part of the [0.3 design](design-0.3.md). `crates/rxui-core` and `crates/rxui` are RXUI 0.3. This page lists what 0.2 had
-and 0.3 does not have yet, and what still describes 0.2. All paths of code are on the branch `main`, and
+and 0.3 does not have yet. All paths of code are on the branch `main`, and
 `git show main:<path>` reads them.
 
 ## Tools
@@ -65,65 +65,11 @@ What is missing, and not designed on another page:
 | Missing | Today |
 | --- | --- |
 | A part of an image | The application makes another image |
-
-## Examples
-
-These are the examples in `crates/rxui/examples` on `main`. "Exists" names the example of 0.3 that already shows the
-same.
-
-| Example of 0.2 | What to do |
-| --- | --- |
-| `counter_window` | Translate. It is the first program of a new user |
-| `gallery`, `theme_gallery` | Translate as one page. `controls_window` is a start |
-| `dashboard_window` | Translate. The README showed its picture |
-| `docking_window` | Translate. The page "docking" of `hands` has the same parts |
-| `command_palette` | Translate. It needs `matcher` and `dialog` |
-| `tree_panel_window`, `virtual_list_window`, `variable_list_window`, `measured_rows_window` | Translate as one program with lists |
-| `text_area_window`, `rich_text_links` | Translate. The page "writing" of `hands` has text areas |
-| `document_window`, `native_menu_window` | Translate as one program with menus, files and closing. `app_window` has the parts |
-| `animation_window` | Translate |
-| `wgpu_app` | Translate. The test `tests/embed.rs` has such a program |
-| `images_window`, `framebuffer_window` | Translate the first. `hud_window` shows the second with a video |
-| `custom_text_client_window` | Wait. 0.3 has no input for editors of an application |
-| `docking_surfaces_window` | Delete. Exists as `two_windows` |
-| `counter_custom_host` | Delete. `embed` replaces own hosts |
-| `counter_state`, `local_tasks` | Delete. Exists as `monitor` |
-| `containers_window`, `layout_window`, `opacity_window`, `workspace_window`, `tabs_window` | Delete. Tests and the documents show single parts |
-| `desktop_window`, `native_feel_window`, `window_state` | Delete. Exists as `app_window` and `settings` |
-| `text_input_window`, `text_editing_transfer_window` | Delete. Exists as `sign_up` and `contacts` |
-| `web_canvas`, `portable` | Delete. Exists as `web_dashboard` and `web_hud` |
-
-The benchmarks in `crates/rxui/benches` can go. The examples `core_cost`, `control_cost`, `docking_cost`,
-`scroll_cost`, `canvas_cost`, `animation_cost`, `notify_cost`, `space_cost` and `whole_frame` replace them.
+| `color` on a container for the texts inside | It has no effect there. Each text gets its own color |
+| Timers and tasks in `Entity::new_with` | `Setup` has none. A view starts them in `ui.on_mount` |
+| An icon inside of an input | The application puts one beside it |
 
 ## Documents
 
-These pages describe 0.2, and their code does not compile with 0.3. The pages of the design have the content for most
-of them.
-
-| Page of 0.2 | What to do | Source in 0.3 |
-| --- | --- | --- |
-| `guide.md` | Write again | [API](design-0.3-api.md) |
-| `design.md`, `declarative-core.md`, `widgets-design.md` | Delete | [Design](design-0.3.md), [controls](design-0.3-controls.md) |
-| `application.md`, `window-state-and-files.md`, `native-services.md`, `native-menus.md`, `native-feel.md` | Join into one page | [Application](design-0.3-app.md) |
-| `async.md` | Write again | [Reactions](design-0.3-reactions.md), [interaction](design-0.3-interaction.md) |
-| `layout.md` | Write again | [Layout](design-0.3.md#layout) |
-| `interaction.md`, `focus-and-tabs.md`, `overlays-and-commands.md` | Join into one page | [Interaction](design-0.3-interaction.md), [dialogs](design-0.3-dialogs.md) |
-| `controls.md`, `forms-and-feedback.md`, `search-and-lists.md`, `tables.md`, `virtual-lists.md`, `virtual-trees.md` | Join into one page | [Controls](design-0.3-controls.md) |
-| `text-input.md`, `rich-text.md`, `fonts.md` | Join into one page | [Interaction](design-0.3-interaction.md), [style](design-0.3-style.md) |
-| `styling.md`, `icons.md` | Join into one page | [Style](design-0.3-style.md) |
-| `images.md`, `compositing.md` | Write the first again, delete the second | [Images](design-0.3-images.md), [video](design-0.3-video.md) |
-| `animation.md` | Write again | [Interaction](design-0.3-interaction.md#animation) |
-| `custom-elements.md` | Write again | [Canvas](design-0.3-canvas.md) |
-| `docking.md` | Write again | [Docking](design-0.3-docking.md) |
-| `semantics.md` | Write again | [Accessibility](design-0.3-accessibility.md) |
-| `web.md` | Write again | [Web](design-0.3-web.md) |
-| `wgpu-embedding.md` | Write again | [Application](design-0.3-app.md), [backends](design-0.3-backends.md) |
-| `inspector.md`, `devtools-cli.md`, `hot-reload.md` | Keep until the tools move, then correct them | [Tools](design-0.3-tools.md) |
-| `performance/*.md`, except for `frames-0.3.md` and `cpu-and-gpu-0.3.md` | Measure again or delete. The numbers are those of 0.2 | |
-| `images/*` | Make again, from the examples | |
-
-Other files:
-
-- `CHANGELOG.md` lists changes of 0.2 as unreleased, which belong to `main`. The section of 0.3 is still to be written.
-- The README is short on purpose. It needs pictures, and a comparison with other frameworks measured with 0.3.
+- `inspector.md`, `devtools-cli.md` and `hot-reload.md` describe 0.2 until the [tools](#tools) move.
+- The README has no comparison with other frameworks. Nobody measured one with 0.3.

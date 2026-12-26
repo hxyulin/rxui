@@ -20,7 +20,7 @@ The engine keeps 4,096 paragraphs. It keeps only the last short text, because th
 
 ## Cost
 
-Thousands of instructions on macOS with the system font, from the example `text_cost`. A page has 100
+Thousands of instructions on macOS with the system font, from the tool `text_cost`. A page has 100
 paragraphs of about 50 words. The old numbers are with cosmic-text itself.
 
 | | cosmic-text | `rxui-text` |

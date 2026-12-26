@@ -8,6 +8,20 @@ pub struct Progress(Binding<f32>);
 /// [`indeterminate_progress`] or a [`spinner`].
 ///
 /// Assistive technology needs a name: `ui.add(progress(&part)).accessibility_label("Upload")`.
+///
+/// ```
+/// use rxui::{controls::*, *};
+///
+/// struct Page {
+///     part: Value<f32>,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.add(progress(&self.part)).accessibility_label("Download");
+///     }
+/// }
+/// ```
 pub fn progress(part: impl Into<Binding<f32>>) -> Progress {
     Progress(part.into())
 }

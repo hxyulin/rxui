@@ -69,23 +69,29 @@ impl View for Page {
                 ui.button("Settings…").on_click(|this, _| this.open());
             });
         ui.dialog(&self.draft, |_, draft, ui| {
-            ui.column().width(320.).padding(20.).gap(16.).show(|ui| {
-                ui.label("Settings").text_role(TextRole::Heading);
-                ui.view(draft);
-                dialog_buttons().show(ui, |ui, role| match role {
-                    DialogButtonRole::Affirmative => {
-                        ui.button("Save")
-                            .primary()
-                            .default_button()
-                            .on_click(|this, _| this.save());
-                    }
-                    DialogButtonRole::Alternative => {}
-                    DialogButtonRole::Cancel => {
-                        ui.button("Cancel").on_click(|this, _| this.draft.set(None));
-                    }
+            ui.column()
+                .raised()
+                .width(320.)
+                .padding(20.)
+                .gap(16.)
+                .show(|ui| {
+                    ui.label("Settings").text_role(TextRole::Heading);
+                    ui.view(draft);
+                    dialog_buttons().show(ui, |ui, role| match role {
+                        DialogButtonRole::Affirmative => {
+                            ui.button("Save")
+                                .primary()
+                                .default_button()
+                                .on_click(|this, _| this.save());
+                        }
+                        DialogButtonRole::Alternative => {}
+                        DialogButtonRole::Cancel => {
+                            ui.button("Cancel").on_click(|this, _| this.draft.set(None));
+                        }
+                    });
                 });
-            });
-        });
+        })
+        .backdrop(theme::SCRIM);
     }
 }
 

@@ -1,116 +1,105 @@
 //! A form that checks what the user writes.
-use rxui::*;
+use rxui::{controls::field, *};
 
-#[derive(Default)]
+/// What the user wrote into one field, and what is wrong with it.
+struct Entry {
+    text: Value<String>,
+    mistake: Derived<Option<&'static str>>,
+}
+
+impl Entry {
+    fn new(check: impl Fn(&str) -> Option<&'static str> + 'static) -> Self {
+        let text = Value::new(String::new());
+        let mistake = text.derive(move |text| check(text));
+        Self { text, mistake }
+    }
+}
+
 struct SignUp {
-    name: Value<String>,
-    email: Value<String>,
-    age: Value<String>,
+    name: Entry,
+    email: Entry,
+    age: Entry,
     /// The user pressed the button, so mistakes show from now on.
     is_checked: Value<bool>,
     done: Value<Option<String>>,
 }
 
 impl SignUp {
-    fn name_error(&self) -> Option<&'static str> {
-        self.name
-            .with(|name| name.trim().is_empty().then_some("Enter your name"))
-    }
-    fn email_error(&self) -> Option<&'static str> {
-        self.email.with(|email| match email.split_once('@') {
-            Some((user, host)) if !user.is_empty() && host.contains('.') => None,
-            _ => Some("Enter an address such as ada@example.org"),
-        })
-    }
-    fn age_error(&self) -> Option<&'static str> {
-        self.age.with(|age| match age.parse::<u32>() {
-            Ok(18..=120) => None,
-            Ok(_) => Some("You have to be 18 or older"),
-            Err(_) => Some("Enter your age"),
-        })
-    }
-    fn is_valid(&self) -> bool {
-        self.name_error()
-            .or(self.email_error())
-            .or(self.age_error())
-            .is_none()
+    fn new() -> Self {
+        Self {
+            name: Entry::new(|name| name.trim().is_empty().then_some("Enter your name")),
+            email: Entry::new(|email| match email.split_once('@') {
+                Some((user, host)) if !user.is_empty() && host.contains('.') => None,
+                _ => Some("Enter an address such as ada@example.org"),
+            }),
+            age: Entry::new(|age| match age.parse::<u32>() {
+                Ok(18..=120) => None,
+                Ok(_) => Some("You have to be 18 or older"),
+                Err(_) => Some("Enter your age"),
+            }),
+            is_checked: Value::new(false),
+            done: Value::new(None),
+        }
     }
     fn submit(&mut self) {
         self.is_checked.set(true);
-        if self.is_valid() {
-            self.done.set(Some(self.name.get()));
+        let entries = [&self.name, &self.email, &self.age];
+        if entries.iter().all(|entry| entry.mistake.get().is_none()) {
+            self.done.set(Some(self.name.text.get()));
         }
     }
-}
-
-/// A label, an input, and what is wrong with it.
-fn field(
-    ui: &mut Ui<'_, SignUp>,
-    name: &'static str,
-    value: &Value<String>,
-    error: fn(&SignUp) -> Option<&'static str>,
-    accepts: fn(char) -> bool,
-) {
-    let value = value.clone();
-    ui.column().gap(4.).show(|ui| {
-        ui.label(name).font_weight(600);
-        ui.text_input(&value)
-            .accessibility_label(name)
-            .bind_accessibility_invalid(move |this| this.is_checked.get() && error(this).is_some())
-            .on_propose(move |_, text, _| {
-                if text.chars().all(accepts) {
-                    value.set(text);
-                }
-            })
-            .on_submit(|this, _| this.submit());
-        ui.when(
-            move |this| this.is_checked.get() && error(this).is_some(),
-            move |_, ui| {
-                ui.text(move |this, out| out.push(error(this).unwrap_or_default()))
-                    .color(theme::DANGER)
-                    .accessibility_live(Live::Polite);
-            },
-        );
-    });
+    /// A label, an input for the characters that `accepts` allows, and the mistake.
+    fn field(&self, ui: &mut Ui<'_, Self>, name: &str, entry: &Entry, accepts: fn(char) -> bool) {
+        let mistake = (&entry.mistake, &self.is_checked)
+            .derive(|mistake, is_checked| mistake.filter(|_| *is_checked));
+        let text = entry.text.clone();
+        field(name).error(&mistake).show(ui, |ui| {
+            ui.text_input(&entry.text)
+                .on_propose(move |_, new, _| {
+                    if new.chars().all(accepts) {
+                        text.set(new);
+                    }
+                })
+                .on_submit(|this, _| this.submit());
+        });
+    }
 }
 
 impl View for SignUp {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().padding(24.).gap(16.).width(360.).show(|ui| {
+        ui.column().padding(24.).gap(16.).show(|ui| {
             ui.label("Create an account").text_role(TextRole::Heading);
-            field(ui, "Name", &self.name, SignUp::name_error, |_| true);
-            field(ui, "Email", &self.email, SignUp::email_error, |c| c != ' ');
-            field(ui, "Age", &self.age, SignUp::age_error, |c| {
-                c.is_ascii_digit()
-            });
-            ui.row().show(|ui| {
-                ui.spacer();
+            self.field(ui, "Name", &self.name, |_| true);
+            self.field(ui, "Email", &self.email, |c| c != ' ');
+            self.field(ui, "Age", &self.age, |c| c.is_ascii_digit());
+            ui.row().justify(Justify::End).show(|ui| {
                 ui.button("Sign up")
                     .primary()
                     .on_click(|this, _| this.submit());
             });
         });
         ui.dialog(&self.done, |_, name, ui| {
-            ui.column().padding(24.).gap(16.).show(|ui| {
+            ui.column().raised().padding(24.).gap(16.).show(|ui| {
                 ui.label(format!("Welcome, {name}!"));
                 ui.button("Close")
                     .default_button()
                     .on_click(|this, _| this.done.set(None));
             });
-        });
+        })
+        .backdrop(theme::SCRIM);
     }
 }
 
 fn main() -> Result<(), AppError> {
     App::new("org.example.sign-up").run(|cx| {
         let options = WindowOptions::new("Sign up").size([360., 420.]);
-        cx.open_window(options, &Entity::new(SignUp::default()));
+        cx.open_window(options, &Entity::new(SignUp::new()));
     })
 }
 
 #[test]
 fn mistakes_show_after_the_first_try() {
-    let mut t = TestUi::new(SignUp::default(), [360., 420.]);
+    let mut t = TestUi::new(SignUp::new(), [360., 420.]);
     assert!(!t.has("Enter your name"));
     t.click("Sign up");
     assert!(t.has("Enter your name") && t.has("Enter your age"));

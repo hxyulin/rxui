@@ -29,6 +29,21 @@ pub struct NumberField<T: 'static> {
 ///
 /// The control is 120 pixels wide without a width. A label before it names it for assistive
 /// technology, see also [`Self::label`](NumberField::label) and [`field`](super::field).
+///
+/// ```
+/// use rxui::{controls::*, *};
+///
+/// struct Page {
+///     size: Value<u32>,
+/// }
+///
+/// impl View for Page {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.label("Font size");
+///         ui.add(number_field(&self.size).range(6, 72)).width(120.);
+///     }
+/// }
+/// ```
 pub fn number_field<T: Number>(number: impl Into<Binding<T>>) -> NumberField<T> {
     let mut rule = Rule::new(f64::MIN, f64::MAX);
     rule.step = Some(1.);

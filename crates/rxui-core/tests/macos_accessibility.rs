@@ -22,17 +22,17 @@ fn main() {
 }
 
 #[cfg(all(target_os = "macos", feature = "native"))]
-#[path = "../../rxui/examples/shared/controls.rs"]
+#[path = "../../rxui/tools/shared/controls.rs"]
 mod controls;
 #[cfg(all(target_os = "macos", feature = "native"))]
-#[path = "../../rxui/examples/shared/dashboard.rs"]
+#[path = "../../rxui/tools/shared/dashboard.rs"]
 #[allow(dead_code)]
 mod dashboard;
 #[cfg(all(target_os = "macos", feature = "native"))]
-#[path = "../../rxui/examples/shared/controls_page.rs"]
+#[path = "../../rxui/tools/shared/controls_page.rs"]
 mod page;
 #[cfg(all(target_os = "macos", feature = "native"))]
-#[path = "../../rxui/examples/shared/usage.rs"]
+#[path = "../../rxui/tools/shared/usage.rs"]
 mod usage;
 // The host uses it, and a test cannot run the host without showing a window.
 #[cfg(all(target_os = "macos", feature = "native"))]

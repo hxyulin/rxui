@@ -4,147 +4,54 @@ RXUI follows [Semantic Versioning](https://semver.org). Below 1.0, a minor
 version may contain breaking changes. The independently versioned
 [draglet](crates/draglet/README.md) crate keeps its own version.
 
-## [Unreleased]
+## [0.3.0] - Unreleased
 
-### Added
-
-- Screen readers can use a view in the browser: invisible elements over the canvas have its
-  roles, names, values and states, follow its focus and take clicks. No real screen reader has
-  been tested yet. `WebCanvas::accessibility(false)` turns it off. The `web` feature now
-  includes `accessibility`, and the download grows by 0.08 MB with gzip. See
-  [docs/web.md](docs/web.md#screen-readers).
-- `webgl` feature: the browser host draws with WebGL2 where the browser has no WebGPU
-  adapter or device. The download grows by 1.2 MB with gzip. See
-  [docs/web.md](docs/web.md#browsers-without-webgpu).
-- Gradients, polylines, markers and `Trace` work on devices without storage buffers.
-- The browser host runs tasks: `cx.spawn`, `cx.spawn_local` and `cx.spawn_blocking` work in
-  a view on a canvas, and their results draw a frame. The `web` feature now includes `tasks`.
-- `rxui::sleep` works in the browser host too.
-- The browser host copies, cuts, pastes, selects all, undoes and redoes in text, through the
-  shortcuts and the view's own menus. Views can call `cx.write_clipboard_text`, and
-  `cx.read_clipboard_text` during a paste.
-- `cx.request_clipboard_text` reads the clipboard in a future, in the browser host and on the
-  desktop. A browser needs it outside a paste, for example for a Paste button.
-- Input methods and software keyboards work in the browser host, through a hidden `<input>`
-  that has the page's focus while text in the view is focused.
-- The browser host replaces a lost graphics device and draws again. Before, drawing stopped
-  until the page was loaded again.
-- `TextRenderer::prepare_together` generates the glyphs that several texts lack together.
-- `cx.set_theme`, `cx.set_theme_mode`, `cx.set_theme_set` and the matching getters work in the
-  browser host. Without a chosen theme, the view follows later changes of the browser's color
-  scheme and contrast, and of its reduced motion preference.
-- `Shortcut::primary` and `Modifiers::primary` mean Command in browsers on Apple systems.
-- `cx.memo(value, build)` makes a part of a view that is built again only when `value` or
-  something else that it read changes. Debug builds build it anyway and log a warning if
-  it is different although the value is equal. See
-  [parts](docs/declarative-core.md#parts-content-that-follows-a-value).
-- The inspector and `rxui inspect` show how often a part was built.
-- `CustomElement::paint_bounds` states the area that a custom element paints in, so that
-  the texts around it can share GPU draws.
-- The desktop `Application` runs `cx.spawn_local` futures on the UI thread. Before, only
-  custom hosts could, and the call panicked in an `Application`.
-- The `portable` example is one view that runs on the desktop and in a browser.
-- `Painter::prepare_in_background` creates the pipelines of `Painter::prepare` on up to
-  three threads.
-- `AppContext::graphics` in `rxui-host` returns the device of new windows, on macOS
-  usually before the first window.
+Version 0.3 has another way to describe a view, so an application has to change its views.
+[From 0.2 to 0.3](docs/migrating-to-0.3.md) describes how.
 
 ### Changed
 
-- **Breaking:** `PointBuffer::as_wgpu` returns an `Option`. It is `None` on devices
-  without storage buffers, where points are in a texture.
-- `WebCanvas::mount` returns `WebError::WebGpuUnavailable` also when `navigator.gpu`
-  exists but the browser offers no adapter.
-- **Breaking:** a custom image shader (`TextureMaterialOptions::shader`) no longer gets the
-  innermost rounded clip at locations 7 to 9. Use `GraphicsContext::rounded_clip_shader`,
-  which covers nested clips too. No built-in shader read this record, so drawing now binds
-  one vertex buffer less.
-- The first frame of the first launch on a machine is ready sooner. The desktop
-  `Application` creates its GPU pipelines on three threads, on macOS while the window
-  opens. On an M5 Max, the first frame of the gallery is submitted after 188 ms instead of
-  260 ms when macOS has not compiled the shaders yet. See
-  [docs/performance/startup.md](docs/performance/startup.md#pipelines-at-the-first-launch).
-- `Painter::prepare` no longer creates the pipelines of text drawn as distance fields.
-  They are created on first use, or by `painter.text().prepare(...)`.
-- Frames where little changes cost less. Painting reads boxes and labels without
-  interaction state directly from the retained tree. When only descriptions change,
-  `UiPainter::prepare` visits only those elements. With 400 labels of which one
-  changes, preparing and drawing a frame offscreen takes half as many instructions.
-- Labels without a fixed size cost less when their text changes. Layout measures such
-  a label three times instead of five, and `UiPainter::prepare` visits only the
-  elements that moved or resized. With 400 such labels, preparing and drawing a frame
-  offscreen takes 12% fewer instructions when one label changes and 5% fewer when all do.
-- Layout places rows and columns itself when their children keep their natural size.
-  Taffy lays out the others, and the results are the same. With 400 labels without a
-  fixed size, preparing and drawing a frame offscreen takes 30% fewer instructions when
-  all change and 17% fewer when one does. In nested boxes it takes 41% and 12% fewer.
-- After a layout or a scroll, RXUI writes the positions of only those elements that can
-  have moved, and skips the rest of the tree. With 400 labels of which one changes its
-  width, preparing and drawing a frame offscreen takes 11% fewer instructions, and 16%
-  fewer in nested boxes.
-- Short text in one style costs much less to measure and lay out. rxui-draw keeps the glyphs
-  and pair spacing of each font in a table, so most words no longer need the shaper. The
-  layouts are the same. With 400 labels that all change, preparing and drawing a frame
-  offscreen takes 53% fewer instructions with a fixed size and 47% fewer without. With five
-  words in each label it takes 63% fewer. See
-  [docs/fonts.md](docs/fonts.md#text-without-the-shaper) for what needs the shaper.
-- Evaluating a view again costs about half as much. An `Element` is one pointer, so builder
-  calls no longer copy it, and RXUI reuses the memory of the descriptions it replaces. When
-  one value changes, `Ui::prepare` takes 51% fewer instructions for the gallery with 631
-  elements and 53% fewer for the dashboard with 215.
-- RXUI draws the backgrounds of several labels and buttons before their texts, as long as
-  no box touches an earlier text. The pixels stay the same. Drawing a frame with 400
-  labels with backgrounds offscreen takes 73% fewer instructions when none changes.
-- Texts and boxes with clips of their own share GPU draws where the clips cut nothing, as
-  in the cells of a table. Stroked icons no longer separate the texts around them. The
-  dashboard example needs 31 GPU draws instead of 70, and the gallery 15% to 36% fewer.
-- Frames with many new glyphs are shorter, such as the first frame, a change of scale or the
-  first Chinese text. RXUI generates the new glyphs of a frame on up to six threads when there
-  are enough of them, and uploads them together. The text is complete in the same frame. On
-  macOS, these threads and those that prepare GPU pipelines run at the priority of the thread
-  that starts them, so that other programs do not delay the frame. On an M5 Max, a new scale
-  of the gallery prepares in 1.4 ms instead of 5.7 ms, and 500 Chinese characters in 4.3 ms
-  instead of 14 ms. The browser host stays on one thread.
-- Text needs about half the space in the glyph atlas. RXUI drew each outline glyph once to
-  find out its kind and again for its exact position, and kept both images. Now it keeps only
-  the second one. On an M5 Max, preparing 500 new Chinese characters takes 1.2 ms instead of
-  1.8 ms, and text that is already in the atlas prepares about 15% faster. New emoji cost
-  about 1 µs more each.
-- The browser host keeps a key from the browser only if the key did something in the view or
-  a listener called `prevent_default`. Before, any key listener that ran stopped the
-  browser's own shortcuts and dead keys. Call `prevent_default` for keys that would scroll
-  the page.
-- **Breaking:** Clipboard failures are `ApplicationError::Clipboard` instead of
-  `ApplicationError::Native`.
-- `ApplicationError` no longer needs the `native` feature. The context methods of the browser
-  host return it too, so shared code names one error type.
-- **Breaking:** `UiError::Layout` is gone, because layout can no longer fail that way.
-- The re-exported `taffy` no longer has its `taffy_tree` feature on. Enable it in your own
-  dependency to use `TaffyTree`. Taffy's block layout, if your build turns it on, has no
-  effect in RXUI: such elements are rows or columns.
+- **Breaking:** a view creates its elements once, in `View::build`. A `Value`, a `ListValue` or a computed value updates
+  the elements that follow it. In 0.2, `View::view` ran again after each change.
+- **Breaking:** a change of a plain field needs `cx.notify()`. Debug builds warn if it is missing.
+- **Breaking:** layout has rules of its own in place of flexbox. A border takes no room.
+- **Breaking:** controls are in `rxui::controls`. They take a value of the application and write to it, or propose a
+  change with `on_propose`.
+- **Breaking:** popups and dialogs follow a value. They have no background until they call `raised()`.
+- **Breaking:** the feature `native` is on by default. It contains the menus, the dialogs for files, the docking between
+  windows and the opening of files, which had features of their own.
+- The CPU draws by default. `App::rendering(Rendering::Gpu)` asks for the GPU: Metal on macOS, and wgpu on Linux with
+  the feature `wgpu`.
+- `TestUi` finds elements by their text and role, and fails if there is not exactly one.
+- The gesture of a wheel stays in the area where it began.
 
-### Fixed
+### Added
 
-- A `container_width` or `container_size` element inside a child view inside another container
-  follows its size again. It could keep the content for its old size when both had to be
-  built and the outer one gave the child view no change.
-- A child view inside a container that has to be built now waits for it. Before, the child
-  view was evaluated first, also if the container was about to remove it, and could panic
-  when it read state that had changed. Below a hidden container it waits until that is shown.
-- In the browser host, Tab and Shift+Tab leave the view after its last or first control, and
-  enter it at the first or last one. Before, Tab wrapped inside the view, and the rest of the
-  page was out of reach. A held Tab stays in the view.
-- In the browser host, a held Space on a button no longer scrolls the page. Text that cannot
-  change leaves the page the keys that do nothing in it, such as Space and Page Down.
-- On macOS, `WindowHandle::set_fullscreen` works while the window still animates into or out
-  of fullscreen. Before, the window could stay fullscreen while `is_fullscreen` was false.
-- A box with `Element::border_colors` but no `border_color`, background or shadow now
-  paints its border.
-- Text that does not wrap no longer loses its first word when that word runs against the
-  direction of the paragraph, such as a number before Hebrew or Arabic.
-- On some Macs, new glyphs could rarely appear with a damaged square of up to 16 by 16 pixels.
-- `Icon::ELLIPSIS`, `Icon::ELLIPSIS_VERTICAL` and other dots that are stroked as wide as
-  they are no longer fail to prepare at large sizes, such as 40 points at a scale of 2.
+- `ListValue`, with rows that keep their elements when the list changes, and lists that filter and sort another one.
+- `Selection` and `MultiSelection` for lists, tables and trees.
+- `LazyList`, for rows that are not in memory.
+- `dock`, with panels that keep their focus, text and scroll offsets when they move between windows, and with
+  layouts as text.
+- `ui.movable`, for a view that moves between places and windows.
+- `ui.video` and `WindowOptions::video` for live video. Pictures of a hardware decoder need no copy on macOS and
+  Linux.
+- `Series` and `Plot` for charts with thousands of samples.
+- Raw keys, relative motion, a locked pointer and fullscreen. A window that loses the focus releases all held keys.
+- `cx.on_close_request` asks an entity before a window closes and before the application quits.
+- Selected text across several labels, and links in a text.
+- Compact controls with `Density::Compact`.
+- `Embedded` draws a view into a texture of a wgpu program, or into memory.
+- The feature `webgl`, for browsers without WebGPU, and names and states for screen readers in browsers.
+- `TestUi::picture` draws a window without a GPU.
+
+### Removed
+
+- **Windows on Microsoft Windows.** Applications that need them stay on 0.2.
+- The inspector, hot reload and the `rxui` command do not work with 0.3 yet.
+- The crates `rxui-draw` and `rxui-host`. Programs that use the painter alone stay on `rxui-draw` 0.2.
+- `grid`, themes for a part of a window, pinch gestures, sequences of keys, and input methods in editors of an
+  application.
+- The features `layout`, `rendering`, `tasks` and `gles`.
 
 ## [0.2.0] - 2026-12-24
 
@@ -153,7 +60,7 @@ version may contain breaking changes. The independently versioned
 - `web` feature: `rxui::web::WebCanvas` mounts one view on a WebGPU `<canvas>` on
   `wasm32`, with pointer, wheel, keyboard and basic text input, resize and
   device-pixel-ratio handling, and frames only on change. See
-  [docs/web.md](docs/web.md) for the limits. The `web_canvas` example runs it.
+  [docs/web.md](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/web.md) for the limits. The `web_canvas` example runs it.
 - `Keymap` binds shortcuts to command types, with key sequences
   (`Shortcut::then`), `Element::key_context` and rebinding at run time through
   `AppContext::set_keymap`. `Element::on_key_sequence` reports pending chords.
@@ -166,11 +73,11 @@ version may contain breaking changes. The independently versioned
   `Dock::scrollbar_style` chooses the style and `Dock::scroll_handle` binds the
   viewport.
 - `Toolbar::overflow_menu` moves the buttons that do not fit into a menu behind a
-  "More" button. See [docs/controls.md](docs/controls.md#toolbars).
+  "More" button. See [docs/controls.md](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/controls.md#toolbars).
 - `WindowHandle::set_title`, `title`, `set_size`, `set_minimized`, `set_maximized`,
   `is_maximized`, `set_fullscreen`, `is_fullscreen`, `set_visible`, `focus` and
   `request_attention` change an open window without winit types. See
-  [changing an open window](docs/application.md#changing-an-open-window).
+  [changing an open window](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/application.md#changing-an-open-window).
 - `WindowOptions::icon`, `maximized`, `fullscreen` and `visible`.
 - `Application::app_id` sets the Wayland `app_id` and X11 `WM_CLASS`, with
   `ApplicationError::InvalidAppId` for an invalid one.
@@ -182,18 +89,18 @@ version may contain breaking changes. The independently versioned
   GPU, shaping text on the CPU with fonts the test supplies. `TestUi::with_measure`
   and `FixedMeasure` do the same with the `layout` feature alone. `TestUi::render`
   fails with `UiError::NoGraphicsDevice` without a device. See
-  [headless testing](docs/application.md#headless-testing).
+  [headless testing](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/application.md#headless-testing).
 - `TestUi::settle`, `is_visible`, `focused_key` and `clipped_controls`, with
   `Ui::clipped_controls` and `ElementInfo::visible_bounds` behind them.
 - `hover_card` and `hover_card_at`: popups with any content that the pointer and
   Tab can enter, anchored to an element or to an area within one, such as an editor
-  token or a chart point. See [docs/controls.md](docs/controls.md#hover-cards).
+  token or a chart point. See [docs/controls.md](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/controls.md#hover-cards).
 - `OverlayAnchor::Area` places a popover against a rectangle inside an element.
 - `Menu` and `MenuBar`: one description for native menu bars, `menu_bar` in the
   window, `menu_button`, `context_menu` and `menu_popover`. Menus have submenus,
   checked and radio items, sections, type-ahead, F10 and Alt for the bar, and live
   captions and state for typed commands. See
-  [docs/overlays-and-commands.md](docs/overlays-and-commands.md#menus).
+  [docs/overlays-and-commands.md](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/overlays-and-commands.md#menus).
 - `CommandAction::checked` and `radio`, shown by menus including native ones.
 - `SemanticRole::MenuBar`, `MenuItemCheckBox` and `MenuItemRadio`.
 - Shift with a mouse wheel scrolls horizontally on Windows and Linux too.
@@ -201,7 +108,7 @@ version may contain breaking changes. The independently versioned
   view again when it changes.
 - `ViewContext::container_width` and `container_size` build content from the size of
   its container, without a frame for the wrong size. See
-  [containers](docs/layout.md#containers-content-chosen-from-its-own-size).
+  [containers](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/layout.md#containers-content-chosen-from-its-own-size).
 - Debug builds log a warning, once per container, when a container has content but no
   width or height to show it in.
 - `devtools` feature: an inspector inside the window lists controls that are cut off,
@@ -211,23 +118,23 @@ version may contain breaking changes. The independently versioned
   and works with the keyboard. `Application::inspector` or `Ui::enable_inspector` enables it, and
   `ToggleInspector` opens it, by default on Primary+Shift+I. `Ui::inspect` and
   `TestUi::inspect` return the same data as an `Inspection`. See
-  [docs/inspector.md](docs/inspector.md).
+  [docs/inspector.md](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/inspector.md).
 - `Trace`, a line over a long or growing history that reduces it to a few points per
-  pixel and reads only new samples. See [docs/custom-elements.md](docs/custom-elements.md).
+  pixel and reads only new samples. See [docs/custom-elements.md](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/custom-elements.md).
 - `Painter::graphics` returns the context that owns the painter, so custom elements can
   create point buffers and other resources.
 - `rxui-cli`: the `rxui` command lists, inspects, draws, drives and measures the
   windows of a running application on macOS and Linux, for scripts and coding agents.
   The application needs the `devtools` feature and `RXUI_DEVTOOLS=1`. Only the same user
-  can connect. See [docs/devtools-cli.md](docs/devtools-cli.md).
+  can connect. See [docs/devtools-cli.md](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/devtools-cli.md).
 - `rxui mcp`: the same commands as tools of a Model Context Protocol server over standard
   input and output, for coding agents. See
-  [docs/devtools-cli.md](docs/devtools-cli.md#coding-agents).
+  [docs/devtools-cli.md](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/devtools-cli.md#coding-agents).
 - `rxui dev` builds and runs an application and applies edits to it while it runs.
   Entities and statics keep their values. It builds and restarts by itself when an edit
   cannot apply, such as a changed field of a type, and says why. It works on macOS on
   Apple silicon and on x86-64 Linux with glibc, with the new `hot-reload` feature. See
-  [docs/hot-reload.md](docs/hot-reload.md).
+  [docs/hot-reload.md](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/hot-reload.md).
 - `dashboard_window` example: charts, a table and side panels with live values.
 - `TextOverflow::Lines` wraps text to a number of lines and ends the last one with an
   ellipsis. `EllipsisStart` and `EllipsisMiddle` shorten one line at its start or
@@ -239,7 +146,7 @@ version may contain breaking changes. The independently versioned
 - `Dock::min_size` returns the smallest size that fits every pane.
 - `AnchorHandle::bounds` tells a view or listener where an element is, and evaluates the
   view again when that changes. See
-  [reading where an element is](docs/overlays-and-commands.md#reading-where-an-element-is).
+  [reading where an element is](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/overlays-and-commands.md#reading-where-an-element-is).
 - `Listener::new` creates a listener without a component, and `Listener::map` converts
   its events, so a crate can build controls from functions.
 - `Overlay::passive` leaves the window behind a popover interactive, and
@@ -253,21 +160,21 @@ version may contain breaking changes. The independently versioned
 - `CustomMeasure::measure_text` measures text as a label would, and
   `CustomPrepare::layout_text` and `text_style` give the matching layout and style for
   painting. `CustomMeasure` has the inherited `text_style`. See
-  [text in custom elements](docs/custom-elements.md#text).
+  [text in custom elements](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/custom-elements.md#text).
 - `Element::accessibility_text` publishes the lines, caret and selection of an editor
   that paints itself, through the `AccessibleText` trait. Assistive technology can set the
   selection and the text. See
-  [docs/semantics.md](docs/semantics.md#text-that-an-element-paints-itself).
+  [docs/semantics.md](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/semantics.md#text-that-an-element-paints-itself).
 - `Element::on_pinch` receives trackpad pinches as `PinchInput`, on macOS and in browsers.
   `Ui::pinch` and `TestUi::pinch` route them in custom hosts and tests. See
-  [docs/interaction.md](docs/interaction.md).
+  [docs/interaction.md](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/interaction.md).
 - `rxui::drawing` has every type that its functions mention, such as `TextStyle`,
   `TextSpan`, `TextWrap`, `TextError` and `GradientStop`.
 - `ListView::on_open` and `VirtualTree::on_open` ask the application to open an item, such
   as a file, for Enter or a double click. Both send `OpenEvent { key }`. See
-  [opening items](docs/search-and-lists.md#opening-items).
+  [opening items](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/search-and-lists.md#opening-items).
 - `Element::wrap`, `row_gap` and `column_gap` for rows and columns that continue on
-  another line. See [wrapping](docs/layout.md#wrapping).
+  another line. See [wrapping](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/layout.md#wrapping).
 - `Element::margin_left`, `margin_right`, `margin_top`, `margin_bottom`, `padding_top` and
   `padding_bottom` set one side. `margin_left_auto`, `margin_right_auto`,
   `margin_top_auto`, `margin_bottom_auto`, `margin_x_auto` and `margin_y_auto` push an
@@ -280,7 +187,7 @@ version may contain breaking changes. The independently versioned
 - `table`: rows under a header that stays in place, for logs, parameters, files and other
   long lists. Columns have fixed or filling widths and can be sorted and resized. Rows can
   be selected and opened as in a list view. Only visible rows are described. See
-  [docs/tables.md](docs/tables.md).
+  [docs/tables.md](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/tables.md).
 - `SemanticNode::row_count`, `column_count` and `sort_direction`, published through
   AccessKit.
 
@@ -294,7 +201,7 @@ version may contain breaking changes. The independently versioned
 - `GraphicsContext` asks wgpu for low memory use. With Vulkan on an Intel GPU, a window with
   one button holds 52 MB of graphics memory instead of 254 MB.
 - **Breaking:** `on_change` always proposes a new value, and `on_open` asks the application
-  to open an item. See [the rule](docs/widgets-design.md#principles).
+  to open an item. See [the rule](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/widgets-design.md#principles).
   - `Tabs::on_select` is `Tabs::on_change`, and `TabSelectEvent` is `TabChangeEvent`.
   - `Disclosure::on_toggle` is `Disclosure::on_change`.
 - `FontFamily::Monospace` is Menlo on macOS and Consolas on Windows instead of Courier New.
@@ -325,14 +232,14 @@ version may contain breaking changes. The independently versioned
   instead of replacing the earlier one. They run in the order they were added. That
   includes `Slider`, `Toggle`, `Select`, `Tabs`, `Split`, `Dock`, `Overlay`, `MenuItem`
   and the other standard controls. See
-  [routed listeners](docs/interaction.md#routed-listeners).
+  [routed listeners](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/interaction.md#routed-listeners).
 - **Breaking:** `CustomMeasure` has a lifetime and is no longer `Copy`, `Clone` or
   `PartialEq`, because it lends the text measurement.
 - **Breaking:** `SemanticAction` has a `SetLineSelection` variant, for `Element::accessibility_text`.
 - **Breaking:** calling an `Application` hook builder again adds a hook instead of
   replacing the earlier one, so a plugin can be a function from `Application` to
   `Application`. One veto of `close_requested` or `quit_requested` wins. See
-  [several hooks and plugins](docs/application.md#several-hooks-and-plugins).
+  [several hooks and plugins](https://github.com/hxyulin/rxui/blob/v0.2.0/docs/application.md#several-hooks-and-plugins).
 - **Breaking:** a scroll container shrinks to the space its flex parent has along the
   scrolling axis, instead of growing to its content and leaving nothing to scroll.
   Fixed sizes and an explicit `flex_shrink` stay as they are.
@@ -436,6 +343,6 @@ version may contain breaking changes. The independently versioned
 
 Initial release.
 
-[Unreleased]: https://github.com/hxyulin/rxui/compare/v0.2.0...HEAD
+[0.3.0]: https://github.com/hxyulin/rxui/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/hxyulin/rxui/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hxyulin/rxui/releases/tag/v0.1.0

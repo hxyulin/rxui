@@ -1,7 +1,7 @@
 # RXUI 0.3 design
 
-Status: agreed and built in `crates/rxui-core` and `crates/rxui`. The tools, the examples and the documents of 0.2 have not moved yet. See
-[what is open](design-0.3-open.md).
+Status: agreed and built in `crates/rxui-core` and `crates/rxui`. The tools of 0.2 have not moved yet. See
+[what is open](design-0.3-open.md). For using RXUI, read the [guide](guide.md).
 
 These parts have a page of their own. "Built" means that it works and has tests.
 
@@ -24,10 +24,10 @@ These parts have a page of their own. "Built" means that it works and has tests.
 | [Images](design-0.3-images.md) | Pictures from a file or from memory, as an element and in a canvas | Built |
 | [Backends](design-0.3-backends.md) | CPU, Metal and wgpu, and windows on macOS and Linux | Built |
 | [Web](design-0.3-web.md) | Browsers | Built. Not tried with a real screen reader |
-| [Migration](design-0.3-migration.md) | Moving an application from 0.2 | Proposal |
+| [Migration](design-0.3-migration.md) | Counts and reasons behind [From 0.2 to 0.3](migrating-to-0.3.md) | |
 | [Tools](design-0.3-tools.md) | Hot reload, inspecting, profiling | Designed |
 | [Other languages](design-0.3-bindings.md) | C++ and Python | Tried |
-| [What is open](design-0.3-open.md) | What 0.2 had and 0.3 does not have yet, and old documents and examples | |
+| [What is open](design-0.3-open.md) | What 0.2 had and 0.3 does not have yet | |
 
 RXUI 0.3 replaces the parts below the view API: change tracking, layout, text layout, painting
 and the GPU layer. It also changes the API: values that elements follow, an own type for each
@@ -87,7 +87,7 @@ The core alone, with a stand-in for text and without a backend, in thousands of 
 | All labels change their size | 1,160 | 50,052 |
 
 A row needs 454 bytes of heap with 25,600 rows, and 466 with 6,400. Creating 6,400 rows costs 27 million.
-The dashboard takes one GPU draw when it is drawn completely. The examples `whole_frame`, `core_cost` and
+The dashboard takes one GPU draw when it is drawn completely. The tools `whole_frame`, `core_cost` and
 `control_cost` print these numbers, and [Measuring](#measuring) says how to compare them. Times and memory of
 whole windows are in [frames in 0.3](performance/frames-0.3.md).
 
@@ -645,7 +645,7 @@ need from the core.
 
 ## Measuring
 
-The example `core_cost` counts instructions. Compare two versions with one codegen unit, with
+The tool `core_cost` counts instructions. Compare two versions with one codegen unit, with
 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`. Otherwise the compiler splits the crate in another way after
 any change, which alone moves the numbers by 2 to 5%.
 
