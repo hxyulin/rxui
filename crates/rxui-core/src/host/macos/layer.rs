@@ -297,6 +297,15 @@ pub(super) struct Layer {
     running: bool,
     background: [f32; 4],
 }
+/// The view of a window.
+pub fn view(window: &Window) -> Result<&NSView, AppError> {
+    let Ok(RawWindowHandle::AppKit(handle)) = window.window_handle().map(|h| h.as_raw()) else {
+        return Err(AppError::Unsupported);
+    };
+    // SAFETY: The handle points to the NSView of the window, which lives as long as `window` is
+    // borrowed.
+    Ok(unsafe { handle.ns_view.cast::<NSView>().as_ref() })
+}
 impl Layer {
     /// A layer for images of a Metal device. `wake` runs on another thread when an image is
     /// there that [`Self::take_image`] did not have.
@@ -317,12 +326,7 @@ impl Layer {
     }
     fn new(window: &Window, content: Content) -> Result<Self, AppError> {
         let main = MainThreadMarker::new().ok_or(AppError::Unsupported)?;
-        let Ok(RawWindowHandle::AppKit(handle)) = window.window_handle().map(|h| h.as_raw()) else {
-            return Err(AppError::Unsupported);
-        };
-        // SAFETY: The handle points to the NSView of the window, which lives as long as
-        // `window` is borrowed. This is the main thread.
-        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        let view = view(window)?;
         // Since macOS 14.
         if !view.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
             return Err(AppError::Unsupported);

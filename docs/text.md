@@ -91,9 +91,10 @@ impl View for Account {
   `submit_with_enter()` changes this for a chat.
 - **`selected_range(&value)`** reads and sets the selection, in bytes of the text.
 - Each input has undo and redo for 128 steps. If the application sets another text, the steps end.
-- A text area suits notes up to about 1 MB. Each edit copies its whole text. It is not an editor for code.
+- A text area suits notes up to about 1 MB. Each edit copies its whole text. For code and long documents, write
+  [an editor of your own](editors.md).
 - An input shows no icon. Put one beside it in a row.
-- An input has one style. The text in it cannot have several.
+- An input has one style. For several styles, write [an editor of your own](editors.md).
 
 To name an input, use a label directly before it or a [field](controls.md#fields).
 

@@ -97,6 +97,8 @@ mod test_ui;
 #[cfg(test)]
 mod tests;
 mod text;
+mod text_line;
+mod text_target;
 pub mod theme;
 mod timer;
 mod tooltip;
@@ -158,6 +160,8 @@ pub use style::{Align, Ellipsis, Gradient, Justify, Shadow, Size, TextRole};
 pub use tasks::{TaskError, TaskResult};
 pub use test_ui::{Find, TestElement, TestPicture, TestUi, Wishes};
 pub use text::FontFamily;
+pub use text_line::TextLine;
+pub use text_target::{TextContext, TextEvent};
 pub use theme::{Density, Theme, ThemeMode, ThemeSeed, Themes};
 pub use timer::Task;
 pub use value::{Derived, Source, Sources, Value, Writer, derive};

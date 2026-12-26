@@ -7,6 +7,7 @@ use super::{
     card,
     dmabuf::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix},
     pointer::Mouse,
+    text_input::Texts,
 };
 use crate::cpu::Converter;
 use std::{
@@ -27,7 +28,7 @@ use wayland_client::{
         wl_compositor::WlCompositor,
         wl_region::WlRegion,
         wl_registry::{self, WlRegistry},
-        wl_seat::WlSeat,
+        wl_seat::{Capability, WlSeat},
         wl_shm::{self, WlShm},
         wl_shm_pool::WlShmPool,
         wl_subcompositor::WlSubcompositor,
@@ -50,6 +51,9 @@ use wayland_protocols::wp::{
     presentation_time::client::{
         wp_presentation::{self, WpPresentation},
         wp_presentation_feedback::{self, WpPresentationFeedback},
+    },
+    text_input::zv3::client::{
+        zwp_text_input_manager_v3::ZwpTextInputManagerV3, zwp_text_input_v3::ZwpTextInputV3,
     },
     viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
 };
@@ -74,6 +78,9 @@ pub(in crate::host) struct Events {
     /// Seconds between two refreshes.
     pub interval: Option<f64>,
     pub mouse: Mouse,
+    pub(super) texts: Texts,
+    /// The devices of the first seat.
+    pub(super) capabilities: Option<Capability>,
 }
 /// What is needed for a video below the content.
 #[derive(Debug)]
@@ -100,6 +107,28 @@ const NV12_ROWS: DmabufFormat = DmabufFormat {
 /// The buffer of an import, or nothing if the compositor refused it.
 type Answer = Arc<OnceLock<Option<WlBuffer>>>;
 
+type Queue = (EventQueue<Events>, Events);
+/// Looks for the texts of an input method on another thread.
+pub(super) struct Looker {
+    pub connection: Connection,
+    queue: Arc<Mutex<Queue>>,
+}
+impl Looker {
+    /// Handles what somebody has read.
+    pub fn has_texts(&self) -> bool {
+        !dispatch(&self.queue).1.texts.is_empty()
+    }
+}
+fn dispatch(queue: &Mutex<Queue>) -> MutexGuard<'_, Queue> {
+    let mut queue = queue.lock().expect("lock poisoned");
+    let (events, state) = &mut *queue;
+    if let Err(error) = events.dispatch_pending(state) {
+        // winit has the same connection and ends the program.
+        log::error!("the Wayland connection failed: {error}");
+    }
+    queue
+}
+
 /// The connection. Its fields end before the handle, which keeps it alive.
 #[derive(Debug)]
 pub(in crate::host) struct Display {
@@ -113,12 +142,14 @@ pub(in crate::host) struct Display {
     pub formats: Vec<DmabufFormat>,
     /// If the compositor can lock the pointer.
     pub constraints: Option<ZwpPointerConstraintsV1>,
-    _seat: Option<WlSeat>,
+    seat: Option<WlSeat>,
+    /// It gets the events for input methods.
+    text_input: Option<ZwpTextInputV3>,
     representation: Option<WpColorRepresentationManagerV1>,
     /// What `representation` knows.
     colors: Vec<Colors>,
     pub converter: Mutex<Converter>,
-    queue: Mutex<(EventQueue<Events>, Events)>,
+    queue: Arc<Mutex<Queue>>,
     connection: Connection,
     owner: OwnedDisplayHandle,
 }
@@ -156,7 +187,10 @@ impl Display {
         let mut events = Events::default();
         // The seat uses it when it tells about its mouse.
         events.mouse.manager = globals.bind(&handle, 1..=1, ()).ok();
-        let seat = globals.bind(&handle, 1..=5, ()).ok();
+        let seat: Option<WlSeat> = globals.bind(&handle, 1..=5, ()).ok();
+        let texts: Option<ZwpTextInputManagerV3> = globals.bind(&handle, 1..=1, ()).ok();
+        let text_input =
+            (seat.as_ref().zip(texts)).map(|(seat, texts)| texts.get_text_input(seat, &handle, ()));
         // The formats and the clock.
         queue.roundtrip(&mut events)?;
         let mut formats = std::mem::take(&mut events.dmabufs);
@@ -171,11 +205,12 @@ impl Display {
             dmabuf,
             formats,
             constraints: globals.bind(&handle, 1..=1, ()).ok(),
-            _seat: seat,
+            seat,
+            text_input,
             representation,
             colors: std::mem::take(&mut events.colors),
             converter: Mutex::default(),
-            queue: Mutex::new((queue, events)),
+            queue: Arc::new(Mutex::new((queue, events))),
             handle,
             connection,
             owner,
@@ -302,14 +337,25 @@ impl Display {
         WlSurface::from_id(&self.connection, id.ok()?).ok()
     }
     /// Handles what winit has read for our objects. Any thread can do it.
-    pub fn dispatch(&self) -> MutexGuard<'_, (EventQueue<Events>, Events)> {
-        let mut queue = self.queue.lock().expect("lock poisoned");
-        let (events, state) = &mut *queue;
-        if let Err(error) = events.dispatch_pending(state) {
-            // winit has the same connection and ends the program.
-            log::error!("the Wayland connection failed: {error}");
+    pub fn dispatch(&self) -> MutexGuard<'_, Queue> {
+        dispatch(&self.queue)
+    }
+    pub(super) fn looker(&self) -> Looker {
+        Looker {
+            connection: self.connection.clone(),
+            queue: self.queue.clone(),
         }
-        queue
+    }
+    pub(super) fn text_input(&self) -> Option<ZwpTextInputV3> {
+        self.text_input.clone()
+    }
+    /// Lets the queue have a mark for each key from now on.
+    pub(super) fn mark_keys(&self) {
+        let devices = self.dispatch().1.capabilities;
+        let has_keyboard = devices.is_some_and(|d| d.contains(Capability::Keyboard));
+        if let Some(seat) = self.seat.as_ref().filter(|_| has_keyboard) {
+            seat.get_keyboard(&self.handle, ());
+        }
     }
     /// Sends all requests, unless the socket is full. Then the next call does it.
     pub fn flush(&self) {

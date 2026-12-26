@@ -27,6 +27,7 @@ use crate::{
     list::Row,
     record::{Node, Prop, PropOf, Setting, Site, Text, TextSource, push_few},
     refs::{ElementRef, in_window},
+    text_target::TextTarget,
     tree::{Kind, NONE, Tree},
     view::{AnyUi, Element, RowUi, Ui, kinds},
     words::Out,
@@ -165,6 +166,8 @@ pub(crate) struct Access {
     pub items: Option<ItemsRun>,
     pub change: Option<Rc<dyn Fn(f64)>>,
     pub press: Option<Rc<dyn Fn(u32)>>,
+    /// The element takes typed text.
+    pub text: Option<TextTarget>,
 }
 
 impl Access {
@@ -423,7 +426,7 @@ macro_rules! states {
 }
 /// What assistive technology gets. Functions and values here run only while it is active.
 impl<U: AnyUi, K: Placed> Element<'_, U, K> {
-    fn access(&mut self) -> &mut Access {
+    pub(crate) fn access(&mut self) -> &mut Access {
         access(self.node())
     }
     #[track_caller]

@@ -12,6 +12,7 @@ pages! {
     "docs/controls.md",
     "docs/docking.md",
     "docs/drawing.md",
+    "docs/editors.md",
     "docs/interaction.md",
     "docs/layout.md",
     "docs/lists.md",

@@ -103,11 +103,11 @@ impl Reader {
         self.tree.state().focus().expect("the window has the focus")
     }
 }
-fn id(node: NodeRef<'_>) -> NodeId {
+pub(crate) fn id(node: NodeRef<'_>) -> NodeId {
     node.locate().0
 }
 impl<V: View> Test<V> {
-    fn reader(&self) -> &Reader {
+    pub(crate) fn reader(&self) -> &Reader {
         self.reader.as_ref().expect("accessibility is on")
     }
     pub(crate) fn start(&mut self) {

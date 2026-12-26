@@ -166,7 +166,7 @@ fn a_density_lays_out_without_running_views() {
     assert_eq!((button(&t)[3], input(&t)), (24., 24.));
     assert!(one > t.rect(t.find("wraps in a narrow place"))[3]);
     // The canvas and the part read the theme, and the canvas also gets another size.
-    assert_eq!((counts.parts, counts.canvases, counts.bindings), (1, 2, 0));
+    assert_eq!((counts.parts, counts.canvases, counts.bindings), (1, 1, 0));
     assert_eq!(t.view.peek(|p| p.builds.get()), 1);
     t.compare_with_new("compact");
 }

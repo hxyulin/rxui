@@ -144,7 +144,15 @@ impl Window {
                 if is_enabled =>
             {
                 let Some(input) = self.tree.input(e) else {
-                    return false;
+                    let lines = self.tree.shown_lines(e);
+                    let ends = [selection.anchor, selection.focus]
+                        .map(|end| self.target_position(e, &lines, end));
+                    drop(lines);
+                    let [Some(anchor), Some(caret)] = ends else {
+                        return false;
+                    };
+                    self.select_document(e, anchor, caret);
+                    return true;
                 };
                 let birth = self.tree.heads[e as usize].birth;
                 let own = self.tree.texts[e as usize].as_str();

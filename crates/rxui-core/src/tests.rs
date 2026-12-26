@@ -57,6 +57,7 @@ mod setup;
 mod sources;
 mod spaces;
 mod spans;
+mod targets;
 mod tasks;
 mod tooltips;
 mod traps;

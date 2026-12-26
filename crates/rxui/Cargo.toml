@@ -90,6 +90,11 @@ required-features = ["native"]
 test = true
 
 [[example]]
+name = "code_editor"
+required-features = ["native"]
+test = true
+
+[[example]]
 name = "command_palette"
 required-features = ["native"]
 test = true

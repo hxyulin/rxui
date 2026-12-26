@@ -40,6 +40,12 @@ Version 0.3 has another way to describe a view, so an application has to change 
 - `ui.movable`, for a view that moves between places and windows.
 - `ui.video` and `WindowOptions::video` for live video. Pictures of a hardware decoder need no copy on macOS and
   Linux.
+- An editor of the application can take typed text and input methods: `on_text`, `text_context` and `accepts_text` on an
+  element, `Canvas::lay_out` and `Canvas::document_line` for its lines. [An editor of your own](docs/editors.md)
+  describes it, and the example `code_editor` is one. It replaces `text_input_client`, `on_ime` and
+  `accessibility_text`.
+- `TestUi::compose`, `commit` and `replace_text`, and what the system finds in a text.
+- On macOS and Wayland, input methods know the text around the caret, also in `text_input` and `text_area`.
 - `Series` and `Plot` for charts with thousands of samples.
 - Raw keys, relative motion, a locked pointer and fullscreen. A window that loses the focus releases all held keys.
 - `cx.on_close_request` asks an entity before a window closes and before the application quits.
@@ -53,8 +59,7 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 - **Windows on Microsoft Windows.** Applications that need them stay on 0.2.
 - The crates `rxui-draw` and `rxui-host`. Programs that use the painter alone stay on `rxui-draw` 0.2.
-- `grid`, themes for a part of a window, pinch gestures, sequences of keys, and input methods in editors of an
-  application.
+- `grid`, themes for a part of a window, pinch gestures and sequences of keys.
 - The features `layout`, `rendering`, `tasks` and `gles`.
 
 ## [0.2.0] - 2026-12-24

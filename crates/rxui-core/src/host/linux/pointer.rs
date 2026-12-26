@@ -86,6 +86,7 @@ impl Dispatch<WlSeat, ()> for Events {
         else {
             return;
         };
+        this.capabilities = Some(capabilities);
         let mouse = &mut this.mouse;
         if !capabilities.contains(wl_seat::Capability::Pointer) {
             mouse.free();

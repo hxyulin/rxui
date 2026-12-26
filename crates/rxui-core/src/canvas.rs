@@ -4,9 +4,11 @@ use crate::{
     scene::{Color, Instance, Kind},
     series::Series,
     style::Align,
-    text::{Fit, FontFamily, FontStyle, Glyph, TextEngine},
+    text::{Fit, FontFamily, Glyph, TextEngine},
+    text_line::{DocumentLine, TextLine},
     theme::Theme,
     value::Value,
+    words::Out,
 };
 use std::{
     f32::consts::PI,
@@ -18,7 +20,7 @@ use std::{
 type Point = [f32; 2];
 
 /// Writes the shapes of a canvas.
-pub(crate) type Draw = Rc<dyn Fn(&mut Canvas)>;
+pub(crate) type Draw = Rc<dyn Fn(&mut Canvas<'_>)>;
 
 /// How a line looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,13 +51,13 @@ impl Stroke {
 /// How a text on a canvas looks, and where it is next to its point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
-    size: f32,
-    color: Color,
-    weight: u16,
-    tabular: bool,
-    family: FontFamily,
-    italic: bool,
-    align: [Align; 2],
+    pub(crate) size: f32,
+    pub(crate) color: Color,
+    pub(crate) weight: u16,
+    pub(crate) tabular: bool,
+    pub(crate) family: FontFamily,
+    pub(crate) italic: bool,
+    pub(crate) align: [Align; 2],
 }
 impl TextStyle {
     /// A text on the right of its point and below it.
@@ -298,6 +300,11 @@ enum Shape {
         text: Range<u32>,
         style: TextStyle,
     },
+    Line {
+        at: Point,
+        scale: f32,
+        line: TextLine,
+    },
     Series {
         series: Series,
         plot: Plot,
@@ -319,6 +326,8 @@ pub(crate) struct Drawing {
     /// The first shape of each target, its end, and its number.
     targets: Vec<(u32, u32, u32)>,
     has_images: bool,
+    /// The lines of the document that the user edits here, by their place in the text.
+    pub lines: Vec<DocumentLine>,
 }
 
 /// Draws shapes in the area of an element. See [`Ui::canvas`](crate::Ui::canvas).
@@ -341,13 +350,14 @@ pub(crate) struct Drawing {
 ///     .height(16.);
 /// }
 /// ```
-pub struct Canvas {
+pub struct Canvas<'a> {
+    engine: &'a mut dyn TextEngine,
     size: [f32; 2],
     theme: Value<Theme>,
     transform: Transform,
     pub(crate) drawing: Drawing,
 }
-impl fmt::Debug for Canvas {
+impl fmt::Debug for Canvas<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Canvas")
             .field("size", &self.size)
@@ -376,12 +386,13 @@ fn around(points: impl IntoIterator<Item = Point>, more: f32) -> [f32; 4] {
         bottom - top + more * 2.,
     ]
 }
-impl Canvas {
+impl<'a> Canvas<'a> {
     /// The most points of a [`Self::polyline`] or a polygon. Each pixel near the shape looks at all of
     /// them.
     pub const MAX_POINTS: usize = 256;
-    pub(crate) fn new(size: [f32; 2], theme: Value<Theme>) -> Self {
+    pub(crate) fn new(engine: &'a mut dyn TextEngine, size: [f32; 2], theme: Value<Theme>) -> Self {
         Self {
+            engine,
             size,
             theme,
             transform: Transform::NONE,
@@ -638,6 +649,71 @@ impl Canvas {
         let style = TextStyle { size, ..style };
         self.drawing.shapes.push(Shape::Text { at, text, style });
     }
+    /// Lays out a text of one line, which can have several styles as in
+    /// [`Ui::label`](crate::Ui::label). It draws nothing. [`Self::text_line`] does, after shapes
+    /// that need to know where the characters are, such as a selection.
+    ///
+    /// Places are those without a transform. Line breaks in the text become spaces.
+    ///
+    /// ```
+    /// use rxui_core::*;
+    ///
+    /// fn line(c: &mut Canvas<'_>, caret: usize) {
+    ///     let style = TextStyle::new(13., theme::TEXT).font_family(FontFamily::MONOSPACE);
+    ///     let line = c.lay_out(style, |out| {
+    ///         out.color(theme::ACCENT).push("let")?;
+    ///         out.push(" answer = 42;")
+    ///     });
+    ///     for [left, right] in line.bars(4..10) {
+    ///         c.fill_rect([left, 0., right - left, line.height()], 0., theme::SELECTION);
+    ///     }
+    ///     c.text_line([0., 0.], &line);
+    ///     c.fill_rect([line.x(caret), 0., 1.5, line.height()], 0., theme::TEXT);
+    /// }
+    /// ```
+    pub fn lay_out(
+        &mut self,
+        style: TextStyle,
+        text: impl FnOnce(&mut Out) -> fmt::Result,
+    ) -> TextLine {
+        let mut out = Out::default();
+        if text(&mut out).is_err() {
+            log::warn!("a text of a canvas reported an error");
+        }
+        TextLine::new(self.engine, style, &out)
+    }
+    /// Draws a line of [`Self::lay_out`] next to a point, as [`Self::text`] does.
+    pub fn text_line(&mut self, at: Point, line: &TextLine) {
+        let (at, scale) = (self.transform.apply(at), self.transform.size());
+        if is_finite(&at) && scale > 0. && scale.is_finite() && !line.text().is_empty() {
+            let line = line.clone();
+            self.drawing.shapes.push(Shape::Line { at, scale, line });
+        }
+    }
+    /// Draws a line of the document that the user edits in this element, see
+    /// [`Element::on_text`](crate::Element::on_text). `start` is the byte of the document that the
+    /// line starts with. `at` is the left top of the line, whatever its style says.
+    ///
+    /// The system, input methods and screen readers find the text by these lines, and pointer
+    /// events have the [position](crate::PointerEvent::text) in the document. Draw the visible
+    /// lines from the top to the bottom, also the empty ones. A line that wraps is several lines.
+    ///
+    /// While an input method composes, the line with the caret has the unfinished text in it, at
+    /// the place of the range that it replaces. All `start` stay those of the document without it.
+    pub fn document_line(&mut self, at: Point, line: &TextLine, start: usize) {
+        let mut line = line.clone();
+        line.align_to_start();
+        self.text_line(at, &line);
+        let (at, scale) = (self.transform.apply(at), self.transform.size());
+        if is_finite(&at) && scale > 0. && scale.is_finite() {
+            self.drawing.lines.push(DocumentLine {
+                line,
+                start,
+                at,
+                scale,
+            });
+        }
+    }
     /// Draws a line through the samples of a series. New samples appear without running the
     /// closure again.
     ///
@@ -714,7 +790,7 @@ impl Drawing {
                 instance,
                 &self.points[points.start as usize..points.end as usize],
             ),
-            Shape::Text { .. } | Shape::Series { .. } => return false,
+            Shape::Text { .. } | Shape::Line { .. } | Shape::Series { .. } => return false,
         };
         let [x, y, w, h] = instance.rect;
         let p = [at[0] - x, at[1] - y];
@@ -777,6 +853,7 @@ impl Drawing {
             && self.points == other.points
             && self.text == other.text
             && self.targets == other.targets
+            && self.lines == other.lines
             && shapes.into_iter().all(|(a, b)| match (a, b) {
                 (
                     Shape::Series {
@@ -820,6 +897,7 @@ impl Drawing {
         out: &mut Vec<Instance>,
     ) -> u32 {
         let mut shaped = 0;
+        let mut parts = Vec::new();
         for shape in &mut self.shapes {
             match shape {
                 Shape::Instance(instance) => out.push(Instance {
@@ -843,14 +921,7 @@ impl Drawing {
                     out.extend(numbers.map(Instance::data));
                 }
                 Shape::Text { at, text, style } => {
-                    let font = FontStyle {
-                        size: style.size,
-                        line_height: (style.size * 1.25).ceil(),
-                        weight: style.weight,
-                        tabular: style.tabular,
-                        family: style.family,
-                        italic: style.italic,
-                    };
+                    let font = style.font(1.);
                     let text = &self.text[text.start as usize..text.end as usize];
                     glyphs.clear();
                     shaped += 1;
@@ -869,6 +940,10 @@ impl Drawing {
                         space_kind: Instance::pack(space, g.kind),
                         ..Instance::default()
                     }));
+                }
+                Shape::Line { at, scale, line } => {
+                    shaped += 1;
+                    line.write(engine, *at, *scale, raster, space, glyphs, &mut parts, out);
                 }
                 Shape::Series {
                     series,

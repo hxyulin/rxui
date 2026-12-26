@@ -16,7 +16,7 @@ stay.
 | A theme for a part of a window | Yes | Only for a whole window |
 | Pinch gestures | Yes | No |
 | Files with keymaps | Yes | Read the file yourself, and call `Command::set_shortcut` |
-| An editor of the application with an input method | Yes | Not possible. `ui.text_area` is ready-made |
+| An editor of the application with an input method | Yes | Yes, with `on_text` on a [canvas](editors.md) |
 | Rust | 1.98.1 | 1.98.1 |
 
 ## Two passes
@@ -114,6 +114,8 @@ Each of them shows it with `ui.view(&entity)`.
 | `on_change` that checks the text | `on_propose` |
 | `popover(anchor, content)` in an `if` | `ui.popup(&is_open, \|this, ui\| ..)`, right after its anchor |
 | `modal(..)` | `ui.dialog(&item, \|this, item, ui\| ..)` |
+| `text_input_client(true)`, `on_ime` | `on_text`, `text_context`. See [an editor of your own](editors.md) |
+| `accessibility_text(..)` | `Canvas::document_line` |
 | `CustomElement::paint` | `ui.canvas(\|this, c\| ..)`, see [below](#drawing-of-your-own) |
 | `image(source)`, `ImageFit::Stretch` | `ui.image(&image)`, `ImageFit::Fill` |
 | `font_weight(BOLD)` | `font_weight(700)` |

@@ -9,6 +9,7 @@ use crate::{
     record::{Bound, NO_PARENT, Node, NodeContent, Setting, Site, Target, found_mistake, report},
     scene::Color,
     style::Look,
+    text::TextEngine,
     tree::{Kind, NONE, What},
     window::Window,
     words::Out,
@@ -273,14 +274,14 @@ impl Window {
             found_mistake(site, Level::Warn, &message);
         }
     }
-    pub(crate) fn check(&mut self) {
+    pub(crate) fn check(&mut self, text: &mut dyn TextEngine) {
         let now = touched();
         // What waits for the next frame differs for a good reason.
         if self.checks.at == now {
             self.checks.listened.take();
             self.checks.loose = follow::loose_changes();
         }
-        let waits = self.has_queued() || !self.tree.resized.is_empty();
+        let waits = self.has_queued() || !self.tree.resized.is_empty() || !self.canvases.is_empty();
         if !self.checks.on || self.checks.at == now || waits {
             return;
         }
@@ -314,7 +315,7 @@ impl Window {
             }
             if let What::Canvas(draw, drawing) = &scope.what {
                 let size = self.tree.geometry[e as usize].size;
-                let mut canvas = Canvas::new(size, self.around().theme.clone());
+                let mut canvas = Canvas::new(text, size, self.around().theme.clone());
                 let done = quietly_as(Track::Signature(0), || draw(&mut canvas));
                 if done.is_some() && !canvas.drawing.is_same(drawing) {
                     found.push((scope.site, DRAWN));

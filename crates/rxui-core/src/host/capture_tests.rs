@@ -3,7 +3,7 @@ use crate::{
     Entity, Key, KeyCode, Movable, PointerButton, Ui, Value, View, Windows,
     host::{
         guarded,
-        keyboard::{Keyboard, Press},
+        keyboard::{Keyboard, Press, Step, SystemEdit},
     },
     tests::FakeText,
     unlock_pointer,
@@ -520,6 +520,72 @@ fn an_input_method_stays_in_its_window() {
         (others[0].get().as_str(), note.get().as_str()),
         ("好", "吗")
     );
+}
+/// Steps of an input method of Wayland for an input with a text.
+fn after_steps(text: &str, steps: &[Step]) -> (String, bool) {
+    let mut b = Bench::new();
+    b.window.key_pressed(Key::Tab);
+    b.window.text_committed(text);
+    for step in steps {
+        b.input.keyboard.step(&mut b.window, step.clone());
+    }
+    (b.view.read(|v| v.text.get()), b.window.is_composing())
+}
+#[test]
+fn an_input_method_of_wayland_deletes_around_the_caret() {
+    let text = |text: &str| Step {
+        text: Some(text.into()),
+        ..Step::default()
+    };
+    let composed = |text: &str| Step {
+        composed: Some((text.into(), None)),
+        ..Step::default()
+    };
+    let deletes = |before, after| Step {
+        deletes: [before, after],
+        ..Step::default()
+    };
+    let is = |text: &str, composes| (text.to_owned(), composes);
+    assert_eq!(after_steps("a", &[text("é")]), is("aé", false));
+    assert_eq!(after_steps("a", &[composed("ni")]), is("a", true));
+    // A step without an unfinished text ends the one before.
+    let over = [composed("ni"), Step::default()];
+    assert_eq!(after_steps("a", &over), is("a", false));
+    assert_eq!(
+        after_steps("a", &[composed("ni"), text("你")]),
+        is("a你", false)
+    );
+    assert_eq!(after_steps("cafe", &[deletes(1, 0)]), is("caf", false));
+    let accent = Step {
+        text: Some("é".into()),
+        composed: Some(("s".into(), None)),
+        ..deletes(1, 0)
+    };
+    assert_eq!(
+        after_steps("cafe", std::slice::from_ref(&accent)),
+        is("café", true)
+    );
+    assert_eq!(
+        after_steps("cafe", &[composed("x"), accent]),
+        is("café", true)
+    );
+    // It counts too far, or into the middle of a letter.
+    assert_eq!(after_steps("né", &[deletes(9, 9)]), is("", false));
+    assert_eq!(after_steps("né", &[deletes(1, 0)]), is("n", false));
+}
+#[test]
+fn macos_replaces_and_composes_elsewhere() {
+    let mut b = Bench::new();
+    b.window.key_pressed(Key::Tab);
+    b.window.text_committed("cafe au");
+    let keyboard = &mut b.input.keyboard;
+    let insert = SystemEdit::Insert(Some(3..4), "é".into());
+    assert!(keyboard.edit(&mut b.window, insert));
+    assert_eq!(b.view.read(|v| v.text.get()), "café au");
+    assert!(keyboard.edit(&mut b.window, SystemEdit::ComposeAt(0..5)));
+    keyboard.input_method(&mut b.window, &Ime::Preedit("the".into(), None));
+    keyboard.input_method(&mut b.window, &Ime::Commit("thé".into()));
+    assert_eq!(b.view.read(|v| v.text.get()), "thé au");
 }
 
 #[cfg(feature = "devtools")]

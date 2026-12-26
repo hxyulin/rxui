@@ -12,6 +12,9 @@ use std::{
 
 #[path = "access.rs"]
 mod access;
+#[path = "../../examples/code_editor/editor.rs"]
+#[allow(dead_code, reason = "the example has a longer text")]
+mod code_editor;
 // `controls_states.rs` has them as its own.
 use rxui::controls;
 #[path = "../../tools/shared/controls_states.rs"]
@@ -187,7 +190,10 @@ impl View for Native {
 
 #[cfg(target_arch = "wasm32")]
 mod page {
-    use super::{Form, Grid, Native, Rows, Shapes, access, controls_states, dashboard, data_page};
+    use super::{
+        Form, Grid, Native, Rows, Shapes, access, code_editor, controls_states, dashboard,
+        data_page,
+    };
     use rxui::{
         ElementRef, Entity, ListValue, Rendering, Sender, Series, Value,
         web::{WebApp, WebCanvas, WebError, log_panics},
@@ -203,6 +209,7 @@ mod page {
         static SERIES: RefCell<Option<Series>> = const { RefCell::new(None) };
         static SENDER: RefCell<Option<Sender<u32>>> = const { RefCell::new(None) };
         static PARTS: RefCell<Option<Entity<access::Parts>>> = const { RefCell::new(None) };
+        static CODE: RefCell<Option<Entity<code_editor::Editor>>> = const { RefCell::new(None) };
         static LABELS: RefCell<Vec<Value<String>>> = const { RefCell::new(Vec::new()) };
     }
     fn rows() -> ListValue<String> {
@@ -244,6 +251,12 @@ mod page {
                 let parts = Entity::new(access::Parts::new());
                 PARTS.set(Some(parts.clone()));
                 canvas.mount(|| parts).await
+            }
+            "code" => {
+                let text = "let a = 1;\nend".to_owned();
+                let editor = Entity::new(code_editor::Editor::new(text));
+                CODE.set(Some(editor.clone()));
+                canvas.mount(|| editor).await
             }
             "controls" => {
                 let page = controls_states::Page::default();
@@ -327,6 +340,14 @@ mod page {
                     p.bar.get().map_or("none".into(), |bar| bar.to_string()),
                 ]
             })
+        })
+    }
+    /// The text of the view `code`.
+    #[wasm_bindgen]
+    pub fn code() -> String {
+        CODE.with_borrow(|code| {
+            let code = code.as_ref().expect("the view is `code`");
+            code.read(|code| code.document.with(|document| document.text.clone()))
         })
     }
     /// The slider of `parts` refuses other values.

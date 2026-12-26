@@ -251,6 +251,7 @@ fn a_note_can_be_added() {
 | Themes, colors, icons and density | [Style](style.md) |
 | Movement | [Animation](animation.md) |
 | Charts and other drawings | [Drawing](drawing.md) |
+| An editor for code, or a terminal | [An editor of your own](editors.md) |
 | Pictures and live video | [Images and video](images.md) |
 | Panels that the user can arrange | [Docking](docking.md) |
 | Windows, closing, menus, files and the clipboard | [Application](application.md) |

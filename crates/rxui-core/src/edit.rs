@@ -167,6 +167,9 @@ impl Input {
             ..Self::new(spec, "")
         }
     }
+    pub fn anchor(&self) -> usize {
+        self.anchor
+    }
     pub fn is_composing(&self) -> bool {
         self.composition.is_some()
     }
@@ -705,11 +708,14 @@ impl Window {
             .min()
     }
     /// Left, top, width and height of the caret in the window, as of the last frame. Input
-    /// methods need it. None if no input has the focus.
+    /// methods need it. None if nothing with the focus takes text.
     pub fn caret_rect(&self) -> Option<[f32; 4]> {
         let e = self.focused()?;
         let extra = self.tree.extra(e)?;
-        let caret = extra.input()?.caret_box.rect;
+        let Some(input) = extra.input() else {
+            return self.target_caret();
+        };
+        let caret = input.caret_box.rect;
         let space = self
             .tree
             .scene
@@ -719,10 +725,10 @@ impl Window {
         let [x, y] = [0, 1].map(|a| space.offset[a] + caret[a] * space.scale);
         Some([x, y, caret[2] * space.scale, caret[3] * space.scale])
     }
-    /// A keyboard or an input method wrote a text. Returns whether an input took it.
+    /// A keyboard or an input method wrote a text. Returns whether an element took it.
     pub fn text_committed(&mut self, text: &str) -> bool {
         let Some(e) = self.current_input() else {
-            return false;
+            return self.insert_in_target(None, text);
         };
         let Some(input) = self.tree.input_mut(e) else {
             return false;
@@ -744,10 +750,10 @@ impl Window {
         true
     }
     /// An input method shows a text that is not final, with the caret at a byte of it. An
-    /// empty text ends that. Returns whether an input shows it.
+    /// empty text ends that. Returns whether an element shows it.
     pub fn composition_changed(&mut self, text: &str, caret: usize) -> bool {
         let Some(e) = self.current_input() else {
-            return false;
+            return self.compose_in_target(None, text, caret..caret);
         };
         let Some(input) = self.tree.input_mut(e) else {
             return false;
@@ -768,13 +774,13 @@ impl Window {
     ))]
     pub(crate) fn takes_composition(&self) -> bool {
         let input = self.focused_input().and_then(|(e, _)| self.tree.input(e));
-        input.is_some_and(|input| !input.spec.is_password)
+        input.is_some_and(|input| !input.spec.is_password) || self.focused_target().is_some()
     }
     /// Whether the input with the focus shows unfinished text.
     #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
     pub(crate) fn is_composing(&self) -> bool {
         let input = self.focused().and_then(|e| self.tree.input(e));
-        input.is_some_and(Input::is_composing)
+        input.is_some_and(Input::is_composing) || self.target_composes()
     }
     /// The input changed, so its caret starts to blink again.
     fn show_caret(&mut self, e: u32, is_stale: bool) {
@@ -794,6 +800,8 @@ impl Window {
                 history.separate();
             }
             self.show_caret(e, composed);
+        } else if !has_focus {
+            self.end_composition(e);
         }
     }
     /// The user moves the caret or an end of the selection.
@@ -1127,7 +1135,7 @@ impl Window {
     }
 
     /// The position in the text of an input below a place in the window.
-    fn input_position(&self, e: u32, at: [f32; 2]) -> Option<Position> {
+    pub(crate) fn input_position(&self, e: u32, at: [f32; 2]) -> Option<Position> {
         let extra = self.tree.extra(e)?;
         let input = extra.input().filter(|i| i.composition.is_none())?;
         let spaces = &self.tree.scene.table.spaces;

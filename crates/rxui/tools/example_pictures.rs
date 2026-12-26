@@ -10,6 +10,8 @@ use std::{fs::File, io::BufWriter, path::PathBuf, time::Duration};
 
 #[path = "../examples/chat.rs"]
 mod chat;
+#[path = "../examples/code_editor/main.rs"]
+mod code_editor;
 #[path = "../examples/command_palette.rs"]
 mod command_palette;
 #[path = "../examples/dashboard.rs"]
@@ -58,6 +60,16 @@ fn main() {
     t.key(Key::Char('p').with_command().with_shift());
     t.write("the");
     save("command-palette", shot(&mut t));
+
+    let text = code_editor::editor::sample(100_000);
+    let mut t = start(
+        &Entity::new(code_editor::editor::Editor::new(text)),
+        [720., 300.],
+    );
+    t.click_at([200., 60.]);
+    t.key(Key::Down.with_shift());
+    t.key(Key::Down.with_shift());
+    save("code-editor", shot(&mut t));
 
     let mut t = start(&Entity::new(images::Pictures::new()), [840., 480.]);
     t.finish_tasks();

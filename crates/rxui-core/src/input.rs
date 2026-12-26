@@ -10,6 +10,7 @@ use crate::{
     refs::in_window,
     scene::Color,
     style::Look,
+    text_target::TextEvent,
     theme,
     tree::{Kind, NONE, Tree, flag},
     wheel::Gesture,
@@ -50,6 +51,10 @@ pub struct PointerEvent {
     /// The number of the shape at the pointer, if the element is a canvas; see
     /// [`Canvas::target`](crate::Canvas::target).
     pub target: Option<u32>,
+    /// The byte of the document that is closest to the pointer, if the element is a canvas with
+    /// lines of one; see [`Canvas::document_line`](crate::Canvas::document_line). A press puts the
+    /// caret there, and a drag the end of the selection.
+    pub text: Option<usize>,
     /// Keys that are held.
     pub modifiers: Modifiers,
 }
@@ -61,6 +66,7 @@ impl PointerEvent {
             drag: None,
             button,
             target: None,
+            text: None,
             modifiers: Modifiers::default(),
         }
     }
@@ -182,6 +188,8 @@ pub(crate) enum On {
     DragOver,
     DragLeave,
     Drop,
+    /// An element that keeps its text itself gets some.
+    Text,
 }
 impl On {
     /// What is disabled ends such an event, also for the elements around it.
@@ -221,6 +229,7 @@ pub(crate) enum Data {
     Dropped(bool),
     /// The pointer or the focus came, or left. The same for an element that opens or closes.
     Inside(bool),
+    Text(TextEvent),
 }
 /// An event and what listeners decided about it.
 #[derive(Debug)]
@@ -324,6 +333,12 @@ impl EventState {
             other => unreachable!("a listener for a command got {other:?}"),
         }
     }
+    pub(crate) fn text(&self) -> &TextEvent {
+        match &self.data {
+            Data::Text(event) => event,
+            other => unreachable!("a listener for text got {other:?}"),
+        }
+    }
     pub(crate) fn inside(&self) -> bool {
         match self.data {
             Data::Inside(inside) => inside,
@@ -338,6 +353,8 @@ pub(crate) enum Reach {
     All,
     /// Those that capture it, and those of the first element of the path.
     Focused,
+    /// Only those that capture it.
+    Capture,
     /// The others.
     Around,
 }
@@ -590,7 +607,7 @@ impl Window {
         if let Some(pointer) = pointer {
             let mut new = pointer.get();
             let (at, scale) = self.tree.window_place(e);
-            new.target = None;
+            (new.target, new.text) = (None, None);
             // Nothing is visible in a canvas without room.
             if scale > 0. {
                 new.local = [0, 1].map(|a| (new.position[a] - at[a]) / scale);
@@ -599,6 +616,9 @@ impl Window {
                     .then(|| [0, 1].map(|a| (new.position[a] - from[a]) / scale));
                 let drawing = self.tree.drawing(e);
                 new.target = drawing.and_then(|d| d.target_at(new.local));
+                if drawing.is_some_and(|d| !d.lines.is_empty()) {
+                    new.text = self.tree.document_position(e, new.local);
+                }
             }
             pointer.set(new);
         }
@@ -711,7 +731,12 @@ impl Window {
         let down = path.iter().rev().map(|e| (e, true));
         for (&e, capture) in down.chain(path.iter().map(|e| (e, false))) {
             let is_first = capture || Some(e) == focused;
-            if reach != Reach::All && is_first != (reach == Reach::Focused) {
+            if reach != Reach::All
+                && match reach {
+                    Reach::Capture => !capture,
+                    _ => is_first != (reach == Reach::Focused),
+                }
+            {
                 continue;
             }
             if event.stopped.get() {
@@ -900,6 +925,9 @@ impl Window {
         self.pointer.held.push((button, enabled));
         let event = self.pointer_event(position, Some(button));
         let state = EventState::new(Data::Pointer(Cell::new(event)));
+        if button == PointerButton::Primary && self.target_composes() {
+            self.accept_composition(&path);
+        }
         self.dispatch(&path, On::Down, &state);
         // On a Mac, this is the second button of a mouse with one.
         let held = Modifiers {

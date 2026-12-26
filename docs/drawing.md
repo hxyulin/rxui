@@ -38,6 +38,7 @@ The origin is the top left corner of the element. Angles are in radians.
 | `rect`, `circle`, `polygon` | Outlines |
 | `fill_rect`, `fill_circle`, `fill_polygon` | Surfaces |
 | `text(at, text, style)` | A short text |
+| `lay_out(style, \|out\| ..)`, `text_line(at, &line)` | A line with several styles that knows where its letters are |
 | `image(&image, rect, radius)` | An [image](images.md) |
 | `series(&series, &plot, stroke)` | A curve with many samples |
 | `transformed(transform, \|c\| ..)` | Its content, moved, turned or scaled. `a * b` joins two transforms |
@@ -127,3 +128,5 @@ impl View for Map {
 ```
 
 A screen reader cannot see a drawing. `accessibility_items` describes its parts.
+
+A canvas can also take typed text, for [an editor of your own](editors.md).
