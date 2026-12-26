@@ -1,5 +1,5 @@
 //! The running application and the private connection to it.
-use super::objects::Failure;
+use super::objects::{Failure, Table};
 use rustix::io::{FdFlags, fcntl_setfd};
 use std::{
     io::{self, BufRead, BufReader, Write},
@@ -62,13 +62,14 @@ impl App {
         let line = self.read()?;
         Ok(*self.main.insert(line.parse()?))
     }
-    /// Loads a patch and waits until later view evaluations use it. Returns where the
-    /// first function of the table is in memory.
-    pub(super) fn load(&mut self, table: &serde_json::Value) -> Result<u64, Failure> {
+    /// Loads a patch and waits until all views are built again. Returns where the first function of
+    /// the table is in memory, and how many views and parts panicked and stayed as they were.
+    pub(super) fn load(&mut self, table: &Table) -> Result<(u64, u32), Failure> {
         writeln!(self.stream.get_mut(), "{table}")?;
         let answer = self.read()?;
-        match answer.strip_prefix("ok ") {
-            Some(address) => Ok(address.parse()?),
+        let numbers = answer.strip_prefix("ok ").and_then(|n| n.split_once(' '));
+        match numbers {
+            Some((address, panicked)) => Ok((address.parse()?, panicked.parse()?)),
             None => Err(answer.into()),
         }
     }

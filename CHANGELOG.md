@@ -24,6 +24,7 @@ Version 0.3 has another way to describe a view, so an application has to change 
   the feature `wgpu`.
 - `TestUi` finds elements by their text and role, and fails if there is not exactly one.
 - The gesture of a wheel stays in the area where it began.
+- `rxui dev` keeps the focus, scroll offsets, popups and docks of all windows, and handlers of entities get the new code.
 
 ### Added
 
@@ -47,7 +48,7 @@ Version 0.3 has another way to describe a view, so an application has to change 
 ### Removed
 
 - **Windows on Microsoft Windows.** Applications that need them stay on 0.2.
-- The inspector, hot reload and the `rxui` command do not work with 0.3 yet.
+- The inspector and the commands of `rxui` other than `rxui dev` do not work with 0.3 yet.
 - The crates `rxui-draw` and `rxui-host`. Programs that use the painter alone stay on `rxui-draw` 0.2.
 - `grid`, themes for a part of a window, pinch gestures, sequences of keys, and input methods in editors of an
   application.

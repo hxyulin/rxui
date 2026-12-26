@@ -182,6 +182,7 @@ application, for editing and for windows. Other systems show no menu bar. Use a
 | `image-decoding` | `Image::decode` for PNG and JPEG |
 | `web`, `webgl` | A canvas of a page, see [Browsers](web.md) |
 | `accessibility` | Screen readers, without `native` |
+| `hot-reload` | For [`rxui dev`](hot-reload.md), which turns it on itself |
 
 ## Limits
 

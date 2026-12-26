@@ -256,6 +256,7 @@ fn a_note_can_be_added() {
 | Windows, closing, menus, files and the clipboard | [Application](application.md) |
 | Screen readers | [Accessibility](accessibility.md) |
 | Tests | [Testing](testing.md) |
+| Edits in a running application | [Hot reload](hot-reload.md) |
 | A canvas of a page | [Browsers](web.md) |
 | A view inside of another program | [Embedding](embedding.md) |
 

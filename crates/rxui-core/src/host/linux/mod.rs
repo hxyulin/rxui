@@ -801,6 +801,11 @@ impl State {
             // `about_to_wait` looks what changed.
             Message::Wake => {}
             Message::Stop => event_loop.exit(),
+            #[cfg(feature = "hot-reload")]
+            Message::HotReload(change) => {
+                let shell = &mut self.shell;
+                shell.patches.apply(change, &mut shell.contents);
+            }
             Message::Input(number, input, time) => {
                 if let Some(shown) = self.windows.iter_mut().find(|w| w.number == number) {
                     let window = self.shell.contents.get(shown.content);

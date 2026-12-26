@@ -5,6 +5,7 @@ use crate::{
         self, Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
         request_sweep,
     },
+    hot,
     list::{DerivedList, ListValue, Row, RowId, derive_rows},
     react,
     seal::{Sealed, identity},
@@ -318,7 +319,7 @@ impl<T: PartialEq + 'static, F: Fn() -> T> Derive for DeriveNode<T, F> {
     }
     fn run(&self) {
         if let Some(value) = self.value.upgrade() {
-            let new = self.slot.track(&self.f);
+            let new = self.slot.track(|| hot::call(&self.f));
             let mut old = value.value.borrow_mut();
             if *old != new {
                 let retired = std::mem::replace(&mut *old, new);

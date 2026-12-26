@@ -67,7 +67,8 @@ If you change the browser host, also run its browser check with
 
 Public items need documentation (`missing_docs` is on). The
 workspace denies unsafe code with these exceptions: the Metal backend, some loops of the CPU backend, and the
-layers, surfaces, notices, menus and quitting of windows in `rxui`, and the AppKit, Win32 and Wayland modules of draglet.
+layers, surfaces, notices, menus and quitting of windows in `rxui`, the loading of code for hot reload, and the AppKit,
+Win32 and Wayland modules of draglet.
 RXUI is unstable, so prefer a breaking release over forcing fallback arms on
 applications. Use `#[non_exhaustive]` only on enums that grow regularly: error enums
 and open vocabularies such as semantic roles, element types, keys, cursors and theme

@@ -1,6 +1,7 @@
 # RXUI 0.3 tools
 
-Part of the [0.3 design](design-0.3.md). Status: agreed, not built. The counts of a frame are in the core.
+Part of the [0.3 design](design-0.3.md). Status: agreed. The counts of a frame are in the core.
+[Hot reload](hot-reload.md) is built, except for what `ui!` and theme files need. The rest is not built.
 
 0.2 has hot reload (`rxui dev`), an inspector in the window, and a command and MCP server for
 scripts and agents. They stay. Building views once changes what they have to show: a screen that
@@ -11,23 +12,23 @@ records causes from the start, instead of tools finding them later.
 
 | Edit | What happens | Restart |
 | --- | --- | --- |
-| Text, sizes, colors, order or new fixed elements in `ui!` | `rxui dev` reads the macro itself and sends a new template. No compiler runs | No |
+| Text, sizes, colors, order or new fixed elements in `ui!` | Waits for the macro. `rxui dev` reads it itself and sends a new template. No compiler runs | No |
 | An expression or listener in `ui!`, or code of `build` | Compiled, loaded, and the view is built again | No |
-| Theme and design values in a theme file | Sent as data | No |
+| Theme and design values in a theme file | Waits for such files. Sent as data | No |
 | Fields of a view or of a type in it | As in 0.2 | Yes |
 
 - **Building again** finds each element at its place, by kind and key, as `part` does. So focus,
   scroll offsets, text selection and `ui.keep` stay. Values are in the entity and stay too.
 - It is a transaction. New followers, listeners and templates are collected first, then replace
   the old ones together. If `build` panics, the old set stays.
-- Listeners and computed properties come from the new code, because the view was built again. In 0.2,
-  some kept the old code.
+- Listeners and computed properties come from the new code, because the view was built again. Handlers of
+  an entity, such as those of `cx.on_change`, are led to the new code. In 0.2, some kept the old code.
 - A template edit is checked first. If it uses a binding that the program does not have, the
   compiler runs. Elements and bindings are matched by their IDs, not by their order.
 - Code written with functions instead of `ui!` always takes the second row of the table.
 - A swapped template was tested with a stand-in: the rows kept their values, and the new size,
-  text and order showed. The goal is less than 100 ms from saving to the screen. In 0.2, an edit
-  takes 0.5 to 0.9 s, which remains the time when the compiler runs.
+  text and order showed. The goal is less than 100 ms from saving to the screen. With the
+  compiler, an edit takes 0.2 to 0.9 s.
 
 ## Inspector
 

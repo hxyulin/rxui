@@ -15,17 +15,17 @@ use std::{
 
 const MAIN: &str = r#"
 use app::{Root, State};
-use rxui::prelude::*;
-fn main() -> Result<(), ApplicationError> {
-    Application::new().run(|cx| {
-        let root = cx.new(|_| Root { state: State::new() });
-        cx.open_window(WindowOptions::new().title("rxui dev test").size(300., 200.), root)?;
-        Ok(())
+use rxui::{App, AppError, WindowOptions};
+fn main() -> Result<(), AppError> {
+    App::new("rxui.dev.test").run(|cx| {
+        // Nobody sees the window.
+        let options = WindowOptions::new("rxui dev test").size([300., 200.]).frame(false);
+        cx.open_window(options.position([-20000., -20000.]), &Root::new(State::new()));
     })
 }
 "#;
 const LIBRARY: &str = r#"
-use rxui::prelude::*;
+use rxui::{Entity, Sender, Ui, Value, View};
 use std::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicU32, Ordering},
@@ -73,9 +73,44 @@ impl State {
 }
 pub struct Root {
     pub state: State,
+    times: Value<u32>,
+    more: Entity<More>,
 }
+impl Root {
+    pub fn new(state: State) -> Entity<Self> {
+        Entity::new_with(|setup| {
+            let times = Value::new(0);
+            setup.on_change(&times, |_, times, _| eprintln!("HANDLER one {times}"));
+            tick(setup.sender(|this: &mut Self, (), _| this.times.update(|times| *times += 1)));
+            Self { state, times, more: Entity::new(More) }
+        })
+    }
+}
+/// Sends a message ten times in a second.
+fn tick(sender: Sender<()>) {
+    std::thread::spawn(move || {
+        while sender.send(()).is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    });
+}
+pub struct More;
+impl View for More {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.label("more");
+        // new handler
+        ui.keep("other", || {
+            Entity::new_with(|setup| {
+                tick(setup.sender(|_, (), _| eprintln!("INNER one")));
+                Other
+            })
+        });
+    }
+}
+struct Other;
+// new view
 impl View for Root {
-    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
         let views = VIEWS.fetch_add(1, Ordering::Relaxed);
         let size = self.state.items[0].size;
         let new = 0; // new value
@@ -84,7 +119,9 @@ impl View for Root {
         eprintln!("CODE {}, {}, {starts} starts", shapes::twice(4), caught());
         eprintln!("VALUES {}, {}, {used}, {new}", LOCAL.with(next), lazy());
         eprintln!("VIEW library one, {}, {views}, {size}", shapes::name());
-        label("text")
+        ui.label("text");
+        ui.view(&self.more);
+        // more elements
     }
 }
 "#;
@@ -114,9 +151,8 @@ impl Dev {
                 "[package]\nname = \"{name}\"\nedition = \"2024\"\n[dependencies]\n{dependencies}"
             )
         };
-        let dependencies = format!(
-            "shapes = {{ path = \"../shapes\" }}\nrxui = {{ path = {rxui:?}, features = [\"native\"] }}\n"
-        );
+        let dependencies =
+            format!("shapes = {{ path = \"../shapes\" }}\nrxui = {{ path = {rxui:?} }}\n");
         for (path, text) in [
             (
                 "Cargo.toml",
@@ -200,7 +236,7 @@ impl Drop for Dev {
 }
 
 #[test]
-#[ignore = "opens a window, and builds rxui for some minutes the first time"]
+#[ignore = "needs a window system, and builds rxui for some minutes the first time"]
 fn edits_apply_to_the_running_application() {
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rxui-dev");
     let dev = Dev::start(directory);
@@ -262,6 +298,47 @@ fn edits_apply_to_the_running_application() {
         last = now;
     }
 
+    // Handlers that `main` made, and those that a view keeps.
+    dev.edit(library, "HANDLER one", "HANDLER two");
+    dev.line("HANDLER two");
+    dev.edit(library, "INNER one", "INNER two");
+    dev.line("INNER two");
+    // A closure before it takes its number, so the entity keeps the old one.
+    dev.edit(library, "// new handler", "let _ = [1].map(|one| one + 1);");
+    dev.line("entities from before this edit keep the old handlers of");
+    dev.line("INNER two");
+    // An entity that new code makes has the new handler, also after the next edit.
+    dev.edit(library, "ui.keep(\"other\"", "ui.keep(\"another\"");
+    dev.line("rxui: reloaded");
+    dev.edit(library, "INNER two", "INNER three");
+    dev.line("INNER three");
+
+    // A view that comes with a patch, and an edit of it.
+    dev.edit(
+        library,
+        "// new view",
+        "struct New(u64);
+        impl View for New {
+            fn build(&self, ui: &mut Ui<'_, Self>) {
+                eprintln!(\"NEW one {}\", self.0);
+                ui.label(\"new\");
+            }
+        }",
+    );
+    dev.edit(
+        library,
+        "// more elements",
+        "let new = ui.keep(\"new\", || Entity::new(New(7)));
+        ui.view(&new);",
+    );
+    dev.line("NEW one 7");
+    dev.edit(library, "NEW one", "NEW two");
+    dev.line("NEW two 7");
+    dev.edit(library, "ui.label(\"new\")", "panic!(\"on purpose\")");
+    dev.line("1 of the views and parts panicked");
+    dev.edit(library, "panic!(\"on purpose\")", "ui.label(\"new\")");
+    dev.line("NEW two 7");
+
     dev.edit(library, "let views =", "let views = nonsense +");
     dev.line("cannot find value `nonsense`");
     dev.edit(library, "nonsense + ", "");
@@ -280,6 +357,8 @@ fn edits_apply_to_the_running_application() {
         "std::process::id(), more: 1 }",
     );
     dev.line("rxui: restarting: the fields of `shapes::Item` changed");
+    // The old application goes on until the new one is built.
+    dev.line("rxui: running");
     assert_ne!(dev.view("VIEW library three, shapes two").1, state);
 
     dev.edit("app/src/main.rs", "rxui dev test", "rxui dev");

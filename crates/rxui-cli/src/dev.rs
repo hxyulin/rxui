@@ -143,6 +143,8 @@ fn session(
             Outcome::Loaded {
                 restarted,
                 old_methods,
+                old_handlers,
+                panicked,
             } => {
                 let time = edited.elapsed().as_millis();
                 say(&format!("reloaded in {time} ms ({names})"));
@@ -156,6 +158,17 @@ fn session(
                     say(&format!(
                         "trait objects from before this edit keep the old {}",
                         old_methods.join(", ")
+                    ));
+                }
+                if !old_handlers.is_empty() {
+                    say(&format!(
+                        "entities from before this edit keep the old handlers of {}",
+                        old_handlers.join(", ")
+                    ));
+                }
+                if panicked > 0 {
+                    say(&format!(
+                        "{panicked} of the views and parts panicked and stay as they were"
                     ));
                 }
                 waiting.clear();

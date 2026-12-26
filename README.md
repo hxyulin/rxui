@@ -80,7 +80,7 @@ The CPU draws by default. The GPU is a choice, with Metal on macOS and wgpu on L
 
 ## What does not work yet
 
-- The inspector, hot reload and the `rxui` command of 0.2 do not work with 0.3.
+- The inspector and the commands of `rxui` other than `rxui dev` do not work with 0.3.
 - An application cannot write an editor of its own that takes an input method.
 - On Wayland, files from other programs cannot be dropped into a window.
 - An application on macOS does not hear about a file that the Finder opens with it.
@@ -96,6 +96,7 @@ The pages list more limits of each part. The API can change with each minor vers
 | `wgpu` | The GPU on Linux, WebGPU in browsers, and views in a program that draws with wgpu |
 | `accessibility` | The tree for screen readers, without a window |
 | `image-decoding` | PNG and JPEG files as images |
+| `hot-reload` | What `rxui dev` needs. It turns the feature on itself |
 | `web` | A view in the canvas of a page, on `wasm32` |
 | `webgl` | `web` and `wgpu`, with WebGL2 for browsers without WebGPU |
 
@@ -124,6 +125,9 @@ Run an example with `cargo run -p rxui --example gallery`:
 | [`hud`](crates/rxui/examples/hud.rs) | A layer above live video, with raw keys and a locked pointer |
 | [`embed`](crates/rxui/examples/embed.rs) | A panel in a program that draws with wgpu. Add `--features wgpu` |
 | [`web_dashboard`](crates/rxui/examples/web_dashboard.rs), [`web_hud`](crates/rxui/examples/web_hud.rs) | The same views in a [browser](docs/web.md) |
+
+[`rxui dev`](docs/hot-reload.md) applies your edits to a running application, on macOS with Apple silicon and on
+x86-64 Linux.
 
 The independently versioned [draglet](crates/draglet/README.md) crate supplies native drags between windows for any
 winit application.
