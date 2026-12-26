@@ -29,6 +29,27 @@ impl Press {
     }
 }
 
+/// What the system changes in the text with the focus, besides typed letters and compositions.
+/// Ranges are bytes of the text that it sees.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(any(target_os = "macos", test))]
+pub(super) enum SystemEdit {
+    /// A text replaces a range, or the selection with what is composed.
+    Insert(Option<std::ops::Range<usize>>, String),
+    /// The next composition replaces this range.
+    ComposeAt(std::ops::Range<usize>),
+}
+/// What an input method of Wayland says at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg(any(target_os = "linux", test))]
+pub(super) struct Step {
+    /// How many bytes go before the caret, and after it.
+    pub deletes: [usize; 2],
+    /// It goes to the place of what was composed.
+    pub text: Option<String>,
+    /// The unfinished text after that, and the part of it that it works on.
+    pub composed: Option<(String, Option<(usize, usize)>)>,
+}
 /// The keyboard of one window.
 #[derive(Debug, Default)]
 pub(super) struct Keyboard {
@@ -41,6 +62,8 @@ pub(super) struct Keyboard {
     caret: Option<[f32; 4]>,
     /// The input that has the unfinished text of the input method of this window.
     composes: Option<(u32, u32)>,
+    /// The range that the next composition replaces.
+    compose_at: Option<std::ops::Range<usize>>,
 }
 impl Keyboard {
     /// The window got the keyboard, or lost it.
@@ -74,7 +97,9 @@ impl Keyboard {
         }
         match event {
             Ime::Preedit(text, caret) => {
-                window.composition_changed(text, caret.map_or(text.len(), |(_, end)| end));
+                let range = self.compose_at.take();
+                let caret = caret.map_or(text.len()..text.len(), |(start, end)| start..end);
+                window.compose_shown(range, text, caret);
                 self.composes = input.filter(|_| !text.is_empty());
             }
             Ime::Commit(text) => {
@@ -89,6 +114,45 @@ impl Keyboard {
             Ime::Enabled => {}
         }
     }
+    /// An input method of Wayland did something.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn step(&mut self, window: &mut Window, step: Step) {
+        let mut text = step.text;
+        let is_known = self.composes.is_none() || self.composes == window.focused_input();
+        let composed = step.composed.filter(|(text, _)| !text.is_empty());
+        let nothing = Ime::Preedit(String::new(), None);
+        if step.deletes != [0; 2] && is_known {
+            if self.composes.is_some() {
+                self.input_method(window, &nothing);
+            }
+            if let Some(state) = window.text_state() {
+                let range = state.around_selection(step.deletes);
+                window.replace_shown(Some(range), &text.take().unwrap_or_default());
+            }
+        }
+        if let Some(text) = text {
+            self.input_method(window, &Ime::Commit(text));
+        } else if composed.is_none() && self.composes.is_some() {
+            self.input_method(window, &nothing);
+        }
+        if let Some((text, part)) = composed {
+            self.input_method(window, &Ime::Preedit(text, part));
+        }
+    }
+    /// The system changes something else than the selection. Returns whether something took it.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn edit(&mut self, window: &mut Window, edit: SystemEdit) -> bool {
+        match edit {
+            SystemEdit::Insert(range, text) => {
+                self.composes = None;
+                window.replace_shown(range, &text)
+            }
+            SystemEdit::ComposeAt(range) => {
+                self.compose_at = Some(range);
+                true
+            }
+        }
+    }
     /// An input method belongs to one window of the system and to one input. If the input goes to
     /// another window or loses the focus, its unfinished text ends. Returns whether the input
     /// method of this window has to forget its text.
@@ -98,7 +162,8 @@ impl Keyboard {
             // It came from another window.
             window.composition_changed("", 0);
         }
-        let is_over = self.composes.is_some() && self.composes != input;
+        // A press can accept the text too.
+        let is_over = self.composes.is_some() && (self.composes != input || !window.is_composing());
         if is_over {
             self.composes = None;
         }

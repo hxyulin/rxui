@@ -21,6 +21,7 @@ mod stage;
 mod surface;
 #[cfg(test)]
 mod tests;
+mod text_view;
 mod wheel;
 
 use super::{
@@ -29,6 +30,7 @@ use super::{
     capture::{Lock, Native},
     drag::is_drop,
     guarded,
+    keyboard::SystemEdit,
     life::{self, Screens},
     places, sleep, time,
     video::{Maker, VideoStream},
@@ -38,6 +40,7 @@ use crate::{
     MenuBar, MotionEvent, Rendering, Window,
     app::{self, Opening},
     clipboard,
+    text_target::SystemText,
 };
 use fullscreen::{Step, Watch};
 pub use hardware::HardwarePicture;
@@ -51,6 +54,7 @@ use pacing::{Pace, Start};
 use pasteboard::Pasteboard;
 use std::sync::{Arc, Mutex};
 pub(super) use surface::Surface;
+use text_view::{Answers, Edit, TextView};
 pub(super) use wheel::wheel_phase;
 use winit::{
     application::ApplicationHandler,
@@ -75,6 +79,35 @@ fn prepare(renderer: &mut Renderer) -> Result<(), GraphicsError> {
         metal.prepare(layer::FORMAT)?;
     }
     Ok(())
+}
+
+impl Answers for SystemText {
+    fn selection(&self) -> std::ops::Range<usize> {
+        let (anchor, caret) = (self.state.anchor, self.state.caret);
+        self.to_units(anchor.min(caret))..self.to_units(anchor.max(caret))
+    }
+    fn composition(&self) -> Option<std::ops::Range<usize>> {
+        let range = self.state.composition.clone()?;
+        Some(self.to_units(range.start)..self.to_units(range.end))
+    }
+    fn text(&self, range: std::ops::Range<usize>) -> Option<(String, std::ops::Range<usize>)> {
+        let bytes = self.bytes(range);
+        let start = self.state.start;
+        let text = &self.state.text[bytes.start - start..bytes.end - start];
+        let units = self.to_units(bytes.start)..self.to_units(bytes.end);
+        (!text.is_empty()).then(|| (text.to_owned(), units))
+    }
+    fn rect(&self, range: std::ops::Range<usize>) -> [f64; 4] {
+        self.rect(self.bytes(range)).map(f64::from)
+    }
+    fn position(&self, at: [f64; 2]) -> Option<usize> {
+        let at = self.position(at.map(|v| v as f32))?;
+        Some(self.to_units(at))
+    }
+    fn bytes(&self, range: std::ops::Range<usize>) -> std::ops::Range<usize> {
+        let start = self.from_units(range.start);
+        start..self.from_units(range.end).max(start)
+    }
 }
 
 /// The window for the state of focus, pointer and fullscreen.
@@ -120,6 +153,8 @@ struct Shown {
     /// Dropped before the window that it belongs to.
     access: Accessibility,
     /// Dropped before the window that it belongs to.
+    text: TextView,
+    /// Dropped before the window that it belongs to.
     layer: Layer,
     /// Also dropped before it.
     fullscreen: Watch,
@@ -144,6 +179,22 @@ impl Shown {
     /// Whether more than a video in its own layer can have changed.
     fn needs_content(&self, window: &Window) -> bool {
         self.canvas.needs_content(window) || self.canvas.size() != self.size
+    }
+    /// Tells the system what the text with the focus is now.
+    fn tell_text(&self, window: &Window) {
+        let known = window.system_text();
+        self.text
+            .set(known.map(|known| Box::new(known) as Box<dyn Answers>));
+    }
+    /// Does what the system changes in the text with the focus.
+    fn edit_text(&mut self, window: &mut Window) {
+        for edit in self.text.take_edits() {
+            let edit = match edit {
+                Edit::Insert(range, text) => SystemEdit::Insert(range, text),
+                Edit::ComposeAt(range) => SystemEdit::ComposeAt(range),
+            };
+            self.input.keyboard.edit(window, edit);
+        }
     }
     fn is_visible(&self) -> bool {
         self.layer.is_visible() && !self.size.contains(&0)
@@ -258,6 +309,8 @@ impl State {
                 native.set_outer_position(place);
             }
         }
+        // The class of the adapter comes below this one.
+        let text = TextView::new(layer::view(&native)?, waker(self.shell.proxy.clone()));
         let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         let wake = waker(self.shell.proxy.clone());
         let layer = match self.shell.renderer.metal() {
@@ -281,6 +334,7 @@ impl State {
             content,
             canvas: WindowCanvas::with_video(options.video),
             access,
+            text,
             layer,
             native,
             number: self.shell.opened,
@@ -455,7 +509,9 @@ impl State {
             let window = self.shell.contents.get(shown.content);
             if (shown.input.keyboard).follow_caret(window, &shown.native) {
                 shown.layer.discard_marked_text();
+                shown.text.forget_composition();
             }
+            shown.tell_text(window);
             let visible = shown.is_visible();
             let needed = shown.needs_frame(window);
             if needed {
@@ -656,6 +712,13 @@ impl State {
         let shown = &mut self.windows[at];
         let window = self.shell.contents.get(shown.content);
         window.set_time(time());
+        shown.edit_text(window);
+        if let WindowEvent::KeyboardInput { event: key, .. } = event
+            && key.state.is_pressed()
+            && shown.text.keeps_key(key.repeat)
+        {
+            return;
+        }
         shown.access.event(&shown.native, event);
         if is_drop(event, window) {
             self.shell.contents.0.drop_drag();
@@ -679,6 +742,10 @@ impl State {
                 layer::event_time,
             ),
         }
+        if let WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_) = event {
+            // The system can ask before the next frame.
+            shown.tell_text(window);
+        }
         shown.fulfill(window);
         let content = shown.content;
         if let WindowEvent::CursorMoved { .. } = event {
@@ -694,7 +761,9 @@ impl State {
             self.shell.contents.get(shown.content).set_time(time());
         }
         for shown in &mut self.windows {
-            shown.turn_files(self.shell.contents.get(shown.content));
+            let window = self.shell.contents.get(shown.content);
+            shown.edit_text(window);
+            shown.turn_files(window);
         }
         self.serve_menus();
         self.fulfill();

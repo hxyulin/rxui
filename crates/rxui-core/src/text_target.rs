@@ -186,8 +186,79 @@ impl TextState {
         self.start += from;
         self
     }
-    pub fn end(&self) -> usize {
-        self.start + self.text.len()
+    /// The text as the application has it, with the caret where the composition is. Wayland asks
+    /// for this. The ends of the selection are inside of the text.
+    #[cfg(any(all(target_os = "linux", feature = "native"), test))]
+    pub fn without_composition(mut self) -> Self {
+        if let Some(range) = self.composition.take() {
+            let [from, to] = [range.start, range.end].map(|at| self.inside(at));
+            self.text.replace_range(from..to, "");
+            (self.anchor, self.caret) = (range.start, range.start);
+        }
+        [self.anchor, self.caret] =
+            [self.anchor, self.caret].map(|at| self.start + self.inside(at));
+        self
+    }
+    /// The selection with some bytes before it and after it.
+    #[cfg(any(all(target_os = "linux", feature = "native"), test))]
+    pub fn around_selection(&self, [before, after]: [usize; 2]) -> Range<usize> {
+        let [first, last] = [self.anchor.min(self.caret), self.anchor.max(self.caret)];
+        let from = self.inside(first.saturating_sub(before));
+        self.start + from..self.start + self.inside(last.saturating_add(after))
+    }
+    /// The byte of the text for a position, or the closest one.
+    #[cfg(any(all(target_os = "linux", feature = "native"), test))]
+    fn inside(&self, at: usize) -> usize {
+        (self.text).floor_char_boundary(at.saturating_sub(self.start))
+    }
+}
+/// A copy of what the system can ask about the text with the focus. Hosts answer from it, because
+/// the system asks at times when nothing can ask the window.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg(all(target_os = "macos", feature = "native"))]
+pub(crate) struct SystemText {
+    pub state: TextState,
+    /// In the window.
+    pub caret: [f32; 4],
+    lines: Vec<DocumentLine>,
+    /// Where the element of the lines is in the window, and its scale.
+    at: [f32; 2],
+    scale: f32,
+}
+#[cfg(all(target_os = "macos", feature = "native"))]
+impl SystemText {
+    /// Left, top, width and height in the window of the part of a range in its first line. The
+    /// caret if no visible line has it.
+    pub fn rect(&self, range: Range<usize>) -> [f32; 4] {
+        let Some(line) = line_with(&self.lines, range.start) else {
+            return self.caret;
+        };
+        let [x, y, w, h] = line.rect(&range);
+        let s = self.scale;
+        [self.at[0] + x * s, self.at[1] + y * s, w * s, h * s]
+    }
+    /// The position that is closest to a place in the window.
+    pub fn position(&self, at: [f32; 2]) -> Option<usize> {
+        let local = [0, 1].map(|a| (at[a] - self.at[a]) / self.scale);
+        position_at(&self.lines, local)
+    }
+    /// A position in UTF-16 units. What is outside of the known text is at its end.
+    pub fn to_units(&self, at: usize) -> usize {
+        let TextState { start, text, .. } = &self.state;
+        let inside = text.floor_char_boundary(at.saturating_sub(*start));
+        start + text[..inside].encode_utf16().count()
+    }
+    /// The position of a number of UTF-16 units.
+    pub fn from_units(&self, units: usize) -> usize {
+        let TextState { start, text, .. } = &self.state;
+        let mut left = units.saturating_sub(*start);
+        for (at, c) in text.char_indices() {
+            if left < c.len_utf16() {
+                return start + at;
+            }
+            left -= c.len_utf16();
+        }
+        start + text.len()
     }
 }
 
@@ -419,6 +490,25 @@ impl Window {
             composition: input.is_composing().then_some(composition),
         })
     }
+    /// What the system can ask, and None if nothing takes text or for a password. It is as of the
+    /// last frame where it is about places.
+    #[cfg(all(target_os = "macos", feature = "native"))]
+    pub(crate) fn system_text(&self) -> Option<SystemText> {
+        let state = self.text_state()?;
+        let caret = self.caret_rect()?;
+        let e = self.focused()?;
+        let (at, scale) = self.tree.window_place(e);
+        Some(SystemText {
+            state,
+            caret,
+            lines: match scale > 0. {
+                true => self.tree.shown_lines(e).into_owned(),
+                false => Vec::new(),
+            },
+            at,
+            scale,
+        })
+    }
     /// A shown range as one of the document. None if it touches what is composed, because a new
     /// text replaces that anyway.
     fn chosen(&self, range: Range<usize>) -> Option<Range<usize>> {
@@ -625,5 +715,54 @@ impl<V: 'static, K: Placed> Element<'_, Ui<'_, V>, K> {
         let entity = self.ui().entity().clone();
         self.text_target().accepts = Some(Rc::new(move || entity.read(|view| f(view))));
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wayland_gets_the_text_without_the_unfinished_part() {
+        let state = TextState {
+            start: 10,
+            text: "one niZ".into(),
+            anchor: 15,
+            caret: 16,
+            composition: Some(14..16),
+        };
+        let own = state.without_composition();
+        assert_eq!(
+            (own.text.as_str(), own.anchor, own.caret),
+            ("one Z", 14, 14)
+        );
+        assert_eq!(own.around_selection([2, 1]), 12..15);
+        assert_eq!(own.around_selection([90, 90]), 10..15);
+        // The other end of a selection can be far away.
+        let far = TextState { anchor: 2, ..own };
+        assert_eq!(far.without_composition().anchor, 10);
+    }
+    #[test]
+    #[cfg(all(target_os = "macos", feature = "native"))]
+    fn macos_counts_utf16_units() {
+        let text = SystemText {
+            state: TextState {
+                start: 100,
+                text: "é🦀x".into(),
+                ..TextState::default()
+            },
+            caret: [1., 2., 3., 4.],
+            lines: Vec::new(),
+            at: [0.; 2],
+            scale: 1.,
+        };
+        // Bytes 100, 102, 106 and 107.
+        for (byte, unit) in [(100, 100), (102, 101), (106, 103), (107, 104)] {
+            assert_eq!((text.to_units(byte), text.from_units(unit)), (unit, byte));
+        }
+        // The middle of the crab, and places outside.
+        assert_eq!(text.from_units(102), 102);
+        assert_eq!((text.from_units(500), text.from_units(0)), (107, 100));
+        assert_eq!(text.rect(100..101), text.caret);
     }
 }

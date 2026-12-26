@@ -22,6 +22,7 @@ mod pointer;
 mod settings;
 mod shm;
 mod stage;
+mod text_input;
 mod x11;
 
 use super::{
@@ -48,10 +49,11 @@ use pointer::{News, WaylandWindow};
 pub(super) use shm::Surface;
 use stage::{Change, Stage};
 use std::{cell::Cell, rc::Rc, sync::Arc};
+use text_input::InputMethod;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::{DeviceEvent, DeviceId, StartCause, WindowEvent},
+    event::{DeviceEvent, DeviceId, Ime, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopBuilder},
     platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11},
     window::{Icon, Window, WindowId},
@@ -211,6 +213,8 @@ pub(super) struct State {
     display: Option<Arc<Display>>,
     /// On Wayland.
     router: Option<Router>,
+    /// On Wayland, if the compositor has one. winit serves that of X11.
+    input_method: Option<InputMethod>,
     /// For the CPU on X11.
     x11: Option<x11::Connection>,
     /// On X11.
@@ -255,6 +259,7 @@ impl State {
             desktop: desktop.map(Rc::new),
             shell,
             windows: Vec::new(),
+            input_method: display.as_ref().and_then(InputMethod::new),
             display,
             x11,
             has_layers: Rc::default(),
@@ -622,7 +627,20 @@ impl State {
         let mut next: Option<f64> = None;
         for shown in &mut self.windows {
             let window = self.shell.contents.get(shown.content);
-            (shown.input.keyboard).follow_caret(window, &shown.native);
+            let keyboard = &mut shown.input.keyboard;
+            match &shown.system {
+                System::X11(_) => {
+                    keyboard.follow_caret(window, &shown.native);
+                }
+                System::Wayland(own) => match &mut self.input_method {
+                    Some(method) if method.is_in(&own.surface) => {
+                        method.follow(keyboard, window, super::waker(self.shell.proxy.clone()));
+                    }
+                    _ => {
+                        keyboard.check_composition(window);
+                    }
+                },
+            }
             // A report or a frame of another window can have changed a value after the turn of
             // this one, or taken a movable from it.
             if shown.can_draw(window) && !shown.is_retrying {
@@ -661,6 +679,28 @@ impl State {
         let news = std::mem::take(&mut display.dispatch().1.mouse.news);
         for news in news {
             self.pointer_news(news);
+        }
+    }
+    /// Gives what our own input method wrote to its window. `until_key` stops where the next key
+    /// belongs.
+    fn take_texts(&mut self, until_key: bool) {
+        let Some(method) = &mut self.input_method else {
+            return;
+        };
+        while let Some((surface, step)) = method.next(until_key) {
+            let is_its = |shown: &&mut Shown| matches!(&shown.system, System::Wayland(own) if own.surface == surface);
+            let Some(shown) = self.windows.iter_mut().find(is_its) else {
+                continue;
+            };
+            let window = self.shell.contents.get(shown.content);
+            window.set_time(time());
+            shown.input.since.get_or_insert_with(now);
+            let keyboard = &mut shown.input.keyboard;
+            match step {
+                Some(step) => keyboard.step(window, step),
+                None => keyboard.input_method(window, &Ime::Disabled),
+            }
+            shown.fulfill(window);
         }
     }
     /// Does the same on X11.
@@ -845,6 +885,12 @@ impl State {
         }
     }
     fn event(&mut self, id: WindowId, event: &WindowEvent) {
+        match event {
+            WindowEvent::KeyboardInput { event, .. } if !event.repeat => self.take_texts(true),
+            // This is from the object of winit.
+            WindowEvent::Ime(_) if self.display.is_some() => return,
+            _ => {}
+        }
         let Some(at) = self.window(id) else { return };
         self.shell.places.is_changed |=
             matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_));
@@ -885,6 +931,7 @@ impl State {
         self.follow_drag(content, event);
     }
     fn finish(&mut self, event_loop: &ActiveEventLoop) {
+        self.take_texts(false);
         for shown in (self.windows.iter_mut()).filter(|w| w.input.keyboard.is_active) {
             self.shell.contents.get(shown.content).set_time(time());
         }
