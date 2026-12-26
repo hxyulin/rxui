@@ -1338,6 +1338,62 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             }
         }
     }
+    /// An input method shows an unfinished text, with its caret at the end. It replaces the
+    /// unfinished text before, and an empty one ends that.
+    ///
+    /// # Panics
+    /// If nothing with the focus takes text.
+    #[track_caller]
+    pub fn compose(&mut self, text: &str) {
+        let caret = text.len();
+        let took = self.window().compose_shown(None, text, caret..caret);
+        assert!(took, "nothing with the focus composes {text:?}");
+        self.settle();
+    }
+    /// An input method writes its result, in place of what it composed.
+    ///
+    /// # Panics
+    /// If nothing with the focus takes text.
+    #[track_caller]
+    pub fn commit(&mut self, text: &str) {
+        let took = self.window().text_committed(text);
+        assert!(took, "nothing with the focus takes {text:?}");
+        self.settle();
+    }
+    /// The system replaces a part of the text with the focus, as press and hold does with the
+    /// letter before the caret. Input methods delete with an empty text.
+    ///
+    /// # Panics
+    /// If nothing with the focus takes text.
+    #[track_caller]
+    pub fn replace_text(&mut self, range: std::ops::Range<usize>, text: &str) {
+        let took = self.window().replace_shown(Some(range), text);
+        assert!(took, "nothing with the focus takes {text:?}");
+        self.settle();
+    }
+    /// The selection that the system finds in the text with the focus, or `None` if nothing takes
+    /// text. This and the other answers count what is composed as a part of the text.
+    pub fn selected_range(&self) -> Option<std::ops::Range<usize>> {
+        let state = self.shown().text_state()?;
+        Some(state.anchor.min(state.caret)..state.anchor.max(state.caret))
+    }
+    /// The text that the system finds in a range of the text with the focus. It knows only what is
+    /// around the caret.
+    pub fn text_in(&self, range: std::ops::Range<usize>) -> Option<String> {
+        let state = self.shown().text_state()?;
+        let from = range.start.checked_sub(state.start)?;
+        let to = range.end.checked_sub(state.start)?;
+        state.text.get(from..to).map(str::to_owned)
+    }
+    /// Where the system finds a range of the text with the focus: left, top, width and height in
+    /// the window. A text input only tells where its caret is.
+    pub fn text_rect(&self, range: std::ops::Range<usize>) -> Option<[f32; 4]> {
+        self.shown().shown_rect(range)
+    }
+    /// The byte of the text with the focus that the system finds at a place in the window.
+    pub fn text_position(&self, at: [f32; 2]) -> Option<usize> {
+        self.shown().shown_position(at)
+    }
 
     /// Visible elements in the order of drawing.
     fn visible(&self) -> Vec<u32> {

@@ -144,6 +144,8 @@ pub struct Window {
     pub(crate) text_selection: Option<TextSelection>,
     pub(crate) drag_above: Option<Above>,
     pub(crate) edge_scroll: Option<EdgeScroll>,
+    /// Canvases that have to be drawn again, and their births.
+    pub(crate) canvases: Vec<Named>,
     /// When elements moved last.
     pub(crate) moved_at: Duration,
     /// Another element can handle commands now, and something shows which are enabled.
@@ -275,6 +277,7 @@ impl Window {
             text_selection: None,
             drag_above: None,
             edge_scroll: None,
+            canvases: Vec::new(),
             moved_at: Duration::ZERO,
             commands_differ: false,
             outer: None,
@@ -426,6 +429,7 @@ impl Window {
             || self.has_new_selection()
             || self.has_old_drag()
             || self.needs_edge_scroll()
+            || !self.canvases.is_empty()
             || self.has_motion()
             || has_requests(self.id)
             || !scene.queue.is_empty()
@@ -564,6 +568,9 @@ impl Window {
             self.check_focus();
             clock.add(Phase::Evaluation);
         }
+        if !self.canvases.is_empty() {
+            self.run_canvases(text);
+        }
         resolve_waiting(self.id, true);
         self.tree.settle_areas();
         self.step_motion();
@@ -593,7 +600,7 @@ impl Window {
         self.draw_mark();
         #[cfg(debug_assertions)]
         {
-            self.check();
+            self.check(text);
             self.check_colors(self.colors.len());
         }
         counts
@@ -1051,7 +1058,16 @@ impl Window {
             extra.listeners = std::mem::take(&mut node.listeners);
         }
         match node.access.take() {
-            Some(access) => drop(self.tree.access.written.insert(e, access)),
+            Some(mut access) => {
+                let written = &mut self.tree.access.written;
+                if access.text.is_some()
+                    && let Some(old) = written.get(&e).and_then(|old| old.text.clone())
+                    && let Some(new) = &mut Rc::make_mut(&mut access).text
+                {
+                    new.replaces(&old);
+                }
+                written.insert(e, access);
+            }
             None => drop(self.tree.access.written.remove(&e)),
         }
         // Whether its parent shows it can depend on this and on the listeners.
@@ -1199,8 +1215,9 @@ impl Window {
             return self.run_popup(e);
         }
         if scope.is_some_and(|s| matches!(s.what, What::Canvas(..))) {
-            self.counts.canvases += 1;
-            return self.run_canvas(e);
+            // It can measure text, so it waits for the engine.
+            let birth = self.tree.heads[e as usize].birth;
+            return self.canvases.push((e, birth));
         }
         let Some(mut scope) = self.tree.extra_mut(e).and_then(|x| x.scope.take()) else {
             return;
@@ -1279,10 +1296,26 @@ impl Window {
         rec.undo.forget();
         drop(old_states);
     }
+    /// Draws the canvases that waited for the end of the layout, each once.
+    #[cold]
+    #[inline(never)]
+    fn run_canvases(&mut self, text: &mut dyn TextEngine) {
+        let mut waiting = std::mem::take(&mut self.canvases);
+        waiting.sort_unstable();
+        waiting.dedup();
+        for (e, birth) in waiting {
+            if self.tree.is_live(e, birth) {
+                self.home = self.tree.queue_of(e);
+                self.counts.canvases += 1;
+                self.run_canvas(text, e);
+            }
+        }
+        self.home = self.id;
+    }
     /// Draws a canvas. After a panic, the old shapes stay.
-    fn run_canvas(&mut self, e: u32) {
+    fn run_canvas(&mut self, text: &mut dyn TextEngine, e: u32) {
         let size = self.tree.geometry[e as usize].size;
-        let mut canvas = Canvas::new(size, self.around().theme.clone());
+        let mut canvas = Canvas::new(text, size, self.around().theme.clone());
         let window = self.home;
         let Some(scope) = self.tree.extra_mut(e).and_then(|x| x.scope.as_mut()) else {
             return;
@@ -1321,6 +1354,9 @@ impl Window {
         self.tree.scene.grown.push(e);
         if is_new {
             self.tree.mark_paint(e);
+            if self.tree.access.queue.is_some() && self.tree.text_target(e).is_some() {
+                self.tree.note(e);
+            }
         }
     }
     /// Runs content after the size it depends on changed.

@@ -43,6 +43,15 @@ impl Span {
     pub fn is_monospace(&self) -> bool {
         self.look & Self::MONOSPACE != 0
     }
+    pub(crate) fn color(&self) -> Color {
+        self.color
+    }
+    pub(crate) fn is_underlined(&self) -> bool {
+        self.look & (Self::UNDERLINE | Self::LINK) != 0
+    }
+    pub(crate) fn is_struck(&self) -> bool {
+        self.look & Self::STRIKETHROUGH != 0
+    }
     pub(crate) fn link(&self) -> Option<u32> {
         (self.look & Self::LINK != 0).then_some(self.look >> 8)
     }

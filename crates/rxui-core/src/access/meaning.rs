@@ -42,7 +42,7 @@ pub(crate) struct Asker {
 }
 impl Asker {
     pub fn has_functions(&self) -> bool {
-        !self.access.facts.is_empty() || self.access.items.is_some()
+        !self.access.facts.is_empty() || self.access.items.is_some() || self.access.text.is_some()
     }
     /// Runs the functions. One that panics is reported, and says nothing.
     pub fn ask(&self) -> Facts {
@@ -73,6 +73,10 @@ impl Asker {
                 Fact::Invalid(is_invalid) => all.is_invalid = is_invalid,
                 Fact::Hidden(is_hidden) => all.is_hidden = is_hidden,
             }
+        }
+        if let Some(target) = &self.access.text {
+            // Only to follow what it reads.
+            target.follow();
         }
         if all.description.is_none() {
             all.description.clone_from(&all.tooltip);
@@ -309,6 +313,7 @@ impl Window {
             Kind::Popup => Role::Popup,
             Kind::Dialog => Role::Dialog,
             Kind::Video if access.is_some() => Role::Video,
+            Kind::Canvas if access.is_some_and(|a| a.text.is_some()) => Role::TextArea,
             Kind::Canvas if access.is_some_and(|a| a.items.is_some()) => Role::Canvas,
             Kind::Canvas if access.is_some() => Role::Image,
             _ if self.hears_click(e) => match self.tree.takes_focus(e) {

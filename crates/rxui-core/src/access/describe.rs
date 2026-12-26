@@ -1,5 +1,6 @@
 //! What an element is, from its kind, its state and what the application wrote.
 use super::{Access, AccessibilityItem, Checked, Live, Role, meaning::Facts, tree::text_id};
+use crate::text_line::{DocumentLine, line_with};
 use crate::{
     input::On,
     tree::{Kind, NONE},
@@ -34,6 +35,16 @@ pub(super) fn paragraphs(text: &str, is_area: bool) -> impl Iterator<Item = Rang
 pub(super) fn starts(text: &str) -> Vec<usize> {
     let starts = text.grapheme_indices(true).map(|(at, _)| at);
     starts.chain([text.len()]).collect()
+}
+/// The text of a line that a canvas drew, with the line break after it if there is one.
+fn run_text(lines: &[DocumentLine], n: usize) -> String {
+    let line = &lines[n];
+    let breaks = lines.get(n + 1).is_some_and(|next| next.start > line.end());
+    let mut text = line.line.text().to_owned();
+    if breaks {
+        text.push('\n');
+    }
+    text
 }
 // The adapter for macOS gives a heading a role that the system does not know, and a scroll area the
 // one for unknown elements. These two arrive as a heading and as a group.
@@ -389,6 +400,90 @@ impl Window {
             }
         }
         runs
+    }
+    /// Describes the lines that the canvas of a target shows, one run for each, and the selection
+    /// in them.
+    pub(super) fn target_runs(&self, e: u32, node: &mut Node, birth: u32) -> Vec<(NodeId, Node)> {
+        let lines = self.tree.shown_lines(e);
+        let Some(state) = self.tree.target_state(e) else {
+            return Vec::new();
+        };
+        let mut runs = Vec::new();
+        let (first, last) = match &lines[..] {
+            [] => return Vec::new(),
+            [first, .., last] => (first.start, last.end()),
+            [only] => (only.start, only.end()),
+        };
+        let has_caret = (first..=last).contains(&state.caret);
+        let ends = [state.anchor.clamp(first, last), state.caret];
+        let ends = ends.map(|at| line_with(&lines, at).map(|line| (line.start, at)));
+        let mut found = [None; 2];
+        for (n, line) in lines.iter().enumerate() {
+            let text = run_text(&lines, n);
+            let starts = starts(&text);
+            let lengths = starts
+                .windows(2)
+                .map(|pair| u8::try_from(pair[1] - pair[0]));
+            let Ok(lengths) = lengths.collect::<Result<Vec<u8>, _>>() else {
+                // AccessKit cannot express such a long character.
+                continue;
+            };
+            let id = text_id(birth, line.start, &text);
+            let mut run = Node::new(Native::TextRun);
+            run.set_character_lengths(lengths);
+            let [x, y, width, height] = line.rect(&(line.start..line.end()));
+            run.set_bounds(rect([x, y], [width, height]));
+            // The place of a line break is the end of the line.
+            let carets = line.line.carets();
+            let shown = starts.iter().filter(|at| **at <= line.line.text().len());
+            let is_known = carets.iter().map(|c| c.at).eq(shown.copied())
+                && carets.windows(2).all(|pair| pair[0].x <= pair[1].x);
+            if is_known {
+                let x = |n: usize| carets[n.min(carets.len() - 1)].x * line.scale;
+                let count = starts.len() - 1;
+                run.set_text_direction(TextDirection::LeftToRight);
+                run.set_character_positions((0..count).map(x).collect::<Vec<_>>());
+                run.set_character_widths((0..count).map(|n| x(n + 1) - x(n)).collect::<Vec<_>>());
+            }
+            run.set_value(text);
+            for (end, wanted) in found.iter_mut().zip(ends) {
+                if let Some((start, at)) = wanted
+                    && start == line.start
+                {
+                    let inside = starts.partition_point(|s| start + s <= at);
+                    *end = Some(accesskit::TextPosition {
+                        node: id,
+                        character_index: inside.max(1) - 1,
+                    });
+                }
+            }
+            if !runs.iter().any(|(known, _)| *known == id) {
+                runs.push((id, run));
+            }
+        }
+        if let [Some(anchor), Some(focus)] = found
+            && has_caret
+        {
+            node.set_text_selection(accesskit::TextSelection { anchor, focus });
+        }
+        if !self.tree.is_disabled(e) {
+            node.add_action(Action::SetTextSelection);
+        }
+        runs
+    }
+    /// The position in the document that a screen reader means.
+    pub(super) fn target_position(
+        &self,
+        e: u32,
+        lines: &[DocumentLine],
+        end: accesskit::TextPosition,
+    ) -> Option<usize> {
+        let birth = self.tree.heads[e as usize].birth;
+        let texts = (0..lines.len()).map(|n| (&lines[n], run_text(lines, n)));
+        let (line, text) =
+            { texts }.find(|(line, text)| end.node == text_id(birth, line.start, text))?;
+        let at = line.start + starts(&text).get(end.character_index)?;
+        Some(self.tree.to_document(e, at))
     }
     pub(super) fn item_node(&self, e: u32, item: &AccessibilityItem) -> Node {
         let mut node = Node::new(native(item.role));

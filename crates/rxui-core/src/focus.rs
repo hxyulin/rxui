@@ -381,7 +381,7 @@ impl Window {
         let &(e, birth) = self.focus.first()?;
         self.tree.is_live(e, birth).then_some(e)
     }
-    /// The input that gets text. It is another one after the input was replaced.
+    /// The input or the target that gets text. It is another one after the input was replaced.
     #[cfg(any(
         all(any(target_os = "macos", target_os = "linux"), feature = "native"),
         all(target_arch = "wasm32", feature = "web"),
@@ -389,7 +389,9 @@ impl Window {
     ))]
     pub(crate) fn focused_input(&self) -> Option<Named> {
         let e = self.focused()?;
-        self.tree.input(e)?;
+        if self.tree.input(e).is_none() {
+            return self.focused_target();
+        }
         (!self.tree.is_disabled(e)).then(|| self.focus[0])
     }
     /// Gives the focus to an element or to none, and tells all elements that contain only the
@@ -643,6 +645,12 @@ impl Window {
         let path = self.key_path();
         let state = EventState::new(Data::Key(event));
         let focused = self.focused().filter(|e| !self.tree.is_disabled(*e));
+        if self.target_composes() {
+            // The key belongs to the input method.
+            self.dispatch_part(&path, On::Key, &state, Reach::Capture);
+            self.run_requests();
+            return true;
+        }
         self.dispatch_part(&path, On::Key, &state, Reach::Focused);
         if !state.prevented.get() {
             if let Some(e) = focused {
@@ -650,9 +658,11 @@ impl Window {
                     self.run_requests();
                     return true;
                 }
-                if event.is_text() && self.tree.input(e).is_some() {
+                if event.is_text()
+                    && (self.tree.input(e).is_some() || self.focused_target().is_some())
+                {
                     self.run_requests();
-                    // The caller gives the text to the input.
+                    // The caller gives the text to it.
                     return false;
                 }
             }

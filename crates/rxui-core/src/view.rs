@@ -664,7 +664,7 @@ impl<'a, V: 'static> Ui<'a, V> {
     #[track_caller]
     pub fn canvas(
         &mut self,
-        f: impl Fn(&V, &mut Canvas) + 'static,
+        f: impl Fn(&V, &mut Canvas<'_>) + 'static,
     ) -> Element<'_, Self, kinds::Area> {
         let entity = self.entity.clone();
         add(self.rec, Kind::Canvas).content = Some(NodeContent::Canvas(Rc::new(move |canvas| {
