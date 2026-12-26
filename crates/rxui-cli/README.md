@@ -29,6 +29,7 @@ Build the application with the `devtools` feature of `rxui` and start it with
 rxui windows
 rxui tree
 rxui click button "Save"
+rxui why label "3.7 V"
 rxui screenshot -o window.png
 ```
 

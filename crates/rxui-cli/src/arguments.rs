@@ -14,7 +14,11 @@ Usage: rxui [--json] [--app <name or pid>] [--window <number>] <command>
       --values                 Include the values of text inputs, never passwords
   inspect <element>            Show everything about one element
       --values                 Include the value of a text input, never a password
-  problems                     List controls and content that cannot be reached or seen
+  why <element>                Show where an element comes from, what gives its properties
+                               their values, why it has its size, and its last changes
+  values [name]                List the values of the application, with their followers and
+                               how often they were set
+  problems                     List what cannot be reached or seen, and what costs too much
   screenshot [element] -o <file.png>
                                Draw the window, or the visible part of an element
   click <element>              Click an element
@@ -42,6 +46,8 @@ Usage: rxui [--json] [--app <name or pid>] [--window <number>] <command>
   frames                       Show the times of recent frames
       --for <seconds>          Measure the frames of the coming seconds instead
       --all                    List every frame
+  updates                      Show recent frames with their causes and effects
+      --for <seconds>          Show the frames of the coming seconds instead
   dev [-- <arguments>]         Build and run an application, and apply edits to its code
                                while it runs (macOS on Apple silicon, x86-64 Linux)
       -p, --package <name>     Package to run, if there are several
@@ -312,6 +318,25 @@ fn action(name: &str, words: Vec<String>, options: &mut Parsed) -> Result<Action
             set("values", options.flag("--values").into());
             "inspect"
         }
+        "why" => {
+            set("element", required(words)?.into());
+            "why"
+        }
+        "values" => {
+            let ([] | [_]) = &words[..] else {
+                return Err("values takes one name, or a part of one".into());
+            };
+            set("name", json!(words.first()));
+            "values"
+        }
+        "updates" => {
+            none(&words)?;
+            if let Some(time) = options.number("--for")? {
+                seconds = time;
+                set("seconds", seconds.into());
+            }
+            "updates"
+        }
         "problems" => {
             none(&words)?;
             "problems"
@@ -453,6 +478,9 @@ mod tests {
         assert!(parsed(&["scroll", "--over", "inf"]).is_err());
         assert!(parsed(&["screenshot"]).is_err());
         assert!(parsed(&["explode"]).is_err());
+        assert_eq!(args(&["values", "volt"]), json!({"name": "volt"}));
+        assert_eq!(args(&["updates", "--for", "2"]), json!({"seconds": 2.}));
+        assert!(parsed(&["why"]).is_err());
         assert!(parsed(&["tree", "--app"]).is_err());
     }
     #[test]
