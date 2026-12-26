@@ -6,7 +6,7 @@
 //! `webgpu.wgsl`.
 use super::{
     area::Area,
-    light::{Ink, Light, Over},
+    light::{Ink, Light, ONE, Over},
     paint::Canvas,
     shape::{Place, pixel},
     stroke::{Numbers, SeriesLine, line_coverage},
@@ -120,6 +120,8 @@ impl Line {
     ) {
         let Area([left, top, _, bottom]) = area;
         let mut over = Over::new(light, ink, u32::MAX);
+        // What a full share leaves of the pixel below, which is nothing.
+        let hidden = light.mix(0, &ink.light, ONE);
         let stride = canvas.stride;
         for (group, rows) in self.groups.iter().enumerate() {
             if rows[0] >= bottom || rows[1] <= top {
@@ -159,9 +161,14 @@ impl Line {
                 if !column.is_solid {
                     continue;
                 }
-                for y in from..to {
-                    let pixel = &mut pixels[row(y)];
-                    *pixel = over.mix(light, ink, *pixel, ink.alpha);
+                if from >= to {
+                    continue;
+                }
+                let solid = pixels[row(from)..].iter_mut().step_by(stride);
+                let solid = solid.take((to - from) as usize);
+                match ink.alpha {
+                    ONE => solid.for_each(|pixel| *pixel = hidden),
+                    alpha => solid.for_each(|pixel| *pixel = over.mix(light, ink, *pixel, alpha)),
                 }
             }
         }
