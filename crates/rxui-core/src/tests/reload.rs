@@ -110,7 +110,10 @@ fn a_control_whose_line_moved_keeps_its_state() {
     let has = |t: &TestUi<Page>, all: &[&str]| {
         let texts = t.texts();
         for text in all {
-            assert!(texts.iter().any(|t| t == text), "{text} is not in {texts:?}");
+            assert!(
+                texts.iter().any(|t| t == text),
+                "{text} is not in {texts:?}"
+            );
         }
     };
     has(&t, &old);
@@ -290,7 +293,8 @@ fn a_panic_keeps_what_was_there() {
     assert_eq!(t.reload(), 1);
     t.frame();
     assert!(t.has("new") && t.has("old part"), "{:?}", t.texts());
-    t.view().peek(|page| page.code.set(|_, _| panic!("on purpose")));
+    t.view()
+        .peek(|page| page.code.set(|_, _| panic!("on purpose")));
     assert_eq!(t.reload(), 1);
     t.frame();
     assert!(t.has("new") && t.has("old part"));

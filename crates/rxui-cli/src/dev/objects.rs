@@ -232,15 +232,18 @@ impl Running {
     }
     /// Adds the statics that only a loaded patch has, and those that it has `restarted`, so
     /// that the next patch uses them. Also adds the functions that only the patch has and that
-    /// `subsecond` can replace, such as those of a new view. `distance` leads from addresses in
+    /// `subsecond` can replace, such as those of a new view, and the new functions with the names
+    /// of `stale` ones, which nothing replaces any more. `distance` leads from addresses in
     /// the file of the patch to those in the file of the executable.
     pub(super) fn add_patch(
         &mut self,
         patch: &[u8],
         restarted: &[String],
+        stale: &HashSet<String>,
         distance: u64,
     ) -> Result<(), Failure> {
         let symbols = format::linked(patch)?;
+        self.entries.retain(|(name, _)| !stale.contains(name));
         let known: HashSet<_> = self.entries.iter().map(|(name, _)| name.clone()).collect();
         for (name, target) in symbols {
             let target = target.moved(distance);
@@ -263,7 +266,8 @@ impl Running {
     pub(super) fn entries(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|(name, _)| &**name)
     }
-    /// The table that `subsecond` needs to load a patch. The `stale` functions keep their code.
+    /// The table that `subsecond` needs to load a patch. It always has `main`, which nothing calls
+    /// again, so that the application knows where the patch is. The `stale` functions keep their code.
     pub(super) fn jump_table(
         &self,
         path: &str,
@@ -278,13 +282,15 @@ impl Running {
         }
         let old = self.entries.iter();
         let old = old.filter(|(name, _)| !stale.contains(name));
+        let functions = old.filter_map(|(name, old)| Some((*old, *new.get(&**name)?)));
+        let main = (
+            self.main,
+            *new.get(format::MAIN).ok_or("the patch has no `main`")?,
+        );
         Ok(Table {
             library: path.to_owned(),
-            functions: old
-                .filter_map(|(name, old)| Some((*old, *new.get(&**name)?)))
-                .collect(),
-            old_main: self.main,
-            new_main: *new.get(format::MAIN).ok_or("the patch has no `main`")?,
+            functions: std::iter::once(main).chain(functions).collect(),
+            main,
         })
     }
 }
@@ -293,19 +299,19 @@ impl Running {
 pub(super) struct Table {
     library: String,
     functions: Vec<(u64, u64)>,
-    old_main: u64,
-    new_main: u64,
+    main: (u64, u64),
 }
 impl Table {
     /// The new function that comes first.
-    pub(super) fn first(&self) -> Option<u64> {
-        self.functions.iter().map(|(_, new)| *new).min()
+    pub(super) fn first(&self) -> u64 {
+        let new = self.functions.iter().map(|(_, new)| *new);
+        new.min().unwrap_or(self.main.1)
     }
 }
 /// The line for the application, which `host/hot_reload.rs` of RXUI reads.
 impl std::fmt::Display for Table {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} {} ", self.old_main, self.new_main)?;
+        write!(f, "{} {} ", self.main.0, self.main.1)?;
         for (at, (old, new)) in self.functions.iter().enumerate() {
             let comma = if at == 0 { "" } else { "," };
             write!(f, "{comma}{old}:{new}")?;
@@ -469,10 +475,16 @@ pub(super) mod tests {
         let running = Running::read(&old.bytes).unwrap();
         let none = HashSet::new();
         let table = running.jump_table("/patch", &new.bytes, &none).unwrap();
-        assert_eq!((table.to_string().as_str(), table.first()), ("0 8 4:12 /patch", Some(12)));
+        assert_eq!(
+            (table.to_string().as_str(), table.first()),
+            ("0 8 0:8,4:12 /patch", 8)
+        );
         let stale = HashSet::from([symbol_of(CALL)]);
         let table = running.jump_table("/patch", &new.bytes, &stale).unwrap();
-        assert_eq!((table.to_string().as_str(), table.first()), ("0 8  /patch", None));
+        assert_eq!(
+            (table.to_string().as_str(), table.first()),
+            ("0 8 0:8 /patch", 8)
+        );
         let empty = make(&[("x", 1, &[])], None);
         assert!(running.jump_table("/patch", &empty.bytes, &none).is_err());
     }
@@ -511,21 +523,26 @@ pub(super) mod tests {
         let more = "_RNvYNCNvC3app4more0C9subsecond7call_it";
         let patch = make(&[("main", 1, &[]), (CALL, 2, &[]), (more, 1, &[])], Some(5));
         let mut running = Running::read(&old.bytes).unwrap();
-        let name = symbol_of(COUNT);
+        let (name, none) = (symbol_of(COUNT), HashSet::new());
         assert!(!running.has(&name));
         let linked = format::linked(&patch.bytes).unwrap();
         let (_, count) = linked.iter().find(|(symbol, _)| *symbol == name).unwrap();
         let first = count.address + 1000;
-        running.add_patch(&patch.bytes, &[], 1000).unwrap();
-        let entries = [(symbol_of(CALL), 4), (symbol_of(more), 1008)];
+        running.add_patch(&patch.bytes, &[], &none, 1000).unwrap();
+        let mut entries = [(symbol_of(CALL), 4), (symbol_of(more), 1008)];
         assert_eq!(running.entries, entries);
         assert_eq!(running.symbols[&name], Target::new(Place::Static, first));
-        running.add_patch(&patch.bytes, &[], 2000).unwrap();
+        running.add_patch(&patch.bytes, &[], &none, 2000).unwrap();
         assert_eq!(running.entries, entries);
         assert_eq!(running.symbols[&name].address, first);
         running
-            .add_patch(&patch.bytes, std::slice::from_ref(&name), 2000)
+            .add_patch(&patch.bytes, std::slice::from_ref(&name), &none, 2000)
             .unwrap();
         assert_eq!(running.symbols[&name].address, first + 1000);
+        // Nothing replaces the old function any more, but the new one with its name.
+        let stale = HashSet::from([symbol_of(more)]);
+        running.add_patch(&patch.bytes, &[], &stale, 3000).unwrap();
+        entries[1].1 = 3008;
+        assert_eq!(running.entries, entries);
     }
 }

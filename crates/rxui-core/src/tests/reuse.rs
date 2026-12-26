@@ -148,7 +148,10 @@ fn what_closes_gives_its_places_back() {
             t.window.rebuild();
         }
         t.frame();
-        for (most, (_, size)) in most[turn as usize / 60].iter_mut().zip(sizes(&t.window, &long)) {
+        for (most, (_, size)) in most[turn as usize / 60]
+            .iter_mut()
+            .zip(sizes(&t.window, &long))
+        {
             *most = size.max(*most);
         }
         rows.remove(new);

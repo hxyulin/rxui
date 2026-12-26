@@ -60,11 +60,9 @@ impl Closures {
             self.0.entry(function).or_default().extend(numbers);
         }
     }
-    /// Adds functions that a patch brought.
+    /// Goes on with the functions of a patch.
     pub(super) fn merge_patch(&mut self, other: Self) {
-        for (function, numbers) in other.0 {
-            self.0.entry(function).or_insert(numbers);
-        }
+        self.0.extend(other.0);
     }
     /// Functions of `self` that have more or fewer closures in `new`.
     pub(super) fn changed(&self, new: &Self) -> Vec<&str> {
@@ -258,7 +256,11 @@ mod tests {
             Closures::read(&Contents::parse(&make(&functions, None).bytes).unwrap())
         };
         // Two closures of `app::new`, and one of `app::draw`.
-        let [first, second, other] = ["_RNCNvC3app3new0", "_RNCNvC3app3news_0", "_RNCNvC3app4draw0"];
+        let [first, second, other] = [
+            "_RNCNvC3app3new0",
+            "_RNCNvC3app3news_0",
+            "_RNCNvC3app4draw0",
+        ];
         let old = read(&[first, other, NEW]);
         assert!(old.changed(&read(&[first])).is_empty());
         assert_eq!(old.changed(&read(&[first, second, other])), ["app::new"]);

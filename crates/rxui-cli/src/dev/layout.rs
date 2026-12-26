@@ -48,10 +48,12 @@ impl Layouts {
         }
         self.called.extend(other.called);
     }
-    /// Adds what a patch brought. Functions from before it keep what they captured then.
-    pub(super) fn merge_patch(&mut self, mut other: Self) {
-        let known = &self.captures;
-        other.captures.retain(|symbol, _| !known.contains_key(symbol));
+    /// Adds what a patch brought. The next one replaces the new functions, and not the `stale`
+    /// ones with the same names.
+    pub(super) fn merge_patch(&mut self, other: Self, stale: &HashSet<String>) {
+        for entry in stale {
+            self.captures.remove(source_name(entry));
+        }
         self.merge(other);
     }
     /// Whether new code can use what this function captured in the running code. Object files
@@ -59,7 +61,11 @@ impl Layouts {
     pub(super) fn same_captures(&self, new: &Self, entry: &str) -> bool {
         let entry = source_name(entry);
         let new = new.captures.get(entry);
-        new.is_none_or(|new| self.captures.get(entry).is_some_and(|old| new.is_subset(old)))
+        new.is_none_or(|new| {
+            self.captures
+                .get(entry)
+                .is_some_and(|old| new.is_subset(old))
+        })
     }
     /// Forgets the types of statics that start again.
     pub(super) fn forget_statics(&mut self, symbols: &[String]) {
@@ -455,7 +461,7 @@ mod tests {
         assert_eq!(old.conflict(&new).as_deref(), Some(expected));
     }
     #[test]
-    fn a_function_keeps_what_it_captured_first() {
+    fn a_function_that_captured_something_else_is_not_replaced() {
         let with = |hash| Layouts {
             captures: HashMap::from([("_RNvC3app4call".into(), HashSet::from([hash]))]),
             ..Layouts::default()
@@ -466,8 +472,8 @@ mod tests {
         assert!(old.same_captures(&Layouts::default(), entry));
         assert!(!old.same_captures(&with(2), entry));
         assert!(!Layouts::default().same_captures(&with(2), entry));
-        old.merge_patch(with(2));
-        assert!(old.same_captures(&with(1), entry) && !old.same_captures(&with(2), entry));
+        old.merge_patch(with(2), &HashSet::from([entry.clone()]));
+        assert!(old.same_captures(&with(2), entry) && !old.same_captures(&with(1), entry));
     }
     #[test]
     fn a_static_with_another_type_does_not_stay() {

@@ -34,7 +34,10 @@ pub(crate) fn call<R>(f: impl FnOnce() -> R) -> R {
 /// A function that is never as large as a pointer. `subsecond` takes any closure of that size for
 /// the address of a function.
 #[cfg(all(feature = "hot-reload", unix))]
-struct Once<F>(Option<F>, #[allow(dead_code, reason = "only its size matters")] [usize; 2]);
+struct Once<F>(
+    Option<F>,
+    #[allow(dead_code, reason = "only its size matters")] [usize; 2],
+);
 #[cfg(all(feature = "hot-reload", unix))]
 impl<R, F: FnOnce() -> R> Once<F> {
     fn run(&mut self) -> R {
@@ -209,7 +212,9 @@ impl Window {
                 let record = each.record_of(id)?;
                 let base = each.records[record as usize].base;
                 let mut same = (base..).zip(&each.template_of(record).parts);
-                same.by_ref().filter(|(_, p)| p.kind == kind).nth(n)
+                same.by_ref()
+                    .filter(|(_, p)| p.kind == kind)
+                    .nth(n)
                     .map(|(part, _)| part)
             });
             (carried, focus)

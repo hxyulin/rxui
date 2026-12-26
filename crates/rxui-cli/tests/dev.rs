@@ -145,9 +145,8 @@ impl Dev {
                 "[package]\nname = \"{name}\"\nedition = \"2024\"\n[dependencies]\n{dependencies}"
             )
         };
-        let dependencies = format!(
-            "shapes = {{ path = \"../shapes\" }}\nrxui = {{ path = {rxui:?} }}\n"
-        );
+        let dependencies =
+            format!("shapes = {{ path = \"../shapes\" }}\nrxui = {{ path = {rxui:?} }}\n");
         for (path, text) in [
             (
                 "Cargo.toml",
@@ -301,6 +300,12 @@ fn edits_apply_to_the_running_application() {
     // A closure before it takes its number, so the entity keeps the old one.
     dev.edit(library, "// new handler", "let _ = [1].map(|one| one + 1);");
     dev.line("entities from before this edit keep the old handlers of");
+    dev.line("INNER two");
+    // An entity that new code makes has the new handler, also after the next edit.
+    dev.edit(library, "ui.keep(\"other\"", "ui.keep(\"another\"");
+    dev.line("INNER two 1");
+    dev.edit(library, "INNER two", "INNER three");
+    dev.line("INNER three 2");
 
     // A view that comes with a patch, and an edit of it.
     dev.edit(

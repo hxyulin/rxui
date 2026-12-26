@@ -40,9 +40,6 @@ struct Base {
     running: Running,
     known: Known,
     closures: Closures,
-    /// Replaceable functions that keep their first code, because new code cannot use what they
-    /// captured, or has another closure with their number.
-    stale: HashSet<String>,
 }
 /// What is known about the object files that run.
 #[derive(Default)]
@@ -79,9 +76,9 @@ impl Known {
         self.merge_rest(other);
     }
     /// Adds what a patch brought.
-    fn merge_patch(&mut self, mut other: Self) {
+    fn merge_patch(&mut self, mut other: Self, stale: &HashSet<String>) {
         self.layouts
-            .merge_patch(std::mem::take(&mut other.layouts));
+            .merge_patch(std::mem::take(&mut other.layouts), stale);
         self.merge_rest(other);
     }
     fn merge_rest(&mut self, other: Self) {
@@ -159,7 +156,6 @@ impl Patcher {
                 running: Running::read(&read(&path)?)?,
                 known: Known::read(&objects)?,
                 closures: closures(&objects)?,
-                stale: HashSet::new(),
             })
         };
         Self {
@@ -216,6 +212,8 @@ impl Patcher {
         }
         let changed = base.known.code.changed(&new.code);
         let closures = closures(&objects)?;
+        // New code cannot use what these captured, or has another closure with their number.
+        let mut stale = HashSet::new();
         let mut old_handlers = BTreeSet::new();
         let renumbered = base.closures.changed(&closures);
         for entry in base.running.entries() {
@@ -227,11 +225,10 @@ impl Patcher {
             {
                 continue;
             }
-            if base.stale.insert(entry.to_owned()) {
-                old_handlers.extend(base.closures.around(&name).map(str::to_owned));
-            }
+            stale.insert(entry.to_owned());
+            old_handlers.extend(base.closures.around(&name).map(str::to_owned));
         }
-        let once = code::only_at_start(&objects, &base.running, &base.stale, &changed)?;
+        let once = code::only_at_start(&objects, &base.running, &stale, &changed)?;
         if let Some(function) = once.first() {
             return Ok(Outcome::Restart(
                 if base.known.layouts.is_called(function) {
@@ -262,13 +259,11 @@ impl Patcher {
         link_library(main.record.linker(), &link, &prepared, &library)?;
         let path = library.to_string_lossy();
         let bytes = read(&library)?;
-        let table = base.running.jump_table(&path, &bytes, &base.stale)?;
+        let table = base.running.jump_table(&path, &bytes, &stale)?;
         let (first, panicked) = app.load(&table)?;
         let restarted = &prepared.restarted;
-        if let Some(start) = table.first() {
-            let distance = first.wrapping_sub(slide).wrapping_sub(start);
-            base.running.add_patch(&bytes, restarted, distance)?;
-        }
+        let distance = first.wrapping_sub(slide).wrapping_sub(table.first());
+        (base.running).add_patch(&bytes, restarted, &stale, distance)?;
         // It stays loaded without its file.
         let _ = fs::remove_file(&library);
         if !restarted.is_empty() {
@@ -280,7 +275,7 @@ impl Patcher {
         let values = &base.known.values;
         new.values
             .retain(|name, _| restarted.contains(name) || !values.contains_key(name));
-        base.known.merge_patch(new);
+        base.known.merge_patch(new, &stale);
         base.closures.merge_patch(closures);
         Ok(Outcome::Loaded {
             restarted: restarted.iter().map(|symbol| readable(symbol)).collect(),

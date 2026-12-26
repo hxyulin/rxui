@@ -50,23 +50,57 @@ impl Patches {
     }
     /// Directs later calls to the changed code. Returns the address of the first new function, which
     /// tells `rxui dev` where the library is.
-    #[allow(unsafe_code)]
     fn load(&mut self, mut table: JumpTable) -> Result<u64, String> {
-        let slide = (subsecond::aslr_reference() as u64).wrapping_sub(table.aslr_reference);
-        redirect(&mut table.map, &self.earlier, slide);
-        // SAFETY: `rxui dev` built the library from the code of this process and for its addresses.
-        // It compared the types that both know, and what each replaced function captured. The UI
-        // thread is between events, so none of these functions is running.
-        unsafe { subsecond::apply_patch(table) }.map_err(|error| error.to_string())?;
-        // SAFETY: only this thread replaces the table, and the reference ends here.
-        let loaded = unsafe { subsecond::get_jump_table() };
-        let map = loaded.map(|table| &table.map);
+        let main = subsecond::aslr_reference() as u64;
+        redirect(
+            &mut table.map,
+            &self.earlier,
+            main.wrapping_sub(table.aslr_reference),
+        );
+        let (library, before) = (table.lib.clone(), current());
+        replace(table)?;
+        let mut functions = current();
         let known: HashSet<u64> = self.earlier.iter().map(|(_, patched)| *patched).collect();
-        let new = map.into_iter().flatten().map(|(from, to)| (*from, *to));
+        let new = functions.iter().map(|(from, to)| (*from, *to));
         self.earlier
             .extend(new.filter(|(from, _)| !known.contains(from)));
-        Ok(map.and_then(|map| map.values().min().copied()).unwrap_or(0))
+        let first = functions.values().min().copied();
+        let (Some(first), Some(&patch)) = (first, functions.get(&main)) else {
+            return Err("the patch does not say where its `main` is".into());
+        };
+        // Functions that this patch does not replace keep what they had, and not their first code.
+        let count = functions.len();
+        for (from, to) in before {
+            functions.entry(from).or_insert(to);
+        }
+        if functions.len() > count {
+            // Both `main`s are where they are in memory, so all addresses count from zero.
+            replace(JumpTable {
+                lib: library,
+                map: functions.into_iter().collect(),
+                aslr_reference: main,
+                new_base_address: patch,
+                ifunc_count: 0,
+            })?;
+        }
+        Ok(first)
     }
+}
+/// Loads a library and makes this table the current one.
+#[allow(unsafe_code)]
+fn replace(table: JumpTable) -> Result<(), String> {
+    // SAFETY: `rxui dev` built the library from the code of this process and for its addresses. It
+    // compared the types that both know, and what each replaced function captured. The UI thread is
+    // between events, so none of these functions is running.
+    unsafe { subsecond::apply_patch(table) }.map_err(|error| error.to_string())
+}
+/// Addresses of old functions and of those that run instead.
+#[allow(unsafe_code)]
+fn current() -> HashMap<u64, u64> {
+    // SAFETY: only this thread replaces the table, and the reference ends here.
+    let table = unsafe { subsecond::get_jump_table() };
+    let map = table.into_iter().flat_map(|table| &table.map);
+    map.map(|(from, to)| (*from, *to)).collect()
 }
 /// The table of a patch has functions of the executable only. Code of an earlier patch asks for the
 /// functions of that patch, so they lead to the new ones too. `slide` is the distance between
