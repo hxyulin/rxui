@@ -95,6 +95,11 @@ struct Fragment {
     @builtin(instance_index) index: u32,
     @location(0) rect: vec4f, @location(1) shape: vec4f, @location(2) paints: vec2u,
     @location(3) border: f32, @location(4) space_kind: u32) -> Fragment {
+    return instance_corner(vertex_index, index, rect, shape, paints, border, space_kind);
+}
+// The entry points of `webgpu_rounds.wgsl` need the same as those here, so it is in functions.
+fn instance_corner(vertex_index: u32, index: u32, rect: vec4f, shape: vec4f, paints: vec2u,
+    border: f32, space_kind: u32) -> Fragment {
     var out: Fragment;
     let kind = space_kind >> 24u;
     let space_index = space_kind & 0xffffffu;
@@ -348,6 +353,9 @@ fn image_color(in: Fragment) -> vec4f {
 }
 
 @fragment fn instance_fragment(in: Fragment) -> @location(0) vec4f {
+    return instance_color(in);
+}
+fn instance_color(in: Fragment) -> vec4f {
     if in.kind >= LINE && in.kind < GRADIENT { return canvas_color(in); }
     if in.kind == GLYPH {
         // Each pixel is in the middle of a texel, so a filter could only add an error.
@@ -392,6 +400,10 @@ struct VideoFragment {
 @vertex fn video_vertex(@builtin(vertex_index) vertex_index: u32,
     @location(0) rect: vec4f, @location(1) picture: vec2f,
     @location(2) space_index: u32) -> VideoFragment {
+    return video_corner(vertex_index, rect, picture, space_index);
+}
+fn video_corner(vertex_index: u32, rect: vec4f, picture: vec2f,
+    space_index: u32) -> VideoFragment {
     var out: VideoFragment;
     if space_index >= frame.spaces { return out; }
     let space = space_at(space_index);
@@ -409,10 +421,13 @@ struct VideoFragment {
     return out;
 }
 @fragment fn video_fragment(in: VideoFragment) -> @location(0) vec4f {
+    return video_color(in.uv, in.opacity);
+}
+fn video_color(uv: vec2f, opacity: f32) -> vec4f {
     // BT.709 in limited range.
-    let y = (textureSampleLevel(first, linear_sampler, in.uv, 0.0).r * 255.0 - 16.0) / 219.0;
-    let c = (textureSampleLevel(second, linear_sampler, in.uv, 0.0).rg * 255.0 - 128.0) / 224.0;
+    let y = (textureSampleLevel(first, linear_sampler, uv, 0.0).r * 255.0 - 16.0) / 219.0;
+    let c = (textureSampleLevel(second, linear_sampler, uv, 0.0).rg * 255.0 - 128.0) / 224.0;
     let color = saturate(vec3f(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y,
         y + 1.8556 * c.x));
-    return vec4f(linear_from_srgb(color) * in.opacity, in.opacity);
+    return vec4f(linear_from_srgb(color) * opacity, opacity);
 }

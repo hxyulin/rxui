@@ -1,11 +1,11 @@
 //! How far some work is, and that work goes on.
-use crate::{Binding, Canvas, Control, Cx, Role, StandardText, Task, Ui, Value, theme};
+use crate::{Binding, Canvas, Control, Cx, Role, Spring, StandardText, Task, Ui, Value, theme};
 use std::{f32::consts::TAU, time::Duration};
 
 /// A bar that shows how far some work is, from [`progress`].
 pub struct Progress(Binding<f32>);
-/// Shows a part from 0 to 1. It is 200 pixels wide without a width. If the part is not known, use a
-/// [`spinner`].
+/// Shows a part from 0 to 1. It is 200 pixels wide without a width. If the part is not known, use
+/// [`indeterminate_progress`] or a [`spinner`].
 ///
 /// Assistive technology needs a name: `ui.add(progress(&part)).accessibility_label("Upload")`.
 ///
@@ -53,6 +53,61 @@ impl<V: 'static> Control<V> for Progress {
                         .border(3.)
                         .border_color(theme::ACCENT);
                 });
+        });
+    }
+}
+
+/// The time from one end to the other, and what the part does in it. It rests shortly at each end.
+const SWING: Duration = Duration::from_millis(1100);
+const RESPONSE: Duration = Duration::from_millis(900);
+/// How much of the bar moves.
+const PART: f32 = 0.3;
+
+/// A bar whose part moves to and fro, from [`indeterminate_progress`].
+pub struct IndeterminateProgress(());
+/// Shows a bar for work that does not tell how far it is. It is 200 pixels wide without a width, and
+/// has the name "Loading" for assistive technology, which hears no number.
+///
+/// It draws in each frame of the display while it exists, so show it with `ui.when`. A
+/// [`spinner`] costs less. The part stands still in the middle if the user wants no unnecessary
+/// motion.
+pub fn indeterminate_progress() -> IndeterminateProgress {
+    IndeterminateProgress(())
+}
+#[derive(Clone, Default)]
+struct Swing {
+    /// Where the part is, from 0 to 1.
+    at: Value<f32>,
+    next: Value<Option<Task>>,
+}
+impl Swing {
+    fn go_on(&mut self, cx: &mut Cx<'_, Self>) {
+        if cx.system().reduce_motion.get() {
+            self.at.set(0.5);
+        } else {
+            let to = if self.at.get() < 0.5 { 1. } else { 0. };
+            self.at.animate_to(to, Spring::new(RESPONSE, 1.));
+        }
+        let next = cx.after(SWING, Self::go_on);
+        self.next.update(|task| *task = Some(next));
+    }
+}
+impl<V: 'static> Control<V> for IndeterminateProgress {
+    fn show(self, ui: &mut Ui<'_, V>) {
+        let swing = ui.keep("swing", Swing::default);
+        ui.control(swing, |_, ui| {
+            ui.on_mount(Swing::go_on);
+            ui.canvas(|this, canvas: &mut Canvas| {
+                let [width, height] = canvas.size();
+                let radius = height / 2.;
+                canvas.fill_rect([0., 0., width, height], radius, theme::BORDER);
+                let left = this.at.get() * width * (1. - PART);
+                canvas.fill_rect([left, 0., width * PART, height], radius, theme::ACCENT);
+            })
+            .width(200.)
+            .height(6.)
+            .accessibility_role(Role::Progress)
+            .accessibility_label(StandardText::Loading);
         });
     }
 }

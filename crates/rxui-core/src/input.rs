@@ -785,7 +785,7 @@ impl Window {
             if !self.tree.is_live(e, birth) {
                 return None;
             }
-            match self.tree.style(e).look.focusable >> Look::CURSOR {
+            match (self.tree.style(e).look.focusable & Look::CURSORS) >> Look::CURSOR {
                 0 if self.tree.heads[e as usize].kind == Kind::Input => Some(Cursor::Text),
                 0 if self.shows_text_cursor((e, birth), &path) => Some(Cursor::Text),
                 0 => None,

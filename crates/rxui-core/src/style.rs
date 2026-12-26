@@ -190,6 +190,19 @@ impl Gradient {
     }
 }
 
+/// Where a text that is too long is cut. See [`ellipsis`](crate::Element::ellipsis).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum Ellipsis {
+    /// The end is missing.
+    #[default]
+    End,
+    /// The start is missing, which suits a path whose last part matters most.
+    Start,
+    /// The middle is missing, which suits a name with an ending that matters.
+    Middle,
+}
+
 /// What a text is, which sets its size and weight. See
 /// [`text_role`](crate::Element::text_role).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -369,6 +382,10 @@ impl Look {
     pub const INERT: u32 = 32;
     /// Where the number of a cursor starts there, with zero for none.
     pub const CURSOR: u32 = 8;
+    /// The bits of the cursor.
+    pub const CURSORS: u32 = 0xff << Self::CURSOR;
+    /// Tab does not stop at the element, although it can have the focus.
+    pub const NO_TAB: u32 = 1 << 16;
     /// A press on it leaves the focus where it is.
     pub const KEEPS_FOCUS: u32 = 64;
     /// The user can select the texts inside.
@@ -451,10 +468,35 @@ impl LayoutStyle {
     pub const TABULAR: u32 = 1 << 17;
     /// Another flag there: a text breaks lines.
     pub const WRAP: u32 = 1 << 18;
+    /// Where the number of an [`Ellipsis`] starts there.
+    pub const ELLIPSIS: u32 = 19;
+    /// Where the largest number of lines starts there, with zero for none.
+    pub const LINES: u32 = 21;
+    pub const MOST_LINES: u32 = u32::MAX >> Self::LINES;
     pub fn wraps(&self) -> bool {
         self.font & Self::WRAP != 0
     }
+    /// How a text without enough room is cut, unless it is one line with an ellipsis at its end or
+    /// shows all lines.
+    #[inline]
+    pub fn cut(&self) -> Option<(u32, Ellipsis)> {
+        if self.font >> Self::ELLIPSIS == 0 {
+            return None;
+        }
+        let lines = self.font >> Self::LINES;
+        if self.wraps() && lines == 0 {
+            return None;
+        }
+        let place = match self.font >> Self::ELLIPSIS & 3 {
+            0 => Ellipsis::End,
+            1 => Ellipsis::Start,
+            _ => Ellipsis::Middle,
+        };
+        Some((lines.max(1), place))
+    }
     /// Room for the icons at the left and right of a text, with the gap to it.
+    /// In [`Self::align`] of a row: the texts of the children stand on one line.
+    pub const BASELINE: u32 = 4;
     pub fn icon_room(&self, has_text: bool) -> [f32; 2] {
         let gap = |is_beside: bool| if is_beside { icon::GAP } else { 0. };
         let [before, after] = self.icons.map(|i| i != 0);
@@ -654,6 +696,7 @@ fn resolve(style: &Style, sizes: &[f32]) -> Style {
         && look.changes == 0
         && look.focusable & Look::TAKES_FOCUS != 1
         && style.layout.icons == [0; 2]
+        && style.layout.font >> LayoutStyle::ELLIPSIS == 0
     {
         look.changes = Look::BARE;
     }

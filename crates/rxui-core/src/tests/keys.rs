@@ -102,6 +102,43 @@ fn tab_goes_through_the_elements_in_order() {
     assert_eq!(focused(&t), Some("a"));
 }
 #[test]
+fn tab_leaves_out_what_is_no_stop() {
+    struct Tools(ElementRef);
+    impl View for Tools {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.button("a");
+            // The order of the calls does not matter.
+            ui.button("b")
+                .tab_stop(false)
+                .focusable(true)
+                .reference(&self.0);
+            ui.button("c").tab_stop(false).tab_stop(true);
+            ui.button("d").cursor(crate::Cursor::Hand).tab_stop(false);
+            ui.button("to b")
+                .focusable(false)
+                .on_pointer_down(|_, _, cx| cx.prevent_default())
+                .on_click(|this, cx| cx.focus(&this.0));
+        }
+    }
+    let mut t = Test::new(Tools(ElementRef::new()));
+    let mut order = Vec::new();
+    for key in [Key::Tab.into(); 3].into_iter().chain([shift(Key::Tab); 2]) {
+        t.window.key_pressed(key);
+        order.push(focused(&t).unwrap().to_owned());
+    }
+    assert_eq!(order, ["a", "c", "a", "c", "a"]);
+    t.click("to b");
+    t.frame();
+    assert_eq!(focused(&t), Some("b"));
+    t.window.key_pressed(Key::Tab);
+    assert_eq!(focused(&t), Some("c"));
+    // A click gives the focus, and Tab goes on from there.
+    t.click("d");
+    assert_eq!(focused(&t), Some("d"));
+    t.window.key_pressed(shift(Key::Tab));
+    assert_eq!(focused(&t), Some("c"));
+}
+#[test]
 fn keys_go_from_the_focus_outwards() {
     let (mut t, log) = form();
     // Without a focus, the outermost element gets them.

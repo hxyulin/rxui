@@ -6,9 +6,11 @@
 //! that depend on it and no others. For an element without an entry that moves,
 //! [`space_flag::INSIDE`] tells whether there is one inside. Without it, nothing is searched.
 use crate::{
+    rounds::{RoundClip, Rounds},
     scene::Space,
     tree::{Kind, NONE, Tree, flag},
 };
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 /// Left, top, right and bottom.
@@ -91,6 +93,10 @@ pub(crate) struct Table {
     changed: Vec<u32>,
     pub send_all: bool,
     ranges: Vec<Range<u32>>,
+    /// The content spaces that cut at round corners. Most windows have none.
+    pub round: FxHashMap<u32, RoundClip>,
+    /// What the backends get of them.
+    pub rounds: Option<Box<Rounds>>,
     /// Kept for its memory.
     update: Update,
 }
@@ -106,6 +112,8 @@ impl Default for Table {
             changed: Vec::new(),
             send_all: true,
             ranges: Vec::new(),
+            round: FxHashMap::default(),
+            rounds: None,
             update: Update::default(),
         }
     }
@@ -143,6 +151,7 @@ impl Table {
         self.spaces[space as usize] = NO_SPACE;
         self.free.push(space);
         self.changed.push(space);
+        self.round.remove(&space);
         self.is_stale = true;
     }
     fn is_linked(&self, space: u32) -> bool {
@@ -170,6 +179,14 @@ impl Table {
         if next != NONE {
             self.entries[next as usize].previous = previous;
         }
+    }
+    /// The first entry directly inside of another one, or [`NONE`].
+    pub fn first_inside(&self, space: u32) -> u32 {
+        self.entries[space as usize].first
+    }
+    /// The next entry with the same one around it, or [`NONE`].
+    pub fn next_beside(&self, space: u32) -> u32 {
+        self.entries[space as usize].next
     }
     pub fn owner(&self, space: u32) -> u32 {
         self.entries[space as usize].owner
@@ -413,6 +430,7 @@ impl Tree {
         give_back(&mut update.done);
         update.order = order;
         self.scene.table.update = update;
+        self.update_rounds();
         windows
     }
     /// Computes the entries of an element that is at `at` in the space `around`. If it has none,
@@ -460,7 +478,8 @@ impl Tree {
         }
         if content != NONE {
             if differs || is_queued || update.is_full {
-                let (new, window) = self.content_space(e, last, at, content, update.is_full);
+                let (new, window, round) = self.content_space(e, last, at, content, update.is_full);
+                self.set_round(content, round);
                 differs = self.set_space(content, new, window, update);
             }
             last = content;
@@ -478,6 +497,16 @@ impl Tree {
             let (_, at) = self.outer(owner);
             self.compute_spaces(owner, space, at, update);
             inside = next;
+        }
+    }
+    /// Notes whether a space cuts at round corners.
+    #[inline]
+    fn set_round(&mut self, space: u32, round: Option<RoundClip>) {
+        let all = &mut self.scene.table.round;
+        if let Some(round) = round {
+            all.insert(space, round);
+        } else if !all.is_empty() {
+            all.remove(&space);
         }
     }
     /// Returns whether something differs that the entries inside depend on.
@@ -529,7 +558,8 @@ impl Tree {
         };
         (new, window)
     }
-    /// The space of the content of an element, and what is written of it.
+    /// The space of the content of an element, what is written of it, and the round corners at
+    /// which it cuts.
     fn content_space(
         &self,
         e: u32,
@@ -537,7 +567,7 @@ impl Tree {
         at: [f32; 2],
         space: u32,
         is_full: bool,
-    ) -> (Space, Rect) {
+    ) -> (Space, Rect, Option<RoundClip>) {
         let base = self.scene.table.spaces[around as usize];
         let window = moved(self.scene.table.window(around), [-at[0], -at[1]]);
         let shift = |by: [f32; 2]| [0, 1].map(|a| base.offset[a] + (at[a] + by[a]) * base.scale);
@@ -552,9 +582,18 @@ impl Tree {
             corner[0] + size[0] * base.scale,
             corner[1] + size[1] * base.scale,
         ];
-        let clip = overlap(base.clip, area);
+        let mut clip = overlap(base.clip, area);
+        let mut round = None;
+        let kind = self.heads[e as usize].kind;
+        // An input cuts its text at its padding.
+        if self.style(e).look.radii != [0.; 4] && kind != Kind::Input {
+            let high = shift(self.geometry[e as usize].size);
+            let own = self.round_clip(e, corner, high, base.scale);
+            clip = overlap(clip, own.rect.map(|v| v / self.scene.scale_factor));
+            round = (own.radii != [0.; 4]).then_some(own);
+        }
         let clip = [clip[0], clip[1], clip[2].max(clip[0]), clip[3].max(clip[1])];
-        match self.heads[e as usize].kind {
+        let (new, window) = match kind {
             kind if kind.scrolls() => {
                 let scroll = self.extra(e).map_or([0.; 2], |x| x.scroll);
                 let new = Space {
@@ -638,7 +677,8 @@ impl Tree {
                 };
                 (new, window)
             }
-        }
+        };
+        (new, window, round)
     }
     /// Where a scaled canvas starts in its element, and its scale.
     pub(crate) fn canvas_place(&self, e: u32, size: [f32; 2]) -> ([f32; 2], f32) {
@@ -689,7 +729,9 @@ impl Tree {
                 *count += 1;
             }
             if content != NONE {
-                same(content, tree.content_space(e, last, at, content, false));
+                let (new, window, round) = tree.content_space(e, last, at, content, false);
+                same(content, (new, window));
+                assert_eq!(table.round.get(&content), round.as_ref(), "{what:?}");
                 last = content;
                 *count += 1;
             }
@@ -712,5 +754,9 @@ impl Tree {
             check(self, root, 0, &mut count);
         }
         assert_eq!(count, self.scene.table.in_use());
+        let table = &self.scene.table;
+        if let Some(rounds) = &table.rounds {
+            assert_eq!(rounds.spaces(), table.places());
+        }
     }
 }

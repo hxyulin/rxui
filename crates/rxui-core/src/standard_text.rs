@@ -11,7 +11,7 @@ use std::rc::Rc;
 macro_rules! texts {
     ($($(#[$doc:meta])+ $name:ident $english:literal,)*) => {
         /// A text that RXUI itself shows, in controls and in the menus of macOS. They are English
-        /// until [`App::texts`](crate::App::texts) or [`Cx::set_texts`] gives others.
+        /// until `App::texts` or [`Cx::set_texts`] gives others.
         ///
         /// A control of an application can show one too: `ui.button(StandardText::Dismiss)`.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

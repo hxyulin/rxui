@@ -33,7 +33,10 @@ pub(crate) fn spaces_are_valid(frame: &Frame<'_>) -> bool {
         end = range.end;
         is_next
     });
-    in_order && end as usize <= frame.spaces.len()
+    let rounds = frame
+        .rounds
+        .is_none_or(|r| r.spaces() == frame.spaces.len());
+    in_order && end as usize <= frame.spaces.len() && rounds
 }
 /// Whether a frame has all spaces and colors, which the first one needs.
 pub(crate) fn tables_are_complete(frame: &Frame<'_>) -> bool {

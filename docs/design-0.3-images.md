@@ -32,7 +32,7 @@ c.image(&self.logo, [x, y, width, height], radius);    // in a canvas
 - **Accessibility.** An image with a label is an image for a screen reader. Without one it is decoration, which
   a screen reader leaves out.
 - **Errors.** `from_rgba8` fails with `ImageError::InvalidSize` if the bytes do not fit the size. `decode` fails with
-  `ImageError::Decode`.
+  `ImageError::Decode`, or with `ImageError::TooLarge` if the image has more than 67 million pixels.
 
 ## How it is drawn
 
@@ -78,6 +78,20 @@ drawn at another place in each frame.
   57 MB.
 - A small program without images gets 83 kB larger, from 6.95 to 7.03 MB.
 - `image-decoding` adds the crate `image` with its decoders for PNG and JPEG, as in 0.2.
+
+## Files from others
+
+A small file can say that it holds a very large image. A PNG file of 10 KB can become hundreds of megabytes.
+`decode` reads the size first. It refuses an image with more than `Image::MAX_DECODED_PIXELS`, which is 67,108,864 or
+8,192 x 8,192, before it reserves memory for the pixels. So a harmful file can do this at most:
+
+- It keeps 340 MB, which is 256 MB and a third more for the smaller copies. For a moment `decode` needs up to 800 MB.
+  Texts and the color profile of a PNG file may take 64 MB in addition.
+- It keeps one thread busy for seconds. `decode` can not be stopped. A task keeps this away from the frames.
+
+An application that takes files from others should check the size of a file, and should not decode many at the same
+time. The limit counts pixels and not sides, so a long and narrow image is no error. A photo with 100 million pixels
+is above the limit. For such images, use a library of your choice and `from_rgba8`, which has no limit.
 
 ## Limits
 

@@ -47,7 +47,8 @@ impl Field {
         self
     }
     /// What is wrong, or none. The border of an input gets the color of errors, and assistive
-    /// technology reads the text when it appears.
+    /// technology reads the text when it appears. It also says that the input is wrong, for an input
+    /// inside of a control such as [`number_field`](super::number_field) too.
     pub fn error<T: fmt::Display + 'static>(
         mut self,
         error: impl Into<Binding<Option<T>>>,

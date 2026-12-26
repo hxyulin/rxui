@@ -1,6 +1,6 @@
 //! The themes and the density of the application, which all its windows share.
 use super::Theme;
-use crate::{ColorScheme, Entity, settings};
+use crate::{ColorScheme, Entity, SystemState, scene::Color, settings};
 use std::cell::{Cell, RefCell};
 
 /// How the application chooses among its [`Themes`].
@@ -32,6 +32,7 @@ pub struct Themes {
     light: Theme,
     dark: Theme,
     high_contrast: Theme,
+    has_system_accent: bool,
 }
 impl Default for Themes {
     fn default() -> Self {
@@ -46,6 +47,7 @@ impl Themes {
             light,
             dark,
             high_contrast: Theme::high_contrast(),
+            has_system_accent: false,
         }
     }
     /// Replaces the theme for [`ThemeMode::HighContrast`], and for [`ThemeMode::System`] if the user
@@ -53,6 +55,16 @@ impl Themes {
     #[must_use]
     pub fn with_high_contrast(mut self, theme: Theme) -> Self {
         self.high_contrast = theme;
+        self
+    }
+    /// Uses the accent color that the user chose in the system, as [`Theme::with_accent`] does, and
+    /// follows its changes. The theme with high contrast keeps its own accent.
+    ///
+    /// While the system tells no color, both themes have their own. macOS always tells one. Linux does
+    /// if the desktop has the setting, and a browser never does.
+    #[must_use]
+    pub fn with_system_accent(mut self) -> Self {
+        self.has_system_accent = true;
         self
     }
     /// The one for a light system.
@@ -77,6 +89,7 @@ struct Choice {
     density: Density,
     scheme: Option<ColorScheme>,
     has_high_contrast: bool,
+    accent: Option<Color>,
 }
 impl Choice {
     fn theme(&self) -> Theme {
@@ -87,7 +100,12 @@ impl Choice {
             (ThemeMode::Light, _) | (ThemeMode::System, Some(ColorScheme::Light)) => &themes.light,
             _ => &themes.dark,
         };
-        theme.clone().in_density(self.density)
+        let is_own = !themes.has_system_accent || std::ptr::eq(theme, &themes.high_contrast);
+        let theme = match self.accent.filter(|_| !is_own) {
+            Some(accent) => theme.clone().with_accent(accent),
+            None => theme.clone(),
+        };
+        theme.in_density(self.density)
     }
 }
 /// The look of the application now.
@@ -150,6 +168,7 @@ fn change(f: impl FnOnce(&mut Choice)) {
 /// frame.
 pub(crate) fn set_themes(themes: Themes) {
     change(|c| c.themes = themes);
+    follow_system();
 }
 /// Chooses among the themes, see [`Cx::set_theme_mode`](crate::Cx::set_theme_mode).
 pub(crate) fn set_theme_mode(mode: ThemeMode) {
@@ -160,16 +179,21 @@ pub(crate) fn set_theme_mode(mode: ThemeMode) {
 pub(crate) fn set_density(density: Density) {
     change(|c| c.density = density);
 }
-/// Tells what the system is set to, for [`ThemeMode::System`]. Without a scheme, the theme is the
-/// dark one.
-pub(crate) fn set_system(scheme: Option<ColorScheme>, has_high_contrast: bool) {
-    change(|c| (c.scheme, c.has_high_contrast) = (scheme, has_high_contrast));
+/// Tells what the system is set to, for [`ThemeMode::System`] and the accent. Without a scheme, the
+/// theme is the dark one.
+pub(crate) fn set_system(system: &SystemState) {
+    change(|c| {
+        (c.scheme, c.has_high_contrast) = (system.color_scheme, system.high_contrast);
+        c.accent = system.accent_color;
+    });
 }
-/// Follows the settings of the system from now on. If the application chose a theme, this never asks
-/// the system. Each new window calls it, because another host can have come.
+/// Follows the settings of the system from now on. If the application chose a theme with an accent of
+/// its own, this never asks the system. Each new window calls it, because another host can have come.
 pub(crate) fn follow_system() {
     thread_local!(static IS_DONE: Cell<bool> = const { Cell::new(false) });
-    if STATE.with_borrow(|s| s.choice.mode != ThemeMode::System) {
+    let choice =
+        |s: &State| s.choice.mode == ThemeMode::System || s.choice.themes.has_system_accent;
+    if !STATE.with_borrow(choice) {
         return;
     }
     if IS_DONE.replace(true) {
@@ -186,6 +210,5 @@ pub(crate) fn follow_system() {
     std::mem::forget(follower);
 }
 fn read_system() {
-    let now = settings::value().now();
-    set_system(now.color_scheme, now.high_contrast);
+    set_system(&settings::value().now());
 }

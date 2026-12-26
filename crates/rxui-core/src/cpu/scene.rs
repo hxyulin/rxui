@@ -9,7 +9,8 @@ use super::{
     video::{Picture, VideoPlace},
 };
 use crate::{
-    scene::{Draw, Frame, Instance, Kind, Space, VideoId},
+    scene::{Draw, Frame, Instance, Kind, RoundClip, Rounds, Space, VideoId},
+    spaces::moved,
     valid::tables_are_complete,
 };
 use rustc_hash::FxHashMap;
@@ -30,6 +31,7 @@ pub(super) enum Item {
         /// The version of its picture.
         version: u64,
         place: VideoPlace,
+        space: u32,
     },
 }
 /// Pixels that only moved: those that `area` has now were there before, `by` earlier.
@@ -43,6 +45,13 @@ impl Shift {
     pub fn target(&self) -> Area {
         self.area.and(self.area.moved(self.by))
     }
+}
+
+/// The round corners of the last frame.
+enum OldRounds {
+    /// They are those of this frame.
+    Same,
+    Other(Option<Rounds>),
 }
 
 /// Bits of [`CpuScene::marks`].
@@ -71,6 +80,8 @@ pub struct CpuScene {
     /// The area of each [`CHUNK`] of instances.
     chunks: Vec<Area>,
     pub(super) places: Vec<Place>,
+    /// The round corners that cut what is in the spaces, if there are any.
+    pub(super) rounds: Option<Rounds>,
     /// For each space, the first and the last chunk that can have an instance in it.
     homes: Vec<[u32; 2]>,
     /// What this frame does to each space, see [`mark`].
@@ -128,6 +139,7 @@ impl CpuScene {
             self.inks = colors.iter().map(|c| Light::of_theme(*c)).collect();
         }
         self.take_spaces(frame, full);
+        let old_rounds = self.take_rounds(frame);
         let items = self.new_items(frame.draws, videos);
         let images = self.take_images(frame.draws);
         let order = Order::new(&self.items, &items);
@@ -136,7 +148,7 @@ impl CpuScene {
             self.replace(frame);
             self.damage.add(Area::of_size(self.size));
         } else {
-            self.change(frame, &order, &images, self.glyphs != glyphs);
+            self.change(frame, &order, &images, self.glyphs != glyphs, &old_rounds);
         }
         self.glyphs = glyphs;
         let mut damage = self.damage.clone();
@@ -175,6 +187,69 @@ impl CpuScene {
             }
         }
     }
+    /// Takes the round corners. Gives those of the last frame if they differ.
+    fn take_rounds(&mut self, frame: &Frame<'_>) -> OldRounds {
+        let version = |rounds: Option<&Rounds>| rounds.map_or(0, Rounds::version);
+        if version(self.rounds.as_ref()) == version(frame.rounds) {
+            return OldRounds::Same;
+        }
+        OldRounds::Other(std::mem::replace(&mut self.rounds, frame.rounds.cloned()))
+    }
+    /// The corners in which something can differ because of the round clips, and whether the
+    /// corner itself is as before.
+    fn changed_corners(&self, old: &OldRounds, shift: &Option<Shift>) -> Vec<(Area, bool)> {
+        let mut found: Vec<(RoundClip, bool)> = Vec::new();
+        let mut add = |clip: &RoundClip, stays: bool| {
+            if !found.contains(&(*clip, stays)) {
+                found.push((*clip, stays));
+            }
+        };
+        let old = match old {
+            OldRounds::Same if shift.is_none() => return Vec::new(),
+            OldRounds::Same => self.rounds.as_ref(),
+            OldRounds::Other(old) => old.as_ref(),
+        };
+        if old.is_none() && self.rounds.is_none() {
+            return Vec::new();
+        }
+        fn of(rounds: Option<&Rounds>, space: usize) -> &[RoundClip] {
+            rounds.map_or(&[], |r| r.of(space))
+        }
+        let mut last: (&[_], &[_]) = (&[], &[]);
+        for space in 0..self.places.len() {
+            let both = (of(old, space), of(self.rounds.as_ref(), space));
+            let moves = self.moves(space);
+            if both == last && !moves {
+                continue;
+            }
+            let (before, after) = both;
+            if before.len() != after.len() {
+                before.iter().chain(after).for_each(|clip| add(clip, false));
+            } else {
+                for (a, b) in before.iter().zip(after) {
+                    let by = shift.as_ref().map_or([0; 2], |s| s.by).map(|v| v as f32);
+                    let at = moved(a.rect, by);
+                    if a == b {
+                        add(a, true);
+                    } else if !(moves && at == b.rect && a.radii == b.radii) {
+                        add(a, false);
+                        add(b, false);
+                    }
+                }
+            }
+            last = both;
+        }
+        let window = Area::of_size(self.size);
+        let corners = |(clip, stays): &(RoundClip, bool)| {
+            let stays = *stays;
+            clip.corners().map(|c| (Area::new(c).and(window), stays))
+        };
+        found
+            .iter()
+            .flat_map(corners)
+            .filter(|(a, _)| !a.is_empty())
+            .collect()
+    }
     /// The pixels of a video in the last frame, if it had a picture. Some can be outside of the
     /// frame, or in a part that an element clips.
     pub fn video_area(&self, video: VideoId) -> Option<Area> {
@@ -203,6 +278,7 @@ impl CpuScene {
                             id: *video,
                             version: picture.version,
                             place: VideoPlace::new(*rect, picture.size, place)?,
+                            space: *space,
                         })
                     };
                     items.extend(item());
@@ -331,7 +407,14 @@ impl CpuScene {
         }
     }
     /// Takes a frame, and collects where it differs from the last one.
-    fn change(&mut self, frame: &Frame<'_>, order: &Order, images: &[u32], new_glyphs: bool) {
+    fn change(
+        &mut self,
+        frame: &Frame<'_>,
+        order: &Order,
+        images: &[u32],
+        new_glyphs: bool,
+        old_rounds: &OldRounds,
+    ) {
         let mut shift = self.find_shift().filter(|shift| self.is_worth(shift));
         let mut damage = std::mem::take(&mut self.damage);
         // What looked different at a place. If it moved, its pixels are now at another one.
@@ -445,6 +528,12 @@ impl CpuScene {
                     }
                 }
                 Item::Video { place, .. } => damage.add(place.area),
+            }
+        }
+        for (corner, stays) in self.changed_corners(old_rounds, &shift) {
+            // One that stays differs only where pixels moved.
+            if !stays || shift.as_ref().is_some_and(|s| s.area.meets(corner)) {
+                left(&mut damage, corner, false);
             }
         }
         if let Some(moved) = &shift {
@@ -676,9 +765,11 @@ impl CpuScene {
         for item in &self.items {
             let range = match item {
                 Item::Instances(range) => range.start as usize..range.end as usize,
-                Item::Video { id, place, .. } => {
+                Item::Video {
+                    id, place, space, ..
+                } => {
                     if place.area.meets(area) {
-                        found(Found::Video(*id, place));
+                        found(Found::Video(*id, place, *space));
                     }
                     continue;
                 }
@@ -698,10 +789,23 @@ impl CpuScene {
         }
     }
 }
+/// Whether a round corner cuts something in an area.
+#[inline]
+pub(super) fn is_cut(clips: &[RoundClip], area: Area) -> bool {
+    !clips.is_empty() && corners(clips, area).next().is_some()
+}
+/// The parts of an area that are in the squares of round corners, with their clip.
+pub(super) fn corners(clips: &[RoundClip], area: Area) -> impl Iterator<Item = (&RoundClip, Area)> {
+    clips.iter().flat_map(move |clip| {
+        let parts = clip.corners().map(|c| (clip, Area::new(c).and(area)));
+        parts.into_iter().filter(|(_, part)| !part.is_empty())
+    })
+}
 /// An entry of the draw list, and its area.
 pub(super) enum Found<'a> {
     Instance(usize, Area),
-    Video(VideoId, &'a VideoPlace),
+    /// With its space.
+    Video(VideoId, &'a VideoPlace, u32),
 }
 
 /// Makes an area larger by another one, if that adds few pixels. Returns whether it did.
@@ -861,6 +965,7 @@ mod tests {
             spaces,
             changed_spaces: &[],
             colors: None,
+            rounds: None,
             draws,
         }
     }

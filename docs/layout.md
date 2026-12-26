@@ -50,6 +50,7 @@ impl View for Editor {
 | --- | --- |
 | Children that keep their own width in a column | `align(Align::Start)` at the column |
 | One child in the middle of a column | `align_self(Align::Center, Align::Start)` at the child |
+| Texts of different sizes on one line | `align_baseline()` at the row |
 | Space between two groups | `ui.spacer()` between them, or `justify(Justify::SpaceBetween)` |
 | A part of the space | `width_fraction(0.3)` |
 | An element that shrinks if there is less room | `shrink_width()` |

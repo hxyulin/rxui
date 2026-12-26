@@ -382,7 +382,7 @@ The controls, the examples and one large dashboard application use these parts o
 | `width_percent`, `height_percent` | 16 | `width_fraction`, `height_fraction` |
 | Minimum and maximum sizes | 204 | The same |
 | `min_width(0.)` to permit shrinking | some of these | Not needed |
-| Alignment, `SPACE_BETWEEN` | about 150 | The same, with our own types. Baselines are [open](design-0.3-open.md#behavior) |
+| Alignment, `SPACE_BETWEEN` | about 150 | The same, with our own types. `align_baseline()` puts texts of a row on one baseline |
 | Automatic margins | 15 | `spacer()`, or alignment of the child |
 | `absolute` with insets | 43 | A child of `stack` with an alignment and an offset |
 | `wrap` | 15 | `ui.wrap()` |
@@ -415,6 +415,8 @@ HarfRust still shapes, swash still draws glyphs, and fontdb still finds fonts.
 We maintain line breaking and fallback ourselves. The tests of cosmic-text for these parts came with the copy, and its
 later fixes are worth reading at each release.
 
+A label can have `max_lines`, and an `ellipsis` at the end, at the start or in the middle.
+
 `App::font_file` maps a font file instead of copying it into memory.
 
 Installed fonts are read only when a text needs them. The first `App::font` still turns them off. This is on
@@ -429,7 +431,7 @@ The scene is what the GPU draws. It stays between frames.
   drawing order in one buffer. Each element owns a range with some spare room.
 - **Tables:** scroll offsets, clips, opacity and colors of the theme are entries that instances
   refer to by number. Scrolling writes one entry. The colors of a running animation are not entries, because the CPU
-  would draw the whole window again. The element gets its new color.
+  would draw the whole window again. The element gets its new color. Clips with round corners are a table of their own, which exists only in windows that have one.
 - **Entries for places** form a tree. A change updates only the entries that depend on it, from the
   outside to the inside, and a frame names the ranges that changed. An element knows if something
   inside of it can have an entry, so moving a plain row searches nothing. One changed opacity costs

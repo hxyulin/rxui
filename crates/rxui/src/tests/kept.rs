@@ -23,11 +23,17 @@ fn an_error_shows_at_each_kind_of_control() {
             });
         }
     });
-    let all = [Find::from((Role::ComboBox, "Choice")), Find::key("count")];
+    // The frame of a number field shows the error, and its input says it.
+    let choice = Find::from((Role::ComboBox, "Choice"));
+    let all = [
+        (choice.clone(), choice),
+        (Find::from((Role::TextInput, "Count")), Find::key("count")),
+    ];
     let state = |t: &TestUi<Page>| {
-        let of = |at: &Find| t.find(at.clone());
-        all.each_ref()
-            .map(|at| (of(at).is_invalid, of(at).border_color))
+        all.each_ref().map(|(value, frame)| {
+            let (value, frame) = (t.find(value.clone()), t.find(frame.clone()));
+            (value.is_invalid, frame.border_color)
+        })
     };
     let right = [(false, theme::INPUT_BORDER); 2];
     assert_eq!(state(&t), right);

@@ -367,6 +367,10 @@ pub(crate) struct Tree {
     pub overscrolled: Vec<u32>,
     /// Scroll areas whose offset, view or content changed since the last frame.
     pub changed_areas: Vec<u32>,
+    /// References in this window that know where their elements are.
+    pub measured: Vec<ElementRef>,
+    /// A row had its children on one baseline.
+    pub has_baselines: bool,
     /// Scroll areas that wait for their handle, and inputs whose selected range can differ.
     pub new_areas: Vec<Named>,
     /// Scroll areas whose bars show for a while.
@@ -449,6 +453,8 @@ impl Tree {
             resized: Vec::new(),
             overscrolled: Vec::new(),
             changed_areas: Vec::new(),
+            measured: Vec::new(),
+            has_baselines: false,
             new_areas: Vec::new(),
             lit: Vec::new(),
             inputs: Vec::new(),
@@ -1012,6 +1018,10 @@ impl Tree {
     #[inline(always)]
     fn content_changed(&mut self, e: u32) {
         if self.has(e, flag::STEADY) {
+            if self.has_baselines {
+                // The size stays, but the letters can stand elsewhere.
+                self.mark_baseline(e);
+            }
             return;
         }
         if self.geometry[e as usize].limit[0].is_nan() {
@@ -1067,6 +1077,12 @@ impl Tree {
                 self.note_look(e, &before.look, &style.look);
             }
             let (a, b) = (&before.look, &style.look);
+            if a.radii != b.radii || a.radii != [0.; 4] && a.borders != b.borders {
+                // Content can end at the corners.
+                if self.spaces_of(e)[1] != NONE {
+                    self.queue_spaces(e);
+                }
+            }
             if a.grouped != b.grouped || a.clip != b.clip {
                 self.loosen_spaces(e);
                 self.update_spaces_of(e);

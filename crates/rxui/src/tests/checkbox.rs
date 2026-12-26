@@ -1,6 +1,6 @@
-use super::testing::{Log, page};
-use crate::controls::{checkbox, disclosure, progress, spinner, switch};
-use crate::{Checked, Find, Key, Role, Value};
+use super::testing::{Log, Page, page};
+use crate::controls::{checkbox, disclosure, indeterminate_progress, progress, spinner, switch};
+use crate::{Checked, Find, Key, Role, SystemState, TestUi, Value};
 use std::time::Duration;
 
 #[test]
@@ -116,6 +116,53 @@ fn a_spinner_turns_only_while_it_exists() {
     });
     assert!(!same);
     assert!(t.has(Find::from((Role::Progress, "Loading"))));
+    busy.set(false);
+    t.settle();
+    assert!(!t.has(Role::Progress));
+}
+
+/// The first pixel of the part that moves, in a bar at the top left of the page.
+fn part_of_bar(t: &mut TestUi<Page>) -> u32 {
+    let picture = t.picture(1.);
+    // In the middle of the end of the bar, the part is not there while it is in the middle.
+    let accent = (0..200).filter(|x| {
+        let [r, _, b, _] = picture.pixel([*x, 3]);
+        b > r + 60
+    });
+    accent.min().expect("the part is in the bar")
+}
+#[test]
+fn a_bar_without_a_number_moves_unless_the_user_wants_no_motion() {
+    let busy = Value::new(true);
+    let mut t = page({
+        let busy = busy.clone();
+        move |ui| {
+            let busy = busy.clone();
+            ui.when(
+                move |_| busy.get(),
+                |_, ui| {
+                    ui.add(indeterminate_progress());
+                },
+            );
+        }
+    });
+    let bar = t.find((Role::Progress, "Loading"));
+    assert_eq!((bar.rect[2], bar.rect[3], bar.number), (200., 6., None));
+    let mut places = Vec::new();
+    for _ in 0..8 {
+        t.advance(Duration::from_millis(500));
+        places.push(part_of_bar(&mut t));
+    }
+    let [least, most] = [places.iter().min(), places.iter().max()].map(|p| *p.unwrap());
+    assert!(least < 40 && most > 100 && most <= 140, "{places:?}");
+    t.set_system(SystemState {
+        reduce_motion: true,
+        ..SystemState::default()
+    });
+    t.advance(Duration::from_millis(2500));
+    assert_eq!(part_of_bar(&mut t), 70);
+    t.advance(Duration::from_millis(400));
+    assert_eq!(part_of_bar(&mut t), 70);
     busy.set(false);
     t.settle();
     assert!(!t.has(Role::Progress));

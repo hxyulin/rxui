@@ -1334,7 +1334,8 @@ impl ShapeLine {
                                     current_visual_line =
                                         cached_visual_lines.pop().unwrap_or_default();
 
-                                    let start = if trailing_blank { i - 1 } else { i };
+                                    // Like all other lines, it starts after the blank.
+                                    let start = if blank { i + 1 } else { i };
                                     if try_ellipsize_last_line(
                                         visual_lines.len(),
                                         &mut current_visual_line,

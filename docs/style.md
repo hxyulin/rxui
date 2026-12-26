@@ -66,6 +66,7 @@ The theme follows the system: light, dark or high contrast. An application can c
 | `App::theme_mode(ThemeMode::Dark)`, `cx.set_theme_mode(..)` | `System`, `Light`, `Dark` or `HighContrast` |
 | `App::density(Density::Compact)`, `cx.set_density(..)` | Smaller controls, rows and texts |
 | `WindowOptions::theme(theme)` | Colors for one window |
+| `Themes::with_system_accent()` | Takes the accent color of the system |
 | `Theme::light().with_color(theme::ACCENT, color)` | Replaces one value. `with_size` does it for sizes |
 | `ui.theme()` | The current theme, for a function that calculates with it |
 
@@ -94,7 +95,8 @@ A number is in logical pixels. A name of the theme follows the density:
 - `shadow(Shadow::new(color).offset([0., 3.]).blur(8.))` is behind an element, and `text_shadow` behind a text.
   `theme::TEXT_SHADOW` makes white text readable above a picture.
 - `raised()` gives a popup or a dialog the background, the border, the corners and the shadow of the theme.
-- `opacity(0.5)` applies to an element with its content, and `clip()` cuts the content at the edge.
+- `opacity(0.5)` applies to an element with its content, and `clip()` cuts the content at the edge, and at
+  round corners.
 
 ## Icons
 

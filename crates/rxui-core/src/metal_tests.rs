@@ -48,6 +48,7 @@ fn a_frame_cannot_reach_outside_of_its_buffers() {
             spaces: &[],
             changed_spaces: &[],
             colors: None,
+            rounds: None,
             draws,
         }
     }

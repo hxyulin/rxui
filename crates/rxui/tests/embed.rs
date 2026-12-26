@@ -107,7 +107,7 @@ fn a_program_gives_the_time() {
 #[cfg(feature = "wgpu")]
 mod wgpu_program {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
     const SIZE: [u32; 2] = [256, 128];
     /// Where the program shows the panel, in physical pixels.
@@ -149,6 +149,12 @@ mod wgpu_program {
         screen: wgpu::Texture,
         panel: wgpu::Texture,
         pipeline: wgpu::RenderPipeline,
+    }
+    /// Holds back the other tests with a device. A driver for Linux can hang if one thread destroys a
+    /// device while another one makes its own. Take it first, so that it goes last.
+    fn one_at_a_time() -> MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(PoisonError::into_inner)
     }
     impl Program {
         fn new() -> Self {
@@ -288,6 +294,7 @@ mod wgpu_program {
 
     #[test]
     fn a_program_shows_a_panel_above_its_picture() {
+        let _turn = one_at_a_time();
         let program = Program::new();
         let entity = Entity::new_with(|_| Lamp(Value::new(false)));
         let mut painter = Painter::wgpu(engine(), &program.device, &program.queue);
@@ -322,6 +329,7 @@ mod wgpu_program {
 
     #[test]
     fn errors_go_to_the_one_who_made_them() {
+        let _turn = one_at_a_time();
         let program = Program::new();
         let entity = Entity::new_with(|_| Lamp(Value::new(false)));
         let mut painter = Painter::wgpu(engine(), &program.device, &program.queue);
@@ -343,6 +351,7 @@ mod wgpu_program {
 
     #[test]
     fn a_panel_goes_on_with_another_device() {
+        let _turn = one_at_a_time();
         let [old, new] = [Program::new(), Program::new()];
         let entity = Entity::new_with(|_| Lamp(Value::new(false)));
         let mut painter = Painter::wgpu(engine(), &old.device, &old.queue);
