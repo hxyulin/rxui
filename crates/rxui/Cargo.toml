@@ -294,6 +294,10 @@ name = "linux_hardware_video"
 harness = false
 
 [[test]]
+name = "linux_wakes"
+harness = false
+
+[[test]]
 name = "native_devtools"
 harness = false
 required-features = ["devtools", "native"]

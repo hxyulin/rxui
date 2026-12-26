@@ -74,4 +74,5 @@ What is missing, and not designed on another page:
 
 ## Documents
 
-- The README has no comparison with other frameworks. Nobody measured one with 0.3.
+- The README has no chart of the [comparison with other frameworks](performance/native-comparison.md), because the
+  numbers of macOS are missing.
