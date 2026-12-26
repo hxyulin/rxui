@@ -677,11 +677,12 @@ impl Clock {
         let Some(running) = self.0 else {
             return;
         };
-        let continues = window.needs_frame();
+        let is_waiting = window.needs_frame();
+        let continues = window.goes_on();
         let (queue, window) = (window.id, window.identity);
         LOG.with_borrow_mut(|log| {
             // What waits for the next frame, or for another window, still needs its cause.
-            if !continues {
+            if !is_waiting {
                 log.links.retain(|f, _| f.window != queue);
             }
             if log.links.len() > MOST_LINKS {

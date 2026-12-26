@@ -11,7 +11,7 @@ use crate::{
 use std::{cell::RefCell, rc::Rc};
 use winit::{
     event::{Ime, WindowEvent},
-    keyboard::{KeyCode as Place, PhysicalKey},
+    keyboard::{KeyCode as Place, ModifiersState, PhysicalKey},
 };
 
 /// What listeners and the system got, in one order.
@@ -125,10 +125,10 @@ impl Bench {
     fn key(&mut self, place: Place, is_down: bool, repeat: bool) {
         let press = Press {
             place: PhysicalKey::Code(place),
-            key: if place == Place::KeyW {
-                Key::Char('w')
-            } else {
-                Key::Other
+            key: match place {
+                Place::KeyW => Key::Char('w'),
+                Place::KeyI => Key::Char('i'),
+                _ => Key::Other,
             },
             is_down,
             repeat,
@@ -583,4 +583,29 @@ fn macos_replaces_and_composes_elsewhere() {
     keyboard.input_method(&mut b.window, &Ime::Preedit("the".into(), None));
     keyboard.input_method(&mut b.window, &Ime::Commit("thé".into()));
     assert_eq!(b.view.read(|v| v.text.get()), "thé au");
+}
+
+#[cfg(feature = "devtools")]
+#[test]
+fn the_keys_of_the_inspector_are_no_raw_keys() {
+    struct Nothing;
+    impl crate::devtools::Tool for Nothing {
+        fn toggle(&self, _: crate::WindowId) {}
+        fn refresh(&self, _: &mut crate::devtools::Desk<'_>) {}
+    }
+    crate::devtools::install(Rc::new(Nothing));
+    let mut b = Bench::new();
+    b.key(Place::KeyI, true, false);
+    b.key(Place::KeyI, false, false);
+    assert_eq!(b.take(), "Char('I') down, Char('I') up");
+    let held = match cfg!(target_os = "macos") {
+        true => ModifiersState::SUPER | ModifiersState::SHIFT,
+        false => ModifiersState::CONTROL | ModifiersState::SHIFT,
+    };
+    let held = WindowEvent::ModifiersChanged(held.into());
+    b.input.keyboard.event(&mut b.window, &held);
+    b.key(Place::KeyI, true, false);
+    b.key(Place::KeyI, true, true);
+    b.key(Place::KeyI, false, false);
+    assert_eq!(b.take(), "");
 }

@@ -15,8 +15,11 @@ use std::{fmt, ops::Range, rc::Rc};
 ///
 /// All places are in logical pixels from the left top of the line, and all positions are bytes of
 /// its text. A clone is the same line and costs nothing. The places are those of the fonts and the
-/// style that it was made with, so a canvas lays its lines out again in each run. The engine
-/// remembers the shape of a text, which makes that cheap.
+/// style that it was made with.
+///
+/// A canvas with many lines keeps the lines of its last run, and lays out only those whose text or
+/// style changed. That is the largest saving while the user scrolls. The line stays right with
+/// another theme and on another screen. After [`Cx::add_font`](crate::Cx::add_font), lay it out again.
 #[derive(Clone)]
 pub struct TextLine(Rc<Line>);
 #[derive(Clone)]

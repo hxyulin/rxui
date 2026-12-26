@@ -42,7 +42,11 @@ The origin is the top left corner of the element. Angles are in radians.
 | `series(&series, &plot, stroke)` | A curve with many samples |
 | `transformed(transform, \|c\| ..)` | Its content, moved, turned or scaled. `a * b` joins two transforms |
 
-A line or a polygon has at most `Canvas::MAX_POINTS` points, which is 256. A canvas draws no icons.
+A line or a polygon has at most `Canvas::MAX_POINTS` points, which is 256. For a longer line, draw
+several that share a point. A canvas draws no icons.
+
+The function describes the whole canvas again each time. Put what moves, such as a mark at the pointer, into a second
+canvas above the first one, in a `ui.stack()`.
 
 ## Charts
 
@@ -80,6 +84,7 @@ load.push(42.);
 
 - `from_right()` shows the newest sample at the right, also while the series is not full.
 - A number that is not finite is a gap.
+- The samples are at equal steps. For samples with times of their own, use `polyline`.
 - With the CPU, a chart that scrolls draws all its lines again. `plot.scroll_step(100)` lets it jump by 100
   samples, which is much cheaper.
 - `plot.sample_at(&series, x)` finds the sample at a place, for a mark at the pointer.
