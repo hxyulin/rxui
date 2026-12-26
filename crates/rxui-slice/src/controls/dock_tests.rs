@@ -179,9 +179,9 @@ fn a_preview_shows_the_new_place_and_escape_ends_the_drag() {
     // Between tabs, a line shows it.
     let [x, y, w, _] = t.find(tab("C")).rect;
     t.drag_to((here, [x + 3., y + 9.]));
-    assert_eq!(shown(&mut t), (None, Some(x as u32)));
+    assert_eq!(shown(&mut t), (None, Some(x.round() as u32)));
     t.drag_to((here, [x + w + 40., y + 9.]));
-    assert_eq!(shown(&mut t).1, Some((x + w) as u32 - 2));
+    assert_eq!(shown(&mut t).1, Some((x + w).round() as u32 - 2));
     t.key(Key::Escape);
     assert_eq!(shown(&mut t), (None, None));
     assert!(!t.release());
