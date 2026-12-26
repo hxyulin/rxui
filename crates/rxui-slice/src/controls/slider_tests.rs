@@ -1,6 +1,6 @@
 use super::testing::{Log, Page, page};
 use super::{Slider, slider};
-use crate::{Find, Key, KeyEvent, Modifiers, PointerButton, Role, TestUi, Ui, Value};
+use crate::{Find, Key, KeyEvent, PointerButton, Role, TestUi, Ui, Value};
 
 /// A slider with all listeners.
 fn logged(
@@ -82,13 +82,9 @@ fn keys_move_by_steps() {
         assert_eq!(value.get(), now, "{key:?}");
     }
     assert!(log.take().starts_with("0.1 =0.1 0.2 =0.2"));
-    assert!(!t.key(KeyEvent {
-        modifiers: Modifiers {
-            alt: true,
-            ..Modifiers::default()
-        },
-        ..Key::Left.into()
-    }));
+    let mut with_alt = KeyEvent::from(Key::Left);
+    with_alt.modifiers.alt = true;
+    assert!(!t.key(with_alt));
     assert_eq!(t.find(Role::Slider).number, Some(1.));
 }
 

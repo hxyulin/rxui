@@ -431,7 +431,10 @@ impl Theme {
     /// what it is.
     pub fn color(&self, color: Color) -> [f32; 4] {
         match color.theme_index() {
-            Some(at) => *self.0.colors.get(at as usize).unwrap_or(&MAGENTA),
+            Some(at) => {
+                let [r, g, b, a] = *self.0.colors.get(at as usize).unwrap_or(&MAGENTA);
+                [r, g, b, a * color.share()]
+            }
             None => color.srgb(),
         }
     }
@@ -488,16 +491,8 @@ pub(crate) fn set_test_sizes() {
         return;
     }
     let sized = |theme: Theme| theme.with_size(BODY, 14.).with_size(INPUT_PADDING, 6.);
-    let Themes {
-        light,
-        dark,
-        high_contrast,
-    } = Themes::default();
-    set_themes(Themes {
-        light: sized(light),
-        dark: sized(dark),
-        high_contrast: sized(high_contrast),
-    });
+    let themes = Themes::new(sized(Theme::light()), sized(Theme::dark()));
+    set_themes(themes.with_high_contrast(sized(Theme::high_contrast())));
 }
 
 #[cfg(test)]

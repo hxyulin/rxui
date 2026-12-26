@@ -367,6 +367,8 @@ fn fact<T: Clone + 'static>(value: Prop<T>, make: fn(T) -> Fact) -> FactRun {
 pub trait Placed: crate::seal::Sealed {}
 impl Placed for kinds::Line {}
 impl crate::seal::Sealed for kinds::Line {}
+impl Placed for kinds::Wrap {}
+impl crate::seal::Sealed for kinds::Wrap {}
 impl Placed for kinds::Stack {}
 impl crate::seal::Sealed for kinds::Stack {}
 impl Placed for kinds::Block {}
@@ -391,6 +393,8 @@ impl Placed for kinds::List {}
 impl crate::seal::Sealed for kinds::List {}
 impl Placed for kinds::Popup {}
 impl crate::seal::Sealed for kinds::Popup {}
+impl Placed for kinds::Overlay {}
+impl crate::seal::Sealed for kinds::Overlay {}
 impl Placed for kinds::Dialog {}
 impl crate::seal::Sealed for kinds::Dialog {}
 impl Placed for kinds::Control {}

@@ -9,6 +9,7 @@ use crate::{
     canvas::image_instance,
     icon::Icon,
     image::{Image, ImageFit},
+    rich::simplify,
     scene::{Color, Draw, Instance, Kind as Shape, VideoId, Write},
     spaces::{Rect, Table, contains, overlap},
     style::{Align, Look},
@@ -1037,7 +1038,11 @@ impl Tree {
         let mut glyphs = std::mem::take(&mut self.scene.glyphs);
         glyphs.clear();
         self.shaped += 1;
-        let (words, spans, font) = (words.as_str(), words.spans(), layout.text());
+        let words = words.as_str();
+        let (spans, font, own_color) = match PLAIN {
+            true => (&[][..], layout.text(), Color::NONE),
+            false => simplify(words, self.texts[e as usize].spans(), layout.text()),
+        };
         let mut parts = Vec::new();
         // A button without an alignment moves all lines of its text together.
         let mut got = match aligned {
@@ -1119,6 +1124,10 @@ impl Tree {
                 self.scene.data = data;
                 first..self.scene.data.len()
             }
+        };
+        let color = match own_color {
+            Color::NONE => color,
+            own => own,
         };
         if !PLAIN && !parts.is_empty() {
             self.write_rich(e, &glyphs, &parts, spot, [x, y]);

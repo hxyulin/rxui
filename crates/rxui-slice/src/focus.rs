@@ -275,7 +275,7 @@ impl Tree {
     }
     /// The next element that can get the focus, in the order of the tree. At the end of `root`, it
     /// starts again if `wraps` is set.
-    fn next_focus(&self, from: u32, root: u32, back: bool, wraps: bool) -> Option<u32> {
+    pub(crate) fn next_focus(&self, from: u32, root: u32, back: bool, wraps: bool) -> Option<u32> {
         let mut e = from;
         loop {
             e = match back {
@@ -400,7 +400,10 @@ impl Window {
         if new == self.focus {
             return;
         }
-        if e.is_some() {
+        if let Some(e) = e {
+            if !self.enter_overlay(e) {
+                return;
+            }
             self.drop_waiting_focus();
         }
         self.tree.focused_link = None;
@@ -453,6 +456,7 @@ impl Window {
         self.settle_moves();
         let back = self.tree.focus_back.take();
         if !self.focus.is_empty() && self.focused().is_none() {
+            let back = back.or_else(|| self.focus_before_overlay());
             let back = back.and_then(|path| self.focus_target(&path));
             self.set_focus(back, false);
             // After Escape, the user goes on with keys and has to see where.
@@ -468,12 +472,8 @@ impl Window {
         if self.move_to_link(back) {
             return true;
         }
-        let from = self.focused().unwrap_or(self.tree.root);
-        // In a popup, it stays there.
-        let root = self.tree.popup_around(from).unwrap_or(self.tree.root);
-        let wraps = !self.tab_leaves || root != self.tree.root;
-        let next = self.tree.next_focus(from, root, back, wraps);
-        if next.is_some() || !wraps {
+        let next = (self.tree).next_stop(self.focused(), back, !self.tab_leaves);
+        if next.is_some() || self.tab_leaves {
             self.set_focus(next, next.is_some());
             if back && let Some(e) = next {
                 self.focus_link(e, self.tree.links_of(e).last().copied());
@@ -490,8 +490,7 @@ impl Window {
     /// Tab came from outside to the first element, or with `back` to the last one. Returns
     /// whether there is one.
     pub fn focus_from_outside(&mut self, back: bool) -> bool {
-        let root = self.tree.root;
-        let next = self.tree.next_focus(root, root, back, false);
+        let next = self.tree.next_stop(None, back, false);
         if let Some(e) = next {
             self.set_focus(next, true);
             if back {
@@ -652,7 +651,7 @@ impl Window {
             return true;
         }
         let KeyEvent { key, modifiers, .. } = event;
-        match key {
+        let is_used = match key {
             Key::Up | Key::Down => self.input_key(event, true) || self.area_key(event),
             Key::Escape => self.close_popup(),
             Key::Tab if !modifiers.command() && !modifiers.alt => self.move_focus(modifiers.shift),
@@ -670,7 +669,12 @@ impl Window {
                 self.open_context_menu(&path, None)
             }
             _ => self.shortcut_pressed(event) || self.area_key(event),
+        };
+        #[cfg(debug_assertions)]
+        if !is_used {
+            self.check_command_key(event);
         }
+        is_used
     }
     /// Uses a key that no element wanted.
     fn shortcut_pressed(&mut self, event: KeyEvent) -> bool {

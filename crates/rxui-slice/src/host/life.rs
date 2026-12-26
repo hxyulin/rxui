@@ -4,6 +4,7 @@ use crate::{
     ColorScheme, WindowId as ContentId, Windows,
     app::{self, Opening, Stage},
     files::FileRequest,
+    open::Opened,
 };
 use winit::event_loop::ActiveEventLoop;
 
@@ -91,6 +92,9 @@ impl<S: Screens> Stage for Desk<'_, S> {
         #[cfg(target_os = "macos")]
         let keep = ();
         files::show(request, native, self.event_loop, keep);
+    }
+    fn show(&mut self, what: Opened) {
+        super::system::open(what);
     }
 }
 /// Runs the function that starts the application.

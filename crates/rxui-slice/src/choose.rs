@@ -57,6 +57,9 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::List> {
     /// With a [`MultiSelection`](crate::MultiSelection), Shift chooses all rows from the last
     /// chosen one. Command on a Mac, or Control, with a click or Space adds or releases a row, and
     /// with the arrow keys moves without choosing. Command or Control with A chooses all rows.
+    ///
+    /// [`RowUi::selectable_by`](crate::RowUi::selectable_by) names rows that the user cannot
+    /// choose, such as headings.
     pub fn selection(mut self, selection: &impl AnySelection) -> Self {
         let choice = selection.choice();
         let node = self.node();
@@ -75,6 +78,28 @@ pub(crate) fn shows_choice(nodes: &[Node]) -> bool {
     nodes.first().is_some_and(|n| !is_background(n))
 }
 
+impl Each {
+    /// The closest row that the user can choose, from a place on and to the end or the start. If
+    /// there is none, the closest one in the other direction.
+    fn choosable(&self, at: usize, is_down: bool) -> Option<usize> {
+        let can_choose = |at: &usize| self.rows.can_choose(*at);
+        let down = || (at..self.rows.len()).find(can_choose);
+        let up = || (0..=at).rev().find(can_choose);
+        match is_down {
+            true => down().or_else(up),
+            false => up().or_else(down),
+        }
+    }
+    /// The rows in a range that the user can choose.
+    fn choosables(&self, range: std::ops::Range<usize>) -> Vec<RowId> {
+        let ids = self.rows.ids(range.clone());
+        if self.rows.can_choose_all() {
+            return ids;
+        }
+        let all = range.zip(ids).filter(|(at, _)| self.rows.can_choose(*at));
+        all.map(|(_, id)| id).collect()
+    }
+}
 impl Window {
     /// Starts to follow the selection of a list.
     pub(crate) fn follow_choice(&mut self, e: u32, each: &mut Each, old: Option<Chosen>) {
@@ -147,6 +172,7 @@ impl Window {
                     (theme::ROW_SELECTED, Color::NONE)
                 }
                 true => (theme::ROW_SELECTED_INACTIVE, Color::NONE),
+                false if !each.rows.can_choose_record(record) => (own.background, Color::NONE),
                 false => (own.background, own.hover_background),
             };
             self.tree.set_style(e, &style);
@@ -164,12 +190,15 @@ impl Window {
         if !std::mem::replace(&mut chosen.knows_rows, true) {
             return;
         }
-        let choice = &chosen.choice;
+        let choice = chosen.choice.clone();
         let now = choice.now();
         let known = chosen.place.filter(|p| Some(p.0) == now).map(|p| p.1);
         let rows = &each.rows;
-        let row = |at: usize| rows.ids(at..at + 1).first().copied();
-        let next = |at: usize| row(at).or_else(|| row(rows.len().checked_sub(1)?));
+        let last = rows.len().checked_sub(1);
+        let next = |at: usize| {
+            let at = each.choosable(at.min(last?), true)?;
+            rows.ids(at..at + 1).first().copied()
+        };
         let mut place = known;
         let before = choice.seen();
         if let Some(steps) = steps {
@@ -214,9 +243,18 @@ impl Window {
                 choice.set(next(place.unwrap_or(0)));
             }
         }
-        let place = place.map(|at| at.min(rows.len().saturating_sub(1)));
-        chosen.place = choice.now().zip(place);
+        let mut place = place.map(|at| at.min(last.unwrap_or(0)));
+        if !rows.can_choose_all() {
+            // The next one was not always the closest.
+            place = choice
+                .now()
+                .and_then(|id| rows.position(id, place.unwrap_or(0)));
+        }
+        let now = choice.now().zip(place);
         self.has_new_choice |= choice.seen() != before;
+        if let Some(chosen) = &mut each.chosen {
+            chosen.place = now;
+        }
     }
 
     /// Chooses the row that a click is in, if nothing in it used the click.
@@ -236,7 +274,9 @@ impl Window {
             }
             let id = each.records[row.expect("checked above") as usize].id;
             let last = each.range.as_ref().map_or(0, |r| r.start);
-            if let Some(at) = each.rows.position(id, last) {
+            if let Some(at) = each.rows.position(id, last)
+                && each.rows.can_choose(at)
+            {
                 self.choose(list, at, modifiers, true);
                 let choice = |x: &Each| x.chosen.as_ref().map(|c| c.choice.clone());
                 if let Some(choice) = self.tree.each(list).and_then(choice) {
@@ -264,7 +304,7 @@ impl Window {
             let known = chosen.place.map(|p| p.1).filter(|p| *p < rows.len());
             // A start that a filter hides cannot be the start.
             let start = choice.anchor().and_then(place).or(known).unwrap_or(at);
-            let range = rows.ids(start.min(at)..start.max(at) + 1);
+            let range = each.choosables(start.min(at)..start.max(at) + 1);
             choice.select_range(range, id, modifiers.command());
         } else if modifiers.command() && toggles {
             choice.toggle(id);
@@ -310,9 +350,14 @@ impl Window {
         let known = chosen.place.filter(|p| Some(p.0) == now).map(|p| p.1);
         let now = known.or_else(|| each.rows.position(now?, 0));
         let to = match (key, now) {
-            (Key::Char(' '), Some(at)) if choice.is_many() => at,
+            (Key::Char(' '), Some(at)) if choice.is_many() => {
+                if !each.rows.can_choose(at) {
+                    return true;
+                }
+                at
+            }
             (Key::Char('a'), _) if choice.is_many() && modifiers.command() => {
-                let rows = each.rows.ids(0..count);
+                let rows = each.choosables(0..count);
                 choice.select_all(rows);
                 return true;
             }
@@ -333,7 +378,17 @@ impl Window {
             }
             _ => return false,
         };
-        self.choose(list, to, modifiers, key == Key::Char(' '));
+        let is_down = matches!(key, Key::Down | Key::PageDown | Key::Home);
+        let Some(chosen) = each.choosable(to, is_down) else {
+            return false;
+        };
+        if chosen != to {
+            // So a heading above the first row can be read.
+            let row = each.rows.ids(to..to + 1).first().copied();
+            let named = (list, self.tree.heads[list as usize].birth);
+            self.reveals.push((named, row));
+        }
+        self.choose(list, chosen, modifiers, key == Key::Char(' '));
         choice.set_marked(true);
         true
     }
@@ -384,11 +439,20 @@ impl Window {
         let part = &each.template_of(record).parts[0];
         if let Some(chosen) = &each.chosen
             && part.parent == NO_PARENT
+            && each.rows.can_choose_record(record)
         {
             let id = each.records[record as usize].id;
             facts.selected.get_or_insert(chosen.choice.contains(id));
             facts.active |= chosen.choice.is_many() && chosen.choice.now() == Some(id);
         }
+    }
+    /// Whether the user can choose this row of a list.
+    pub(crate) fn can_choose(&self, e: u32) -> bool {
+        self.choice_of(e).is_some()
+            && self.tree.row_of(e).is_some_and(|(list, record, _)| {
+                let each = self.tree.each(list);
+                each.is_some_and(|each| each.rows.can_choose_record(record))
+            })
     }
     /// The selection of the list that an element is, or is a row of.
     pub(crate) fn choice_of(&self, e: u32) -> Option<&Choice> {

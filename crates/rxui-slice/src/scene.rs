@@ -106,8 +106,9 @@ pub const GAP: f32 = 1e30;
 /// let pale = ORANGE.with_alpha(0.5);
 /// let text = theme::TEXT_MUTED;
 /// ```
-// With the highest bit set, the other bits are an index into [`Frame::colors`]. Otherwise it
-// is red, green, blue in 8 bits each from the lowest, as sRGB, and alpha in 7 bits.
+// The lowest 24 bits are red, green, blue in 8 bits each from the lowest, as sRGB, and then follows
+// alpha in 7 bits. With the highest bit set, the 24 bits are an index into [`Frame::colors`], and
+// the 7 bits are what is missing of the alpha there. So a name without an alpha has zeros.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Color(pub(crate) u32);
@@ -122,18 +123,21 @@ impl Color {
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self::rgba(r, g, b, 255)
     }
-    /// The same color with another alpha, from 0 to 1.
+    /// The same color with another alpha, from 0 to 1. For a color of the theme, which has an alpha
+    /// there, this is a share of that. The result still follows the theme:
     ///
-    /// # Panics
-    /// For a color of the theme, which has its alpha there. Use
-    /// [`Element::opacity`](crate::Element::opacity), or a color of your own in the theme.
+    /// ```
+    /// use rxui_slice::{Theme, theme};
+    /// let pale = theme::ACCENT.with_alpha(0.);
+    /// assert_eq!(Theme::dark().color(pale)[3], 0.);
+    /// ```
     #[must_use]
     pub const fn with_alpha(self, alpha: f32) -> Self {
-        assert!(
-            self.0 >> 31 == 0,
-            "a color of the theme has its alpha there"
-        );
-        Self(self.0 & 0xff_ffff | ((alpha.clamp(0., 1.) * 127. + 0.5) as u32) << 24)
+        let alpha = (alpha.clamp(0., 1.) * 127. + 0.5) as u32;
+        match self.0 >> 31 {
+            0 => Self(self.0 & 0xff_ffff | alpha << 24),
+            _ => Self(self.0 & 0x80ff_ffff | (127 - alpha) << 24),
+        }
     }
     /// An opaque color from its sRGB bytes, such as `0xff8800`.
     pub const fn hex(color: u32) -> Self {
@@ -142,8 +146,9 @@ impl Color {
     /// The straight sRGB color, for a theme.
     pub(crate) fn straight(self, theme: &[[f32; 4]]) -> [f32; 4] {
         if self.0 >> 31 != 0 {
-            let index = (self.0 & !(1 << 31)) as usize;
-            return theme.get(index).copied().unwrap_or_default();
+            let index = (self.0 & 0xff_ffff) as usize;
+            let [r, g, b, a] = theme.get(index).copied().unwrap_or_default();
+            return [r, g, b, a * self.share()];
         }
         let part = |shift: u32, most: u32| (self.0 >> shift & most) as f32 / most as f32;
         [part(0, 255), part(8, 255), part(16, 255), part(24, 127)]
@@ -151,12 +156,17 @@ impl Color {
     /// The color of the theme with an index into [`Frame::colors`].
     #[doc(hidden)]
     pub const fn theme(index: u32) -> Self {
+        assert!(index < 1 << 24, "a theme cannot have so many colors");
         Self(1 << 31 | index)
+    }
+    /// Which part of the alpha in the theme a color of it has.
+    pub(crate) const fn share(self) -> f32 {
+        1. - (self.0 >> 24 & 127) as f32 / 127.
     }
     /// The number of a color of the theme.
     pub(crate) const fn theme_index(self) -> Option<u32> {
         if self.0 >> 31 == 1 {
-            Some(self.0 & !(1 << 31))
+            Some(self.0 & 0xff_ffff)
         } else {
             None
         }
@@ -221,7 +231,7 @@ pub enum Draw {
         levels: Range<u32>,
     },
 }
-/// Names a video stream of a backend.
+/// Names a video stream of a backend. An application can use the numbers below 2³¹.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VideoId(pub u32);
 
@@ -375,5 +385,8 @@ mod tests {
     fn colors_and_theme_entries_differ() {
         assert_eq!(Color::rgba(1, 2, 3, 255).0 >> 31, 0);
         assert_eq!(Color::theme(7).0, 0x8000_0007);
+        let half = Color::theme(7).with_alpha(0.5);
+        assert_eq!((half.theme_index(), half.0 >> 24), (Some(7), 0x80 | 63));
+        assert_eq!(half.with_alpha(1.), Color::theme(7));
     }
 }

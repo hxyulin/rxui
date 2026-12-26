@@ -69,9 +69,9 @@ impl Shared {
             ui.add(slider(&self.size));
             ui.add(number_field(&self.unit));
             ui.add(progress(&self.size));
-            ui.add(field("Name", |ui| {
+            field("Name").show(ui, |ui| {
                 ui.text_input(&self.text);
-            }));
+            });
             ui.list(&self.names, 20., |ui| {
                 ui.text(|_, name, out| out.push(name));
             })

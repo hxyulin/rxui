@@ -18,7 +18,7 @@ pub(crate) fn want(node: &Node, content: Option<&NodeContent>) -> Want {
         Some(NodeContent::Canvas(_)) => 5,
         Some(NodeContent::Each(..)) => 6,
         Some(NodeContent::Movable(_)) => 7,
-        Some(NodeContent::Popup(spec)) => 8 + u8::from(spec.is_dialog()),
+        Some(NodeContent::Popup(spec)) => 8 + spec.kind(),
         // Only templates have it.
         Some(NodeContent::Row(_)) => u8::MAX,
     };
@@ -35,7 +35,7 @@ fn want_of(tree: &Tree, e: u32) -> Want {
             What::Canvas(..) => 5,
             What::Each(_) => 6,
             What::Movable(_) => 7,
-            What::Popup(spec) => 8 + u8::from(spec.is_dialog()),
+            What::Popup(spec) => 8 + spec.kind(),
         },
     };
     let key = extra.and_then(|x| x.key);

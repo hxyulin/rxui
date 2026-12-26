@@ -49,6 +49,7 @@ window = [
     "objc2-foundation/NSProcessInfo",
     "objc2-foundation/NSObjCRuntime",
     "objc2-foundation/NSOperation",
+    "objc2-foundation/NSURL",
     "objc2-foundation/block2",
     "objc2-foundation/NSRunLoop",
 ]
@@ -98,11 +99,13 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSPanel",
     "NSPasteboard",
     "NSResponder",
+    "NSRunningApplication",
     "NSScreen",
     "NSTextInputContext",
     "NSView",
     "NSWindow",
     "NSWorkspace",
+    "block2",
     "objc2-core-foundation",
     "objc2-quartz-core",
 ], optional = true }

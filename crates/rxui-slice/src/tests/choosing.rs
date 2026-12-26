@@ -517,3 +517,135 @@ fn a_row_can_have_controls() {
         3
     );
 }
+
+/// Rows of which each tenth one is a heading, from the first on.
+struct Groups<S> {
+    rows: ListValue<u32>,
+    selection: S,
+}
+impl<S: AnySelection + 'static> View for Groups<S> {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.list(&self.rows, 20., |ui| {
+            ui.selectable_by(|n| n % 10 != 0);
+            ui.row()
+                .fill_width()
+                .hover_background(Color::rgb(1, 2, 3))
+                .show(|ui| {
+                    ui.text(|_, n, out| write!(out, "{}", **n));
+                });
+        })
+        .selection(&self.selection)
+        .height(100.);
+    }
+}
+#[test]
+fn keys_and_clicks_skip_rows_that_nobody_can_choose() {
+    let (rows, chosen) = (ListValue::from_iter(0..25), Selection::new());
+    let view = Groups {
+        rows: rows.clone(),
+        selection: chosen.clone(),
+    };
+    let mut t = TestUi::new(view, [200., 200.]);
+    let now = {
+        let (rows, chosen) = (rows.clone(), chosen.clone());
+        move || chosen.get().map(|id| *rows.find(id).unwrap())
+    };
+    let press = |t: &mut TestUi<_>, key: Key| {
+        t.key(key);
+        now()
+    };
+    t.click("0");
+    assert_eq!(chosen.get(), None);
+    t.key(Key::Tab);
+    assert_eq!(press(&mut t, Key::Home), Some(1));
+    for _ in 0..8 {
+        t.key(Key::Down);
+    }
+    assert_eq!(press(&mut t, Key::Down), Some(11));
+    assert_eq!(press(&mut t, Key::Up), Some(9));
+    for _ in 0..8 {
+        t.key(Key::Up);
+    }
+    assert!(!t.has("0"));
+    // Up at the first row shows the heading above it.
+    assert_eq!(press(&mut t, Key::Up), Some(1));
+    assert!(t.has("0"));
+    assert_eq!(press(&mut t, Key::End), Some(24));
+    // A row that leaves gives its place to the next one, and here that is not a heading.
+    let nine = rows.with(|rows| Row::id(&rows[9]));
+    chosen.set(Some(nine));
+    t.settle();
+    rows.remove(9);
+    t.settle();
+    assert_eq!(press(&mut t, Key::Down), Some(12));
+    t.key(Key::Home);
+    // The pointer and assistive technology do not offer it either.
+    t.hover("0");
+    let [heading, row] = [0, 1].map(|n| t.find(Find::role(Role::Option).nth(n)));
+    assert_eq!(heading.selected, None);
+    let pixel = |t: &mut TestUi<_>, y| t.picture(1.).pixel([150, y]);
+    let plain = pixel(&mut t, 90);
+    assert_eq!(pixel(&mut t, 10), plain);
+    assert_eq!(row.selected, Some(true));
+    t.hover("2");
+    assert_eq!(pixel(&mut t, 50)[..3], [1, 2, 3]);
+    // Without any other row, nothing is chosen.
+    rows.retain(|n| n % 10 == 0);
+    t.settle();
+    assert_eq!(press(&mut t, Key::Down), None);
+}
+#[test]
+fn ranges_skip_rows_that_nobody_can_choose() {
+    let (rows, chosen) = (ListValue::from_iter(0..25), MultiSelection::new());
+    let view = Groups {
+        rows: rows.clone(),
+        selection: chosen.clone(),
+    };
+    let mut t = TestUi::new(view, [200., 200.]);
+    t.click("1");
+    t.window().set_modifiers(command());
+    t.click("0");
+    t.window().set_modifiers(Modifiers::default());
+    assert_eq!(chosen.len(), 1);
+    t.key(with(Key::Char('a'), command()));
+    assert_eq!(chosen.len(), 22);
+    t.click("1");
+    t.key(with(Key::End, SHIFT));
+    assert_eq!(chosen.len(), 22);
+    let is_heading = |id: &RowId| *rows.find(*id).unwrap() % 10 == 0;
+    assert!(!chosen.get().iter().any(is_heading));
+}
+/// The same rows, which are not in memory.
+struct Numbers;
+impl crate::RowSource for Numbers {
+    type Item = u32;
+    fn len(&self) -> usize {
+        25
+    }
+    fn key(&self, at: usize) -> u64 {
+        at as u64
+    }
+    fn row(&self, at: usize) -> u32 {
+        at as u32
+    }
+}
+struct LazyGroups(crate::LazyList<Numbers>, MultiSelection);
+impl View for LazyGroups {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.list(&self.0, 20., |ui| {
+            ui.selectable_by(|n| n % 10 != 0);
+            ui.text(|_, n, out| write!(out, "{}", **n));
+        })
+        .selection(&self.1)
+        .height(100.);
+    }
+}
+#[test]
+fn a_lazy_list_can_have_rows_that_nobody_can_choose() {
+    let chosen = MultiSelection::new();
+    let rows = crate::LazyList::new(Numbers);
+    let mut t = TestUi::new(LazyGroups(rows, chosen.clone()), [200., 200.]);
+    t.click("1");
+    t.key(with(Key::End, SHIFT));
+    assert_eq!(chosen.len(), 22);
+}

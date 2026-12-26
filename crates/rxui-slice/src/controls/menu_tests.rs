@@ -45,6 +45,7 @@ impl Host {
                     .checked(&self.0.has_grid)
                     .on_click(log("grid ")),
             )
+            .heading("Output")
             .role(MenuRole::SelectAll)
             .role(MenuRole::Zoom)
     }
@@ -109,6 +110,19 @@ fn a_click_chooses_and_closes() {
     t.click("File");
     t.window_event(WindowEvent::Focus(false));
     assert!(!t.has(Role::Menu));
+}
+#[test]
+fn a_heading_is_no_item() {
+    let mut t = host();
+    t.click("File");
+    let heading = t.find((Role::Heading, "Output")).rect;
+    assert!(heading[1] < t.find((Role::MenuItem, "Select All")).rect[1]);
+    // Neither the pointer nor a letter chooses it.
+    t.hover("Output");
+    keys(&mut t, &[Key::Char('o')]);
+    assert_eq!(lit(&t), "");
+    t.click("Output");
+    assert_eq!((log(&t).as_str(), t.has(Role::Menu)), ("", true));
 }
 #[test]
 fn keys_move_in_a_circle_and_skip_what_is_disabled() {

@@ -3,7 +3,7 @@ use crate::{
     input::{Data, EventState, On},
     paint::Spot,
     scene::{Color, Instance, Kind as Shape},
-    text::{Glyph, TextPart},
+    text::{FontFamily, FontStyle, Glyph, TextPart},
     theme,
     tree::{Tree, flag},
     window::Window,
@@ -49,6 +49,23 @@ impl Span {
     /// The flags that change glyphs.
     pub(crate) fn font(&self) -> u32 {
         self.look & (Self::BOLD | Self::ITALIC | Self::MONOSPACE)
+    }
+    /// The style of the letters in a text with this style.
+    pub(crate) fn style_in(&self, style: &FontStyle) -> FontStyle {
+        /// The weight of bold letters in a text that is lighter.
+        const BOLD: u16 = 700;
+        FontStyle {
+            weight: match self.is_bold() {
+                true => style.weight.max(BOLD),
+                false => style.weight,
+            },
+            family: match self.is_monospace() {
+                true => FontFamily::MONOSPACE,
+                false => style.family,
+            },
+            italic: style.italic || self.is_italic(),
+            ..*style
+        }
     }
     pub(crate) fn with_end(self, end: usize) -> Self {
         Self {
@@ -177,6 +194,25 @@ impl Styled<'_> {
 impl Write for Styled<'_> {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         self.push(text)
+    }
+}
+
+/// How to draw a text. If all of it has one style without lines, it needs no spans, and engines draw
+/// it as fast as a plain text. Otherwise `spans` come back, and the style is that of the element.
+/// The color is `Color::NONE` if it is that of the element.
+pub(crate) fn simplify<'a>(
+    text: &str,
+    spans: &'a [Span],
+    style: FontStyle,
+) -> (&'a [Span], FontStyle, Color) {
+    match spans {
+        [span]
+            if span.end() == text.len()
+                && span.look & (Span::LINK | Span::UNDERLINE | Span::STRIKETHROUGH) == 0 =>
+        {
+            (&[], span.style_in(&style), span.color)
+        }
+        _ => (spans, style, Color::NONE),
     }
 }
 

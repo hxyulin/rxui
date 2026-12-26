@@ -1,6 +1,9 @@
 //! What belongs to the whole application.
 use super::{AppError, Host};
-use crate::{Cx, Density, FontFamily, ThemeMode, Themes, app::Rendering, engine::Engine, theme};
+use crate::{
+    Cx, Density, FontFamily, StandardText, ThemeMode, Themes, app::Rendering, engine::Engine,
+    standard_text, theme,
+};
 use std::{borrow::Cow, fmt, path::PathBuf};
 
 /// The icon of all windows on X11, as rows of red, green, blue and alpha with 8 bits.
@@ -130,6 +133,13 @@ impl App {
     /// application runs.
     pub fn density(self, density: Density) -> Self {
         theme::set_density(density);
+        self
+    }
+    /// Texts in another language for what RXUI itself shows, such as "Dismiss" at a toast and "Quit"
+    /// in the menu of macOS. `f` returns the text for each [`StandardText`], or its
+    /// [`StandardText::english`]. See [`Cx::set_texts`] for a change while the application runs.
+    pub fn texts<S: Into<String>>(self, f: impl Fn(StandardText) -> S + 'static) -> Self {
+        standard_text::set_texts(f);
         self
     }
     /// Whether text can use the installed fonts. Without [`Self::font`], it does.

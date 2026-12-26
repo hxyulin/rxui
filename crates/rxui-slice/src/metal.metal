@@ -45,8 +45,9 @@ float4 paint_color(uint paint, constant Uniforms &frame, constant float4 *colors
     // A color that the table lacks is easy to see.
     float4 color = float4(1.0, 0.0, 1.0, 1.0);
     if (paint >> 31 != 0) {
-        uint index = paint & 0x7fffffff;
+        uint index = paint & 0xffffff;
         if (index < frame.colors) color = colors[index];
+        color.a *= 1.0 - float(paint >> 24 & 127) / 127.0;
     } else {
         color = float4(paint & 255, paint >> 8 & 255, paint >> 16 & 255, 0.0) / 255.0;
         color.a = float(paint >> 24) / 127.0;

@@ -1,6 +1,7 @@
 //! What an element is, from its kind, its state and what the application wrote.
 use super::{Access, AccessibilityItem, Checked, Live, Role, meaning::Facts, tree::text_id};
 use crate::{
+    input::On,
     tree::{Kind, NONE},
     window::Window,
 };
@@ -239,11 +240,11 @@ impl Window {
             }
             if can_click {
                 node.add_action(Action::Click);
-                match expanded {
-                    Some(true) => node.add_action(Action::Collapse),
-                    Some(false) => node.add_action(Action::Expand),
-                    None => {}
-                }
+            }
+            match expanded.filter(|_| can_click || self.hears(e, On::Expand)) {
+                Some(true) => node.add_action(Action::Collapse),
+                Some(false) => node.add_action(Action::Expand),
+                None => {}
             }
         }
         if let Some(level) = facts.level {

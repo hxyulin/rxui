@@ -95,7 +95,7 @@ pub(crate) fn now() -> f64 {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use clipboard::read_clipboard;
+pub(crate) use clipboard::{open_url, read_clipboard};
 #[cfg(target_arch = "wasm32")]
 pub use graphics::GraphicsError;
 #[cfg(target_arch = "wasm32")]
