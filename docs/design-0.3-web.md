@@ -96,6 +96,8 @@ hint matters more than any other choice here.
 
 ### How the GPU starts
 
+- The host asks a WebGPU canvas for its image only if there is something to draw. The browser shows an
+  image that nobody drew to as black.
 - WebGPU asks for `Limits::default()` with the texture sizes of the adapter.
 - WebGL2 asks for `Limits::downlevel_webgl2_defaults()` with the texture sizes of the adapter, on an
   instance with `Backends::GL` that got the canvas. It asks for no features.
@@ -155,7 +157,9 @@ canvas, and gives no clipboard events. 0.2 came to the same result.
   wheel or touchpad tells none.
 - **Clipboard.** The browser gives the text only in its own `copy`, `cut` and `paste` events. So the
   host leaves these shortcuts to the browser and gives the key to the core in the event.
-- **Input method** through a hidden text field, as in 0.2.
+- **Input method** through a hidden text field. It contains the text of the focused input for
+  [assistive technology](#accessibility), so an edit of the browser is a range of this text. Without
+  accessibility the field is empty, as in 0.2.
 - **Tab** leaves the canvas at both ends. The core has `set_tab_leaves` and `focus_from_outside` for
   it. Tab stays inside of an open popup.
 - **Keys of a Mac.** One build runs on all systems, so Command or Control is a question at run time.
@@ -191,17 +195,68 @@ A `VideoStream` with pixels from the program is not offered in a browser.
 
 ## Accessibility
 
-Browsers read elements, not pixels. The way of 0.2 fits: the host keeps one invisible element for
-each accessible element of the view, over its place in the canvas. The slice has none yet, so a
-canvas is empty for a screen reader today. The host needs this from the core:
+Browsers read elements, not pixels. So the host keeps one invisible element for each accessible
+element of the view, over its place in the canvas. Together they are the mirror. It is built from
+the [tree](design-0.3-accessibility.md) that the core gives to the other hosts. A page needs no code
+for it, except an `aria-label` on the canvas. The code is in `aria.rs`, `mirror.rs` and `field.rs`.
 
-- an id for each element that stays the same, and a queue of what was added, changed and removed;
-- role, name, value, states and place of each element, and its parent and order;
-- the focused element;
-- actions by id: focus, press, set a value, scroll.
+A browser does not tell whether a screen reader runs. So the mirror is on by default, as in 0.2, and
+starts after the first picture. `WebCanvas::accessibility(false)` turns it off, for a page that
+describes the canvas itself. `web` contains the feature `accessibility` for it.
 
-The hidden text field and the element of a focused input must become one, or a screen reader finds
-both.
+| What a screen reader needs | How the page gives it |
+| --- | --- |
+| Role, name, value, states, place | Attributes and the place of a `<div>`. A slider is an `<input type="range">`, because a `<div>` cannot take a new value |
+| Focus of the view | `aria-activedescendant` on the canvas. The focus of the page stays on the canvas or the field |
+| Focus from the screen reader | The mirror passes it to the view, and the page gets it back at the canvas |
+| Press, new value, expand, select | The events `click`, `input`, `focusin`, and the arrow keys that browsers send for other controls |
+| Next row of a long list | A scroll area of the view is one in the mirror too. If the browser scrolls it to show an element, the view follows |
+| Position among 10,000 rows | `aria-posinset` and `aria-setsize`, or `aria-rowindex` and `aria-rowcount` in a table. Only the rows near the visible ones exist |
+| Live messages | `aria-live`. Only the text node changes, or a browser says nothing |
+| Popups and dialogs | A dialog is modal, and what is behind it is hidden |
+
+**The focused input is the hidden field.** The field has the role, the name, the text and the
+selection of the input. So a screen reader finds one input and reads it by character. Its element in
+the mirror only says where the field belongs. A password is not in the page: its field is always
+empty, and without the focus the mirror has one dot for each character.
+
+**A table** has its header outside of the part that scrolls. The grid names both with `aria-owns`, so
+the header is row 1.
+
+### Updates
+
+The core reports what changed, and the mirror looks only at that. It compares the new description of
+an element with the last one and writes the difference. So a changed label changes one text node. A
+frame without such a change does nothing in the page.
+
+Updates come at most ten times per second, because nobody can follow more by ear. A key and an action
+of a screen reader do not wait. If the focused text is longer than 5,000 bytes, a key waits too. A
+view that is drawn again and again gets an update each 0.3 seconds, also while it moves.
+
+### What it costs
+
+The same builds as [above](#measurements), on the CPU, in one run. The page has 1,000 labels.
+
+| | Without the mirror | With it | While the browser gives its tree away |
+| --- | --- | --- | --- |
+| One label changes, 60 per second | 0.07, 0.88 | 0.07, 0.84 | 0.12, 1.34 |
+| All labels change, 60 per second | 1.88, 2.50 | 2.49, 3.55 | 2.80, 4.23 |
+| The longest frame then | 1.9 | 7.4 | 8.8 |
+
+The last column asks Chromium for its accessibility tree first, which it then keeps up to date as for
+a screen reader. The first mirror of this page takes 10.5 ms, after the first picture.
+
+A list that scrolls by 8 pixels in each frame took 1.03, 1.98 ms before and 1.32, 3.06 ms now. The
+start did not change beyond its noise. The download of the page `web_dashboard` grew from 970 to
+1014 KB after Brotli.
+
+### Rejected
+
+- **A second element for the focused input,** as in 0.2. A screen reader finds two inputs, and the
+  one with the focus is empty.
+- **Comparing the whole tree.** Its cost grows with the view and not with the change.
+- **Waiting for a key or a gesture that only a screen reader sends.** Browsers offer none, and the
+  page would be empty until then.
 
 ## Size of the download
 
@@ -231,3 +286,16 @@ The CPU page has 2656 KB before compression:
 - Scrolling with a finger has no momentum, and there is no pinch.
 - One canvas with one font set for each host. A `Movable` cannot go to another canvas. Fonts have to be in the program or loaded by it.
 - The page sets the size of the canvas with CSS, without border and padding.
+- No screen reader was used with a page. The check reads the accessibility tree of Chromium and acts on
+  the elements as a screen reader does. What Safari and Firefox make of them is not known.
+- The mirror is after the canvas in the page, and a popup is after all other content, not beside its
+  anchor.
+- The focused input is one pixel wide at the caret, so a screen reader marks this place and not the
+  whole input.
+- A press by a screen reader does not move the focus, unless the view does. Screen readers usually
+  focus a control first.
+- An input that shows a password and then hides it again leaves the text in the page for up to a tenth
+  of a second.
+- Browsers limit the height of an element to some ten million pixels. In a longer list, a screen
+  reader cannot scroll to the rows after that.
+- "Find in page" of the browser finds the invisible text of the mirror, but marks nothing.

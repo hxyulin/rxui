@@ -1,7 +1,8 @@
 # Accessibility in RXUI 0.3
 
 Status: built and tested in `crates/rxui-slice`, with the limits [below](#limits). The code is in
-`src/access.rs` and `src/access/`, and that of the host in `src/host/access.rs`.
+`src/access.rs` and `src/access/`, and that of the host in `src/host/access.rs`. In a browser, the host
+makes [elements of the page](design-0.3-web.md#accessibility) from the same tree.
 
 This page completes two sentences of the [design](design-0.3.md): roles and names are in the
 template, and the tree for assistive technology is made on first use and then updated from its queue.
@@ -171,7 +172,7 @@ position.
 | Windows | `SizeOfSet` and `PositionInSet` | Yes |
 | Linux | The attributes `setsize` and `posinset` | Yes |
 | macOS | `AXARIASetSize` and `AXARIAPosInSet`, which browsers use | No. The macOS adapter leaves both out |
-| Browsers | `aria-setsize` and `aria-posinset` | The mirror of 0.2 writes them |
+| Browsers | `aria-setsize` and `aria-posinset` | Without AccessKit's adapters. The host writes them |
 
 **How do I get to a row that does not exist?** While assistive technology is active, a list always has at
 least one row beyond each edge. The filter of AccessKit shows the first row outside of the view, so a
