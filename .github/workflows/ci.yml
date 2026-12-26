@@ -55,6 +55,10 @@ jobs:
           crates/rxui/tests/in_kwin.sh cargo test -p rxui --all-features --locked --test wakes
         env:
           RXUI_TEST_NATIVE_WINDOW: 1
+      - name: Hot reload applies edits to a running application
+        run: |
+          cargo test -p rxui-cli --all-features --locked --test dev --no-run
+          crates/rxui/tests/in_kwin.sh cargo test -p rxui-cli --all-features --locked --test dev -- --ignored
       - run: cargo test --workspace --no-default-features --locked --no-fail-fast
       - run: cargo doc --workspace --all-features --no-deps --locked
         env:
