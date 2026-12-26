@@ -1,13 +1,13 @@
 //! Shapes that an application draws itself.
 use crate::{
     image::Image,
+    record::Around,
     scene::{Color, Instance, Kind},
     series::Series,
     style::Align,
     text::{Fit, FontFamily, Glyph, TextEngine},
     text_line::{DocumentLine, TextLine},
     theme::Theme,
-    value::Value,
     words::Out,
 };
 use std::{
@@ -361,7 +361,7 @@ pub(crate) struct Drawing {
 pub struct Canvas<'a> {
     engine: &'a mut dyn TextEngine,
     size: [f32; 2],
-    theme: Value<Theme>,
+    around: Around,
     transform: Transform,
     pub(crate) drawing: Drawing,
 }
@@ -402,13 +402,13 @@ impl<'a> Canvas<'a> {
     pub(crate) fn new(
         engine: &'a mut dyn TextEngine,
         size: [f32; 2],
-        theme: Value<Theme>,
+        around: Around,
         last: &Drawing,
     ) -> Self {
         Self {
             engine,
             size,
-            theme,
+            around,
             transform: Transform::NONE,
             drawing: Drawing {
                 shapes: Vec::with_capacity(last.shapes.len()),
@@ -420,10 +420,16 @@ impl<'a> Canvas<'a> {
     pub fn size(&self) -> [f32; 2] {
         self.size
     }
+    /// Physical pixels per logical pixel in the window. A canvas that reads this draws again
+    /// when the window moves to a display with a different scale. Multiply [`Self::size`] by it
+    /// and round to choose the dimensions of an offscreen render target.
+    pub fn scale_factor(&self) -> f32 {
+        self.around.scale_factor.get()
+    }
     /// The theme of the window, for calculations. A canvas that calls this draws again with another
     /// one. A color by its name, such as [`theme::TEXT`](crate::theme::TEXT), does not need it.
     pub fn theme(&self) -> Theme {
-        self.theme.get()
+        self.around.theme.get()
     }
     fn add(&mut self, kind: Kind, instance: Instance) {
         let space_kind = Instance::pack(0, kind);

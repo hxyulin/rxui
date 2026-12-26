@@ -499,6 +499,7 @@ impl Tree {
                     home.window = window;
                     home.place.move_to(window);
                     home.around.size.set(size);
+                    home.around.scale_factor.set(self.scene.scale_factor);
                     home.around.theme.set(theme);
                     self.arrived.push(queue);
                 }
@@ -598,6 +599,7 @@ impl Window {
             window: 0,
             around: Around {
                 size: Value::new(self.tree.scene.size),
+                scale_factor: Value::new(self.tree.scene.scale_factor),
                 theme: Value::new(self.tree.theme.clone()),
             },
             versions: self.tree.versions,

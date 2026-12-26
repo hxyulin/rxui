@@ -465,6 +465,7 @@ pub(crate) fn is_same_variant(a: &Option<Variant>, b: &Option<Variant>) -> bool 
 #[derive(Clone)]
 pub(crate) struct Around {
     pub size: Value<[f32; 2]>,
+    pub scale_factor: Value<f32>,
     pub theme: Value<Theme>,
 }
 /// Collects elements in the order of the calls, parents before their children.

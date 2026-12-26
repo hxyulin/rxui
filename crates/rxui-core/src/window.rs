@@ -248,6 +248,7 @@ impl Window {
             home: id,
             around: Around {
                 size: Value::new(size),
+                scale_factor: Value::new(scale_factor),
                 theme: Value::new(theme),
             },
             look: WindowLook::default(),
@@ -312,6 +313,13 @@ impl Window {
         if scene.scale_factor != scale_factor {
             scene.scale_factor = scale_factor;
             scene.rewrite = true;
+            self.around.scale_factor.set(scale_factor);
+            for queue in self.tree.homes.shown(self.id) {
+                self.tree.homes.list[&queue]
+                    .around
+                    .scale_factor
+                    .set(scale_factor);
+            }
         }
         if scene.size != size {
             scene.size = size;
@@ -1325,7 +1333,7 @@ impl Window {
     /// Draws a canvas. After a panic, the old shapes stay.
     fn run_canvas(&mut self, text: &mut dyn TextEngine, e: u32) {
         let size = self.tree.geometry[e as usize].size;
-        let theme = self.around().theme.clone();
+        let around = self.around().clone();
         let window = self.home;
         let Some(scope) = self.tree.extra_mut(e).and_then(|x| x.scope.as_mut()) else {
             return;
@@ -1336,7 +1344,7 @@ impl Window {
             return;
         };
         let draw = draw.clone();
-        let mut canvas = Canvas::new(text, size, theme, drawing);
+        let mut canvas = Canvas::new(text, size, around, drawing);
         let result = catch_unwind(AssertUnwindSafe(|| {
             follow::run(me, Follower::NOBODY, Track::Fresh, || draw(&mut canvas));
         }));

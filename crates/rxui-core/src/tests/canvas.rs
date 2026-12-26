@@ -494,3 +494,26 @@ fn a_dense_series_changes_all_columns_only_when_it_jumps() {
         assert_eq!(columns > 20, i % 30 == 0, "{i}: {columns}");
     }
 }
+
+#[test]
+fn a_display_change_only_reruns_canvases_that_read_the_scale() {
+    struct Model(Rc<Cell<f32>>);
+    impl View for Model {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|this, canvas| this.0.set(canvas.scale_factor()))
+                .fill();
+            ui.canvas(|_, canvas| {
+                let _ = canvas.size();
+            })
+            .fill();
+        }
+    }
+    let scale = Rc::new(Cell::new(0.));
+    let mut test = Test::new(Model(scale.clone()));
+    test.window.set_checks(false);
+    assert_eq!(scale.get(), 1.);
+    test.window.resize([400., 300.], 1.5);
+    assert_eq!(test.frame().canvases, 1);
+    assert_eq!(scale.get(), 1.5);
+    assert_eq!(test.frame().canvases, 0);
+}

@@ -50,6 +50,10 @@ draws a triangle with a shader and a target with RXUI. Try its CPU and GPU butto
 cargo run -p rxui --features wgpu --example viewport
 ```
 
+For a sharp image, use `c.size().map(|side| (side * c.scale_factor()).round() as u32)` for the
+target size. Skip zero sizes. Reading the scale also redraws the canvas when the window moves
+between displays with different pixel densities.
+
 Use `rxui::render::wgpu` for the matching wgpu types. On the UI thread, `Rendering::wgpu_device()`
 returns the active device and queue on Linux and Windows when wgpu draws the window. On native Metal or
 CPU it returns `None`. Use your own device there. A custom shader still needs a working adapter even when the
