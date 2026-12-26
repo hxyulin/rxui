@@ -70,14 +70,14 @@ impl Panel {
                 self.lines.insert(r.below(count + 1) as usize, line(count));
             }
             7 | 8 if count > 0 => {
-                self.lines.remove(r.below(count) as usize);
+                self.lines.remove_at(r.below(count) as usize);
             }
             9 if count > 0 => {
                 let (from, to) = (r.below(count) as usize, r.below(count) as usize);
                 self.lines.move_row(from, to);
             }
             10 if count > 0 => {
-                let line = self.lines.get(r.below(count) as usize).unwrap();
+                let line = self.lines.get_at(r.below(count) as usize).unwrap();
                 line.fade.set(some(r, 1));
                 line.text.set("l".repeat(r.below(9) as usize));
             }

@@ -108,7 +108,7 @@ fn a_screen_reader_gets_each_new_message_once() {
         p.messages
             .push(Toast::new("Sent").description("To three people"));
         let first = p.messages.with(|all| Row::id(&all[0]));
-        p.messages.take(first);
+        p.messages.remove(first);
     });
     t.settle();
     assert_eq!(said(&t), "Sent To three people");

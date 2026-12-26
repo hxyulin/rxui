@@ -72,6 +72,8 @@ presses it. Space always presses the focused button. So a click on "+" and then 
 | `Value::toggle`, `Value::take` | Half of all changes of a `bool` were `set(!get())`. `take` is the word of `Option` and `std::mem` |
 | `fill()` | `fill_width().fill_height()` stood on almost each page |
 | `Image::from_rgba([w, h], pixels)` | A size is one value everywhere. Two numbers can change places. The icon of an application is an `Image` too |
+| `list.get(id)`, `remove(id)`, `update(id, f)`, and `get_at(i)`, `remove_at(i)`, `set_at(i, x)` | One rule: a short name takes an ID, and `_at` takes a place. `find` and `take` said nothing about it |
+| `list.remove(id)` returns an `Option`, `remove_at(i)` a row | A row can be gone when a listener runs. A wrong place is a mistake, as in `Vec` |
 | `KeyCode::F(2)` | As `Key::F(2)` |
 | `RawKeyEvent::press(code)` and `release(code)` | `new(code, true)` does not say what is true |
 | `Source::with` | As on each source. `read` is the word of an `Entity` |
@@ -115,7 +117,7 @@ enough. `TextChange` is a `String`.
 | `cx.prevent_default()` for refusing | One word for all events. A return value would be needed in each listener |
 | `Row::id(&row)` instead of `row.id()` | `Row<T>` acts like `T`, and `T` often has its own `id` |
 | `Element<U, kinds::Input>` | The type gives each kind its own methods. Applications do not write it |
-| `set(index, x)` next to `update(id, f)` | The types differ, so a mix does not compile |
+| `insert(i, x)`, `insert_row(i, row)` and `move_row(from, to)` of a list have no `_at` | There is no form with an ID, and `Vec::insert` takes a place too |
 | `cx.reveal`, not `scroll_to` | `ScrollHandle` moves to a place, and `reveal` moves only if something is not visible |
 | `cx.on_change` returns a `Reaction` and no `Task` | Dropping a `Task` ends it. Most reactions live as long as their entity |
 

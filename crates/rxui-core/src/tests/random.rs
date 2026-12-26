@@ -165,12 +165,14 @@ fn a_changed_window_looks_like_a_new_one() {
                             v.signals.insert(at, signal(&name, r.below(900).into()));
                         }
                         1 if n > 0 => {
-                            v.signals.remove(some(r));
+                            v.signals.remove_at(some(r));
                         }
                         2 if n > 0 => v.signals.move_row(some(r), some(r)),
-                        3 if n > 0 => v.signals.set(some(r), signal("set", r.below(900).into())),
+                        3 if n > 0 => v
+                            .signals
+                            .set_at(some(r), signal("set", r.below(900).into())),
                         4 | 5 if n > 0 => {
-                            let row = v.signals.get(some(r)).unwrap();
+                            let row = v.signals.get_at(some(r)).unwrap();
                             row.voltage
                                 .set(f64::from(r.below(2000)) * 10f64.powi(some(r) as i32 % 5));
                         }
@@ -185,7 +187,7 @@ fn a_changed_window_looks_like_a_new_one() {
                             v.plain = r.below(9) as usize;
                             cx.notify();
                             if n > 0 {
-                                let row = v.signals.get(some(r)).unwrap();
+                                let row = v.signals.get_at(some(r)).unwrap();
                                 v.selection.select(&row);
                             }
                         }
@@ -238,7 +240,7 @@ fn scrolling_and_resizing_leave_the_same_as_a_full_write() {
                     }
                     2 => t.view.peek(|v| {
                         let at = r.below(v.signals.len() as u32) as usize;
-                        v.signals.remove(at);
+                        v.signals.remove_at(at);
                         v.signals.insert(at / 2, signal("new", f64::from(step)));
                     }),
                     3 => t.view.peek(|v| {

@@ -139,7 +139,7 @@ impl Data {
         .search_by(|file| file.name().to_owned())
     }
     fn table(&self, ui: &Ui<'_, Self>) -> impl Control<Self> + use<> {
-        let remove = ui.listener(|this, row, _| drop(this.files.take(row)));
+        let remove = ui.listener(|this, row, _| drop(this.files.remove(row)));
         table(&self.shown, theme::ROW_HEIGHT)
             .column(
                 Column::Name,

@@ -177,7 +177,7 @@ fn rows_and_dialogs_have_tooltips() {
     t.advance(ms(600));
     assert!(t.has("about 2"));
     // The row goes, and the tooltip goes with it.
-    t.update(|this, _| drop(this.0.remove(1)));
+    t.update(|this, _| drop(this.0.remove_at(1)));
     assert!(!t.has("about 2"));
     t.update(|this, _| this.1.set(Some(1)));
     t.hover("inside");

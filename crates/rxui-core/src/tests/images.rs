@@ -146,7 +146,7 @@ fn rows_have_images_of_their_own() {
     t.window.wheel([0., 20. * 6.]);
     t.frame();
     assert_eq!(kinds(&t), first, "every sixth row has the same one");
-    t.view.peek(|p| p.rows.remove(8));
+    t.view.peek(|p| p.rows.remove_at(8));
     t.frame();
     assert_ne!(kinds(&t), first);
     t.view.peek(|p| p.rows.insert(8, 8));

@@ -346,8 +346,8 @@ pub(crate) fn take_found() -> Vec<Choice> {
 ///
 /// let names = ListValue::from(vec!["Ada", "Grace"]);
 /// let chosen = Selection::new();
-/// chosen.select(&names.get(1).unwrap());
-/// let row = chosen.get().and_then(|id| names.find(id));
+/// chosen.select(&names.get_at(1).unwrap());
+/// let row = chosen.get().and_then(|id| names.get(id));
 /// assert_eq!(row.map(|name| *name), Some("Grace"));
 /// ```
 #[derive(Clone)]

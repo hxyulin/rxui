@@ -37,7 +37,7 @@ impl View for Page {
         .search_by(|file| file.name.clone());
         if self.opens {
             files = files.on_open(ui.listener(|this, row, _| {
-                let file = this.files.find(row).expect("it is there");
+                let file = this.files.get(row).expect("it is there");
                 this.log.update(|log| log.push_str(&file.name));
             }));
         }
@@ -94,7 +94,7 @@ fn log(t: &TestUi<Page>) -> String {
 }
 fn active(t: &TestUi<Page>) -> String {
     let row = t.read(|p| p.chosen.active());
-    let file = row.and_then(|row| t.read(|p| p.files.find(row)));
+    let file = row.and_then(|row| t.read(|p| p.files.get(row)));
     file.map_or(String::new(), |file| file.name.clone())
 }
 fn press(t: &mut TestUi<Page>, key: Key) -> String {
@@ -237,7 +237,7 @@ fn nodes_can_come_move_and_go() {
     t.click_at(at);
     assert_eq!(names(&t), "Alpha Apple Berry Blueberry Beta New Empty");
     let berry = t.read(|p| p.files.position(p.files.with(|f| crate::Row::id(&f[4]))));
-    t.read(|p| p.files.remove(berry.expect("it is there")));
+    t.read(|p| p.files.remove_at(berry.expect("it is there")));
     t.settle();
     // What was in it is at the top now.
     assert_eq!(names(&t), "Alpha Apple Beta New Blueberry Empty");
@@ -297,7 +297,7 @@ fn a_tree_can_show_a_derived_list_and_skip_nodes() {
     };
     let mut t = TestUi::new(view, [300., 200.]);
     let now = move || {
-        let file = chosen.get().and_then(|id| files.find(id));
+        let file = chosen.get().and_then(|id| files.get(id));
         file.map(|file| file.name.clone()).unwrap_or_default()
     };
     t.click("Alpha");

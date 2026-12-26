@@ -397,11 +397,11 @@ result in several places: `derive`.
 | --- | --- |
 | `ListValue::new()`, `ListValue::from(vec)`, `.collect()` | A list with an ID for each row  |
 | `.push(x)`, `.insert(i, x)`, `.extend(rows)` | `push` and `insert` return the `RowId` |
-| `.set(i, x)`, `.update(id, \|x\| ..)` | Changes one row. `update` returns `None` if it is gone |
-| `.remove(i)`, `.take(id)` | Return the row. `.insert_row(i, row)` puts it back with its ID, for undo |
+| `.update(id, \|x\| ..)`, `.set_at(i, x)` | Changes one row. `update` returns `None` if it is gone |
+| `.remove(id)`, `.remove_at(i)` | Return the row, or `None` if the ID is gone. `.insert_row(i, row)` puts it back with its ID, for undo |
 | `.retain(\|x\| ..)`, `.clear()`, `.move_row(from, to)` | |
 | `.replace(rows, \|x\| key)` | All rows. Those with the same key keep their ID and elements |
-| `.len()`, `.is_empty()`, `.get(i)`, `.with(\|rows\| ..)`, `.find(id)`, `.position(id)` | `i` is the index, `id` is a `RowId`. `find` gives the row, `position` its index |
+| `.len()`, `.is_empty()`, `.get(id)`, `.get_at(i)`, `.with(\|rows\| ..)`, `.position(id)` | A short name takes a `RowId`, and `_at` takes a place. `position` gives the place of a row |
 | `.derive_list(\|rows: &mut Vec<Row<T>>\| ..)` | A `DerivedList` that is filtered or sorted. It keeps IDs |
 | `value.derive_list_by(\|x\| key)` | A list from a `Value<Vec<T>>` |
 | `Row<T>`, `Row::id(&row)` | A row acts like its data. Its `RowId` stays the same when the list changes |
@@ -426,7 +426,7 @@ A template runs once, so `let color = self.color.get()` in it gives all rows the
 | --- | --- |
 | `Selection::new()` | At most one row |
 | `ui.list(..).selection(&selection)` | A click and the arrow keys choose, the row stays visible, and it has the look and the role of a selected row |
-| `.get()`, `.is_selected(&row)` | `get` gives an `Option<RowId>`. `list.find(id)` gives the row |
+| `.get()`, `.is_selected(&row)` | `get` gives an `Option<RowId>`. `list.get(id)` gives the row |
 | `.select(&row)`, `.set(Option<RowId>)`, `.clear()` | |
 | `.derive(\|id\| ..)` | A `Derived` that follows. The function gets the `Option<RowId>` itself, not a reference |
 | `MultiSelection` | Several rows, with Shift and Command |

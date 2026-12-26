@@ -253,7 +253,7 @@ fn handlers_run_once_for_all_changes_and_in_order() {
     // Back at the start still counts as a change of the value, but the derived one stays.
     a.set(4);
     a.set(3);
-    selection.set(list.get(0).map(|r| crate::Row::id(&r)));
+    selection.set(list.get_at(0).map(|r| crate::Row::id(&r)));
     assert_eq!(take(), "a3 selectedtrue");
     a.set(4);
     assert_eq!(take(), "a4 odd0");
@@ -503,7 +503,7 @@ fn a_row_stops_following_a_value_that_it_does_not_read_any_more() {
     }
     assert!(live.followers() < 20, "{}", live.followers());
     // Another row gets the place of the old one.
-    list.remove(0);
+    list.remove_at(0);
     list.push((known.clone(), live.clone()));
     t.frame();
     live.set(50);
@@ -609,13 +609,13 @@ fn a_row_of_another_variant_follows_only_its_own_values() {
         known.set(on);
         t.frame();
     }
-    list.set(0, item(true));
+    list.set_at(0, item(true));
     assert_eq!(t.text(), "group false");
     live.set(2);
     assert_eq!(t.frame().bindings, 0);
     known.set(true);
     assert_eq!(t.text(), "group true");
-    list.set(0, item(false));
+    list.set_at(0, item(false));
     assert_eq!(t.text(), "known");
     known.set(false);
     assert_eq!(t.text(), "live2");

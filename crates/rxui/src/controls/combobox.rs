@@ -198,7 +198,7 @@ impl<T: 'static> Scope<T> {
             Key::Home if m.control || m.meta => 0,
             Key::End if m.control || m.meta => count - 1,
             Key::Enter => {
-                if let Some(row) = self.shown.get(lit).filter(|_| !e.is_repeat) {
+                if let Some(row) = self.shown.get_at(lit).filter(|_| !e.is_repeat) {
                     self.choose(row);
                 }
                 return (true, None);

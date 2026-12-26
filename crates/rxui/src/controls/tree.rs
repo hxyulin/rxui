@@ -421,7 +421,7 @@ impl<T: 'static, K: Hash + Eq + Clone + 'static> Acts<T, K> {
             && self
                 .state
                 .rows
-                .find(row)
+                .get(row)
                 .is_some_and(|row| self.can_choose(&row))
         {
             self.select(row);
@@ -431,12 +431,12 @@ impl<T: 'static, K: Hash + Eq + Clone + 'static> Acts<T, K> {
         self.rule.as_ref().is_none_or(|rule| rule(row))
     }
     fn select(&self, row: RowId) {
-        if let (Some(selection), Some(row)) = (&self.selection, self.state.rows.find(row)) {
+        if let (Some(selection), Some(row)) = (&self.selection, self.state.rows.get(row)) {
             selection.select(&row);
         }
     }
     fn go<V: 'static>(&self, to: usize, cx: &mut Cx<'_, V>) {
-        if let Some(row) = self.state.rows.get(to) {
+        if let Some(row) = self.state.rows.get_at(to) {
             self.select(Row::id(&row));
             cx.reveal_row(&self.list, Row::id(&row));
         }

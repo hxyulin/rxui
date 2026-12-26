@@ -129,10 +129,10 @@ fn show_list(d: &Records, ui: &mut Ui<'_, Page<Records>>) {
 fn records_cost(name: &str, fill: fn(&Records, &mut Ui<'_, Page<Records>>)) -> Run<Records> {
     let mut run = Run::new(name, records, fill);
     run.cost("one changed cell", |d, _, i| {
-        d.rows.get(3).unwrap().level.set(i as u32 + 1);
+        d.rows.get_at(3).unwrap().level.set(i as u32 + 1);
     });
     run.cost("another selected row", |d, _, i| {
-        d.chosen.select(&d.rows.get(i % 12).unwrap());
+        d.chosen.select(&d.rows.get_at(i % 12).unwrap());
     });
     run.window.pointer_moved([50., 200.]);
     run.cost("scroll by 3 pixels", |_, window, _| {
@@ -248,7 +248,7 @@ pub fn run() {
         .fill();
     });
     tree.cost("another selected node", |d, _, i| {
-        d.chosen.select(&d.nodes.get(i % 2).unwrap());
+        d.chosen.select(&d.nodes.get_at(i % 2).unwrap());
     });
     tree.cost("open or close a branch", |d, _, i| {
         d.state.set_open(2, i % 2 == 1);

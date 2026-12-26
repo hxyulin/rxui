@@ -416,7 +416,7 @@ fn a_chosen_row_shows_whether_its_list_has_the_focus() {
         rows: ListValue::from_iter(0..50),
         selection: Selection::new(),
     };
-    view.selection.select(&view.rows.get(1).unwrap());
+    view.selection.select(&view.rows.get_at(1).unwrap());
     let mut t = Test::new(view);
     t.frame();
     let list = t.rect(t.kind(Kind::List));

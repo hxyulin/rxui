@@ -197,7 +197,7 @@ struct Files {
 impl View for Files {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.button("Delete").on_click(|this, _| {
-            this.question.set(this.files.get(0).map(|file| File::clone(&file)));
+            this.question.set(this.files.get_at(0).map(|file| File::clone(&file)));
         });
         ui.dialog(&self.question, |_, file, ui| {
             ui.column().raised().width(320.).padding(20.).gap(16.).show(|ui| {

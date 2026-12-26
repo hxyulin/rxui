@@ -225,7 +225,7 @@ impl Page {
                 rows.reverse();
             }
         });
-        let remove = ui.listener(|this, row, _| drop(this.files.take(row)));
+        let remove = ui.listener(|this, row, _| drop(this.files.remove(row)));
         let [name, size] = &self.widths;
         table(&files, theme::ROW_HEIGHT)
             .column("name", "Name", Width::pixels(name), |_, file, out| {

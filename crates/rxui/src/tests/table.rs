@@ -57,7 +57,7 @@ impl View for Page {
                 this.log.borrow_mut().push(format!("{key} {width}"));
             }))
             .on_open(ui.listener(|this, row, _| {
-                let file = this.files.find(row).expect("it is there");
+                let file = this.files.get(row).expect("it is there");
                 this.log.borrow_mut().push(format!("open {}", file.name));
             }));
         if self.refuses {
@@ -221,7 +221,7 @@ fn typing_finds_a_row() {
     t.click("gamma");
     let name = |t: &TestUi<Page>| {
         let row = chosen.get().expect("a row is chosen");
-        t.read(|p| p.files.find(row).expect("it is there").name.clone())
+        t.read(|p| p.files.get(row).expect("it is there").name.clone())
     };
     t.key(Key::Char('a'));
     assert_eq!(name(&t), "albatross");
@@ -249,7 +249,7 @@ fn several_rows_can_be_chosen_and_a_button_chooses_none() {
     t.double_click("gamma");
     assert_eq!((many.len(), log(&t)), (1, "open gamma".into()));
     t.key(Key::Char('b'));
-    let active = many.active().and_then(|row| t.read(|p| p.files.find(row)));
+    let active = many.active().and_then(|row| t.read(|p| p.files.get(row)));
     assert_eq!(
         active.map(|file| file.name.clone()).as_deref(),
         Some("beta")
@@ -277,7 +277,7 @@ fn a_change_runs_only_its_bindings() {
     #[cfg(debug_assertions)]
     t.window().set_checks(false);
     t.frame();
-    let id = t.read(|p| Row::id(&p.files.get(0).expect("it is there")));
+    let id = t.read(|p| Row::id(&p.files.get_at(0).expect("it is there")));
     t.read(|p| p.files.update(id, |file| file.size = 31));
     let one = t.frame();
     assert_eq!(

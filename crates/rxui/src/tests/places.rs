@@ -44,7 +44,7 @@ fn each_row_has_its_own_controls() {
     assert_eq!(t.find_all(Role::ListBox).len(), 1);
     t.click((Role::Option, "Wide"));
     let now = |at: usize| {
-        let row = channels.get(at).unwrap();
+        let row = channels.get_at(at).unwrap();
         (row.on.get(), row.gain.get(), row.mode.get(), row.size.get())
     };
     assert_eq!(now(0), (false, 0., 0, 0));

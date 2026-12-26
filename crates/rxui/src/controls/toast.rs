@@ -105,7 +105,7 @@ impl Toasts {
     fn close(&self, row: RowId) {
         match &self.propose {
             Some(propose) => propose.call(row),
-            None => drop(self.list.take(row)),
+            None => drop(self.list.remove(row)),
         }
     }
 }

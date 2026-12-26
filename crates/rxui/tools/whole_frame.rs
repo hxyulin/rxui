@@ -392,7 +392,7 @@ mod measure {
                     rows.insert(5000, "new".into());
                 }
                 _ => {
-                    rows.remove(5000);
+                    rows.remove_at(5000);
                 }
             })
         })

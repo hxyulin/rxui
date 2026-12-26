@@ -112,7 +112,7 @@ fn it_uses_elements_as_a_user() {
     assert_eq!(t.read(|v| v.keys.get()), "ann b");
     t.key(Key::Backspace);
     t.click("Add");
-    assert_eq!(t.read(|v| v.names.get(0).unwrap().to_string()), "Ann ");
+    assert_eq!(t.read(|v| v.names.get_at(0).unwrap().to_string()), "Ann ");
     assert!(t.has("Ann ") && !t.has("name 4"));
     // Two clicks are not a double click, unless the test asks for one.
     t.click(&input);
