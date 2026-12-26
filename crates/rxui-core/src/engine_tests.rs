@@ -914,6 +914,31 @@ fn a_text_with_a_limit_of_lines_is_cut_at_one_place() {
     engine.caret_lines(text, &style(14.), Fit::Wrap(150.), 0., &mut all);
     assert!(all.len() > 3);
     assert_eq!(limited(&mut engine, text, 150., 3, Ellipsis::End).len(), 3);
+    // No line starts with the blank at which the text broke, not even the one with the ellipsis.
+    let mut whole = Vec::new();
+    engine.glyphs(text, &style(14.), Fit::Wrap(150.), 1., &mut whole);
+    for lines in 2..4 {
+        let fit = Fit::Lines {
+            width: 150.,
+            lines,
+            ellipsis: Ellipsis::End,
+        };
+        let mut cut = Vec::new();
+        engine.glyphs(text, &style(14.), fit, 1., &mut cut);
+        let top = |glyphs: &[Glyph]| glyphs.iter().map(|g| g.rect[1]).fold(0., f32::max);
+        let last = |glyphs: &[Glyph], from: f32| {
+            let low = glyphs.iter().filter(|g| g.rect[1] >= from);
+            low.map(|g| g.rect[0]).fold(f32::MAX, f32::min)
+        };
+        let line = style(14.).line_height * (lines - 1) as f32;
+        assert!(top(&cut) > line);
+        let until: Vec<_> = (whole
+            .iter()
+            .filter(|g| g.rect[1] < line + style(14.).line_height))
+        .copied()
+        .collect();
+        assert_eq!(last(&cut, line), last(&until, line), "{lines}");
+    }
     let many = limited(&mut engine, text, 150., 50, Ellipsis::End);
     assert_eq!(many.len(), all.len());
 }

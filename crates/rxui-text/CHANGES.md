@@ -30,6 +30,8 @@ change.
   one line. cosmic-text has a second way for that, which loses the first word of a line that starts
   against the direction of its paragraph, such as the number in "123 45 مرحبا". Its lines with an ellipsis
   have the same fault, or a width that is too small. Both are gone.
+- If the last of several lines has an ellipsis, it starts after the blank at which the text broke, as all other
+  lines do. In cosmic-text it starts with the blank.
 - A paragraph has one list of glyphs instead of an allocation for each word (`ShapeLine::glyphs`).
 - `ShapeLine::measure` gives the size of a text without making glyphs.
 - `table.rs` and `table/font_rules.rs` are new. Words in Latin letters take their glyphs from a table that the
@@ -43,8 +45,8 @@ change.
 
 ## Tests
 
-- The pictures are those of cosmic-text. The tests for what is left out are gone.
-- `same_as_original` compares every glyph with cosmic-text itself, except where that has the fault above.
+- The pictures are those of cosmic-text, except `ellipsize_ltr_end_two_lines`, which has the blank there. The tests for what is left out are gone.
+- `same_as_original` compares every glyph with cosmic-text itself, except where that has a fault above.
 - The sample texts are new. Some of those in cosmic-text come from Wikipedia and Wiktionary, which have
   another license.
 - The fonts in `fonts` are under the SIL Open Font License 1.1, which is next to them.
