@@ -104,6 +104,7 @@ impl<V: 'static> Cx<'_, V> {
     /// In a browser and in an [`Embedded`](crate::embed::Embedded) view, the answer is `None`.
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// use rxui::{FileDialog, TestUi, Ui, Value, View};
     ///
     /// struct Editor(Value<String>);

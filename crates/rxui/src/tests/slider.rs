@@ -1,5 +1,5 @@
 use super::testing::{Log, Page, page};
-use super::{Slider, slider};
+use crate::controls::{Slider, slider};
 use crate::{Find, Key, KeyEvent, PointerButton, Role, TestUi, Ui, Value};
 
 /// A slider with all listeners.

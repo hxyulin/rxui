@@ -1,6 +1,6 @@
 # RXUI 0.3 dialogs, keys and tests
 
-Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui`.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-core`.
 
 Two trial applications found gaps in controls and state. Two of them wrote wrong data: an edit went
 into another item, and Enter on a "Discard" button wrote the changes first. This page has a rule for

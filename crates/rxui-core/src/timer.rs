@@ -30,6 +30,7 @@ thread_local! {
 /// A task belongs to the thread of its entity:
 ///
 /// ```compile_fail
+/// # extern crate rxui_core as rxui;
 /// fn send(_: impl Send) {}
 /// fn cancel_elsewhere(task: rxui::Task) {
 ///     send(task);

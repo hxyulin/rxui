@@ -27,6 +27,7 @@ use std::{
 /// new ones, make another image.
 ///
 /// ```
+/// # extern crate rxui_core as rxui;
 /// use rxui::Image;
 /// let red = Image::from_rgba8(2, 1, vec![255, 0, 0, 255, 255, 0, 0, 255]).unwrap();
 /// assert_eq!(red.size(), [2, 1]);

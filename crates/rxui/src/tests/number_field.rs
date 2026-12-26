@@ -1,5 +1,5 @@
 use super::testing::{Log, Page, page};
-use super::{NumberField, number_field};
+use crate::controls::{NumberField, number_field};
 use crate::{Key, Role, TestUi, Ui, Value};
 use std::time::Duration;
 

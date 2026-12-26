@@ -1,4 +1,4 @@
-use super::matcher::*;
+use crate::controls::*;
 use std::ops::Range;
 
 /// A single range, as the matchers return it.

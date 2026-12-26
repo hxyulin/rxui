@@ -1,15 +1,7 @@
-//! User interfaces for desktop applications and browsers.
+//! State, elements, layout, text, drawing and windows of RXUI.
 //!
-//! The content of a window is a [`View`], which creates its elements once in [`View::build`].
-//! After that, a [`Value`] updates the properties that follow it.
-//!
-//! `use rxui::*` brings all names that an application needs. The other modules are for
-//! special programs:
-//!
-//! - [`theme`] has the names of colors and sizes, and [`video`] has streams of pictures.
-//! - [`controls`] has the ready-made controls.
-//! - [`embed`] shows a view in a program with windows of its own.
-//! - [`render`] has the fonts and the backends, for `embed` and for backends of your own.
+//! Applications use the crate `rxui`, which has all of this and the ready-made controls. This one
+//! exists so that a change in a control does not compile the rest again.
 #![cfg_attr(
     test,
     allow(
@@ -20,6 +12,11 @@
 // The controls of the examples name this crate as an application does.
 #[cfg(test)]
 extern crate self as rxui;
+// Some tests need the ready-made controls and what is private here.
+#[cfg(test)]
+#[path = "../../rxui/src/controls/mod.rs"]
+#[allow(dead_code, unused_imports, reason = "the tests use only some of them")]
+mod controls;
 
 mod access;
 mod animation;
@@ -32,7 +29,6 @@ mod choose;
 mod clipboard;
 mod close;
 mod commands;
-pub mod controls;
 mod cpu;
 mod dialog;
 mod drag;

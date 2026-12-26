@@ -168,6 +168,7 @@ impl<V: 'static> Cx<'_, V> {
     /// does not want them, and let them end with the view:
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// use rxui::{CloseRequest, Entity, TestUi, Ui, Value, View};
     ///
     /// struct Note {

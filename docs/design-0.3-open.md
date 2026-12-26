@@ -1,6 +1,6 @@
 # What is open in RXUI 0.3
 
-Part of the [0.3 design](design-0.3.md). `crates/rxui` has the core and the controls of 0.3. This page lists what 0.2 had
+Part of the [0.3 design](design-0.3.md). `crates/rxui-core` and `crates/rxui` are RXUI 0.3. This page lists what 0.2 had
 and 0.3 does not have yet, and what still describes 0.2. All paths of code are on the branch `main`, and
 `git show main:<path>` reads them.
 

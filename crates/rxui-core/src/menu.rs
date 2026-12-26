@@ -424,6 +424,7 @@ impl<V: 'static> Cx<'_, V> {
     /// function.
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// use rxui::{Command, Cx, Key, Menu, MenuBar, MenuItem, TestUi, Ui, Value, View};
     ///
     /// struct Page {

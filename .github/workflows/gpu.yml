@@ -23,4 +23,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run opt-in tests on the configured native adapter
         # Native drag tests need their own desktop/Xvfb fixtures and are not GPU tests.
-        run: cargo test -p rxui --all-features --lib --tests --locked -- --ignored
+        run: cargo test -p rxui -p rxui-core --all-features --lib --tests --locked -- --ignored

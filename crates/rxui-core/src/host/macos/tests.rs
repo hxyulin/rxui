@@ -47,7 +47,7 @@ use std::{
     },
 };
 
-const FONT: &[u8] = include_bytes!("../../../tests/fonts/SourceSans3-Regular.otf");
+const FONT: &[u8] = include_bytes!("../../../../rxui/tests/fonts/SourceSans3-Regular.otf");
 const SCALE: f32 = 2.;
 const SIZE: [u32; 2] = [640, 360];
 

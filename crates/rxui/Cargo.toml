@@ -1,0 +1,142 @@
+[package]
+name = "rxui"
+description = "User interfaces for desktop applications and browsers, drawn with the CPU or the GPU"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["gui", "ui", "desktop", "wgpu", "native"]
+categories = ["gui", "graphics"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = ["native"]
+# `App`, with windows on macOS and Linux. On Linux, the GPU needs `wgpu`. Other systems have no windows yet.
+native = ["accessibility", "rxui-core/native"]
+# The GPU on Linux, WebGPU, and views in programs that draw with wgpu. macOS has Metal without it.
+wgpu = ["rxui-core/wgpu"]
+# The tree for assistive technology. Without it, elements still take what it would show.
+accessibility = ["rxui-core/accessibility"]
+# Reads images from files in the formats PNG and JPEG.
+image-decoding = ["rxui-core/image-decoding"]
+# A canvas of a page, drawn with the CPU. It exists only on wasm32. Add `wgpu` for WebGPU.
+web = ["rxui-core/web"]
+# WebGL2 for browsers without WebGPU. The download grows much.
+webgl = ["web", "wgpu", "rxui-core/webgl"]
+
+[dependencies]
+rxui-core.workspace = true
+
+[dev-dependencies]
+bytemuck = "1.25.2"
+log = "0.4.29"
+png = "0.18"
+pollster = "1.0.1"
+# The tests compare text and boxes with 0.2.
+rxui-draw-02 = { package = "rxui-draw", version = "=0.2.0" }
+wgpu.workspace = true
+
+# For the pages of the examples and of the browser check.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = "0.2.129"
+wasm-bindgen-futures = "0.4.79"
+web-sys = { version = "0.3.106", features = ["Location"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6.5"
+# Makes events of keys.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry", "NSString"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice", "MTLTexture"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Gets the pictures of a decoder in another program.
+rustix = { version = "1.1.7", default-features = false, features = ["std", "net", "time"] }
+
+# Only the examples that count instructions or call the system allow unsafe code.
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[[example]]
+name = "app_window"
+required-features = ["native"]
+
+[[example]]
+name = "hud_window"
+required-features = ["native"]
+
+[[example]]
+name = "two_windows"
+required-features = ["native"]
+
+[[example]]
+name = "capture_window"
+required-features = ["native"]
+
+[[example]]
+name = "controls_window"
+required-features = ["native"]
+
+[[example]]
+name = "first_window"
+required-features = ["native"]
+
+# These programs have tests, which run with those of the crate.
+[[example]]
+name = "hands"
+test = true
+
+[[example]]
+name = "tasks"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "sign_up"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "contacts"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "settings"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "monitor"
+required-features = ["native"]
+test = true
+
+[[example]]
+name = "web_dashboard"
+required-features = ["web"]
+
+[[example]]
+name = "web_hud"
+required-features = ["web"]
+
+# The page of the browser check. It is an example, because Cargo builds those for wasm32 without
+# running them.
+[[example]]
+name = "web_check"
+path = "tests/browser/page.rs"
+required-features = ["web"]
+
+[[test]]
+name = "linux_hardware_video"
+harness = false

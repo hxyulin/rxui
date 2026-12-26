@@ -2383,6 +2383,39 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "rxui"
 version = "0.3.0-dev"
 dependencies = [
+ "bytemuck",
+ "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "png",
+ "pollster",
+ "rustix 1.1.7",
+ "rxui-core",
+ "rxui-draw",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
+name = "rxui-cli"
+version = "0.2.0"
+dependencies = [
+ "gimli",
+ "object",
+ "png",
+ "rustc-demangle",
+ "rustix 1.1.7",
+ "serde_json",
+]
+
+[[package]]
+name = "rxui-core"
+version = "0.3.0-dev"
+dependencies = [
  "accesskit",
  "accesskit_consumer",
  "accesskit_winit",
@@ -2409,7 +2442,6 @@ dependencies = [
  "rfd",
  "rustc-hash 2.1.5",
  "rustix 1.1.7",
- "rxui-draw",
  "smithay-clipboard",
  "softbuffer",
  "swash",
@@ -2426,18 +2458,6 @@ dependencies = [
  "winit",
  "x11rb 0.14.0",
  "zbus",
-]
-
-[[package]]
-name = "rxui-cli"
-version = "0.2.0"
-dependencies = [
- "gimli",
- "object",
- "png",
- "rustc-demangle",
- "rustix 1.1.7",
- "serde_json",
 ]
 
 [[package]]

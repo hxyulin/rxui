@@ -1,5 +1,5 @@
 //! Messages in the corner: their time, their buttons and what is behind them.
-use super::{Toast, Tone, toasts};
+use crate::controls::{Toast, Tone, toasts};
 use crate::{Align, Key, ListValue, Role, Row, RowId, TestUi, Ui, Value, View, theme};
 use std::time::Duration;
 
@@ -181,7 +181,7 @@ fn push(t: &mut TestUi<Form>) {
 fn messages_take_no_room_where_they_are_written() {
     let mut t = form();
     let below = t.find("below").rect;
-    assert_eq!(below[1], 30.);
+    assert_eq!(below[1], 10. + 18.);
     push(&mut t);
     assert_eq!(t.find("below").rect, below);
     let toast = t.find((Role::Group, "Saved")).rect;

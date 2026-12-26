@@ -5,6 +5,7 @@
 //! readers, the clipboard of the system, and popups outside of the picture.
 //!
 //! ```
+//! # extern crate rxui_core as rxui;
 //! use rxui::{
 //!     Entity, PointerButton, Ui, Value, View,
 //!     embed::{Embedded, Painter},

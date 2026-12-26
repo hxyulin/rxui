@@ -1,5 +1,5 @@
 //! Menus in the window, with pointer and keys.
-use super::{context_menu, menu};
+use crate::controls::{context_menu, menu};
 use crate::{
     Checked, Command, Key, Menu, MenuItem, MenuRole, Role, TestUi, Ui, Value, View, WindowEvent,
 };

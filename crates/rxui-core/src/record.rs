@@ -632,6 +632,7 @@ pub struct Content(pub(crate) Fill);
 /// [`bind_width`](crate::Element::bind_width).
 ///
 /// ```
+/// # extern crate rxui_core as rxui;
 /// use rxui::{Color, Prop, Value};
 /// struct Lamp { color: Prop<Color> }
 /// fn lamp(color: impl Into<Prop<Color>>) -> Lamp {

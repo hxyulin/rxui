@@ -294,6 +294,7 @@ struct Data {
 /// Sources for the names of colors and sizes. A clone is cheap, and changes make a new theme.
 ///
 /// ```
+/// # extern crate rxui_core as rxui;
 /// use rxui::{Color, Theme, theme};
 /// const TRACE: Color = theme::own_color(0);
 /// let dark = Theme::dark()

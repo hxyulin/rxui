@@ -78,7 +78,7 @@ impl From<&MultiSelection> for RowSelection {
 }
 impl RowSelection {
     /// The row that the arrow keys move from.
-    pub(super) fn active(&self) -> Option<RowId> {
+    pub(crate) fn active(&self) -> Option<RowId> {
         match self {
             Self::One(one) => one.get(),
             Self::Many(many) => many.active(),

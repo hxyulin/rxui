@@ -420,6 +420,7 @@ pub struct Wishes {
 /// more than one, it panics with a list of what is there.
 ///
 /// ```
+/// # extern crate rxui_core as rxui;
 /// use rxui::{Role, TestUi, Ui, Value, View};
 ///
 /// struct Counter(Value<u32>);
@@ -535,6 +536,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// [`Movable`](crate::Movable). The current window stays the same.
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// use rxui::{Entity, Movable, TestUi, Ui, Value, View};
     ///
     /// struct Note(Value<String>);
@@ -714,6 +716,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// or a request for one as soon as the application asks for that.
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// use rxui::{PointerLock, TestUi, Ui, Value, View, WindowEvent};
     ///
     /// struct Game(Value<bool>);
@@ -824,6 +827,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// the code. The checks run only in debug builds, so it is empty in others.
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// use rxui::{TestUi, Ui, View};
     ///
     /// struct Counter(u32);
@@ -972,6 +976,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// A test can check each page of an application with it:
     ///
     /// ```
+    /// # extern crate rxui_core as rxui;
     /// # use rxui::{TestUi, Ui, Value, View};
     /// struct Search(Value<String>);
     /// impl View for Search {

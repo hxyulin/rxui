@@ -1,6 +1,6 @@
 # RXUI 0.3 backends and windows
 
-Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui` for macOS, Linux and
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-core` for macOS, Linux and
 [browsers](design-0.3-web.md).
 
 This page says which backend suits which application, and how windows on macOS and Linux get their pictures.

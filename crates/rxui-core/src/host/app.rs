@@ -39,6 +39,7 @@ enum Font {
 /// An application with windows, which holds what belongs to all of them.
 ///
 /// ```no_run
+/// # extern crate rxui_core as rxui;
 /// use rxui::{App, Entity, Ui, View, WindowOptions};
 ///
 /// struct Hello;

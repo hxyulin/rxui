@@ -152,22 +152,23 @@ impl<V: 'static> Cx<'_, V> {
     /// [`Menu`](crate::Menu) that exists already stay, so set the own menus again.
     ///
     /// ```
-    /// use rxui::{StandardText, TestUi, Ui, View, controls::*};
+    /// # extern crate rxui_core as rxui;
+    /// use rxui::{StandardText, TestUi, Ui, View};
     ///
     /// struct Page;
     /// impl View for Page {
     ///     fn build(&self, ui: &mut Ui<'_, Self>) {
     ///         ui.on_mount(|_, cx| {
     ///             cx.set_texts(|text| match text {
-    ///                 StandardText::Loading => "Lädt",
+    ///                 StandardText::Dismiss => "Schließen",
     ///                 other => other.english(),
     ///             });
     ///         });
-    ///         ui.add(spinner());
+    ///         ui.button(StandardText::Dismiss);
     ///     }
     /// }
     /// let mut t = TestUi::new(Page, [400., 300.]);
-    /// assert!(t.has((rxui::Role::Progress, "Lädt")));
+    /// assert!(t.has("Schließen"));
     /// ```
     pub fn set_texts<S: Into<String>>(&mut self, f: impl Fn(StandardText) -> S + 'static) {
         set_texts(f);

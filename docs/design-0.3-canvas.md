@@ -1,6 +1,6 @@
 # Canvas for 0.3
 
-An application draws its own shapes with `ui.canvas`. The trial in `crates/rxui` has all of
+An application draws its own shapes with `ui.canvas`. `crates/rxui-core` has all of
 this, unless a section says otherwise. It works on Metal, on wgpu with WebGPU and WebGL2, and with
 the CPU backend. A chart that scrolls in each frame is the most expensive case for the CPU.
 

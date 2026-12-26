@@ -18,9 +18,9 @@ mod canvas;
 mod cases;
 mod choosing;
 mod commands;
-#[path = "../examples/shared/controls.rs"]
+#[path = "../../rxui/examples/shared/controls.rs"]
 mod controls;
-#[path = "../examples/shared/dashboard.rs"]
+#[path = "../../rxui/examples/shared/dashboard.rs"]
 mod dashboard;
 mod depth;
 mod dialogs;

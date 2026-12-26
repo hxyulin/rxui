@@ -1,5 +1,5 @@
 use super::testing::{Log, Page, page};
-use super::{PassthroughMatcher, SubstringMatcher, combobox};
+use crate::controls::{PassthroughMatcher, SubstringMatcher, combobox};
 use crate::{Key, KeyEvent, ListValue, Role, TestUi, Value};
 
 const CITIES: [&str; 6] = ["Amsterdam", "Berlin", "Bern", "Cairo", "Dakar", "Lima"];

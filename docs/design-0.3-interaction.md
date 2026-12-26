@@ -1,6 +1,6 @@
 # RXUI 0.3 interaction
 
-Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui`.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-core`.
 
 This page covers scrolling, tooltips, the cursor, selectable text, dragging, undo, larger text inputs,
 tasks, commands and animation. Each part has a sample, its cost, its limits and what is left out.

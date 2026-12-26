@@ -30,18 +30,19 @@ and run `cargo fmt`. On push, they run clippy with warnings denied.
 
 ## Crates
 
-`crates/rxui` has the state, layout, text, drawing, windows and controls. `crates/draglet` has native drags between
+`crates/rxui-core` has the state, layout, text, drawing and windows. `crates/rxui` has the ready-made controls on top of
+it, and is what applications use. `crates/draglet` has native drags between
 windows and its own version. It does not depend on RXUI. `crates/rxui-cli` still speaks to applications with RXUI 0.2.
 
 ## Find the right source
 
 | Location | Purpose |
 | --- | --- |
-| `crates/rxui/src/` | Everything of RXUI, with most of its tests in `src/tests/` |
-| `crates/rxui/src/host/` | Windows of macOS and Linux, and the canvas of browsers |
-| `crates/rxui/src/controls/` | The ready-made controls, which use only the public API |
+| `crates/rxui-core/src/` | State, elements, layout, text and drawing, with most of the tests in `src/tests/` |
+| `crates/rxui-core/src/host/` | Windows of macOS and Linux, and the canvas of browsers |
+| `crates/rxui/src/controls/` | The ready-made controls, which use only the public API. Their tests are in `src/tests/` |
 | `crates/rxui/examples/` | Programs for users, programs that measure (`*_cost`), and programs that make pictures |
-| `crates/rxui/tests/` | Tests that use the crate from outside |
+| `crates/rxui/tests/` | Tests that use the crate from outside, also those that compare the backends |
 | `crates/rxui/tests/fonts/` | The licensed test fonts |
 | `docs/design-0.3*.md` | The design of 0.3 and a page for each part. The other pages describe 0.2 |
 | `docs/performance/` | Benchmark reports and the raw runs behind them |
