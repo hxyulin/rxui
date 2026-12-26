@@ -51,8 +51,8 @@ jobs:
             'DRAGLET_X11_TEST_DISPLAY="$DISPLAY" cargo test -p draglet --all-features --locked x11::tests -- --ignored --test-threads=1'
       - name: A window on Wayland works only for changes
         run: |
-          cargo test -p rxui --all-features --locked --test linux_wakes --no-run
-          crates/rxui/tests/in_kwin.sh cargo test -p rxui --all-features --locked --test linux_wakes
+          cargo test -p rxui --all-features --locked --test wakes --no-run
+          crates/rxui/tests/in_kwin.sh cargo test -p rxui --all-features --locked --test wakes
         env:
           RXUI_TEST_NATIVE_WINDOW: 1
       - run: cargo test --workspace --no-default-features --locked --no-fail-fast

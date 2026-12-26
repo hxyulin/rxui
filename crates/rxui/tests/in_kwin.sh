@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs a command in a Wayland session of KWin without a screen, and ends with its result.
 #
-#   RXUI_TEST_NATIVE_WINDOW=1 crates/rxui/tests/in_kwin.sh cargo test -p rxui --all-features --test linux_wakes
+#   RXUI_TEST_NATIVE_WINDOW=1 crates/rxui/tests/in_kwin.sh cargo test -p rxui --all-features --test wakes
 set -eu
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

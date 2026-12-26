@@ -51,7 +51,9 @@ fn application() -> Result<(), AppError> {
             saved: Value::new(0),
             rows: (0..50).collect(),
         };
+        // Behind another window it would leave out the frames of the motion.
         let options = WindowOptions::new("Devtools test").size([420., 320.]);
+        let options = options.position([40., 560.]).always_on_top(true);
         cx.open_window(options, &Entity::new(form));
     })
 }

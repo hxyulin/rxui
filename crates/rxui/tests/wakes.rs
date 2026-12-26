@@ -1,34 +1,38 @@
 //! A window works only when something changes, also with an input method.
 //!
-//! This needs a Wayland session with input methods and the main thread, so it only runs with
-//! `RXUI_TEST_NATIVE_WINDOW=1`. `tests/in_kwin.sh` starts such a session without a screen.
-#[cfg(not(all(target_os = "linux", feature = "native")))]
+//! This opens a window and needs the main thread, so it only runs with
+//! `RXUI_TEST_NATIVE_WINDOW=1`. On Linux, `tests/in_kwin.sh` starts a Wayland session with
+//! input methods and without a screen.
+#[cfg(not(all(any(target_os = "linux", target_os = "macos"), feature = "native")))]
 fn main() {}
 
-#[cfg(all(target_os = "linux", feature = "native"))]
+#[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "native"))]
 fn main() {
     if std::env::var("RXUI_TEST_NATIVE_WINDOW").as_deref() != Ok("1") {
         println!("skipped, set RXUI_TEST_NATIVE_WINDOW=1 to run");
         return;
     }
-    linux::a_window_wakes_only_for_changes();
+    window::a_window_wakes_only_for_changes();
     println!("ok");
 }
 
-#[cfg(all(target_os = "linux", feature = "native"))]
-mod linux {
+#[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "native"))]
+mod window {
     use rxui::{App, Cx, ElementRef, Entity, Task, Ui, Value, View, WindowOptions, embed::Report};
     use std::{cell::RefCell, rc::Rc, time::Duration};
 
     /// How often the label changes per second.
     const RATE: u32 = 20;
     const SECONDS: u32 = 2;
+    /// Wakes per change. On macOS the display goes on calling for eight refreshes after a
+    /// change, and each call takes about two turns of the event loop.
+    const WAKES: u32 = if cfg!(target_os = "macos") { 24 } else { 10 };
 
     #[derive(Clone, Copy, Debug, Default)]
     struct Used {
         wakes: u32,
         frames: u32,
-        /// Of the main thread, in milliseconds.
+        /// Of the main thread on Linux and of the process on macOS, in milliseconds.
         cpu: u64,
     }
     impl Used {
@@ -40,6 +44,19 @@ mod linux {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    fn cpu() -> u64 {
+        let id = std::process::id().to_string();
+        let ps = std::process::Command::new("ps")
+            .args(["-o", "cputime=", "-p", &id])
+            .output();
+        let text = String::from_utf8(ps.unwrap().stdout).unwrap();
+        // Minutes and seconds, as in `0:01.25`.
+        let (minutes, seconds) = text.trim().rsplit_once(':').unwrap();
+        let seconds = seconds.parse::<f64>().unwrap();
+        minutes.parse::<u64>().unwrap() * 60_000 + (seconds * 1e3) as u64
+    }
+    #[cfg(target_os = "linux")]
     fn cpu() -> u64 {
         let id = std::process::id();
         let text = std::fs::read_to_string(format!("/proc/self/task/{id}/schedstat")).unwrap();
@@ -132,7 +149,9 @@ mod linux {
             next: None,
         };
         host.run(move |cx| {
+            // Behind another window it would draw nothing.
             let options = WindowOptions::new("Wakes").size([300., 200.]);
+            let options = options.position([40., 560.]).always_on_top(true);
             cx.open_window(options, &Entity::new(page));
         })
         .unwrap();
@@ -142,7 +161,10 @@ mod linux {
         let count = RATE * SECONDS;
         // A hidden window draws nothing, and would prove nothing.
         assert!(changes.frames >= count / 2, "the window was not visible");
-        assert!(changes.wakes <= count * 10, "each change wakes too often");
+        assert!(
+            changes.wakes <= count * WAKES,
+            "each change wakes too often"
+        );
         assert!(changes.cpu <= 250 * u64::from(SECONDS), "a loop is busy");
         // The caret blinks, and nothing else happens.
         for quiet in [before, after] {
