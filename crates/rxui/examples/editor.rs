@@ -188,7 +188,7 @@ impl View for Document {
                 }
                 ui.part(|this, ui| {
                     if let Some(mistake) = this.mistake.get() {
-                        let close = ui.listener(|this: &mut Self, (), _| this.mistake.set(None));
+                        let close = ui.listener(|this, (), _| this.mistake.set(None));
                         ui.add(callout(Tone::Danger, mistake).on_dismiss(close))
                             .margin(8.);
                     }

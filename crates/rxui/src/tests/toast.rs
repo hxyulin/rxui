@@ -13,7 +13,7 @@ impl View for Page {
         ui.stack().fill_width().fill_height().show(|ui| {
             ui.column().fill_width().fill_height().show(|ui| {
                 ui.button("Save").on_click(|this, cx| {
-                    let undo = cx.listener(|this: &mut Self, (), _| this.log.set("undo".into()));
+                    let undo = cx.listener(|this, (), _| this.log.set("undo".into()));
                     this.messages.push(Toast::new("Saved").action("Undo", undo));
                 });
                 ui.spacer();

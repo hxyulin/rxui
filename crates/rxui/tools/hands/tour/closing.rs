@@ -137,7 +137,7 @@ impl Document {
         }
     }
     fn set_menus(&mut self, cx: &mut Cx<'_, Self>) {
-        let choose = cx.listener(|this: &mut Self, (), cx| this.choose_file(cx));
+        let choose = cx.listener(|this, (), cx| this.choose_file(cx));
         let open = MenuItem::command(&self.open).on_click(choose);
         cx.set_menus(MenuBar::standard().menu(Menu::new("File").item(open)));
     }

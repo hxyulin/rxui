@@ -94,7 +94,7 @@ impl Page {
     fn file_menu(&self, ui: &Ui<'_, Self>) -> Menu {
         let toggle = |value: &Value<bool>| {
             let value = value.clone();
-            ui.listener(move |_: &mut Self, (), _| value.update(|on| *on = !*on))
+            ui.listener(move |_, (), _| value.update(|on| *on = !*on))
         };
         let recent = Menu::new("Open recent")
             .item(MenuItem::new("design.md"))
@@ -174,7 +174,7 @@ impl Page {
     fn bar(&self, ui: &Ui<'_, Self>) -> Toolbar {
         let toggle = |value: &Value<bool>| {
             let value = value.clone();
-            ui.listener(move |_: &mut Self, (), _| value.update(|on| *on = !*on))
+            ui.listener(move |_, (), _| value.update(|on| *on = !*on))
         };
         toolbar(|bar| {
             bar.labeled_item(MenuItem::command(&self.commands.save).icon(Icon::SAVE));
@@ -230,7 +230,7 @@ impl Page {
                 rows.reverse();
             }
         });
-        let remove = ui.listener(|this: &mut Self, row, _| drop(this.files.take(row)));
+        let remove = ui.listener(|this, row, _| drop(this.files.take(row)));
         let [name, size] = &self.widths;
         table(&files, theme::ROW_HEIGHT)
             .column("name", "Name", Width::pixels(name), |_, file, out| {

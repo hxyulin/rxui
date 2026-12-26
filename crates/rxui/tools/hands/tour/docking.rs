@@ -100,7 +100,7 @@ impl Docking {
         let start = places.get();
         let page = Entity::new(page);
         page.update(|_, cx| {
-            cx.on_change(&places, move |this: &mut Self, now, _| {
+            cx.on_change(&places, move |this, now, _| {
                 this.look(&start, &now);
             });
         });

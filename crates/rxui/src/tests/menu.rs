@@ -22,7 +22,7 @@ struct Host(Page, Commands);
 impl Host {
     fn menu(&self, ui: &Ui<'_, Self>) -> Menu {
         let log = |what: &'static str| {
-            ui.listener(move |this: &mut Self, (), _| {
+            ui.listener(move |this, (), _| {
                 this.0.log.update(|log| log.push_str(what));
             })
         };

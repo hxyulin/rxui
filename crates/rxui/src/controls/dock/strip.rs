@@ -248,7 +248,7 @@ impl AreaView {
                     let name = name.clone();
                     move |now| now.as_ref() == Some(&name)
                 });
-                let choose = ui.listener(move |this: &mut Self, (), _| this.select(&name));
+                let choose = ui.listener(move |this, (), _| this.select(&name));
                 MenuItem::new(title).checked(is_active).on_click(choose)
             });
             let all = all.fold(Menu::new(StandardText::AllTabs.get()), Menu::item);

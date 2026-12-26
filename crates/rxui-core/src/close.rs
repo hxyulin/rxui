@@ -181,7 +181,7 @@ impl<V: 'static> Cx<'_, V> {
     /// impl Note {
     ///     fn new() -> Entity<Self> {
     ///         Entity::new_with(|cx| {
-    ///             cx.on_close_request(|this: &mut Self, request, cx| {
+    ///             cx.on_close_request(|this, request, cx| {
     ///                 if this.text.get() != this.given_up {
     ///                     cx.prevent_default();
     ///                     this.asks.set(Some(request.clone()));

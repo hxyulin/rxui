@@ -52,7 +52,7 @@ impl Looks {
         let page = Entity::new(page);
         page.update(|_, cx| {
             let scheme = cx.system().color_scheme;
-            cx.on_change(&scheme, |this: &mut Self, scheme, _| {
+            cx.on_change(&scheme, |this, scheme, _| {
                 if this.mode.get() == ThemeMode::System {
                     this.system.see(match scheme {
                         Some(ColorScheme::Dark) => "the system became dark",

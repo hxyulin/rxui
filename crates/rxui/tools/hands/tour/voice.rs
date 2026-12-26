@@ -93,15 +93,11 @@ impl Voice {
         let city = rxui::derive(move || city.get());
         let page = Entity::new(page);
         page.update(|_, cx| {
-            cx.on_change(&wraps, |this: &mut Self, _, _| {
+            cx.on_change(&wraps, |this, _, _| {
                 this.checkbox.see("the checkbox changed");
             });
-            cx.on_change(&name, |this: &mut Self, _, _| {
-                this.input.see("a letter came")
-            });
-            cx.on_change(&city, |this: &mut Self, _, _| {
-                this.list.see("a row was chosen")
-            });
+            cx.on_change(&name, |this, _, _| this.input.see("a letter came"));
+            cx.on_change(&city, |this, _, _| this.list.see("a row was chosen"));
         });
         page
     }

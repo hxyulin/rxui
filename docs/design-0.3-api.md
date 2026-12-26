@@ -673,7 +673,7 @@ screen readers need the role too: `t.click((Role::TextInput, "Search"))`, `t.cli
 | An element between a popup and its button | The popup is at the wrong element | Write the popup right after its button |
 | `on_command`, `on_shortcut` or `on_key` on an element inside of the view | Nothing happens while nothing has the focus. Warning in debug builds for a command | Put it on the outermost element of the view, or give the focus to something inside with `cx.focus` |
 | `.on_click(Self::save)` for `fn save(&self, ..)` | "Type mismatch in function arguments", because a listener gets `&mut self` | `.on_click(\|this, cx\| this.save(cx))` |
-| A listener inside of the function for a `tree` or a `table` | "Type annotations needed". Rust does not know the view there | Name it: `\|this: &mut Self, row, cx\|` |
+| A listener inside of the function for a `tree` or a `table` | "Type annotations needed". Rust does not know the view there | Name it: `\|this, row, cx\|` |
 | `offset` outside a `stack` | Nothing. Warning in debug builds | `translate`, or a `stack` |
 | `focusable(true)` with `on_click` | Space and Enter do nothing. Warning in debug builds | `pressable()` |
 | `ui.row();` without `.show(..)` | Nothing. Warning in debug builds | `ui.row().show(\|ui\| ..)` |

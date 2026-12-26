@@ -498,7 +498,7 @@ impl AreaView {
         let mut menu = Menu::new(self.state.title(name));
         let item = |title: StandardText, f: fn(&Self, &Name)| {
             let name = name.clone();
-            let run = ui.listener(move |this: &mut Self, (), _| f(this, &name));
+            let run = ui.listener(move |this, (), _| f(this, &name));
             MenuItem::new(title.get()).on_click(run)
         };
         let has = |f: fn(&super::DockPanel) -> &crate::Prop<bool>| self.state.has(name, f);
@@ -718,7 +718,7 @@ impl AreaView {
         if !self.is_main() {
             return;
         }
-        let ended = cx.sender(|this: &mut Self, id: u32, _| this.window_ended(id));
+        let ended = cx.sender(|this, id: u32, _| this.window_ended(id));
         *self.parts.ended.borrow_mut() = Some(ended);
         let state = self.state.clone();
         let wanted = derive(move || wanted(&state));

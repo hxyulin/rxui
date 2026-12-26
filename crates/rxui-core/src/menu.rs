@@ -447,7 +447,7 @@ impl<V: 'static> Cx<'_, V> {
     ///     fn set_menus(&mut self, cx: &mut Cx<'_, Self>) {
     ///         let grid = MenuItem::command(&self.grid)
     ///             .checked(&self.has_grid)
-    ///             .on_click(cx.listener(|this: &mut Self, (), _| {
+    ///             .on_click(cx.listener(|this, (), _| {
     ///                 this.has_grid.update(|has| *has = !*has);
     ///             }));
     ///         cx.set_menus(MenuBar::standard().menu(Menu::new("View").item(grid)));

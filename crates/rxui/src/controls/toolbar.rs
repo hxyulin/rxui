@@ -58,7 +58,7 @@ impl Entry {
 /// impl View for Page {
 ///     fn build(&self, ui: &mut Ui<'_, Self>) {
 ///         ui.add(toolbar(|bar| {
-///             let toggle = ui.listener(|this: &mut Self, (), _| {
+///             let toggle = ui.listener(|this, (), _| {
 ///                 this.has_grid.update(|has| *has = !*has);
 ///             });
 ///             let grid = MenuItem::new("Grid").icon(Icon::LAYOUT_GRID);

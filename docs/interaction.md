@@ -74,7 +74,7 @@ struct Search {
 
 impl View for Search {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.on_mount(|this: &mut Self, cx| cx.focus(&this.input));
+        ui.on_mount(|this, cx| cx.focus(&this.input));
         ui.column()
             .on_shortcut(Key::Char('f').with_command(), |this, cx| cx.focus(&this.input))
             .on_key(|this, e, _| {

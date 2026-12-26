@@ -498,7 +498,7 @@ fn a_control_calls_the_application() {
     struct Form(Value<usize>);
     impl View for Form {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            let choose = ui.listener(|this: &mut Self, i, _| this.0.set(i));
+            let choose = ui.listener(|this, i, _| this.0.set(i));
             combobox(ui, &["zero", "one", "two"], choose);
             ui.label(&self.0);
         }

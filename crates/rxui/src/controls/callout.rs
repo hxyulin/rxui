@@ -63,7 +63,7 @@ pub struct Callout {
 ///
 /// impl View for Page {
 ///     fn build(&self, ui: &mut Ui<'_, Self>) {
-///         let retry = ui.listener(|this: &mut Self, (), _| this.error.set(String::new()));
+///         let retry = ui.listener(|this, (), _| this.error.set(String::new()));
 ///         ui.add(callout(Tone::Danger, &self.error).title("Not saved").action("Try again", retry));
 ///     }
 /// }

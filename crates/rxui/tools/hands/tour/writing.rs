@@ -49,7 +49,7 @@ impl Writing {
         let text = page.text.clone();
         let page = Entity::new(page);
         page.update(|_, cx| {
-            cx.on_change(&text, |this: &mut Self, now, _| this.changed(now));
+            cx.on_change(&text, |this, now, _| this.changed(now));
         });
         page
     }

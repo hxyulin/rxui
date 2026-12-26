@@ -97,11 +97,11 @@ impl Data {
         }
     }
     fn close_all(&self, ui: &Ui<'_, Self>) -> MenuItem {
-        let close = ui.listener(|this: &mut Self, (), _| this.tree.replace_open([]));
+        let close = ui.listener(|this, (), _| this.tree.replace_open([]));
         MenuItem::new("Close all folders").on_click(close)
     }
     fn tools(&self, ui: &Ui<'_, Self>) -> Toolbar {
-        let open = ui.listener(|this: &mut Self, (), _| {
+        let open = ui.listener(|this, (), _| {
             let folders = this.files.with(|files| {
                 let folders = files.iter().filter(|file| file.is_folder());
                 folders.map(|file| file.path.clone()).collect::<Vec<_>>()
@@ -115,7 +115,7 @@ impl Data {
             bar.separator();
             let sizes = [("Name", Column::Name), ("Size", Column::Size)];
             let order = sizes.map(|(title, column)| {
-                let sort = ui.listener(move |this: &mut Self, (), _| {
+                let sort = ui.listener(move |this, (), _| {
                     this.sort.set(Some(Sort {
                         column,
                         is_descending: false,
@@ -139,7 +139,7 @@ impl Data {
         .search_by(|file| file.name().to_owned())
     }
     fn table(&self, ui: &Ui<'_, Self>) -> impl Control<Self> + use<> {
-        let remove = ui.listener(|this: &mut Self, row, _| drop(this.files.take(row)));
+        let remove = ui.listener(|this, row, _| drop(this.files.take(row)));
         table(&self.shown, theme::ROW_HEIGHT)
             .column(
                 Column::Name,

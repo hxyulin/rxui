@@ -93,7 +93,7 @@ impl Scrolling {
         });
         let page = Entity::new(page);
         page.update(|_, cx| {
-            cx.on_change(&at, |this: &mut Self, _, _| {
+            cx.on_change(&at, |this, _, _| {
                 // The wheel did not do it.
                 if this.last.is_none_or(|last| last.elapsed() > PAUSE * 2) {
                     this.thumb.see("moved without the touchpad");

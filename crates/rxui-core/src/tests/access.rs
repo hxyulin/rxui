@@ -547,7 +547,7 @@ struct Search(ListValue<String>, Value<String>);
 impl View for Search {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.label("City");
-        let choose = ui.listener(|this: &mut Self, city: String, _| this.1.set(city));
+        let choose = ui.listener(|this, city: String, _| this.1.set(city));
         controls::combobox(ui, "city", &self.0, &self.1, choose);
     }
 }

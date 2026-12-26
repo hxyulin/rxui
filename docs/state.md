@@ -184,7 +184,7 @@ struct Search {
 impl Search {
     fn new(cx: &mut Setup<Self>) -> Self {
         let query = Value::new(String::new());
-        cx.on_change(&query, |this: &mut Self, query, _cx| this.count.set(query.len()));
+        cx.on_change(&query, |this, query, _cx| this.count.set(query.len()));
         Self { query, count: Value::new(0) }
     }
 }

@@ -33,7 +33,7 @@ impl Motion {
         });
         page.update(|_, cx| {
             let reduces = cx.system().reduce_motion;
-            cx.on_change(&reduces, |this: &mut Self, reduces, _| match reduces {
+            cx.on_change(&reduces, |this, reduces, _| match reduces {
                 true => this.less.see("the system asks for less motion"),
                 false => this.more.see("the system allows motion"),
             });
