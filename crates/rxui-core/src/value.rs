@@ -14,7 +14,7 @@ use crate::{
     send, timer, trace,
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, Ref, RefCell, RefMut},
     collections::HashMap,
     fmt,
     hash::Hash,
@@ -94,6 +94,7 @@ impl<T: 'static> Value<T> {
         Self(inner)
     }
     /// Returns a copy. A binding or a part that calls this follows the value.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn get(&self) -> T
     where
         T: Clone,
@@ -104,20 +105,21 @@ impl<T: 'static> Value<T> {
     ///
     /// # Panics
     /// If `f` sets the same value.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         if self.0.follow.read() {
             request_sweep(self.0.clone());
         }
-        f(&self.0.value.borrow())
+        f(&read_in(&self.0.value))
     }
     /// Changes the value at once. Its followers run once, in the next frame. Nothing happens if
     /// the value is equal to the last one.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn set(&self, value: T)
     where
         T: PartialEq,
     {
-        let mut old = self.0.value.borrow_mut();
+        let mut old = change_in(&self.0.value);
         if *old != value {
             let retired = std::mem::replace(&mut *old, value);
             drop(old);
@@ -129,10 +131,13 @@ impl<T: 'static> Value<T> {
     }
     /// Changes the value in place. It counts as changed in any case. Only
     /// [`Self::set`] compares.
-    #[cfg_attr(feature = "devtools", track_caller)]
+    ///
+    /// # Panics
+    /// If `f` reads or sets the same value.
+    #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     pub fn update<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         let _edit = Edit(&self.0.follow, Site::here());
-        f(&mut self.0.value.borrow_mut())
+        f(&mut change_in(&self.0.value))
     }
     /// Computes another value from this one, see [`derive()`].
     #[track_caller]
@@ -193,6 +198,28 @@ impl<T: 'static> Value<T> {
     pub(crate) fn followers(&self) -> usize {
         self.0.follow.len()
     }
+}
+
+/// Reads the content of a value or a list, unless a function of the application changes it now.
+#[cfg_attr(debug_assertions, track_caller)]
+pub(crate) fn read_in<T>(content: &RefCell<T>) -> Ref<'_, T> {
+    match content.try_borrow() {
+        Ok(content) => content,
+        Err(_) => refuse("reads a value or a list inside of its own `update`"),
+    }
+}
+/// Like [`read_in`], for a change.
+#[cfg_attr(debug_assertions, track_caller)]
+pub(crate) fn change_in<T>(content: &RefCell<T>) -> RefMut<'_, T> {
+    match content.try_borrow_mut() {
+        Ok(content) => content,
+        Err(_) => refuse("changes a value or a list inside of its own `with` or `update`"),
+    }
+}
+#[cold]
+#[cfg_attr(debug_assertions, track_caller)]
+fn refuse(what: &str) -> ! {
+    panic!("this {what}. Do it before or after that call")
 }
 
 /// Does not keep the value.
