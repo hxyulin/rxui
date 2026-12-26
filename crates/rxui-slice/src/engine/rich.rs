@@ -130,6 +130,12 @@ impl Engine {
                 continue;
             }
             let Some(line) = lines.next() else { break };
+            if pen.is_none() {
+                let (widest, lines) = shaped::measure(line, &mut self.scratch, style, width);
+                size[0] = size[0].max(widest);
+                (0..lines).for_each(|_| size[1] += style.line_height);
+                continue;
+            }
             shaped::lay_out(line, &mut self.scratch, &mut self.laid, style, width);
             for line in &self.laid {
                 size[0] = size[0].max(line.w);

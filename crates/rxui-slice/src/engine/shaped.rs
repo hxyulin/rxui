@@ -88,8 +88,7 @@ impl ShapedLines {
     /// Width of one line that is not kept.
     pub fn width(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> f32 {
         let line = shape(fonts, text, style);
-        lay_out(&line, &mut self.scratch, &mut self.laid, style, None);
-        self.laid.iter().fold(0., |width, line| width.max(line.w))
+        measure(&line, &mut self.scratch, style, None).0
     }
     /// Appends the lines of one paragraph without the carets at their ends. In text from right to
     /// left, a caret is at the right of its character. A glyph for several characters is divided
@@ -124,28 +123,32 @@ impl ShapedLines {
             }
             let key = self.line(fonts, text, style);
             let line = &self.entries[&key].line;
+            let Some(pen) = &mut pen else {
+                let (widest, lines) = measure(line, &mut self.scratch, style, width);
+                size[0] = size[0].max(widest);
+                (0..lines).for_each(|_| size[1] += style.line_height);
+                continue;
+            };
             lay_out(line, &mut self.scratch, &mut self.laid, style, width);
             for line in &self.laid {
                 size[0] = size[0].max(line.w);
-                if let Some(pen) = &mut pen {
-                    let (ascent, descent) = (line.max_ascent, line.max_descent);
-                    let baseline = size[1] + (style.line_height - (ascent + descent)) / 2. + ascent;
-                    // A line from right to left is at the right already.
-                    let start = match pen.aligned {
-                        Some(_) => {
-                            let left = line.glyphs.iter().fold(f32::INFINITY, |x, g| x.min(g.x));
-                            pen.start_of_line(line.w) - if left.is_finite() { left } else { 0. }
-                        }
-                        None => 0.,
-                    };
-                    for glyph in &line.glyphs {
-                        let face = Face::of(glyph, pen.scale);
-                        let position = [
-                            start + glyph.x + glyph.font_size * glyph.x_offset,
-                            baseline + glyph.y - glyph.font_size * glyph.y_offset,
-                        ];
-                        images.draw(fonts, face, glyph.glyph_id, position, pen);
+                let (ascent, descent) = (line.max_ascent, line.max_descent);
+                let baseline = size[1] + (style.line_height - (ascent + descent)) / 2. + ascent;
+                // A line from right to left is at the right already.
+                let start = match pen.aligned {
+                    Some(_) => {
+                        let left = line.glyphs.iter().fold(f32::INFINITY, |x, g| x.min(g.x));
+                        pen.start_of_line(line.w) - if left.is_finite() { left } else { 0. }
                     }
+                    None => 0.,
+                };
+                for glyph in &line.glyphs {
+                    let face = Face::of(glyph, pen.scale);
+                    let position = [
+                        start + glyph.x + glyph.font_size * glyph.x_offset,
+                        baseline + glyph.y - glyph.font_size * glyph.y_offset,
+                    ];
+                    images.draw(fonts, face, glyph.glyph_id, position, pen);
                 }
                 size[1] += style.line_height;
             }
@@ -225,6 +228,15 @@ fn shape(fonts: &mut Fonts, text: &str, style: &FontStyle) -> cosmic::ShapeLine 
     let attrs = cosmic::AttrsList::new(&fonts.attrs(style));
     fonts.shape(text, &attrs, &faces)
 }
+/// The width of the widest line, and the number of lines.
+pub(super) fn measure(
+    line: &cosmic::ShapeLine,
+    scratch: &mut cosmic::LayoutBuffer,
+    style: &FontStyle,
+    width: Option<f32>,
+) -> (f32, usize) {
+    line.measure(scratch, style.size, width, cosmic::Ellipsize::None)
+}
 pub(super) fn lay_out(
     line: &cosmic::ShapeLine,
     scratch: &mut cosmic::LayoutBuffer,
@@ -232,6 +244,5 @@ pub(super) fn lay_out(
     style: &FontStyle,
     width: Option<f32>,
 ) {
-    laid.clear();
     line.layout_to_buffer(scratch, style.size, width, cosmic::Ellipsize::None, laid);
 }

@@ -40,6 +40,8 @@ pub struct LayoutBuffer {
     /// Buffers for visual lines.
     visual_lines: Vec<VisualLine>,
     cached_visual_lines: Vec<VisualLine>,
+    /// The width of each word.
+    widths: Vec<f32>,
 
     /// Buffer for sets of layout glyphs.
     glyph_sets: Vec<Vec<LayoutGlyph>>,
@@ -485,18 +487,11 @@ impl WordEnd {
     }
 }
 
-/// A word of a [`ShapeLine`].
-#[derive(Clone, Copy)]
-struct Word<'a> {
-    blank: bool,
-    /// In the order of the text, or against it in a line from right to left.
-    glyphs: &'a [ShapeGlyph],
-}
-impl Word<'_> {
-    fn width(&self, font_size: f32) -> f32 {
-        let widths = self.glyphs.iter().map(|glyph| glyph.width(font_size));
-        widths.fold(0., |sum, width| sum + width)
-    }
+/// The width of the glyphs of a word.
+fn width(glyphs: &[ShapeGlyph], font_size: f32) -> f32 {
+    glyphs
+        .iter()
+        .fold(0., |sum, glyph| sum + glyph.width(font_size))
 }
 
 /// A part of a line in one direction.
@@ -880,14 +875,10 @@ impl ShapeLine {
     pub fn word_count(&self) -> usize {
         self.spans.iter().map(Span::len).sum()
     }
-    /// A word of a span.
-    fn word(&self, span: &Span, i: usize) -> Word<'_> {
+    /// The glyphs of a word of a span, in the direction of the line.
+    fn word(&self, span: &Span, i: usize) -> &[ShapeGlyph] {
         let i = span.words.start as usize + i;
-        let (start, end) = (self.words[i], self.words[i + 1]);
-        Word {
-            blank: end.blank(),
-            glyphs: &self.glyphs[start.glyph()..end.glyph()],
-        }
+        &self.glyphs[self.words[i].glyph()..self.words[i + 1].glyph()]
     }
 
     // A modified version of first part of unicode_bidi::bidi_info::visual_run
@@ -1035,7 +1026,7 @@ impl ShapeLine {
         let (span, start, end) = (self.span(range.span), range.start, range.end);
         // If ending_glyph is not 0 we need to include glyphs from the ending_word
         (start.word..end.word + usize::from(end.glyph != 0)).map(move |i| {
-            let glyphs = self.word(span, i).glyphs;
+            let glyphs = self.word(span, i);
             let last = if i == end.word {
                 end.glyph
             } else {
@@ -1046,35 +1037,39 @@ impl ShapeLine {
         })
     }
 
-    /// Breaks the paragraph into lines, which replace those in `layout_lines`.
-    ///
-    /// Without a width, nothing wraps, and nothing is cut. A line from right to left ends at the width, or at the width
-    /// of the widest line if there is none.
-    pub fn layout_to_buffer(
+    /// Fills the visual lines of the buffer.
+    fn break_lines(
         &self,
         scratch: &mut LayoutBuffer,
         font_size: f32,
         width_opt: Option<f32>,
         ellipsize: Ellipsize,
-        layout_lines: &mut Vec<LayoutLine>,
     ) {
         // For each visual line a list of  (span index,  and range of words in that span)
         // Note that a BiDi visual line could have multiple spans or parts of them
-        let mut visual_lines = mem::take(&mut scratch.visual_lines);
-        let mut cached_visual_lines = mem::take(&mut scratch.cached_visual_lines);
-        cached_visual_lines.clear();
+        let LayoutBuffer {
+            visual_lines,
+            cached_visual_lines,
+            widths,
+            ..
+        } = scratch;
         cached_visual_lines.extend(visual_lines.drain(..).map(|mut l| {
             l.clear();
             l
         }));
 
-        // Cache glyph sets in reverse order so they will ideally be reused in exactly the same lines.
-        let mut cached_glyph_sets = mem::take(&mut scratch.glyph_sets);
-        cached_glyph_sets.clear();
-        cached_glyph_sets.extend(layout_lines.drain(..).rev().map(|mut v| {
-            v.glyphs.clear();
-            v.glyphs
+        widths.clear();
+        let mut start = 0;
+        widths.extend(self.words[1..].iter().map(|end| {
+            let glyphs = &self.glyphs[start..end.glyph()];
+            start = end.glyph();
+            width(glyphs, font_size)
         }));
+        // The width of a word, and whether it is a white space.
+        let word = |span: &Span, i: usize| {
+            let i = span.words.start as usize + i;
+            (widths[i], self.words[i + 1].blank())
+        };
 
         // This would keep the maximum number of spans that would fit on a visual line
         // If one span is too large, this variable will hold the range of words inside that span
@@ -1119,19 +1114,18 @@ impl ShapeLine {
                         // incongruent directions
                         let mut fitting_start = WordGlyphPos::new(span.len(), 0);
                         for i in (0..span.len()).rev() {
-                            let word = self.word(span, i);
-                            let word_width = word.width(font_size);
+                            let (word_width, blank) = word(span, i);
                             // Addition in the same order used to compute the final width, so that
                             // relayouts with that width as the `line_width` will produce the same
                             // wrapping results.
                             if current_visual_line.w + (word_range_width + word_width) <= max_width
                                 // Include one blank word over the width limit since it won't be
                                 // counted in the final width
-                                || (word.blank
+                                || (blank
                                     && (current_visual_line.w + word_range_width) <= max_width)
                             {
                                 // fits
-                                if word.blank {
+                                if blank {
                                     width_before_last_blank = word_range_width;
                                 }
                                 word_range_width += word_width;
@@ -1140,8 +1134,7 @@ impl ShapeLine {
                                 if word_range_width > 0. {
                                     // Current word causing a wrap is not whitespace, so we ignore the
                                     // previous word if it's a whitespace
-                                    let trailing_blank =
-                                        i + 1 < span.len() && self.word(span, i + 1).blank;
+                                    let trailing_blank = i + 1 < span.len() && word(span, i + 1).1;
 
                                     if trailing_blank {
                                         self.add_to_visual_line(
@@ -1169,7 +1162,7 @@ impl ShapeLine {
                                     current_visual_line =
                                         cached_visual_lines.pop().unwrap_or_default();
 
-                                    let start = if word.blank { i } else { i + 1 };
+                                    let start = if blank { i } else { i + 1 };
                                     if try_ellipsize_last_line(
                                         visual_lines.len(),
                                         &mut current_visual_line,
@@ -1182,7 +1175,7 @@ impl ShapeLine {
                                     }
                                 }
 
-                                if word.blank {
+                                if blank {
                                     word_range_width = 0.;
                                     fitting_start = WordGlyphPos::new(i, 0);
                                 } else {
@@ -1202,22 +1195,21 @@ impl ShapeLine {
                         // congruent direction
                         let mut fitting_start = WordGlyphPos::ZERO;
                         for i in 0..span.len() {
-                            let word = self.word(span, i);
-                            let word_width = word.width(font_size);
+                            let (word_width, blank) = word(span, i);
                             if current_visual_line.w + (word_range_width + word_width) <= max_width
                                 // Include one blank word over the width limit since it won't be
                                 // counted in the final width.
-                                || (word.blank
+                                || (blank
                                     && (current_visual_line.w + word_range_width) <= max_width)
                             {
                                 // fits
-                                if word.blank {
+                                if blank {
                                     width_before_last_blank = word_range_width;
                                 }
                                 word_range_width += word_width;
                             } else {
                                 // If we had a previous range, commit that line before the next word.
-                                let trailing_blank = i > 0 && self.word(span, i - 1).blank;
+                                let trailing_blank = i > 0 && word(span, i - 1).1;
                                 if word_range_width > 0. {
                                     // Current word causing a wrap is not whitespace, so we ignore the
                                     // previous word if it's a whitespace.
@@ -1258,7 +1250,7 @@ impl ShapeLine {
                                     }
                                 }
 
-                                if word.blank {
+                                if blank {
                                     word_range_width = 0.;
                                     fitting_start = WordGlyphPos::new(i + 1, 0);
                                 } else {
@@ -1285,11 +1277,49 @@ impl ShapeLine {
         } else {
             visual_lines.push(current_visual_line);
         }
+    }
+
+    /// The width of the widest line and the number of lines that [`Self::layout_to_buffer`] makes.
+    pub fn measure(
+        &self,
+        scratch: &mut LayoutBuffer,
+        font_size: f32,
+        width_opt: Option<f32>,
+        ellipsize: Ellipsize,
+    ) -> (f32, usize) {
+        self.break_lines(scratch, font_size, width_opt, ellipsize);
+        let lines = &scratch.visual_lines;
+        let widest = lines.iter().fold(0., |width: f32, line| width.max(line.w));
+        (widest, lines.len().max(1))
+    }
+
+    /// Breaks the paragraph into lines, which replace those in `layout_lines`.
+    ///
+    /// Without a width, nothing wraps, and nothing is cut. A line from right to left ends at the width, or at the width
+    /// of the widest line if there is none.
+    pub fn layout_to_buffer(
+        &self,
+        scratch: &mut LayoutBuffer,
+        font_size: f32,
+        width_opt: Option<f32>,
+        ellipsize: Ellipsize,
+        layout_lines: &mut Vec<LayoutLine>,
+    ) {
+        self.break_lines(scratch, font_size, width_opt, ellipsize);
+        let visual_lines = &scratch.visual_lines;
+
+        // Cache glyph sets in reverse order so they will ideally be reused in exactly the same lines.
+        let mut cached_glyph_sets = mem::take(&mut scratch.glyph_sets);
+        cached_glyph_sets.clear();
+        cached_glyph_sets.extend(layout_lines.drain(..).rev().map(|mut v| {
+            v.glyphs.clear();
+            v.glyphs
+        }));
 
         // Create the LayoutLines using the ranges inside visual lines
         let line_width = width_opt.unwrap_or_else(|| {
             let mut width: f32 = 0.0;
-            for visual_line in &visual_lines {
+            for visual_line in visual_lines {
                 width = width.max(visual_line.w);
             }
             width
@@ -1297,8 +1327,11 @@ impl ShapeLine {
 
         let start_x = if self.rtl { line_width } else { 0.0 };
 
-        for visual_line in &visual_lines {
-            let new_order = self.reorder(&visual_line.ranges);
+        for visual_line in visual_lines {
+            let new_order = match visual_line.ranges.len() {
+                1 => Vec::new(),
+                _ => self.reorder(&visual_line.ranges),
+            };
 
             let mut glyphs = cached_glyph_sets.pop().unwrap_or_default();
             let mut x = start_x;
@@ -1366,7 +1399,9 @@ impl ShapeLine {
                 }
             };
 
-            if self.rtl {
+            if new_order.is_empty() {
+                process_range(0..visual_line.ranges.len());
+            } else if self.rtl {
                 for range in new_order.into_iter().rev() {
                     process_range(range);
                 }
@@ -1395,10 +1430,7 @@ impl ShapeLine {
             });
         }
 
-        // Restore the buffer to the scratch set to prevent reallocations.
-        scratch.visual_lines = visual_lines;
-        scratch.visual_lines.append(&mut cached_visual_lines);
-        scratch.cached_visual_lines = cached_visual_lines;
+        // Prevent reallocations.
         scratch.glyph_sets = cached_glyph_sets;
     }
 }

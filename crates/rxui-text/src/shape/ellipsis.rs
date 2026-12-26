@@ -3,7 +3,8 @@
 
 //! Lines that show an ellipsis in place of what does not fit.
 use super::{
-    ShapeLine, Span, SpanWordGlyphPos, VisualLine, VlRange, Word, WordEnd, WordGlyphPos, shape_word,
+    ShapeGlyph, ShapeLine, Span, SpanWordGlyphPos, VisualLine, VlRange, WordEnd, WordGlyphPos,
+    shape_word, width as width_of,
 };
 use crate::{AttrsList, Ellipsize, FontSystem};
 use std::ops::Range;
@@ -120,17 +121,17 @@ impl ShapeLine {
     }
 
     fn get_glyph_start_end(
-        word: Word<'_>,
+        word: &[ShapeGlyph],
         start: SpanWordGlyphPos,
         span_index: usize,
         word_idx: usize,
         congruent: bool,
     ) -> (usize, usize) {
         if span_index != start.span || word_idx != start.word {
-            return (0, word.glyphs.len());
+            return (0, word.len());
         }
         let (start_glyph_pos, end_glyph_pos) = if congruent {
-            (start.glyph, word.glyphs.len())
+            (start.glyph, word.len())
         } else {
             (0, start.glyph)
         };
@@ -138,7 +139,7 @@ impl ShapeLine {
     }
 
     fn fit_glyphs(
-        word: Word<'_>,
+        word: &[ShapeGlyph],
         font_size: f32,
         start: SpanWordGlyphPos,
         span_index: usize,
@@ -154,10 +155,7 @@ impl ShapeLine {
 
         if forward {
             let mut glyph_end = start_glyph_pos;
-            for (i, glyph) in word.glyphs[start_glyph_pos..end_glyph_pos]
-                .iter()
-                .enumerate()
-            {
+            for (i, glyph) in word[start_glyph_pos..end_glyph_pos].iter().enumerate() {
                 let g_w = glyph.width(font_size);
                 if currently_used_width + glyphs_w + g_w > total_available_width {
                     break;
@@ -167,9 +165,9 @@ impl ShapeLine {
             }
             (glyph_end, glyphs_w)
         } else {
-            let mut glyph_end = word.glyphs.len();
+            let mut glyph_end = word.len();
             for glyph_idx in (start_glyph_pos..end_glyph_pos).rev() {
-                let g_w = word.glyphs[glyph_idx].width(font_size);
+                let g_w = word[glyph_idx].width(font_size);
                 if currently_used_width + glyphs_w + g_w > total_available_width {
                     break;
                 }
@@ -249,12 +247,12 @@ impl ShapeLine {
                 let word_width = if span_index == start.span && word_idx == start.word {
                     let (start_glyph_pos, end_glyph_pos) =
                         Self::get_glyph_start_end(word, start, span_index, word_idx, congruent);
-                    let glyphs = &word.glyphs[start_glyph_pos..end_glyph_pos];
+                    let glyphs = &word[start_glyph_pos..end_glyph_pos];
                     glyphs
                         .iter()
                         .fold(0., |w, glyph| w + glyph.width(font_size))
                 } else {
-                    word.width(font_size)
+                    width_of(word, font_size)
                 };
 
                 let overflowing = {
@@ -412,7 +410,7 @@ impl ShapeLine {
             (LayoutDirection::Backward, false) => word_idx + 1..word_count,
         };
         for wi in word_range {
-            acc += self.word(&self.spans[span_index], wi).width(font_size);
+            acc += width_of(self.word(&self.spans[span_index], wi), font_size);
             if acc > threshold {
                 return true;
             }
@@ -426,7 +424,7 @@ impl ShapeLine {
         for si in span_range {
             let span = &self.spans[si];
             for wi in 0..span.len() {
-                acc += self.word(span, wi).width(font_size);
+                acc += width_of(self.word(span, wi), font_size);
                 if acc > threshold {
                     return true;
                 }
@@ -593,7 +591,7 @@ impl ShapeLine {
     /// Returns the width of the ellipsis in the given font size.
     fn ellipsis_w(&self, font_size: f32) -> f32 {
         let span = self.ellipsis_span.as_ref();
-        span.map_or(0., |span| self.word(span, 0).width(font_size))
+        span.map_or(0., |span| width_of(self.word(span, 0), font_size))
     }
 
     /// Creates a `VlRange` for the ellipsis with the give`BiDi`Di level.
