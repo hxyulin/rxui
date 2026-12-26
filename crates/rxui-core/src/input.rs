@@ -656,6 +656,9 @@ impl Window {
     }
     /// Runs a listener of an element.
     fn listen(&self, e: u32, site: Site, f: impl FnOnce()) {
+        // A listener of the inspector can ask for something else.
+        #[cfg(feature = "devtools")]
+        self.note_input();
         let window = self.acts_for;
         let place = match self.tree.queue_of(e) {
             place if place == self.id => window,
@@ -939,6 +942,8 @@ impl Window {
     }
     /// A button was released at the last position.
     pub fn pointer_released(&mut self, button: PointerButton) {
+        #[cfg(feature = "devtools")]
+        self.note_input();
         let Some(position) = self.pointer.position else {
             return;
         };

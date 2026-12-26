@@ -34,8 +34,13 @@ impl Inspection {
     }
     /// From the closest parent to the root.
     pub fn parents(&self, id: u32) -> impl Iterator<Item = &Inspected> {
-        let parent = |id: u32| self.element(self.element(id)?.parent?);
-        std::iter::successors(parent(id), move |e| parent(e.id))
+        let around = self.element(id).map(|element| self.around(element));
+        around.into_iter().flatten()
+    }
+    /// Like [`Self::parents`], for an element of this inspection.
+    fn around(&self, element: &Inspected) -> impl Iterator<Item = &Inspected> {
+        let parent = |element: &Inspected| self.elements.get(element.parent_at as usize);
+        std::iter::successors(parent(element), move |e| parent(e))
     }
 }
 /// One element.
@@ -44,6 +49,10 @@ pub struct Inspected {
     /// A number that no other element of the program has.
     pub id: u32,
     pub parent: Option<u32>,
+    /// Where the parent is in the inspection, or [`NONE`].
+    parent_at: u32,
+    /// Where it is in the tree of the window.
+    e: u32,
     /// How many elements are around it.
     pub depth: usize,
     /// The key that the application gave it.
@@ -78,6 +87,19 @@ impl Inspected {
             role => kebab(&role),
         }
     }
+    /// Its label with its key or its name, as the `rxui` command takes it.
+    pub fn title(&self) -> String {
+        let label = self.label();
+        match (&self.key, &self.name) {
+            (Some(key), _) => format!("{label} #{key}"),
+            (None, Some(name)) => {
+                let short: String = name.chars().take(MOST_NAME).collect();
+                let rest = if short.len() < name.len() { "…" } else { "" };
+                format!("{label} \"{short}{rest}\"")
+            }
+            (None, None) => label,
+        }
+    }
     pub fn kind_name(&self) -> String {
         kebab(&self.kind)
     }
@@ -85,6 +107,8 @@ impl Inspected {
         self.range.iter().any(|range| *range > 0.)
     }
 }
+/// Letters of a name in [`Inspected::title`].
+const MOST_NAME: usize = 40;
 /// A role or a kind as commands write it: `text-input` for `TextInput`.
 pub fn kebab(name: &impl std::fmt::Debug) -> String {
     let mut text = String::new();
@@ -164,6 +188,8 @@ pub struct SourceInfo {
     /// Such as `Value<f32>`.
     pub kind: String,
     pub place: String,
+    /// Tells values of one line apart.
+    pub column: u32,
     /// How many the same code made.
     pub count: usize,
     pub followers: usize,
@@ -182,6 +208,12 @@ fn source_name(made: Site, set: Option<Site>, is_derived: bool) -> String {
             true => format!("derived at {}", names::place(made)),
             false => format!("a value of {}", names::place(made)),
         })
+}
+/// `voltage.set at src/link.rs:88`
+fn set_at(link: &trace::Link) -> String {
+    let name = names::made(link.made).or_else(|| names::set(link.set));
+    let name = name.map_or(String::new(), |name| name + ".");
+    format!("{name}set at {}", names::place(link.set))
 }
 /// `voltage.set at src/link.rs:88`, with what followed from it.
 pub(crate) fn chain(link: &trace::Link) -> String {
@@ -225,6 +257,17 @@ pub(crate) fn causes(frame: &trace::Record) -> Vec<String> {
         format!("{name}set at {}{times}", names::place(cause.set))
     });
     let mut causes: Vec<_> = causes.collect();
+    if causes.is_empty() {
+        // The frame before, or one of another window, has counted the change.
+        for link in frame
+            .effects
+            .iter()
+            .filter_map(|effect| effect.link.as_ref())
+        {
+            let first = link.chain().first().map(|link| set_at(link));
+            causes.extend(first.filter(|first| !causes.contains(first)));
+        }
+    }
     if frame.more_causes > 0 {
         causes.push(format!("{} more", frame.more_causes));
     }
@@ -237,7 +280,9 @@ pub fn sources() -> Vec<SourceInfo> {
     for (source, kind) in trace::sources() {
         let follow = source.follow();
         let info: &Info = &follow.info;
-        if names::is_internal(info.made()) {
+        // Of what comes from there, only a list that is collected belongs to the application.
+        let is_collected = names::is_standard(info.made()) && !kind.contains("ListValue");
+        if names::is_internal(info.made()) || is_collected {
             continue;
         }
         let place = names::place(info.made());
@@ -251,9 +296,12 @@ pub fn sources() -> Vec<SourceInfo> {
                     true => kind
                         .replacen("ListValue", "DerivedList", 1)
                         .replacen("Value", "Derived", 1),
+                    // The type behind the two that have a name outside.
+                    false if kind == "Choice" => "Selection".to_owned(),
                     false => kind,
                 },
                 place,
+                column,
                 count: 0,
                 followers: 0,
                 sets: 0,
@@ -324,7 +372,8 @@ impl Walk<'_> {
     fn visit(
         &mut self,
         e: u32,
-        parent: Option<u32>,
+        // The number of the element around it, and its place in the inspection.
+        parent: Option<(u32, u32)>,
         depth: usize,
         clip: Rect,
         view: Option<&'static str>,
@@ -368,9 +417,12 @@ impl Walk<'_> {
             let each = tree.each(list)?;
             Some(each.nodes[each.kind_of(record)].get(part as usize)?.site)
         });
+        let at = self.inspection.elements.len() as u32;
         self.inspection.elements.push(Inspected {
             id,
-            parent,
+            parent: parent.map(|(id, _)| id),
+            parent_at: parent.map_or(NONE, |(_, at)| at),
+            e,
             depth,
             key: self.window.tree.extra(e).and_then(|x| trace::key(x.key?)),
             kind,
@@ -393,7 +445,7 @@ impl Walk<'_> {
         let clip = if cuts { seen } else { clip };
         let mut child = tree.links[e as usize].first;
         while child != NONE {
-            self.visit(child, Some(id), depth + 1, clip, None);
+            self.visit(child, Some((id, at)), depth + 1, clip, None);
             child = self.window.tree.links[child as usize].next;
         }
     }
@@ -434,11 +486,8 @@ impl Window {
                 self.layout_problem(inspection, element)
                     .map(|(kind, text)| problem(kind, text)),
             );
-            let Some(e) = self.place_of(element.id) else {
-                continue;
-            };
             all.extend(
-                self.list_problem(e)
+                self.list_problem(element.e)
                     .map(|text| problem("not-virtual", text)),
             );
         }
@@ -458,17 +507,15 @@ impl Window {
         element: &Inspected,
     ) -> Option<(&'static str, String)> {
         let [w, h] = inspection.viewport;
-        let around = |id: u32| inspection.parents(id);
         // What cuts it, and does not scroll there.
         let limit = |axis: usize| {
             let mut limit = [0., 0., w, h];
-            for parent in around(element.id) {
+            for parent in inspection.around(element) {
                 let is_popup = matches!(parent.kind, Kind::Popup | Kind::Dialog);
                 if parent.range[axis] > 0. {
                     return None;
                 }
-                let e = self.place_of(parent.id)?;
-                let cuts = self.tree.style(e).look.clip != 0 || parent.kind.has_space();
+                let cuts = self.tree.style(parent.e).look.clip != 0 || parent.kind.has_space();
                 if cuts {
                     limit = overlap(limit, parent.rect);
                 }

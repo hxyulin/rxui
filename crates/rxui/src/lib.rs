@@ -12,6 +12,8 @@
 //! - [`render`] has the fonts and the backends, for `embed` and for backends of your own.
 
 pub mod controls;
+#[cfg(feature = "devtools")]
+pub mod inspector;
 #[cfg(test)]
 mod tests;
 

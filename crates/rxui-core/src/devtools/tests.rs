@@ -652,3 +652,24 @@ fn the_inspector_is_not_in_its_own_numbers() {
     t.close(app);
     assert!(t.has_quit());
 }
+
+#[test]
+fn a_change_has_its_cause_in_each_window_that_shows_it() {
+    trace::turn_on();
+    let voltage = Value::new(3.);
+    let meter = || Meter {
+        voltage: voltage.clone(),
+        limit: Value::new(4.),
+    };
+    let mut t = TestUi::new(meter(), [300., 200.]);
+    let first = t.current();
+    let second = t.open(&Entity::new(meter()), [300., 200.]);
+    let line = line!() + 1;
+    voltage.set(5.);
+    t.settle();
+    for window in [first, second] {
+        let frames = trace::frames_since(window, 0).0;
+        let causes = super::inspect::causes(frames.last().unwrap()).join(", ");
+        assert!(causes.contains(&place(line)), "{window:?}: {causes}");
+    }
+}

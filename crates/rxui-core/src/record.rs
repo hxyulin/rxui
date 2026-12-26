@@ -91,6 +91,11 @@ pub(crate) fn report(site: Site, message: &'static str) {
 /// Logs a mistake and keeps it for [`TestUi::warnings`](crate::TestUi::warnings).
 pub(crate) fn found_mistake(site: Site, level: log::Level, message: &str) {
     log::log!(level, "{site}: {message}");
+    // The inspector does not show its own mistakes as those of the application.
+    #[cfg(feature = "devtools")]
+    if crate::trace::is_quiet() {
+        return;
+    }
     #[cfg(debug_assertions)]
     WARNINGS.with_borrow_mut(|all| {
         all.push(Warning {

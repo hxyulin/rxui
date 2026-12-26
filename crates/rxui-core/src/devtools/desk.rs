@@ -51,6 +51,11 @@ pub fn open<V: View>(options: WindowOptions, view: &Entity<V>) -> WindowHandle {
     app::request(app::Request::Open(Box::new(opening)));
     handle
 }
+/// Runs `f` as a listener of a window, so that an [`ElementRef`](crate::ElementRef) means the element
+/// there.
+pub fn inside<R>(window: &WindowHandle, f: impl FnOnce() -> R) -> R {
+    window.inside(f)
+}
 /// Runs something that the inspector does not show, such as making its own values.
 pub fn quietly<R>(f: impl FnOnce() -> R) -> R {
     trace::quietly(f)
@@ -67,6 +72,9 @@ pub fn look_again() {
 }
 /// When [`serve`] has something to do, if no event comes before.
 pub(crate) fn wakes_at() -> Option<Instant> {
+    if TOGGLED.get().is_some() {
+        return Some(Instant::now());
+    }
     if !IS_WATCHED.get() {
         return None;
     }
@@ -85,6 +93,9 @@ pub(crate) fn serve(access: &mut dyn Access, is_test: bool) -> bool {
     };
     if let Some(window) = TOGGLED.take() {
         quietly(|| tool.toggle(window));
+        // The window opens or closes in the next turn.
+        look_again();
+        return true;
     }
     if !wakes_at().is_some_and(|at| is_test || at <= Instant::now()) {
         return false;
@@ -173,8 +184,8 @@ impl Desk<'_> {
             painting: ms(frame.times.painting),
             dropped: frame.dropped,
             counts: frame.counts,
-            causes: (frame.reasons.iter().map(|reason| (*reason).to_owned()))
-                .chain(inspect::causes(frame))
+            causes: (inspect::causes(frame).into_iter())
+                .chain(frame.reasons.iter().map(|reason| (*reason).to_owned()))
                 .collect(),
             effects: (frame.effects.iter())
                 .map(|effect| (effect.element, inspect::effect(effect)))
@@ -182,6 +193,10 @@ impl Desk<'_> {
             more_effects: frame.more_effects,
         });
         frames.collect()
+    }
+    /// Time between two frames of the display.
+    pub fn interval(&mut self, window: WindowId) -> Duration {
+        self.access.interval(window)
     }
     /// Marks an element in the content of its window, or none.
     pub fn mark(&mut self, window: WindowId, element: Option<u32>) {
@@ -237,6 +252,7 @@ const MARKS: usize = 10;
 impl Window {
     /// Whether the keys open the inspector, instead of what the application does with them.
     pub(crate) fn tool_key(&mut self, event: KeyEvent) -> bool {
+        self.note_input();
         if event.key == Key::Escape && self.tools.pick.is_some_and(|pick| !pick.is_over) {
             self.point(|pick| (pick.element, pick.is_over) = (None, true));
             return true;
@@ -251,6 +267,9 @@ impl Window {
     }
     /// Takes the pointer while an element is picked. Returns whether the application gets nothing.
     pub(crate) fn tool_pointer(&mut self, at: [f32; 2], pressed: Option<PointerButton>) -> bool {
+        if pressed.is_some() {
+            self.note_input();
+        }
         if self.tools.pick.is_none_or(|pick| pick.is_over) {
             return false;
         }
@@ -261,6 +280,12 @@ impl Window {
             pick.is_over = pressed.is_some();
         });
         true
+    }
+    /// The user did something in the window of the inspector, such as choosing a row.
+    pub(crate) fn note_input(&self) {
+        if self.is_tool {
+            look_again();
+        }
     }
     fn point(&mut self, f: impl FnOnce(&mut Pointed)) {
         if let Some(pick) = &mut self.tools.pick {

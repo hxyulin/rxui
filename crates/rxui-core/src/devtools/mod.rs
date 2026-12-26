@@ -17,7 +17,9 @@ mod select;
 mod server;
 mod session;
 
-pub use desk::{Desk, FrameInfo, Listed, Pointed, Tool, install, look_again, open, quietly, watch};
+pub use desk::{
+    Desk, FrameInfo, Listed, Pointed, Tool, inside, install, look_again, open, quietly, watch,
+};
 pub use inspect::{
     Change, Details, Inspected, Inspection, Problem, Property, Rect, SourceInfo, kebab, round,
     short_type, sources,

@@ -125,6 +125,10 @@ required-features = ["native"]
 test = true
 
 [[example]]
+name = "inspector_pictures"
+required-features = ["devtools"]
+
+[[example]]
 name = "web_dashboard"
 required-features = ["web"]
 

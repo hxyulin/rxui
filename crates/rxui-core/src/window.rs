@@ -465,6 +465,14 @@ impl Window {
             (!self.reveals.is_empty(), "scroll to an element"),
             (has_requests(self.id), "request"),
             (!scene.queue.is_empty(), "pointer or keyboard"),
+            (self.has_new_commands(), "commands"),
+            (self.has_new_selection(), "selected text"),
+            (self.has_old_drag() || self.needs_edge_scroll(), "drag"),
+            (scene.moved || scene.table.is_stale, "scrolling"),
+            (
+                tree.layout_queue.iter().any(|queue| !queue.is_empty()) && !is_first,
+                "layout",
+            ),
         ];
         let reasons = reasons.into_iter().filter(|reason| reason.0);
         reasons.map(|reason| reason.1).collect()

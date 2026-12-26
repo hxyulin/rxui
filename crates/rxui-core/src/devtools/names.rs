@@ -11,10 +11,23 @@ type Lines = Rc<Vec<String>>;
 thread_local! {
     static FILES: RefCell<FxHashMap<&'static str, Option<Lines>>> = RefCell::default();
 }
-/// A place as output shows it, without the column: `src/link.rs:88`.
+/// A place as output shows it, without the column: `src/link.rs:88`. The user cannot change code of
+/// RXUI, so only its file counts.
 pub(crate) fn place(site: Site) -> String {
     let at = site.location();
+    if is_standard(site) {
+        return "the standard library".to_owned();
+    }
+    if is_internal(site) {
+        let name = Path::new(at.file()).file_name().unwrap_or_default();
+        return format!("{}:{} of RXUI", name.display(), at.line());
+    }
     format!("{}:{}", at.file(), at.line())
+}
+/// The standard library called a function, such as for `collect()`.
+pub(crate) fn is_standard(site: Site) -> bool {
+    let file = site.location().file();
+    file.contains("/library/") && (file.contains("rustlib") || file.starts_with("/rustc/"))
 }
 /// Whether RXUI itself wrote it: the core, or a ready-made control.
 pub(crate) fn is_internal(site: Site) -> bool {

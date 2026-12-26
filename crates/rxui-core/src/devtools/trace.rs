@@ -671,15 +671,24 @@ impl Clock {
             return;
         };
         let continues = window.needs_frame();
-        let window = window.identity;
+        let (queue, window) = (window.id, window.identity);
         LOG.with_borrow_mut(|log| {
-            log.links.clear();
+            // What waits for the next frame, or for another window, still needs its cause.
+            if !continues {
+                log.links.retain(|f, _| f.window != queue);
+            }
+            if log.links.len() > MOST_LINKS {
+                log.links.clear();
+            }
             log.entities.clear();
             let causes = std::mem::take(&mut log.causes);
             let effects = std::mem::take(&mut log.effects);
             let more_causes = std::mem::take(&mut log.more_causes);
             let more_effects = std::mem::take(&mut log.more_effects);
-            let is_unasked = log.unasked.remove(&window.number());
+            // Debug builds look for changes that nothing follows in frames of their own.
+            let work = FrameCounts { draws: 0, ..counts };
+            let is_idle = running.reasons.is_empty() && work == FrameCounts::default();
+            let is_unasked = log.unasked.remove(&window.number()) || is_idle;
             if is_unasked && causes.is_empty() && effects.is_empty() {
                 return;
             }
@@ -729,6 +738,8 @@ pub(crate) fn drawn(window: WindowId, interval: f64) {
         frame.dropped = dropped(busy, before.map(|at| frame.start - at), interval);
     });
 }
+/// Followers whose cause is kept. More of them wait only for windows that draw nothing.
+const MOST_LINKS: usize = 1 << 16;
 /// A longer gap between frames is a pause, such as a hidden window, and no lost frames.
 const PAUSE: Duration = Duration::from_secs(1);
 /// Refreshes lost to a frame that kept the CPU busy for `busy`. `gap` is the time since the frame

@@ -275,13 +275,13 @@ impl<T: 'static> Default for ListValue<T> {
 impl<T: 'static> From<Vec<T>> for ListValue<T> {
     #[cfg_attr(feature = "devtools", track_caller)]
     fn from(rows: Vec<T>) -> Self {
-        rows.into_iter().collect()
+        Self::from_iter(rows)
     }
 }
 impl<T: 'static, const N: usize> From<[T; N]> for ListValue<T> {
     #[cfg_attr(feature = "devtools", track_caller)]
     fn from(rows: [T; N]) -> Self {
-        rows.into_iter().collect()
+        Self::from_iter(rows)
     }
 }
 impl<T: 'static> Extend<T> for &ListValue<T> {
