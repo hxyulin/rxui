@@ -9,7 +9,6 @@ use crate::{
     list::RowId,
     tree::{Kind, NONE, Scope, Tree, flag},
     window::Window,
-    windows::Windows,
 };
 #[cfg(feature = "hot-reload")]
 use rustc_hash::FxHashMap;
@@ -63,8 +62,8 @@ pub(crate) fn note_panic() {
 }
 /// Builds the views of all windows again, after new code was loaded. Returns how many views, parts
 /// and canvases panicked and keep their old elements.
-#[cfg(feature = "hot-reload")]
-pub(crate) fn reload(windows: &mut Windows) -> u32 {
+#[cfg(all(feature = "hot-reload", any(unix, test)))]
+pub(crate) fn reload(windows: &mut crate::windows::Windows) -> u32 {
     EPOCH.set(EPOCH.get() + 1);
     KEPT.set(0);
     // They run when something reads them, or before the next frame.

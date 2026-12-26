@@ -592,7 +592,7 @@ pub(crate) fn queue_again(f: Follower) {
     });
 }
 /// Lets all derived values run again, because their functions can be others.
-#[cfg(feature = "hot-reload")]
+#[cfg(all(feature = "hot-reload", any(unix, test)))]
 pub(crate) fn queue_all_derives() {
     let live = DERIVES.with_borrow(|derives| {
         let live = (0..).zip(derives).filter(|(_, d)| d.node.is_some());
