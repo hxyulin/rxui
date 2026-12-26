@@ -62,6 +62,7 @@ A click goes to the middle of the element. It fails if something else is above i
 | `write("text")`, `key(Key::Enter)` | Keys, to the element with the focus |
 | `compose("ni")`, `commit("你")`, `replace_text(range, "é")` | What an input method does |
 | `selected_range()`, `text_in(range)`, `text_rect(range)`, `text_position(at)` | What the system finds in the text with the focus |
+| `clipped_controls()` | Clickable or focusable controls with edges that scrolling cannot reveal. Checks rectangular clips on existing elements |
 | `advance(time)` | Moves the clock for timers and animations |
 | `finish_tasks()` | Waits for tasks on other threads |
 | `settle()` | Runs frames until nothing changes, for example after a message from a thread |

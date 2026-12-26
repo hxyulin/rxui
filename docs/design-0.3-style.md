@@ -468,8 +468,8 @@ border. This also holds for videos and images inside, for one round clip in anot
 - **Rejected: a layer for each round clip.** It would need a texture of the size of the element, and a second pass.
 - **Rejected: radii in each space.** All windows would then send and read them.
 
-A line as an element is still the best way between the children of a row or column. It is a `ui.block()` with a
-height of 1. `ui.divider()` is not built yet.
+`ui.divider()` places a line between the children of a column. It builds a `ui.block()` with the theme
+color `DIVIDER` and a height of 1. In a row, call `.width(1.).fill_height()` on it.
 
 ## Decisions
 

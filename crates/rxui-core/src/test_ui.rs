@@ -1100,6 +1100,78 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         all.filter(|e| !e.name.contains(char::is_alphanumeric))
             .collect()
     }
+    /// Interactive elements that are cut off even after allowing every scroll
+    /// position. Each edge is checked independently, so a tall control that can
+    /// scroll fully into view in parts is fine. Does not test occlusion, rounded
+    /// corners or virtual rows that have not been created.
+    pub fn clipped_controls(&self) -> Vec<TestElement> {
+        let tree = &self.shown().tree;
+        let [w, h] = tree.scene.size;
+        let mut clipped = Vec::new();
+        let mut pending = vec![tree.layer, tree.root];
+        while let Some(e) = pending.pop() {
+            if tree.has_left(e) || tree.style(e).look.shown_opacity() <= 0. {
+                continue;
+            }
+            let mut child = tree.first_child(e);
+            while child != NONE {
+                pending.push(child);
+                child = tree.next_child(child, e);
+            }
+            if !self.shown().can_click(e) && !tree.takes_focus(e) {
+                continue;
+            }
+            let [x, y, width, height] = tree.window_rect(e);
+            // How far the near and far edges can move toward the visible part
+            // of each enclosing clip. A higher scroll cannot undo an inner cut.
+            let (mut near, mut far) = ([x, y], [x + width, y + height]);
+            let mut parent = tree.links[e as usize].parent;
+            loop {
+                let rect = if parent == NONE {
+                    [0., 0., w, h]
+                } else {
+                    let kind = tree.heads[parent as usize].kind;
+                    let next = tree.links[parent as usize].parent;
+                    let cuts = tree.style(parent).look.clip != 0 || kind.has_space();
+                    if !cuts {
+                        parent = next;
+                        continue;
+                    }
+                    let mut rect = tree.window_rect(parent);
+                    if kind.scrolls() {
+                        let scale = tree.window_place(parent).1;
+                        let offset = tree.offset(parent);
+                        let most = tree.most_scroll(parent);
+                        let view = tree.view_of(parent);
+                        for axis in 0..2 {
+                            near[axis] += offset[axis] as f32 * scale;
+                            far[axis] -= (most[axis] - offset[axis]) as f32 * scale;
+                            rect[axis + 2] = view[axis] * scale;
+                        }
+                    }
+                    rect
+                };
+                if (0..2).any(|a| {
+                    rect[a + 2] <= 0.
+                        || near[a] < rect[a] - 0.5
+                        || far[a] > rect[a] + rect[a + 2] + 0.5
+                }) {
+                    clipped.push(self.describe(e));
+                    break;
+                }
+                if parent == NONE {
+                    break;
+                }
+                for a in 0..2 {
+                    near[a] = near[a].min(rect[a] + rect[a + 2]);
+                    far[a] = far[a].max(rect[a]);
+                }
+                parent = tree.links[parent as usize].parent;
+            }
+        }
+        clipped
+    }
+
     /// The element with the keyboard focus, also if it is not visible.
     pub fn focused(&self) -> Option<TestElement> {
         self.shown().focused().map(|e| self.describe(e))

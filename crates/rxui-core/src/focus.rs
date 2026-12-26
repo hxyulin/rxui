@@ -717,6 +717,8 @@ impl Window {
             }
             _ => self.shortcut_pressed(event) || self.menu_bar_key(event) || self.area_key(event),
         };
+        #[cfg(feature = "devtools")]
+        let is_used = is_used || self.focus_peer(event);
         #[cfg(debug_assertions)]
         if !is_used {
             self.check_command_key(event);

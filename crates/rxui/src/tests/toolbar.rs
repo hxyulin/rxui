@@ -224,3 +224,40 @@ fn content_can_go_into_the_menu_in_another_form() {
 fn focused_name(t: &TestUi<Filters>) -> String {
     t.focused().map_or(String::new(), |e| e.name)
 }
+
+#[test]
+fn a_vertical_toolbar_uses_height_and_vertical_keys() {
+    struct Tools;
+    impl View for Tools {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.add(
+                toolbar(|bar| {
+                    bar.menu(
+                        Menu::new("File").item(MenuItem::new("Import").on_click(ui, |_, _| {})),
+                    );
+                    for title in ["New", "Open", "Save", "Close", "Print", "Revert"] {
+                        bar.item(MenuItem::new(title).on_click(ui, |_, _| {}));
+                    }
+                })
+                .vertical(),
+            )
+            .width(100.)
+            .fill_height();
+        }
+    }
+    let mut t = TestUi::new(Tools, [150., 400.]);
+    assert!(t.find("New").rect[1] < t.find("Open").rect[1]);
+    t.key(Key::Tab);
+    t.key(Key::Right);
+    assert!(t.has("Import"));
+    t.key(Key::Escape);
+    t.key(Key::Down);
+    t.key(Key::Down);
+    assert_eq!(t.focused().unwrap().name, "Open");
+    t.key(Key::Up);
+    assert_eq!(t.focused().unwrap().name, "New");
+    t.resize([150., 96.]);
+    assert!(t.has((Role::Button, "More")));
+    t.resize([150., 400.]);
+    assert!(t.has("Revert"));
+}

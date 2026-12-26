@@ -315,6 +315,26 @@ macro_rules! elements {
             /// An area that scrolls its children, which are below each other.
             scroll Scroll Scroll;
         }
+        /// A horizontal line one logical pixel high in the theme's divider color.
+        /// For a vertical line in a row, use `ui.divider().width(1.).fill_height()`.
+        #[track_caller]
+        pub fn divider(&mut self) -> Element<'_, Self, kinds::Block> {
+            self.block()
+                .fill_width()
+                .height(1.)
+                .background(theme::DIVIDER)
+        }
+        /// Equal columns in row order, with each row as tall as its tallest child.
+        /// The grid divides the available width after padding and gaps. With no
+        /// width limit the widest child determines the column width. Use
+        /// [`Element::fill_width`] to fill a cell. Zero columns means one.
+        #[track_caller]
+        pub fn grid(&mut self, columns: u32) -> Element<'_, Self, kinds::Wrap> {
+            let mut grid = self.wrap();
+            grid.node().style.layout.columns = columns.max(1);
+            grid
+        }
+
         /// A text in one line.
         #[track_caller]
         pub fn label(&mut self, text: impl Into<Text>) -> Element<'_, Self, kinds::Label> {

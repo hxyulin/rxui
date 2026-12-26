@@ -27,6 +27,10 @@ const PAUSE: Duration = Duration::from_millis(100);
 pub trait Tool {
     /// The user pressed the keys for it in a window.
     fn toggle(&self, window: WindowId);
+    /// The other window for keyboard navigation between a tool and its subject.
+    fn other_window(&self, _source: &WindowHandle) -> Option<WindowHandle> {
+        None
+    }
     /// The application drew something, or [`look_again`] asked. Only while it is [watched](watch).
     fn refresh(&self, desk: &mut Desk<'_>);
 }
@@ -165,6 +169,10 @@ impl Desk<'_> {
         });
         windows.collect()
     }
+    /// A handle for the window that an inspector follows.
+    pub fn handle(&mut self, window: WindowId) -> Option<WindowHandle> {
+        Some(self.access.contents().get(window)?.handle())
+    }
     /// Visits all elements of a window.
     pub fn inspect(&mut self, window: WindowId) -> Option<Inspection> {
         Some(self.access.contents().get(window)?.inspect())
@@ -263,6 +271,22 @@ impl Window {
         }
         // The host looks at this after the event.
         TOGGLED.set(Some(self.identity));
+        true
+    }
+    /// The application, menus and popups had the key first, including dock navigation.
+    pub(crate) fn focus_peer(&self, event: KeyEvent) -> bool {
+        if event.modifiers != Default::default()
+            || !(event.key == Key::F(6) || self.is_tool && event.key == Key::Escape)
+        {
+            return false;
+        }
+        let peer = TOOL.with_borrow(|tool| tool.as_ref()?.other_window(&self.handle()));
+        let Some(peer) = peer.filter(WindowHandle::is_open) else {
+            return false;
+        };
+        if !event.is_repeat {
+            peer.focus();
+        }
         true
     }
     /// Takes the pointer while an element is picked. Returns whether the application gets nothing.

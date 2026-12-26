@@ -36,6 +36,9 @@ cargo run -p rxui --example gallery --features devtools
 
 The [`rxui` command](devtools-cli.md) reads the same data from a shell.
 
+With the inspector open, F6 moves focus between the inspector and the selected window.
+Escape returns from the inspector to that window. Controls, menus and dock navigation have first use of the keys.
+
 ## Elements
 
 The tree has every element of the window. A name behind a row, such as `Gallery`, is the view that starts

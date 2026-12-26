@@ -276,7 +276,10 @@ impl View for Files {
   `Width::fixed(80.)` stays, and `Width::fill(80.)` takes the space that is left.
 - `column_with` takes elements for a cell in place of a text.
 - `on_open` runs after a double click and Enter. `search_by` finds a row by typing.
-- The user cannot change the order of the columns.
+- To let users move columns, keep their keys in a `Value<Vec<Column>>`. In a `ui.part`, define the columns,
+  then call `.column_order(&this.order.get()).on_reorder(ui, |this, keys, _| this.order.set(keys))`.
+  Drag a header onto another header or press Alt+Left or Alt+Right on a focused header.
+  Keep keys distinct. Unknown keys are ignored and new columns appear at the end.
 
 ## Trees
 

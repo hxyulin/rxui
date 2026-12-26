@@ -35,23 +35,23 @@ both crates or beside the others of its topic. "Missing" is described below the 
 | Topic | Tests | In 0.3 | Changed on purpose | Added | Missing |
 | --- | ---: | --- | --- | --- | --- |
 | State, parts and updates | 62 | Covered | Values in place of dependencies of a view. A plain field needs `cx.notify()` | A new size of the window runs no part | |
-| Elements and drawing | 103 | Covered, with other tests for pixels | Opacity goes to each element, not to a group. No own pipelines inside of a view | A press on an element that goes | |
+| Elements and drawing | 103 | Covered, with other tests for pixels | Opacity goes to each element, not to a group. [Custom GPU work](images.md#a-wgpu-viewport-inside-a-desktop-window) renders offscreen | A press on an element that goes | |
 | Tasks | 33 | Covered | One queue with a limit of time | | |
-| Layout and containers | 64 | Covered where it is not flexbox | No flexbox, no borders in the layout | | `grid` |
+| Layout and containers | 64 | Covered where it is not flexbox | No flexbox, no borders in the layout | Equal-column grids and dividers | |
 | Pointer, focus and dragging | 63 | Covered | A click ends at its control. A disabled element can keep the focus. No pinch | The other buttons, double clicks, order of the focus, rings, held keys | |
 | Text input | 53 | Covered | `Movable` keeps the state of an input in another window. A composition goes on if the text changes elsewhere | Pasting, Enter during a composition, characters of several parts, [editors of the application](editors.md) | |
 | Text | 26 | Covered for one line, wrapping and links | | | |
 | Scrolling and lists | 49 | Covered | A gesture stays in its area. No smooth steps of the wheel | Content that gets smaller, areas in areas, `on_wheel` | |
 | Scroll bars and splits | 13 | Covered | The core draws the bars, and they are no elements | A split in too little room | |
-| Theme, animation, icons, images | 86 | Covered | One theme for a window, springs only. A new theme and popups have no transition | Density of the controls | A part of an image |
+| Theme, animation, icons, images | 86 | Covered | One theme for a window, springs only. A new theme and popups have no transition | Density of the controls, `Image::crop` | |
 | Popups, dialogs, commands, menus | 59 | Covered | No sequences of keys. A hover card opens only by the pointer | Page behind a dialog, places at the edge, a card in a popup, a [menu bar in the window](controls.md#the-menu-bar) | |
-| Other controls | 104 | Covered | Options have the type of the application. A combobox has no list without a popup | Choice of a long select, a toolbar with other items, errors, an empty table | Vertical toolbars, moving columns |
+| Other controls | 104 | Covered | Options have the type of the application. A combobox has no list without a popup | Choice of a long select, a toolbar with other items, errors, an empty table, vertical toolbars, reordering by key | |
 | Docking | 70 | Covered | A bar stops at the least size and pushes no other one. Tabs without room go into a menu | | |
 | Accessibility | 38 | Covered on macOS, Linux and in browsers | | Disabled elements, very long characters | |
 | Windows and system | 51 | Covered on macOS and Linux | Requests go through `WindowHandle` and `Cx` | | A test on Windows |
 | Browser | 22 | Covered, with the browser check | | | |
-| Helper for tests | 12 | Covered | | | A search for controls that no scrolling can show |
-| Inspector, connection, hot reload | 54 | Covered | The inspector is a window of its own, and no overlay | | Its keys F6 and Escape between the panel and the content |
+| Helper for tests | 12 | Covered | | `TestUi::clipped_controls` | |
+| Inspector, connection, hot reload | 54 | Covered | The inspector is a window of its own, and no overlay | F6 and Escape between the inspector and the content | |
 
 The comparison found three mistakes, which are corrected:
 
@@ -60,12 +60,6 @@ The comparison found three mistakes, which are corrected:
 - A toolbar kept the width of an item in its menu after the item changed.
 
 The buttons "back" and "forward" of a mouse are new as `PointerButton::Back` and `PointerButton::Forward`.
-
-What is missing, and not designed on another page:
-
-| Missing | Today |
-| --- | --- |
-| The text of an editor that is not drawn, for screen readers | They read the drawn lines |
 
 ## Documents
 

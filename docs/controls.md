@@ -173,6 +173,8 @@ impl View for Page {
 
 - `ui.add(menu(&is_open, &file))` opens next to the element before it. Write it right after its button.
 - What does not fit into a toolbar goes into the menu "More".
+- `toolbar(|bar| …).vertical()` stacks the buttons. Give the toolbar a height or call `fill_height()`.
+  Up and Down move between items. Right opens a menu.
 - An item with an icon shows only the icon in a toolbar, and its title as a tooltip. `bar.labeled_item(..)` shows
   both.
 

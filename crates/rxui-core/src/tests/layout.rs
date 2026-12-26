@@ -1187,3 +1187,94 @@ fn a_scroll_area_leaves_room_for_the_others() {
     t.frame();
     assert_eq!(t.rect(scroll)[3], 60.);
 }
+
+#[test]
+fn dividers_take_one_pixel_along_the_column_or_row() {
+    check(
+        |ui| {
+            ui.column().show(|ui| {
+                ui.divider();
+                ui.row().height(30.).show(|ui| {
+                    ui.divider().width(1.).fill_height();
+                    ui.label("next");
+                });
+            });
+        },
+        &[("next", [1., 1., 28., 20.])],
+    );
+}
+
+#[test]
+fn grid_keeps_columns_aligned_in_a_partial_last_row() {
+    check(
+        |ui| {
+            ui.grid(2)
+                .width(220.)
+                .padding(5.)
+                .gap_x(10.)
+                .gap_y(3.)
+                .show(|ui| {
+                    ui.label("a").height(34.);
+                    ui.label("b").margin_x(4.).fill_width();
+                    ui.label("c").fill_width();
+                });
+        },
+        &[
+            ("a", [5., 5., 7., 34.]),
+            ("b", [119., 5., 92., 20.]),
+            ("c", [5., 42., 100., 20.]),
+        ],
+    );
+}
+
+#[test]
+fn a_grid_without_a_width_uses_the_widest_cell() {
+    check(
+        |ui| {
+            ui.scroll()
+                .axes(crate::ScrollAxes::Horizontal)
+                .align(Align::Start)
+                .show(|ui| {
+                    ui.grid(2).gap(3.).show(|ui| {
+                        ui.label("long");
+                        ui.label("b").fill_width();
+                    });
+                });
+        },
+        &[("long", [0., 0., 28., 20.]), ("b", [31., 0., 28., 20.])],
+    );
+}
+
+#[test]
+fn a_grid_divides_the_new_width_on_resize() {
+    let page = Plain(|ui| {
+        ui.grid(2).fill_width().gap(4.).show(|ui| {
+            ui.label("a").fill_width();
+            ui.label("b").fill_width();
+        });
+    });
+    let mut t = crate::TestUi::new(page, [200., 100.]);
+    assert_eq!(t.find("b").rect[0], 102.);
+    t.resize([300., 100.]);
+    assert_eq!(t.find("b").rect[0], 152.);
+    assert_eq!(t.find("a").rect[2], 148.);
+}
+
+#[test]
+fn scrolling_can_reveal_a_control_but_cannot_undo_an_inner_clip() {
+    let page = Plain(|ui| {
+        ui.scroll().height(80.).width(160.).show(|ui| {
+            ui.block().height(160.);
+            ui.button("Below").height(40.);
+            ui.row().clip().width(40.).show(|ui| {
+                ui.button("Cut").width(110.);
+            });
+        });
+    });
+    let t = crate::TestUi::new(page, [200., 120.]);
+    let cut = t.clipped_controls();
+    assert_eq!(
+        cut.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+        ["Cut"]
+    );
+}

@@ -33,13 +33,23 @@ impl Tree {
             padding,
         );
         // The children decide the height of a line, and the lines that of the container.
-        let stretch = &Stretch::new([false; 2], [false, style.align == 0]);
+        let columns = style.columns;
+        let grid = columns > 0;
+        let gaps = style.gap * columns.saturating_sub(1) as f32;
+        let mut cell = if grid {
+            ((inner[0] - gaps) / columns as f32).max(0.)
+        } else {
+            inner[0]
+        };
+        let fits = grid && cell.is_finite();
+        let stretch = &Stretch::new([fits, false], [grid, style.align == 0]);
+        let mut widest = 0_f32;
         let mut lines: Vec<Line> = Vec::new();
         let mut late = false;
         let mut child = self.first_child(e);
         while child != NONE {
             let margin = sides(&self.style(child).layout.margin);
-            let mut limit = self.limit_for(child, inner, margin, 1);
+            let mut limit = self.limit_for(child, [cell, inner[1]], margin, 1);
             let mut probe = [limit[0].is_infinite() && self.fills(child, 0, 0), false];
             if self.fills(child, 1, 0) {
                 // It is as high as its line.
@@ -49,13 +59,22 @@ impl Tree {
             }
             let size = self.child(text, child, limit, probe, stretch);
             let size = [size[0] + margin[0], size[1] + margin[1]];
-            match lines.last_mut() {
-                Some(line) if line.size[0] + style.gap + size[0] <= inner[0] + SLACK => {
-                    line.children += 1;
-                    line.size[0] += style.gap + size[0];
-                    line.size[1] = line.size[1].max(size[1]);
+            widest = widest.max(size[0]);
+            let fits_line = |line: &Line| {
+                if grid {
+                    line.children < columns
+                } else {
+                    line.size[0] + style.gap + size[0] <= inner[0] + SLACK
                 }
-                _ => lines.push(Line { children: 1, size }),
+            };
+            if let Some(line) = lines.last_mut()
+                && fits_line(line)
+            {
+                line.children += 1;
+                line.size[0] += style.gap + size[0];
+                line.size[1] = line.size[1].max(size[1]);
+            } else {
+                lines.push(Line { children: 1, size });
             }
             child = self.next_child(child, e);
         }
@@ -66,15 +85,25 @@ impl Tree {
         for line in &lines {
             content = [content[0].max(line.size[0]), content[1] + line.size[1]];
         }
+        if grid && !lines.is_empty() {
+            if !fits {
+                cell = widest;
+            }
+            content[0] = cell * columns as f32 + gaps;
+        }
         let size =
             [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, content[a] + padding[a])));
         let room = less(size, padding);
 
-        let waits = late || stretch.waits.get();
+        let waits = late || (grid && !fits) || stretch.waits.get();
         let mut top = style.padding[1];
         let mut child = self.first_child(e);
         for line in &lines {
-            let free = (room[0] - line.size[0]).max(0.);
+            let free = if grid {
+                0.
+            } else {
+                (room[0] - line.size[0]).max(0.)
+            };
             let (mut at, mut gap) = (style.padding[0], style.gap);
             match style.justify {
                 j if j == Justify::Center as u32 => at += free / 2.,
@@ -86,7 +115,19 @@ impl Tree {
             }
             for _ in 0..line.children {
                 if waits {
-                    self.finish_child(text, child, [false, late], Some(0), line.size, stretch);
+                    let room = if grid {
+                        [cell, line.size[1]]
+                    } else {
+                        line.size
+                    };
+                    self.finish_child(
+                        text,
+                        child,
+                        [grid && !fits, late],
+                        if grid { None } else { Some(0) },
+                        room,
+                        stretch,
+                    );
                 }
                 let layout = &self.style(child).layout;
                 let (margin, both) = (layout.margin, sides(&layout.margin));
@@ -96,11 +137,20 @@ impl Tree {
                 };
                 let own = self.geometry[child as usize].size;
                 let free = (line.size[1] - own[1] - both[1]).max(0.);
-                let place = [at + margin[0], top + margin[1] + free * Align::share(align)];
+                let left = if grid {
+                    (cell - own[0] - both[0]).max(0.) * Align::share(layout.align_self[0])
+                } else {
+                    0.
+                };
+                let place = [
+                    at + margin[0] + left,
+                    top + margin[1] + free * Align::share(align),
+                ];
                 self.set_place(child, place);
                 self.note_limited(e, child, None);
                 self.note_overflow(e, child, size);
-                at += own[0] + both[0] + gap;
+                at += if grid { cell } else { own[0] + both[0] };
+                at += gap;
                 child = self.next_child(child, e);
             }
             top += line.size[1] + style.row_height;

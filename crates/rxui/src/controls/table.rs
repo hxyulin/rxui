@@ -4,9 +4,9 @@ use super::{
     typed::Typed,
 };
 use crate::{
-    Align, Binding, Control, Cursor, Cx, ElementRef, Icon, Justify, Key, KeyEvent, Listener,
-    Listens, Modifiers, Out, PointerButton, Role, Row, RowHeight, RowId, RowUi, ScrollAxes,
-    ScrollHandle, Text, Ui, Value, derive, theme,
+    Align, Binding, Control, Cursor, Cx, DragEvent, ElementRef, Icon, Justify, Key, KeyEvent,
+    Listener, Listens, Modifiers, Out, PointerButton, Role, Row, RowHeight, RowId, RowUi,
+    ScrollAxes, ScrollHandle, Text, Ui, Value, derive, theme,
 };
 use std::{fmt, rc::Rc};
 
@@ -111,6 +111,7 @@ pub struct Table<V: 'static, R: TableRows, K: 'static> {
     columns: Vec<Column<V, R::Item, K>>,
     sort: Option<Binding<Option<Sort<K>>>>,
     commit: Option<Listener<(K, f32)>>,
+    reorder: Option<Listener<Vec<K>>>,
     selection: Option<RowSelection>,
     open: Option<Listener<RowId>>,
     text: Option<RowText<R::Item>>,
@@ -179,6 +180,7 @@ pub fn table<V: 'static, R: TableRows, K: Clone + PartialEq + 'static>(
         columns: Vec::new(),
         sort: None,
         commit: None,
+        reorder: None,
         selection: None,
         open: None,
         text: None,
@@ -262,6 +264,27 @@ impl<V: 'static, R: TableRows, K: Clone + PartialEq + 'static> Table<V, R, K> {
         self.commit = Some(ui.listener(f));
         self
     }
+    /// Sets the order by key after defining the columns. Unknown keys are ignored.
+    /// Columns without a match stay at the end in their declaration order.
+    pub fn column_order(mut self, keys: &[K]) -> Self {
+        self.columns.sort_by_key(|column| {
+            keys.iter()
+                .position(|k| *k == column.head.key)
+                .unwrap_or(keys.len())
+        });
+        self
+    }
+    /// Enables dragging a header onto another one and Alt+Left or Alt+Right.
+    /// Receives the proposed order of the keys. Keep it in a value and read it
+    /// in the [`Ui::part`] that calls [`Self::column_order`]. Keys should be distinct.
+    pub fn on_reorder<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, Vec<K>, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.reorder = Some(ui.listener(f));
+        self
+    }
     /// Lets the user choose rows: a [`Selection`](crate::Selection) or a
     /// [`MultiSelection`](crate::MultiSelection), with the rules of
     /// [`Element::selection`](crate::Element::selection).
@@ -317,6 +340,8 @@ impl<V: 'static, R: TableRows, K: Clone + PartialEq + 'static> Control<V> for Ta
             heads,
             sort: self.sort,
             commit: self.commit,
+            reorder: self.reorder,
+            identity: ui.keep("header", Rc::<()>::default),
             held: ui.keep("held", Value::default),
         };
         let (rows, height, open) = (self.rows, self.height, self.open);
@@ -407,12 +432,18 @@ struct Held {
     /// The left edge of the column moves.
     is_left: bool,
 }
+struct Moving<K> {
+    owner: Rc<()>,
+    key: K,
+}
 /// The headers. They do not know the view.
 struct Header<K: 'static> {
     heads: Vec<Head<K>>,
+    identity: Rc<()>,
     elements: Vec<ElementRef>,
     sort: Option<Binding<Option<Sort<K>>>>,
     commit: Option<Listener<(K, f32)>>,
+    reorder: Option<Listener<Vec<K>>>,
     held: Value<Option<Held>>,
 }
 impl<K: Clone + PartialEq + 'static> Header<K> {
@@ -420,7 +451,18 @@ impl<K: Clone + PartialEq + 'static> Header<K> {
         self.sort.is_some() && self.heads[at].can_sort
     }
     fn can_focus(&self, at: usize) -> bool {
-        self.can_sort(at) || self.heads[at].width.binding().is_some()
+        self.reorder.is_some() || self.can_sort(at) || self.heads[at].width.binding().is_some()
+    }
+    fn moved(&self, from: usize, to: usize) {
+        if let Some(listener) = &self.reorder
+            && from != to
+            && to < self.heads.len()
+        {
+            let mut keys = self.heads.iter().map(|h| h.key.clone()).collect::<Vec<_>>();
+            let key = keys.remove(from);
+            keys.insert(to, key);
+            listener.call(keys);
+        }
     }
     /// Whether the rows go down in a column, or none if another one orders them.
     fn order(&self, at: usize) -> Option<bool> {
@@ -474,6 +516,21 @@ impl<K: Clone + PartialEq + 'static> Header<K> {
                 self.held.set(None);
                 self.resize(held.column, held.before);
                 None
+            }
+            (Key::Left | Key::Right, m)
+                if self.reorder.is_some()
+                    && m == (Modifiers {
+                        alt: true,
+                        ..Default::default()
+                    }) =>
+            {
+                let to = if e.key == Key::Left {
+                    at.saturating_sub(1)
+                } else {
+                    at + 1
+                };
+                self.moved(at, to);
+                (to < self.heads.len()).then_some(to)
             }
             (Key::Left | Key::Right, m) if m == shift => {
                 let by = if e.key == Key::Left {
@@ -550,6 +607,35 @@ fn show_head<K: Clone + PartialEq + 'static>(
         cell = cell
             .focusable(true)
             .on_key(move |this, e, cx| this.key(at, e, cx));
+    }
+    if this.reorder.is_some() {
+        cell = cell
+            .on_drag_start(move |this, _, cx| {
+                let head = &this.heads[at];
+                let payload = Moving {
+                    owner: this.identity.clone(),
+                    key: head.key.clone(),
+                };
+                let title = head.title.clone();
+                cx.start_drag(payload, move |_, ui| {
+                    ui.label(&title).padding(4.).background(theme::SURFACE);
+                });
+            })
+            .on_drag_over(|this, event: &DragEvent<Moving<K>>, cx| {
+                if !Rc::ptr_eq(&this.identity, &event.payload.owner) {
+                    cx.prevent_default();
+                }
+            })
+            .on_drop(move |this, event: &DragEvent<Moving<K>>, _| {
+                if Rc::ptr_eq(&this.identity, &event.payload.owner)
+                    && let Some(from) = this
+                        .heads
+                        .iter()
+                        .position(|head| head.key == event.payload.key)
+                {
+                    this.moved(from, at);
+                }
+            });
     }
     if this.can_sort(at) {
         cell = cell

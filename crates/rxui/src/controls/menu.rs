@@ -392,12 +392,7 @@ fn level(ui: &mut Ui<'_, Level>, this: &Level) {
                     for at in shown(entries) {
                         match &entries[at] {
                             MenuEntry::Separator => {
-                                ui.block()
-                                    .key(at)
-                                    .fill_width()
-                                    .height(1.)
-                                    .margin_y(PADDING)
-                                    .background(theme::DIVIDER);
+                                ui.divider().key(at).margin_y(PADDING);
                             }
                             MenuEntry::Heading(text) => {
                                 ui.label(text)

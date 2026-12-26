@@ -717,6 +717,18 @@ impl<'a> Canvas<'a> {
         let mut line = line.clone();
         line.align_to_start();
         self.text_line(at, &line);
+        self.record_line(at, line, start);
+    }
+    /// Supplies an offscreen line of an editor to screen readers and text input
+    /// without drawing glyphs. Interleave these with [`Self::document_line`] in
+    /// document order. Use the actual position relative to the canvas, including
+    /// negative coordinates above the viewport. The same composition rules apply.
+    pub fn offscreen_line(&mut self, at: Point, line: &TextLine, start: usize) {
+        let mut line = line.clone();
+        line.align_to_start();
+        self.record_line(at, line, start);
+    }
+    fn record_line(&mut self, at: Point, line: TextLine, start: usize) {
         let (at, scale) = (self.transform.apply(at), self.transform.size());
         if is_finite(&at) && scale > 0. && scale.is_finite() {
             self.drawing.lines.push(DocumentLine {

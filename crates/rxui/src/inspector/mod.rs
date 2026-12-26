@@ -63,16 +63,27 @@ fn replace<T: PartialEq + 'static, K: Hash + Eq>(
 struct Inspector {
     view: Entity<Panel>,
     window: RefCell<Option<WindowHandle>>,
+    content: RefCell<Option<WindowHandle>>,
 }
 impl Inspector {
     fn new() -> Self {
         Self {
             view: Entity::new(Panel::new()),
             window: RefCell::default(),
+            content: RefCell::default(),
         }
     }
 }
 impl Tool for Inspector {
+    fn other_window(&self, source: &WindowHandle) -> Option<WindowHandle> {
+        let (window, content) = (self.window.borrow(), self.content.borrow());
+        let (tool, subject) = (window.as_ref()?, content.as_ref()?);
+        if source == tool {
+            Some(subject.clone())
+        } else {
+            (source == subject).then(|| tool.clone())
+        }
+    }
     fn toggle(&self, window: WindowId) {
         let open = self.window.take().filter(WindowHandle::is_open);
         if let Some(open) = open {
@@ -91,6 +102,8 @@ impl Tool for Inspector {
     }
     fn refresh(&self, desk: &mut Desk<'_>) {
         let row = self.view.read(|panel| panel.refresh(desk));
+        let selected = self.view.read(|panel| panel.window.get());
+        *self.content.borrow_mut() = selected.and_then(|window| desk.handle(window));
         if let (Some(row), Some(window)) = (row, &*self.window.borrow()) {
             devtools::inside(window, || {
                 self.view

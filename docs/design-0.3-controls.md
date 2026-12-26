@@ -468,7 +468,10 @@ the same reason, `on_propose` of a control takes `ui` before the function.
 
 The sort is mostly `sort_by_key` of the application.
 
-**Limits:** columns cannot change their order by dragging. The bar for vertical scrolling is at the end of the
+`on_reorder` enables dragging headers and moving them with Alt+Left or Alt+Right.
+The application keeps the order by key and reapplies it with `column_order`.
+
+**Limits:** the bar for vertical scrolling is at the end of the
 columns, so a table that scrolls sideways can hide it.
 
 ### A tree
@@ -563,8 +566,8 @@ heading. The menu bar of macOS shows it as the system does.
 "More", "Dismiss" and other texts of the controls are English, unless the application [gives its
 own](design-0.3-app.md#texts-of-rxui).
 
-**Limits:** a menu has no items in a warning color. It does not choose by a press, a drag and a release. There is no
-menu bar in the window and no vertical toolbar.
+**Limits:** a menu has no items in a warning color. It does not choose by a press, a drag and a release.
+The [controls guide](controls.md#menus-and-toolbars) covers window menus and vertical toolbars.
 
 ### Toasts
 

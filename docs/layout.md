@@ -7,6 +7,8 @@ Containers place their children. Sizes and positions are in logical pixels.
 | `ui.row()` | Side by side |
 | `ui.column()` | Below each other |
 | `ui.wrap()` | Side by side, in as many lines as they need, such as tags |
+| `ui.grid(3)` | Three equal columns in row order. Each row is as high as its tallest child |
+| `ui.divider()` | A horizontal line. Use `.width(1.).fill_height()` for a vertical one |
 | `ui.stack()` | Above each other |
 | `ui.scroll()` | Below each other, and scrolls |
 | `ui.scaled([w, h])` | As a picture of a fixed size that is scaled to the space |
@@ -88,6 +90,13 @@ is cheap in an [animation](animation.md).
 
 Content of `ui.when`, `ui.part` and `ui.view` is a group. To place it in a stack, put it into a container with
 `align_self`.
+
+## Grids
+
+`ui.grid(3).fill_width().gap_x(12.).gap_y(8.)` makes three equal columns, including on a short last row.
+Only the space left after padding and gaps is divided. Use `fill_width()` on an item to fill its cell.
+Without a width limit the widest item sets the column width. A count of zero gives one column.
+Use `ui.wrap()` when the number of items per row should depend on their widths.
 
 ## Scrolling
 

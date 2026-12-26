@@ -170,3 +170,15 @@ fn the_commands_of_the_application_stay_enabled() {
     test.t.switch_to(test.app);
     assert!(!test.t.find((Role::Button, "Stop")).is_disabled);
 }
+
+#[test]
+fn unused_f6_and_escape_return_to_the_other_window() {
+    let mut test = Test::new(3);
+    assert!(test.t.key(Key::Escape));
+    test.t.switch_to(test.app);
+    assert!(test.t.requested().wants_focus);
+    assert!(test.t.key(Key::F(6)));
+    test.t.switch_to(test.tool);
+    assert!(test.t.requested().wants_focus);
+    assert!(test.t.key(Key::F(6)));
+}

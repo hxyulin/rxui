@@ -23,6 +23,7 @@ struct Editor {
     seen: Value<Vec<String>>,
     asked: Rc<Cell<u32>>,
     other: Value<String>,
+    offscreen: bool,
 }
 impl Editor {
     fn new(text: &str, ends: [usize; 2]) -> Self {
@@ -47,7 +48,12 @@ impl Editor {
                 out.underline().push(new)?;
                 out.push(&text[range.end..end])
             });
-            c.document_line([0., n as f32 * 13.], &laid, start);
+            let top = (n as f32 - f32::from(self.offscreen)) * 13.;
+            if self.offscreen && n != 1 {
+                c.offscreen_line([0., top], &laid, start);
+            } else {
+                c.document_line([0., top], &laid, start);
+            }
             start = end + 1;
         }
     }
@@ -372,4 +378,38 @@ fn built_in_inputs_answer_the_same_questions() {
     assert_eq!(t.text_position([rect[0] + 7., rect[1] + 5.]), Some(0));
     t.window().pointer_moved([0.; 2]);
     t.window().pointer_pressed(PointerButton::Secondary);
+}
+
+#[test]
+#[cfg(feature = "accessibility")]
+fn a_screen_reader_selects_across_offscreen_lines() {
+    let mut editor = Editor::new("one\ntwo\nthree", [1, 11]);
+    editor.offscreen = true;
+    let mut t = Test::new(editor);
+    t.window.key_pressed(Key::Tab);
+    t.frame();
+    t.start();
+    let node = t.reader().tree.state().focus().unwrap();
+    assert_eq!(node.document_range().text(), "one\ntwo\nthree");
+    assert_eq!(node.text_selection().unwrap().text(), "ne\ntwo\nthr");
+    let runs = node.data().children();
+    let selection = TextSelection {
+        anchor: TextPosition {
+            node: runs[0],
+            character_index: 0,
+        },
+        focus: TextPosition {
+            node: runs[2],
+            character_index: 2,
+        },
+    };
+    let request = ActionRequest {
+        action: Action::SetTextSelection,
+        target_node: id(node),
+        target_tree: TreeId::ROOT,
+        data: Some(ActionData::SetTextSelection(selection)),
+    };
+    assert!(t.window.accessibility_action(&request));
+    t.frame();
+    assert_eq!(t.view.peek(|e| e.ends.get()), [0, 10]);
 }

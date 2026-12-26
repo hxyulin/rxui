@@ -147,9 +147,5 @@ fn tab<T: Clone + PartialEq + 'static>(ui: &mut Ui<'_, Options<T>>, this: &Optio
 /// A part of the line below all tabs. It is no border of the strip, because the border of the focus
 /// would replace it.
 fn line<V: 'static>(ui: &mut Ui<'_, V>) {
-    ui.block()
-        .fill_width()
-        .height(1.)
-        .align_self(Align::Start, Align::End)
-        .background(theme::DIVIDER);
+    ui.divider().align_self(Align::Start, Align::End);
 }

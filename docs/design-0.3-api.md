@@ -3,8 +3,7 @@
 This page is the reference of the finished API. Someone who has read only this page should be able to write an
 application.
 
-Everything on it is built in `crates/rxui` with these names, except what is under
-[Not built yet](#not-built-yet).
+The API lives in `crates/rxui`.
 
 ## The ideas
 
@@ -176,10 +175,13 @@ complete.
 | --- | --- |
 | `ui.row()`, `ui.column()` | Children side by side, or below each other. `.show(\|ui\| ..)` adds the children |
 | `ui.wrap()` | Children side by side, in as many lines as they need, such as tags. `.show(..)` |
+| `ui.grid(columns)` | Equal columns in row order. Use `.gap_x(..)` and `.gap_y(..)` |
+| `ui.divider()` | A line one logical pixel high. Use `.width(1.).fill_height()` in a row |
 | `ui.stack()` | Children above each other. `.show(..)` |
 | `ui.scroll()` | A column that scrolls. `.show(..)` |
 | `ui.scaled([w, h])` | A picture of a fixed size, scaled to the space. `.show(..)` |
 | `ui.block()` | A box without children |
+| `ui.image(&image)` | An [image or desktop wgpu viewport](images.md) |
 | `ui.spacer()` | Empty space that fills |
 | `ui.label(text)` | A text you have: a string, `format_args!(..)`, a `&Value` or a `&Derived`. For a number, use `ui.text` |
 | `ui.text(\|this, out\| ..)` | A text you write. `out.push(&str)`, `out.number(value, decimals)`, `write!(out, ..)` |
@@ -643,6 +645,7 @@ An `Entity`, a `Value` and the other handles stay on the thread of the windows. 
 
 | Entry | Meaning |
 | --- | --- |
+| `t.clipped_controls()` | Controls that scrolling cannot reveal fully |
 | `TestUi::new(state, [w, h])`, `TestUi::of(&entity, size)` | |
 | `click(x)`, `double_click(x)`, `click_at(point)`, `hover(x)`, `drag(..)`, `scroll(..)` | |
 | `write("text")`, `key(Key::Enter)` | To the element with the focus |
@@ -706,7 +709,8 @@ An application does not need these modules.
 | --- | --- |
 | `rxui::video` | `video::stream()` gives a `VideoStream` for `ui.video(&stream)` and a `VideoWriter` for the thread of a camera |
 | `rxui::embed` | A view inside of another program: `Embedded` and `Painter`. See [Application](design-0.3-app.md#rxui-in-another-program) |
-| `rxui::render` | Fonts and backends, for `embed` and own backends |
+| `rxui::render` | Fonts and backends for `embed` and custom renderers |
+| `rxui::render::wgpu` | Matching wgpu types for [`Image::from_wgpu`](images.md#a-wgpu-viewport-inside-a-desktop-window) with the `wgpu` feature |
 | `rxui::web` | `WebCanvas`, in a browser |
 
 ## Ready-made controls
@@ -723,20 +727,18 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | Tabs, disclosure | `tabs(&page).tab(Page::Log, "Log")`, `disclosure(&open, "Advanced")` |
 | Split | `split_row(&position, first, second)`, `split_column(..)` |
 | Table | `table(&rows, 22.).column(key, "Name", Width::fill(80.), \|_, row, out\| ..).sort(&sort).selection(&selection)` |
+| Reorderable columns | `.column_order(&order).on_reorder(ui, handler)` after defining the columns |
 | Tree | `tree(&state, \|ui\| ..).selection(&selection)`, with `TreeState::new(&nodes, key, parent)`. `nodes` can be a derived list |
 | Menu | `menu(&is_open, &menu)`, `context_menu(&at, &menu)` with a `Value<Option<[f32; 2]>>` |
 | Toolbar | `toolbar(\|bar\| { bar.item(item); bar.labeled_item(item); bar.menu(menu); bar.separator(); bar.content(content); bar.content_or(content, item); })` |
+| Vertical toolbar | `toolbar(…).vertical()` |
 | Dock | `dock(&state)` with `DockState::new(DockNode::row(position, DockNode::tabs(["files"]), ..))` and `state.add("files", DockPanel::new("Files", &view))` |
 | Toasts | `toasts(&list)` with `Toast::new("Saved").tone(..).action("Undo", cx, \|this, cx\| ..).timeout(..)` |
 | Field, callout | `field("Name").error(&mistake).show(ui, \|ui\| ..)`, `callout(Tone::Danger, "..")` |
 | Progress, spinner | `progress(&part)`, `indeterminate_progress()`, `spinner()` |
 | Buttons of a dialog | `ui.add(dialog_buttons(ui).affirmative(\|ui\| ..).alternative(\|ui\| ..).cancel(\|ui\| ..))` |
 
-## Not built yet
-
-| What | Calls |
-| --- | --- |
-| Layout | `ui.grid()`, `ui.divider()` |
+## Possible additions
 
 The macro `ui!` is a shorter form of the same calls and is not decided. See
 [Templates](design-0.3-templates.md#the-macro).

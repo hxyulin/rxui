@@ -57,7 +57,7 @@ are rounded, first the dashboard and then the HUD.
 | Part | Lines | Uses | State | Moves |
 | --- | ---: | ---: | --- | --- |
 | State and views | 2,160 | 1,150 / 120 | Built | Nothing |
-| Elements, layout, style | 9,920 | 7,700 / 490 | Built, without `grid` | Nothing |
+| Elements, layout, style | 9,920 | 7,700 / 490 | Built, including equal-column grids | Nothing |
 | Text and fonts | 1,470 | 850 / 130 | Built | Type definitions |
 | Text editing | 1,250 | 380 / 0 | Built, also for [editors of an application](editors.md) | Editing and undo |
 | Pointer, keys, focus | 2,220 | 1,550 / 410 | Built, without pinch | Nothing |

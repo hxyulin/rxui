@@ -337,3 +337,43 @@ fn rows_can_be_made_when_they_show_and_a_width_can_be_refused() {
     t.drag((Role::Splitter, "Number"), [30., 0.]);
     assert_eq!(t.find(head("Number")).rect[2], 100.);
 }
+
+#[test]
+fn moving_headers_moves_the_cells_by_key() {
+    struct Files {
+        rows: ListValue<File>,
+        keys: Value<Vec<u8>>,
+    }
+    impl View for Files {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.part(|this, ui| {
+                ui.add(
+                    table(&this.rows, 24.)
+                        .column(1, "Name", Width::fixed(100.), |_, r, out| out.push(&r.name))
+                        .column(2, "Size", Width::fixed(100.), |_, r, out| {
+                            write!(out, "{}", r.size)
+                        })
+                        .column_order(&this.keys.get())
+                        .on_reorder(ui, |this, keys, _| this.keys.set(keys)),
+                );
+            });
+        }
+    }
+    let files = Files {
+        rows: [File {
+            name: "demo".into(),
+            size: 7,
+        }]
+        .into_iter()
+        .collect(),
+        keys: Value::default(),
+    };
+    let mut t = TestUi::new(files, [300., 200.]);
+    t.key(Key::Tab);
+    assert!(t.key(Key::Right.with_alt()));
+    assert_eq!(t.read(|f| f.keys.get()), [2, 1]);
+    assert!(t.find("7").rect[0] < t.find("demo").rect[0]);
+    assert!(t.drag_onto((Role::ColumnHeader, "Size"), (Role::ColumnHeader, "Name")));
+    assert_eq!(t.read(|f| f.keys.get()), [1, 2]);
+    assert!(t.find("demo").rect[0] < t.find("7").rect[0]);
+}

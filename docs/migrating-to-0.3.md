@@ -13,7 +13,7 @@ stay.
 | --- | --- | --- |
 | Microsoft Windows | Yes | Only tried under Wine |
 | Drawing | GPU | CPU by default. `App::rendering(Rendering::Gpu)` asks for the GPU |
-| `grid()` | Yes | Not there. Use rows, columns, `width_fraction` and `ui.wrap()` |
+| `grid()` | Yes | [`ui.grid(columns)`](layout.md) uses equal columns |
 | A theme for a part of a window | Yes | Only for a whole window |
 | Pinch gestures | Yes | No |
 | Files with keymaps | Yes | Read the file yourself, and call `Command::set_shortcut` |
@@ -117,8 +117,10 @@ Each of them shows it with `ui.view(&entity)`.
 | `popover(anchor, content)` in an `if` | `ui.popup(&is_open, \|this, ui\| ..)`, right after its anchor |
 | `modal(..)` | `ui.dialog(&item, \|this, item, ui\| ..)` |
 | `text_input_client(true)`, `on_ime` | `on_text`, `text_context`. See [an editor of your own](editors.md) |
-| `accessibility_text(..)` | `Canvas::document_line` |
+| `accessibility_text(..)` | `Canvas::document_line` and `Canvas::offscreen_line` |
 | `CustomElement::paint` | `ui.canvas(\|this, c\| ..)`, see [below](#drawing-of-your-own) |
+| Order of table columns | [`column_order` and `on_reorder`](lists.md#tables) |
+| Vertical toolbar | `toolbar(…).vertical()` |
 | `image(source)`, `ImageFit::Stretch` | `ui.image(&image)`, `ImageFit::Fill` |
 | `font_weight(BOLD)` | `font_weight(700)` |
 | `rich_text([span(..), ..])` | `ui.text(\|this, out\| ..)` with `out.bold()` and others, see [Text](text.md) |
@@ -172,6 +174,17 @@ impl View for Items {
 
 ## Drawing of your own
 
+| What the application draws | Where to put it |
+| --- | --- |
+| Plots, markers and a playhead | [Canvas](drawing.md) shapes, `Series` and a separate overlay for the playhead |
+| A text editor or a grid of glyphs | [Canvas text](editors.md), `on_text` and `text_context`. Supply document byte offsets for selection |
+| A software raster or a decoded RGBA frame | Create `let writer = photo.writer()` on the UI thread. On the worker call `Image::from_rgba` and `writer.set(image)` |
+| A 3D scene with its own depth buffer and shader | Resolve the color target and [show a wgpu snapshot](images.md#a-wgpu-viewport-inside-a-desktop-window) |
+| An engine that already presents the window | [`embed::Painter::wgpu`](embedding.md) on the engine device |
+
+The `wgpu` feature enables the texture API. Loading a texture keeps the window renderer unchanged.
+For a decoder that supplies NV12, see the [video path](images.md#video) before converting each frame to RGBA.
+
 - **`prepare` and its cache go away.** The function of a canvas runs only if something that it read changes.
 - **Two canvases are better than one** if a part of the drawing moves. A mark at the pointer in a canvas of its own
   does not draw the curves again. Put both into a `ui.stack()`.
@@ -219,7 +232,7 @@ too, for all windows.
 | `hot-reload` | The same. [`rxui dev`](hot-reload.md) turns it on |
 | `devtools` | The same. `Application::inspector()` is `rxui::inspector::install()`, see the [inspector](inspector.md) |
 | `web` | The same, with `default-features = false`. `webgl` adds WebGL2 |
-| | `wgpu`: the GPU on Linux, WebGPU, and [embedding](embedding.md) |
+| | `wgpu`: the GPU on Linux and Windows, WebGPU, [viewports](images.md#a-wgpu-viewport-inside-a-desktop-window) and [embedding](embedding.md) |
 
 ## What is gone
 

@@ -1,4 +1,4 @@
-//! A row of buttons. What does not fit goes into a menu.
+//! A row or column of buttons. What does not fit goes into a menu.
 use super::menu::menu;
 use crate::{
     Align, Content, Control, Derived, Element, ElementRef, Icon, Key, KeyEvent, Menu, MenuEntry,
@@ -15,9 +15,10 @@ const PADDING: f32 = 4.;
 /// Width of a separator with the room around it.
 const LINE: f32 = 9.;
 
-/// A row of buttons, from [`toolbar`].
+/// A row or column of buttons, from [`toolbar`].
 pub struct Toolbar {
     entries: Vec<Entry>,
+    vertical: bool,
 }
 enum Entry {
     Item {
@@ -74,11 +75,27 @@ impl Entry {
 pub fn toolbar(f: impl FnOnce(&mut Toolbar)) -> Toolbar {
     let mut bar = Toolbar {
         entries: Vec::new(),
+        vertical: false,
     };
     f(&mut bar);
     bar
 }
 impl Toolbar {
+    /// Stacks the buttons from top to bottom. Up and Down move focus.
+    /// Give the toolbar a height to put excess buttons in the More menu.
+    pub fn vertical(mut self) -> Self {
+        self.vertical = true;
+        self
+    }
+
+    fn axes(&self) -> ScrollAxes {
+        if self.vertical {
+            ScrollAxes::Vertical
+        } else {
+            ScrollAxes::Horizontal
+        }
+    }
+
     /// A button. One with [`MenuItem::checked`] looks pressed while it is on.
     pub fn item(&mut self, item: MenuItem) {
         self.entries.push(Entry::Item {
@@ -253,8 +270,10 @@ impl Scope {
         let places = self.places();
         let at = places.iter().position(|place| *place == now)?;
         let next = match e.key {
-            Key::Left => at.checked_sub(1)?,
-            Key::Right => at + 1,
+            Key::Left if !self.set.vertical => at.checked_sub(1)?,
+            Key::Right if !self.set.vertical => at + 1,
+            Key::Up if self.set.vertical => at.checked_sub(1)?,
+            Key::Down if self.set.vertical => at + 1,
             Key::Home => 0,
             Key::End => places.len() - 1,
             _ => return None,
@@ -264,11 +283,12 @@ impl Scope {
 }
 impl<V: 'static> Control<V> for Toolbar {
     fn show(self, ui: &mut Ui<'_, V>) {
-        let state = ui.keep("state", BarState::default);
+        let axis = usize::from(self.vertical);
+        let state = ui.keep(("state", axis), BarState::default);
         let slots = self.entries.iter().enumerate();
         // The number of entries can change, so each has its own state.
         let slots = slots.map(|(at, entry)| {
-            let kept = ui.keep(("slot", at), Rc::<RefCell<(String, Slot)>>::default);
+            let kept = ui.keep(("slot", axis, at), Rc::<RefCell<(String, Slot)>>::default);
             let (title, slot) = &mut *kept.borrow_mut();
             if title != entry.title() {
                 // In the menu, nothing measures it again.
@@ -286,12 +306,12 @@ impl<V: 'static> Control<V> for Toolbar {
         let shapes: Vec<Shape> = shapes.collect();
         let (all, bar, more) = (slots.clone(), state.bar.clone(), state.more.handle.clone());
         let shown = derive(move || {
-            let size = |handle: &ScrollHandle| handle.content_size()[0] as f32;
+            let size = |handle: &ScrollHandle| handle.content_size()[axis] as f32;
             let width = |at: usize| match shapes[at] {
                 Shape::Line => LINE,
                 _ => size(&all[at].handle),
             };
-            let room = bar.area_size()[0] - 2. * PADDING;
+            let room = bar.area_size()[axis] - 2. * PADDING;
             fit(&shapes, width, size(&more), room)
         });
         let scope = Scope {
@@ -302,7 +322,7 @@ impl<V: 'static> Control<V> for Toolbar {
         };
         ui.control(scope, |this, ui| {
             ui.scroll()
-                .axes(ScrollAxes::Horizontal)
+                .axes(this.set.axes())
                 .bars(ScrollBars::None)
                 .scroll_handle(&this.state.bar)
                 .accessibility_role(Role::Toolbar)
@@ -339,8 +359,12 @@ impl<V: 'static> Control<V> for Toolbar {
                     }
                 })
                 .show(|ui| {
-                    ui.row()
-                        .padding(PADDING)
+                    let line = if this.set.vertical {
+                        ui.column()
+                    } else {
+                        ui.row()
+                    };
+                    line.padding(PADDING)
                         .gap(GAP)
                         .align(Align::Center)
                         .show(|ui| {
@@ -355,56 +379,61 @@ fn entries(this: &Scope, ui: &mut Ui<'_, Scope>) {
     for &at in &shown.entries {
         let entry = &this.set.entries[at];
         if let Entry::Separator = entry {
-            ui.block()
-                .key(at)
-                .width(1.)
-                .height(16.)
-                .margin_x((LINE - 1.) / 2.)
-                .background(theme::DIVIDER);
+            let line = ui.block().key(at).background(theme::DIVIDER);
+            let margin = (LINE - 1.) / 2.;
+            if this.set.vertical {
+                line.width(16.).height(1.).margin_y(margin);
+            } else {
+                line.width(1.).height(16.).margin_x(margin);
+            }
             continue;
         }
         let slot = &this.slots[at];
-        measured(ui, slot).key(at).show(|ui| match entry {
-            Entry::Item { item, has_title } => {
-                let button = item_button(ui, item, *has_title);
-                focus_stop(button, &slot.element, Place::Entry(at));
-            }
-            Entry::Menu(entry) => {
-                let is_open = ui.keep(("open", at), || Value::new(false));
-                menu_button(
-                    ui,
-                    entry,
-                    Icon::CHEVRON_DOWN,
-                    &is_open,
-                    slot,
-                    Place::Entry(at),
-                );
-            }
-            Entry::Content(content, _) => {
-                ui.stack()
-                    .on_focus(move |this, inside, _| {
-                        if inside {
-                            this.state.focused.set(Some(Place::Content(at)));
-                        }
-                    })
-                    .show(|ui| ui.insert(content));
-            }
-            Entry::Separator => {}
-        });
+        measured(ui, slot, this.set.axes())
+            .key(at)
+            .show(|ui| match entry {
+                Entry::Item { item, has_title } => {
+                    let button = item_button(ui, item, *has_title);
+                    focus_stop(button, &slot.element, Place::Entry(at));
+                }
+                Entry::Menu(entry) => {
+                    let is_open = ui.keep(("open", at), || Value::new(false));
+                    menu_button(
+                        ui,
+                        entry,
+                        Icon::CHEVRON_DOWN,
+                        &is_open,
+                        slot,
+                        Place::Entry(at),
+                    );
+                }
+                Entry::Content(content, _) => {
+                    ui.stack()
+                        .on_focus(move |this, inside, _| {
+                            if inside {
+                                this.state.focused.set(Some(Place::Content(at)));
+                            }
+                        })
+                        .show(|ui| ui.insert(content));
+                }
+                Entry::Separator => {}
+            });
     }
     if shown.has_more {
         let more = this.more(&shown);
         let state = &this.state;
-        measured(ui, &state.more).key("more").show(|ui| {
-            menu_button(
-                ui,
-                &more,
-                Icon::ELLIPSIS,
-                &state.is_open,
-                &state.more,
-                Place::More,
-            );
-        });
+        measured(ui, &state.more, this.set.axes())
+            .key("more")
+            .show(|ui| {
+                menu_button(
+                    ui,
+                    &more,
+                    Icon::ELLIPSIS,
+                    &state.is_open,
+                    &state.more,
+                    Place::More,
+                );
+            });
     }
 }
 impl Scope {
@@ -428,9 +457,10 @@ impl Scope {
 fn measured<'u, 'a>(
     ui: &'u mut Ui<'a, Scope>,
     slot: &Slot,
+    axes: ScrollAxes,
 ) -> Element<'u, Ui<'a, Scope>, kinds::Scroll> {
     ui.scroll()
-        .axes(ScrollAxes::Horizontal)
+        .axes(axes)
         .bars(ScrollBars::None)
         .scroll_handle(&slot.handle)
         .accessibility_role(Role::Container)
@@ -507,8 +537,13 @@ fn menu_button(
     let (by_click, by_key) = (is_open.clone(), is_open.clone());
     focus_stop(button, &slot.element, place)
         .on_click(move |_, _| by_click.toggle())
-        .on_key(move |_, e, cx| {
-            if e.key == Key::Down && e.modifiers == crate::Modifiers::default() {
+        .on_key(move |this, e, cx| {
+            let open = if this.set.vertical {
+                Key::Right
+            } else {
+                Key::Down
+            };
+            if e.key == open && e.modifiers == crate::Modifiers::default() {
                 by_key.set(true);
                 cx.prevent_default();
             }

@@ -11,6 +11,9 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Changed
 
+- Reuse glyph positions and copy cached glyphs on a clear background. Updating all 400 labels on the
+  [M5 Max benchmark](docs/performance/frames-0.3.md#changing-400-labels-on-axiom) takes 36% fewer CPU instructions.
+
 - **Breaking:** a view creates its elements once, in `View::build`. A `Value`, a `ListValue` or a computed value updates
   the elements that follow it. In 0.2, `View::view` ran again after each change.
 - **Breaking:** a change of a plain field needs `cx.notify()`. Debug builds warn if it is missing.
@@ -32,6 +35,11 @@ Version 0.3 has another way to describe a view, so an application has to change 
 - `rxui dev` keeps the focus, scroll offsets, popups and docks of all windows, and handlers of entities get the new code.
 
 ### Added
+
+- [Desktop wgpu viewports](docs/images.md#a-wgpu-viewport-inside-a-desktop-window) with `Image::from_wgpu`.
+  An application can keep native Metal or CPU rendering. `Rendering::wgpu_device` shares the host device when available.
+- `ui.grid(columns)` and `ui.divider()`, vertical toolbars and reorderable table columns.
+- `Canvas::offscreen_line` for editors, `TestUi::clipped_controls` and inspector navigation with F6 and Escape.
 
 - `rxui new` creates a desktop application with a test. `rxui bundle` builds a local release for the current system.
 - `App::run_window` opens a single view. `App::state_dir` finds the directory for saved application state.
@@ -81,7 +89,7 @@ Version 0.3 has another way to describe a view, so an application has to change 
 ### Removed
 
 - The crates `rxui-draw` and `rxui-host`. Programs that use the painter alone stay on `rxui-draw` 0.2.
-- `grid`, themes for a part of a window, pinch gestures and sequences of keys.
+- Themes for a part of a window, pinch gestures and sequences of keys.
 - The features `layout`, `rendering`, `tasks` and `gles`.
 
 ## [0.2.0] - 2026-12-24

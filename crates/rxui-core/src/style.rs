@@ -286,6 +286,8 @@ pub(crate) struct LayoutStyle {
     pub align_self: [u32; 2],
     /// Row height of a virtual list, or the room between the lines of a wrap container.
     pub row_height: f32,
+    /// Columns in a grid. Zero lets a wrap choose line breaks.
+    pub columns: u32,
     /// Size of the canvas of `ui.scaled`.
     pub canvas: [f32; 2],
     pub font_size: f32,
@@ -435,6 +437,7 @@ impl Style {
             justify: 0,
             align_self: [0; 2],
             row_height: 0.,
+            columns: 0,
             canvas: [0.; 2],
             font_size: theme::BODY.0,
             line_height: 1.4,
