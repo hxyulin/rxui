@@ -45,6 +45,7 @@ mod heights;
 mod history;
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
 mod host;
+mod hot;
 mod hover;
 mod icon;
 mod image;

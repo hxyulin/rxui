@@ -6,17 +6,18 @@ and 0.3 does not have yet. All paths of code are on the branch `main`, and
 
 ## Tools
 
-They are [designed](design-0.3-tools.md) and not built. Each of them comes back with its feature.
+They are [designed](design-0.3-tools.md) and not built. Each of them comes back with its feature. [Hot
+reload](hot-reload.md) is back, except for edits without a compiler. Those wait for the macro `ui!`.
 
 | Tool | Code on `main` | What can move |
 | --- | --- | --- |
 | Inspector in the window (`devtools`) | `crates/rxui/src/inspector.rs`, `inspector_panel.rs`, `inspector_panel/`, `inspection.rs`, with `inspector_tests.rs` and `inspection_tests.rs` | The questions it answers. The panel is a view of 0.2 |
 | Connection for the command (`devtools`) | `crates/rxui/src/native/devtools.rs`, `native/devtools/`, `tests/native_devtools.rs` | Protocol, sessions and server, almost unchanged |
-| Hot reload (`hot-reload`) | `crates/rxui/src/native/hot_reload.rs` | Loading changed code. Building a view again is new |
 | Cost of the inspector | `crates/rxui/benches/inspector.rs` | The question |
 
-`crates/rxui-cli` is still in the workspace, with its version 0.2.0. It compiles alone and its tests run. It works with
-applications that use RXUI 0.2, and an application with 0.3 has nothing that it can connect to.
+`crates/rxui-cli` is still in the workspace, with its version 0.2.0. It compiles alone and its tests run. `rxui dev`
+works with applications that use RXUI 0.3. The other commands work with 0.2, and an application with 0.3 has
+nothing that they can connect to.
 
 ## Systems
 
@@ -50,7 +51,7 @@ both crates or beside the others of its topic. "Missing" is described below the 
 | Windows and system | 51 | Covered on macOS and Linux | Requests go through `WindowHandle` and `Cx` | | Windows |
 | Browser | 22 | Covered, with the browser check | | | |
 | Helper for tests | 12 | Covered | | | A search for controls that no scrolling can show |
-| Inspector, connection, hot reload | 54 | | | | The [tools](#tools) |
+| Inspector, connection, hot reload | 54 | Hot reload covered | | | The [tools](#tools) |
 
 The comparison found three mistakes, which are corrected:
 
@@ -71,5 +72,5 @@ What is missing, and not designed on another page:
 
 ## Documents
 
-- `inspector.md`, `devtools-cli.md` and `hot-reload.md` describe 0.2 until the [tools](#tools) move.
+- `inspector.md` and `devtools-cli.md` describe 0.2 until the [tools](#tools) move.
 - The README has no comparison with other frameworks. Nobody measured one with 0.3.

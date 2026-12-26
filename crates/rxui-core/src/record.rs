@@ -2,6 +2,8 @@
 //!
 //! A run first fills a [`Recorder`]. Only then the elements are compared and changed. So a panic
 //! in the middle of a run leaves everything as it was.
+#[cfg(feature = "hot-reload")]
+use crate::hot;
 use crate::{
     access::{Access, Checked},
     animation::Motion,
@@ -334,6 +336,11 @@ pub(crate) struct State {
     id: KeyId,
     value: Rc<dyn Any>,
 }
+/// Names the lines of the controls among the states of a part. They are the last one.
+#[cfg(feature = "hot-reload")]
+fn lines_id() -> KeyId {
+    KeyId::join("the lines of the controls")
+}
 /// Puts the former values of controls back, unless the run counts.
 #[derive(Default)]
 pub(crate) struct Undo(Vec<Box<dyn FnOnce()>>);
@@ -374,6 +381,8 @@ struct Kept {
     uses: FxHashMap<KeyId, u32>,
     /// The last key of `keep` that no control has taken yet.
     key: Option<KeyId>,
+    #[cfg(feature = "hot-reload")]
+    lines: hot::Lines,
 }
 impl Kept {
     /// Counts a use, and returns the number of earlier ones.
@@ -438,12 +447,22 @@ pub struct Recorder {
     pub(crate) last_variant: Option<Variant>,
 }
 impl Recorder {
-    pub(crate) fn new(states: Vec<State>, around: Around, home: u16) -> Self {
+    pub(crate) fn new(
+        #[cfg_attr(not(feature = "hot-reload"), allow(unused_mut))] mut states: Vec<State>,
+        around: Around,
+        home: u16,
+    ) -> Self {
+        #[cfg(feature = "hot-reload")]
+        let lines = states.pop_if(|s| s.id == lines_id());
         Self {
             nodes: Vec::new(),
             parent: NO_PARENT,
             kept: RefCell::new(Kept {
                 old: states,
+                #[cfg(feature = "hot-reload")]
+                lines: lines
+                    .and_then(|s| s.value.downcast().ok())
+                    .map_or_else(Default::default, hot::Lines::after),
                 ..Kept::default()
             }),
             hooks: Vec::new(),
@@ -470,6 +489,8 @@ impl Recorder {
             let kept = self.kept.get_mut();
             kept.old.clear();
             kept.index = None;
+            #[cfg(feature = "hot-reload")]
+            kept.lines.forget();
         }
         self.variant = Some(same.unwrap_or_else(|| Rc::new(store(key))));
     }
@@ -528,7 +549,13 @@ impl Recorder {
     }
     /// The states of this run, for the next one.
     pub(crate) fn take_states(&mut self) -> Vec<State> {
-        std::mem::take(&mut self.kept.get_mut().states)
+        let kept = self.kept.get_mut();
+        #[cfg(feature = "hot-reload")]
+        kept.states.extend(kept.lines.take().map(|ids| State {
+            id: lines_id(),
+            value: ids,
+        }));
+        std::mem::take(&mut kept.states)
     }
     #[track_caller]
     pub(crate) fn keep<S: Clone + 'static>(
@@ -571,7 +598,14 @@ impl Recorder {
     ) -> (KeyId, u32) {
         let id = match key {
             Some(key) => KeyId::join((around, kind, 1u8, key)),
-            None => KeyId::join((around, kind, 0u8, line.file(), line.line(), line.column())),
+            None => {
+                #[cfg(feature = "hot-reload")]
+                let group = KeyId::join((around, &kind));
+                let id = KeyId::join((around, kind, 0u8, line.file(), line.line(), line.column()));
+                #[cfg(feature = "hot-reload")]
+                let id = self.kept.get_mut().lines.id(group, id);
+                id
+            }
         };
         let uses = self.kept.get_mut().count(id);
         match uses {

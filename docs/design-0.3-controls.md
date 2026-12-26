@@ -58,8 +58,8 @@ them.
   only for what it reads itself, and not when the control runs again with the same content.
 - **`ui.keep`, `ui.listener` and `ui.content` take `&self`,** so they work inside of `ui.add(...)`.
 
-The place contains the line in the source. If hot reload moves a line, the controls of `ui.add` in it start with
-new state.
+The place contains the line in the source. If an edit moves a line, [hot reload](hot-reload.md) finds the control by
+its order among those of the same type.
 
 | Not chosen | Why |
 | --- | --- |

@@ -135,6 +135,9 @@ pub(crate) struct Home {
     movable: Weak<Inner>,
     /// For the handles of the panel, see [`crate::WindowHandle`].
     place: Rc<Place>,
+    /// The code that built it last, see [`crate::hot::epoch`].
+    #[cfg(feature = "hot-reload")]
+    epoch: u32,
 }
 /// All movables of a store by the number of their queue.
 pub(crate) struct Homes {
@@ -451,6 +454,25 @@ impl Tree {
         self.enter(element, self.layer, self.popup_from(at));
         self.popups.insert(at, popup);
     }
+    /// Does for an element with a new parent in this window what depends on that.
+    #[cfg(feature = "hot-reload")]
+    pub(crate) fn enter_parts(&mut self, root: u32) {
+        let mut all = Vec::new();
+        self.collect(root, &mut all);
+        for e in all {
+            let head = self.heads[e as usize];
+            let look = &self.style(e).look;
+            if head.kind.has_space() || look.grouped != 0 || look.clip != 0 {
+                self.update_spaces_of(e);
+            }
+            if head.flags & flag::LAYOUT != 0 {
+                // It can be at another depth.
+                self.heads[e as usize].flags &= !flag::LAYOUT;
+                self.mark_layout(e);
+            }
+            self.note_children(e);
+        }
+    }
     fn enter_window(&mut self, e: u32) {
         let head = self.heads[e as usize];
         let window = self.window;
@@ -543,7 +565,13 @@ impl Window {
             if let Some(element) = had_focus {
                 self.came_with_focus = Some((element, root));
             }
+            #[cfg(feature = "hot-reload")]
+            self.renew_movable(root, queue);
         } else if self.rebuilding {
+            #[cfg(feature = "hot-reload")]
+            if let Some(home) = self.tree.homes.list.get_mut(&queue) {
+                home.epoch = crate::hot::epoch();
+            }
             self.run_movable(root, queue);
         }
     }
@@ -575,6 +603,8 @@ impl Window {
             versions: self.tree.versions,
             movable: Rc::downgrade(&movable.0),
             place: new_place(queue),
+            #[cfg(feature = "hot-reload")]
+            epoch: crate::hot::epoch(),
         };
         self.tree.homes.list.insert(queue, home);
         let site = self.tree.extra(holder).and_then(|x| x.scope.as_ref());
@@ -583,6 +613,18 @@ impl Window {
         self.tree.need_extra(root).scope = Some(Box::new(scope));
         self.tree.show(root, holder);
         self.run_movable(root, queue);
+    }
+    /// Builds a movable again that had no place when the code was replaced.
+    #[cfg(feature = "hot-reload")]
+    fn renew_movable(&mut self, root: u32, queue: u16) {
+        let now = crate::hot::epoch();
+        let is_old = |home: &&mut Home| home.epoch != now;
+        if let Some(home) = self.tree.homes.list.get_mut(&queue).filter(is_old) {
+            home.epoch = now;
+            let was_rebuilding = std::mem::replace(&mut self.rebuilding, true);
+            self.run_movable(root, queue);
+            self.rebuilding = was_rebuilding;
+        }
     }
     fn run_movable(&mut self, root: u32, queue: u16) {
         let around = std::mem::replace(&mut self.home, queue);

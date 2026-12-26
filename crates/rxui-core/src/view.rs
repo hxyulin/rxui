@@ -9,6 +9,7 @@ use crate::{
     entity::{Cx, Entity, Listener},
     focus::{KeyEvent, RawKeyEvent},
     heights::RowHeight,
+    hot,
     icon::Icon,
     image::{Image, ImageFit},
     input::{Cursor, EventState, On, PointerEvent, WheelEvent},
@@ -823,7 +824,7 @@ pub(crate) fn build<V: View>(view: &Entity<V>) -> Fill {
                 });
             }
         }
-        view.peek(|v| v.build(&mut Ui::new(rec, &view)));
+        view.peek(|v| hot::call(|| v.build(&mut Ui::new(rec, &view))));
     })
 }
 impl<V: 'static, T: 'static> RowUi<'_, V, T> {

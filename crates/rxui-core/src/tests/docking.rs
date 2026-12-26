@@ -640,6 +640,36 @@ fn a_panel_is_built_again_also_if_it_was_hidden_only_between_two_frames() {
     desk.frames(false);
     assert_eq!(take(&log), "build f mount f end f");
 }
+#[cfg(feature = "hot-reload")]
+#[test]
+fn a_dock_and_its_panels_stay_when_all_views_are_built_again() {
+    let log = Log::default();
+    let (dock, _) = dock(&log);
+    let mut desk = Desk::default();
+    let id = desk.open(&Entity::new(Shell(dock.clone())), [600., 400.], 1.);
+    dock.move_panel("c", DockTarget::Window);
+    desk.frames(false);
+    // Panel `a` keeps a click, and a hidden panel has been built before.
+    desk.click(id, "more");
+    desk.click(id, "B");
+    desk.frames(false);
+    let layout = places(&dock);
+    let text = desk.text(id);
+    take(&log);
+    assert_eq!(crate::hot::reload(&mut desk.windows), 0);
+    desk.frames(false);
+    assert_eq!((places(&dock), desk.text(id)), (layout, text));
+    // The panels in sight are built again, and none is mounted or ends.
+    let built = take(&log);
+    let mut names: Vec<_> = built.split(' ').filter(|word| *word != "build").collect();
+    names.sort_unstable();
+    assert_eq!(names, ["b", "c", "d"], "{built}");
+    desk.click(id, "A");
+    desk.frames(false);
+    assert_eq!(take(&log), "build a");
+    assert!(desk.text(id).contains("clicks1"));
+    desk.check_screens("after the edit");
+}
 #[test]
 fn tabs_and_splits_keep_their_panels() {
     let log = Log::default();

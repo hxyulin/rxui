@@ -48,6 +48,8 @@ mod popups;
 mod random;
 mod ranges;
 mod reactions;
+#[cfg(feature = "hot-reload")]
+mod reload;
 mod reuse;
 mod scrolling;
 mod select;

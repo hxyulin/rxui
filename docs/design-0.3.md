@@ -25,7 +25,7 @@ These parts have a page of their own. "Built" means that it works and has tests.
 | [Backends](design-0.3-backends.md) | CPU, Metal and wgpu, and windows on macOS and Linux | Built |
 | [Web](design-0.3-web.md) | Browsers | Built. Not tried with a real screen reader |
 | [Migration](design-0.3-migration.md) | Counts and reasons behind [From 0.2 to 0.3](migrating-to-0.3.md) | |
-| [Tools](design-0.3-tools.md) | Hot reload, inspecting, profiling | Designed |
+| [Tools](design-0.3-tools.md) | Hot reload, inspecting, profiling | Hot reload is built. The inspector is being built |
 | [Other languages](design-0.3-bindings.md) | C++ and Python | Tried |
 | [What is open](design-0.3-open.md) | What 0.2 had and 0.3 does not have yet | |
 
@@ -666,7 +666,7 @@ and no part. A new window size runs neither. All that was missing then is built 
 4. **Core.** Done. Its parts are the [crates](#crates). What 0.2 had and 0.3 lacks is in
    [what is open](design-0.3-open.md).
 5. **Text.** Done. The trimmed copy replaced cosmic-text.
-6. **Examples, inspector and hot reload** move to the new core.
+6. **Examples, documents and hot reload.** Done. The inspector is being built.
 7. **Migration guide**, tried on two real applications, and the release. See [migration](design-0.3-migration.md).
 8. **C++ and Python** packages, marked experimental, in a later 0.3 release.
 

@@ -1,7 +1,7 @@
 //! Compiles changed crates and makes a library of them that the application can load.
 use super::{
     app::App,
-    code::{self, Code},
+    code::{self, Closures, Code, has_closure_of},
     format,
     layout::Layouts,
     objects::{self, Contents, Failure, Object, Prepared, Running, readable},
@@ -25,6 +25,10 @@ pub(super) enum Outcome {
         restarted: Vec<String>,
         /// Trait objects from before the edit still call the old code of these.
         old_methods: Vec<String>,
+        /// Entities from before the edit keep the old handlers that these gave them.
+        old_handlers: Vec<String>,
+        /// How many views and parts panicked and stayed as they were.
+        panicked: u32,
     },
     /// rustc has reported an error.
     DoesNotCompile,
@@ -35,6 +39,7 @@ pub(super) enum Outcome {
 struct Base {
     running: Running,
     known: Known,
+    closures: Closures,
 }
 /// What is known about the object files that run.
 #[derive(Default)]
@@ -66,12 +71,29 @@ impl Known {
                 .collect(),
         })
     }
-    fn merge(&mut self, other: Self) {
+    fn merge(&mut self, mut other: Self) {
+        self.layouts.merge(std::mem::take(&mut other.layouts));
+        self.merge_rest(other);
+    }
+    /// Adds what a patch brought.
+    fn merge_patch(&mut self, mut other: Self, stale: &HashSet<String>) {
+        self.layouts
+            .merge_patch(std::mem::take(&mut other.layouts), stale);
+        self.merge_rest(other);
+    }
+    fn merge_rest(&mut self, other: Self) {
         self.files.extend(other.files);
-        self.layouts.merge(other.layouts);
         self.code.merge(other.code);
         self.values.extend(other.values);
     }
+}
+fn closures(objects: &[Object]) -> Result<Closures, Failure> {
+    let read = |object: &Object| Ok(Closures::read(&Contents::parse(&object.bytes)?));
+    let mut closures = Closures::default();
+    for part in in_parallel(objects, read)? {
+        closures.merge(part);
+    }
+    Ok(closures)
 }
 /// Runs `work` for each item on several threads.
 fn in_parallel<T: Sync, R: Send>(
@@ -133,6 +155,7 @@ impl Patcher {
             Ok(Base {
                 running: Running::read(&read(&path)?)?,
                 known: Known::read(&objects)?,
+                closures: closures(&objects)?,
             })
         };
         Self {
@@ -188,7 +211,24 @@ impl Patcher {
             return Ok(Outcome::Restart(reason));
         }
         let changed = base.known.code.changed(&new.code);
-        let once = code::only_at_start(&objects, &base.running, &changed)?;
+        let closures = closures(&objects)?;
+        // New code cannot use what these captured, or has another closure with their number.
+        let mut stale = HashSet::new();
+        let mut old_handlers = BTreeSet::new();
+        let renumbered = base.closures.changed(&closures);
+        for entry in base.running.entries() {
+            let name = readable(entry);
+            if base.known.layouts.same_captures(&new.layouts, entry)
+                && !renumbered
+                    .iter()
+                    .any(|function| has_closure_of(&name, function))
+            {
+                continue;
+            }
+            stale.insert(entry.to_owned());
+            old_handlers.extend(base.closures.around(&name).map(str::to_owned));
+        }
+        let once = code::only_at_start(&objects, &base.running, &stale, &changed)?;
         if let Some(function) = once.first() {
             return Ok(Outcome::Restart(
                 if base.known.layouts.is_called(function) {
@@ -219,10 +259,11 @@ impl Patcher {
         link_library(main.record.linker(), &link, &prepared, &library)?;
         let path = library.to_string_lossy();
         let bytes = read(&library)?;
-        let first = app.load(&base.running.jump_table(&path, &bytes)?)?;
+        let table = base.running.jump_table(&path, &bytes, &stale)?;
+        let (first, panicked) = app.load(&table)?;
         let restarted = &prepared.restarted;
-        let first = first.wrapping_sub(slide);
-        base.running.add_statics(&bytes, restarted, first)?;
+        let distance = first.wrapping_sub(slide).wrapping_sub(table.first());
+        (base.running).add_patch(&bytes, restarted, &stale, distance)?;
         // It stays loaded without its file.
         let _ = fs::remove_file(&library);
         if !restarted.is_empty() {
@@ -234,10 +275,13 @@ impl Patcher {
         let values = &base.known.values;
         new.values
             .retain(|name, _| restarted.contains(name) || !values.contains_key(name));
-        base.known.merge(new);
+        base.known.merge_patch(new, &stale);
+        base.closures.merge_patch(closures);
         Ok(Outcome::Loaded {
             restarted: restarted.iter().map(|symbol| readable(symbol)).collect(),
             old_methods,
+            old_handlers: old_handlers.into_iter().collect(),
+            panicked,
         })
     }
 }
