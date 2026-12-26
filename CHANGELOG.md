@@ -11,6 +11,9 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Changed
 
+- The [default themes](docs/style.md) distinguish hover, focus, selection and disabled controls.
+  The gallery shows a responsive grid, reorderable table columns and a vertical toolbar.
+
 - Reuse glyph positions and copy cached glyphs on a clear background. Updating all 400 labels on the
   [M5 Max benchmark](docs/performance/frames-0.3.md#changing-400-labels-on-axiom) takes 36% fewer CPU instructions.
 
@@ -35,6 +38,9 @@ Version 0.3 has another way to describe a view, so an application has to change 
 - `rxui dev` keeps the focus, scroll offsets, popups and docks of all windows, and handlers of entities get the new code.
 
 ### Added
+
+- `Canvas::scale_factor()` gives the pixel density of the display. A canvas that uses it draws
+  again on a move to a display with a different density.
 
 - [Desktop wgpu viewports](docs/images.md#a-wgpu-viewport-inside-a-desktop-window) with `Image::from_wgpu`.
   An application can keep native Metal or CPU rendering. `Rendering::wgpu_device` shares the host device when available.
