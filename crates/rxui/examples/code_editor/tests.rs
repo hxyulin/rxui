@@ -1,4 +1,5 @@
 use super::*;
+use crate::sample;
 
 fn open(text: &str) -> TestUi<Editor> {
     let mut t = TestUi::new(Editor::new(text.into()), [600., 400.]);
@@ -101,4 +102,16 @@ fn a_screen_reader_gets_the_visible_lines() {
     let area = t.find(Role::TextArea);
     assert!(area.has_focus && area.name == "Code");
     assert_eq!(t.selected_range(), Some(13..13));
+}
+#[test]
+fn a_finished_letter_loses_the_line_below_it() {
+    let mut t = open("let a = 1;");
+    t.write("b");
+    let plain = t.picture(1.);
+    t.key(Key::Backspace);
+    t.compose("b");
+    let composed = t.picture(1.);
+    t.commit("b");
+    let after = t.picture(1.);
+    assert!(composed.pixels != plain.pixels && after.pixels == plain.pixels);
 }

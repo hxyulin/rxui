@@ -1,5 +1,5 @@
-//! An editor for code that keeps its text itself and draws it on a canvas. The window gives it the
-//! keyboard, input methods, the pointer, scroll bars and screen readers.
+//! A view that keeps a text itself and draws it on a canvas. The window gives it the keyboard,
+//! input methods, the pointer, scroll bars and screen readers.
 use rxui::*;
 use std::{
     cell::{Cell, RefCell},
@@ -14,8 +14,8 @@ const fn font(color: Color) -> TextStyle {
 }
 
 /// The text, and where its lines start. A large editor has a tree here, called a rope.
-struct Document {
-    text: String,
+pub struct Document {
+    pub text: String,
     starts: Vec<usize>,
 }
 impl Document {
@@ -67,8 +67,8 @@ impl Document {
 /// A change that can be taken back: where the new text is, and the old one.
 type Change = (Range<usize>, String);
 
-struct Editor {
-    document: Value<Document>,
+pub struct Editor {
+    pub document: Value<Document>,
     /// Where the selection started, and the caret.
     ends: Value<[usize; 2]>,
     /// What an input method composes, its caret, and what it hides.
@@ -84,7 +84,7 @@ struct Editor {
     pull: Option<Task>,
 }
 impl Editor {
-    fn new(text: String) -> Self {
+    pub fn new(text: String) -> Self {
         Self {
             document: Value::new(Document::new(text)),
             ends: Value::default(),
@@ -98,31 +98,35 @@ impl Editor {
             pull: None,
         }
     }
-
     fn draw(&self, c: &mut Canvas<'_>) {
         let ([left, top], [_, height]) = (self.place.offset(), self.place.area_size());
         let (left, first) = (left as f32, (top / f64::from(LINE)) as usize);
-        let count = (height / LINE) as usize + 2;
+        let last = first + (height / LINE) as usize + 2;
         let (new, new_caret, hidden) = self.composed.get();
         let ([_, caret], selection) = (self.ends.get(), self.selection());
         let mut drawn = self.drawn.borrow_mut();
-        drawn.clear();
-        let zero = c.lay_out(font(theme::TEXT), |out| out.push("0"));
-        self.letter.set(zero.width());
+        let old = std::mem::take(&mut *drawn);
+        (self.letter).set(c.lay_out(font(theme::TEXT), |out| out.push("0")).width());
         self.document.with(|document| {
-            for number in first..(first + count).min(document.starts.len()) {
+            for number in first..last.min(document.starts.len()) {
                 let range = document.line(number);
                 let y = number as f32 * LINE;
                 let has = |at: usize| range.start <= at && at <= range.end;
                 let composes = !new.is_empty() && has(hidden.start);
-                let line = c.lay_out(font(theme::TEXT), |out| {
-                    if !composes {
-                        return highlight(&document.text[range.clone()], out);
-                    }
-                    highlight(&document.text[range.start..hidden.start], out)?;
-                    out.underline().push(&new)?;
-                    highlight(&document.text[hidden.end.min(range.end)..range.end], out)
-                });
+                let text = &document.text[range.clone()];
+                // Most lines are those of the last drawing.
+                let known = old.iter().find(|l| l.0 == number && l.1.text() == text);
+                let line = match known.filter(|_| !composes) {
+                    Some((_, line)) => line.clone(),
+                    None => c.lay_out(font(theme::TEXT), |out| {
+                        if !composes {
+                            return highlight(text, out);
+                        }
+                        highlight(&document.text[range.start..hidden.start], out)?;
+                        out.underline().push(&new)?;
+                        highlight(&document.text[hidden.end.min(range.end)..range.end], out)
+                    }),
+                };
                 let is_selected = selection.start <= range.end && selection.end > range.start;
                 if is_selected && new.is_empty() {
                     let inside = |at: usize| at.clamp(range.start, range.end) - range.start;
@@ -135,25 +139,21 @@ impl Editor {
                     }
                 }
                 c.document_line([GUTTER, y], &line, range.start);
-                if self.has_focus.get() && if new.is_empty() { has(caret) } else { composes } {
-                    let shown = if composes {
-                        hidden.start + new_caret
-                    } else {
-                        caret
-                    };
-                    let x = GUTTER + line.x(shown - range.start);
+                let at = if new.is_empty() { caret } else { hidden.start };
+                if self.has_focus.get() && has(at) {
+                    let x = GUTTER + line.x(at - range.start + new_caret);
                     c.fill_rect([x, y, 1.5, LINE], 0., theme::CARET);
                 }
-                drawn.push((number, line));
+                if !composes {
+                    drawn.push((number, line));
+                }
             }
         });
         // The numbers stay at the left.
-        let (top, height) = (first as f32 * LINE, count as f32 * LINE);
-        c.fill_rect([left, top, GUTTER - 8., height], 0., theme::SURFACE);
+        c.fill_rect([left, top as f32, 56., height], 0., theme::SURFACE);
         let style = font(theme::TEXT_MUTED).align(Align::End, Align::Start);
-        for (number, _) in &*drawn {
-            let at = [left + GUTTER - 14., *number as f32 * LINE];
-            c.text(at, number + 1, style);
+        for number in first..last.min(self.document.with(|document| document.starts.len())) {
+            c.text([left + 50., number as f32 * LINE], number + 1, style);
         }
     }
 
@@ -336,9 +336,7 @@ impl Editor {
 }
 /// Writes a line with colors. This looks only at one line, so it knows no comment of several.
 fn highlight(mut rest: &str, out: &mut Out) -> std::fmt::Result {
-    const WORDS: [&str; 9] = [
-        "fn", "let", "mut", "pub", "struct", "impl", "use", "match", "for",
-    ];
+    const WORDS: [&str; 6] = ["fn", "let", "mut", "pub", "struct", "use"];
     while let Some(first) = rest.chars().next() {
         let is_word = |c: char| c.is_alphanumeric() || c == '_';
         let word = rest.find(|c| !is_word(c)).unwrap_or(rest.len());
@@ -382,18 +380,6 @@ impl View for Editor {
     }
 }
 
-fn sample(lines: usize) -> String {
-    let line = |n| format!("    let value_{n} = compute(\"line\", {n}); // the comment of {n}");
-    let lines: Vec<_> = (1..=lines).map(line).collect();
-    lines.join("\n")
-}
-fn main() -> Result<(), AppError> {
-    App::new("org.example.code-editor").run(|cx| {
-        let editor = Entity::new(Editor::new(sample(100_000)));
-        cx.open_window(WindowOptions::new("Code").size([900., 600.]), &editor);
-    })
-}
-
 #[cfg(test)]
-#[path = "code_editor/tests.rs"]
+#[path = "tests.rs"]
 mod tests;

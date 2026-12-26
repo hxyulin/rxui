@@ -242,6 +242,53 @@ const cases = [
     await t.press("!");
     await t.expect("first漢字!", "second", 0);
   }],
+  ["an element keeps its text itself", async (t) => {
+    const input = await t.page.context().newCDPSession(t.page);
+    const compose = (text, rest = {}) => input.send("Input.imeSetComposition",
+      { text, selectionStart: text.length, selectionEnd: text.length, ...rest });
+    const code = async (expected) => {
+      await t.pause(50);
+      equal("text", await t.run(() => page.code()), expected);
+    };
+    // What an input method can read.
+    const field = () => t.run(() => {
+      const { value, selectionStart, selectionEnd } = document.activeElement;
+      return [value, selectionStart, selectionEnd];
+    });
+    await t.click(9, 300);
+    await t.holder("rxui-rxui-field");
+    equal("field", await field(), ["let a = 1;", 10, 10]);
+    await t.press("Enter", "b", "Tab", "e", "Backspace", "ArrowLeft");
+    await code("let a = 1;\nb    \nend");
+    equal("field", await field(), ["b    ", 4, 4]);
+    // The text is only in the document at the end.
+    await compose("か");
+    await compose("かん");
+    await code("let a = 1;\nb    \nend");
+    await input.send("Input.insertText", { text: "漢" });
+    await code("let a = 1;\nb   漢 \nend");
+    // A corrected word, and one that is composed again.
+    await t.press("Home");
+    await t.pause(50);
+    await t.run(() => {
+      const field = document.activeElement;
+      field.setRangeText("bee", 0, 1, "end");
+      field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    });
+    await code("let a = 1;\nbee   漢 \nend");
+    await compose("wasp", { replacementStart: 0, replacementEnd: 3 });
+    await input.send("Input.insertText", { text: "wasp" });
+    await code("let a = 1;\nwasp   漢 \nend");
+    // Without keys, as from a software keyboard.
+    await t.page.keyboard.insertText("字");
+    await code("let a = 1;\nwasp字   漢 \nend");
+    await t.press("Shift+Home", "ControlOrMeta+x", "ArrowDown", "ControlOrMeta+v");
+    await code("let a = 1;\n   漢 \nwasp字end");
+    await t.press("ControlOrMeta+z", "ControlOrMeta+z");
+    await code("let a = 1;\nwasp字   漢 \nend");
+    const [area] = (await t.tree()).filter((node) => node.role === "textbox");
+    equal("name", area.name, "Code");
+  }, { view: "code" }],
   ["the wheel scrolls the list, and then the page", async (t) => {
     await t.move(LIST);
     const list = { x: 10, y: 140, width: 300, height: 140 };
