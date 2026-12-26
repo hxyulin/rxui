@@ -34,6 +34,7 @@ mod icons;
 mod idle;
 mod images;
 mod input;
+mod kept;
 mod keys;
 mod layout;
 mod library;

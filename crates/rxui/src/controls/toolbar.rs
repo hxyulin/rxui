@@ -5,7 +5,10 @@ use crate::{
     MenuItem, Role, ScrollAxes, ScrollBars, ScrollHandle, StandardText, Ui, Value, derive, kinds,
     theme,
 };
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 const GAP: f32 = 2.;
 const PADDING: f32 = 4.;
@@ -26,6 +29,16 @@ enum Entry {
     /// With what stands for it in the menu, if it can go there.
     Content(Content, Option<MenuEntry>),
     Separator,
+}
+impl Entry {
+    /// What decides about the width of a button.
+    fn title(&self) -> &str {
+        match self {
+            Self::Item { item, .. } => item.title(),
+            Self::Menu(menu) => menu.title(),
+            Self::Content(..) | Self::Separator => "",
+        }
+    }
 }
 /// Shows the items that `f` adds, which are the same as those of a [`Menu`]. Where the room ends, the
 /// last ones go into a menu "More".
@@ -255,7 +268,16 @@ impl<V: 'static> Control<V> for Toolbar {
         let state = ui.keep("state", BarState::default);
         let slots = self.entries.iter().enumerate();
         // The number of entries can change, so each has its own state.
-        let slots = slots.map(|(at, _)| ui.keep(("slot", at), Slot::default));
+        let slots = slots.map(|(at, entry)| {
+            let kept = ui.keep(("slot", at), Rc::<RefCell<(String, Slot)>>::default);
+            let (title, slot) = &mut *kept.borrow_mut();
+            if title != entry.title() {
+                // In the menu, nothing measures it again.
+                slot.handle = ScrollHandle::new();
+                entry.title().clone_into(title);
+            }
+            slot.clone()
+        });
         let slots: Rc<Vec<Slot>> = Rc::new(slots.collect());
         let shapes = self.entries.iter().map(|entry| match entry {
             Entry::Item { .. } | Entry::Menu(_) | Entry::Content(_, Some(_)) => Shape::Movable,

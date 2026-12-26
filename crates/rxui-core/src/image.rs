@@ -36,6 +36,10 @@ use std::{
 #[derive(Clone)]
 pub struct Image(Arc<Data>);
 struct Data {
+    #[cfg_attr(
+        not(any(target_os = "macos", feature = "wgpu")),
+        allow(dead_code, reason = "only textures need it")
+    )]
     id: u64,
     size: [u32; 2],
     /// Premultiplied sRGB, as red, green, blue and alpha.
@@ -130,6 +134,10 @@ impl Image {
         })
     }
     /// Differs from that of all other images.
+    #[cfg_attr(
+        not(any(target_os = "macos", feature = "wgpu")),
+        allow(dead_code, reason = "only textures need it")
+    )]
     pub(crate) fn id(&self) -> u64 {
         self.0.id
     }

@@ -19,10 +19,12 @@ pub fn wheel_distance(delta: [f64; 2], mode: u32, page: [f64; 2]) -> [f32; 2] {
     [0, 1].map(|a| (delta[a] * step[a]) as f32)
 }
 /// The buttons in `MouseEvent.buttons`, with their bits.
-pub const BUTTONS: [(u16, PointerButton); 3] = [
+pub const BUTTONS: [(u16, PointerButton); 5] = [
     (1, PointerButton::Primary),
     (2, PointerButton::Secondary),
     (4, PointerButton::Middle),
+    (8, PointerButton::Back),
+    (16, PointerButton::Forward),
 ];
 
 /// Whether an input method uses the key. Safari tells it only by the number 229 for the key that
