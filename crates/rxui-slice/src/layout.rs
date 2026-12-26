@@ -5,8 +5,9 @@ use crate::{
     scene::Color,
     spaces::space_flag,
     style::{Align, Justify, LayoutStyle, Length},
-    text::{Fit, RichText, TextEngine},
+    text::{Fit, FontStyle, RichText, TextEngine},
     tree::{Fitted, Kind, Link, NEAR, NONE, Tree, flag},
+    words::Words,
 };
 use std::cell::Cell;
 
@@ -15,6 +16,27 @@ mod wrap;
 /// The width of an input without another one. Its text does not decide it.
 const INPUT_WIDTH: f32 = 160.;
 
+/// The size of a text with styles of its own.
+#[cold]
+fn measure_rich(
+    engine: &mut dyn TextEngine,
+    words: &Words,
+    style: FontStyle,
+    fit: Fit,
+) -> [f32; 2] {
+    let text = words.as_str();
+    let (spans, style, _) = simplify(text, words.spans(), style);
+    if spans.is_empty() {
+        return engine.measure(text, &style, fit);
+    }
+    engine.measure_rich(&RichText {
+        text,
+        spans,
+        style,
+        fit,
+        share: None,
+    })
+}
 /// Which children of a container fill an axis.
 #[derive(Clone, Copy, PartialEq)]
 enum Filling {
@@ -443,23 +465,9 @@ impl Tree {
             self.shaped += 1;
             let text_style = style.text();
             let words = &self.texts[e as usize];
-            let (words, spans) = (words.as_str(), words.spans());
-            let (spans, text_style) = match spans.is_empty() {
-                true => (spans, text_style),
-                false => {
-                    let (spans, style, _) = simplify(words, spans, text_style);
-                    (spans, style)
-                }
-            };
-            content = match spans.is_empty() {
-                true => text.measure(words, &text_style, fit),
-                false => text.measure_rich(&RichText {
-                    text: words,
-                    spans,
-                    style: text_style,
-                    fit,
-                    share: None,
-                }),
+            content = match words.is_rich() {
+                false => text.measure(words.as_str(), &text_style, fit),
+                true => measure_rich(text, words, text_style, fit),
             };
             content[0] = content[0].min(room);
         }

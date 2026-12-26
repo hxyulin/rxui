@@ -182,6 +182,27 @@ cx.set_menus(MenuBar::standard().menu(file));
 - `TestUi::choose_menu` chooses an item by its title.
 - An item that is disabled does not take its key from the elements.
 
+### Texts of RXUI
+
+RXUI has 22 texts of its own, such as "More", "Dismiss", "No results", "Quit {name}" and "Undo". They are English. An
+application gives others once:
+
+```rust,ignore
+App::new("org.example.editor").texts(|text| match text {
+    StandardText::More => "Mehr",
+    StandardText::Quit => "{name} beenden",
+    text => text.english(),
+});
+```
+
+- `cx.set_texts(..)` does the same later, for example after a change of the language. Controls on the screen and the
+  menu bar follow.
+- `{name}` stands for the name of the application.
+- `StandardText::ALL` has all of them, for a test that none was forgotten.
+- An own control can show one: `ui.label(StandardText::More)`.
+
+The names of keys in shortcuts, such as "Ctrl", stay English.
+
 The Dock and the end of a session call `applicationShouldTerminate:`. winit 0.30 has no such method, so the
 host adds it to the class of its delegate.
 

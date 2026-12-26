@@ -20,7 +20,8 @@ These parts have a page of their own. "Built" means that it works in the slice a
 | [Canvas](design-0.3-canvas.md) | Own drawing and charts | Built |
 | [Video](design-0.3-video.md) | Pictures of hardware decoders without a copy | Built |
 | [Host input](design-0.3-host-input.md) | Pointer lock, raw keys, fullscreen | Built |
-| [Docking](design-0.3-docking.md) | Live panels that move between windows | Built, on macOS not tried in a visible window |
+| [Docking](design-0.3-docking.md) | Live panels that move between windows | Built, on macOS not tried in a visible window. The ready-made control for it is being built |
+| Images | Pictures from a file or from memory, as an element and in a canvas | Being built |
 | [Backends](design-0.3-backends.md) | CPU, Metal and wgpu, and windows on macOS and Linux | Built |
 | [Web](design-0.3-web.md) | Browsers | Built, without accessibility |
 | [Migration](design-0.3-migration.md) | Moving an application from 0.2 | Proposal |
@@ -54,10 +55,10 @@ The slice needs this for a frame without a window, from the changed value to the
 
 | Test | Target | CPU | Metal | wgpu |
 | --- | ---: | ---: | ---: | ---: |
-| One of 400 labels changes | 0.5 | 0.06 | 0.31 | 0.64 |
-| One of 25,600 labels changes | 0.6 | 0.39 | 0.31 | 0.64 |
-| All 400 labels change | 3 | 5.43 | 2.04 | 2.36 |
-| One of 400 labels changes its size | 0.6 | 0.20 | 0.37 | 0.69 |
+| One of 400 labels changes | 0.5 | 0.06 | 0.31 | 0.68 |
+| One of 25,600 labels changes | 0.6 | 0.42 | 0.31 | 0.63 |
+| All 400 labels change | 3 | 4.46 | 1.90 | 2.27 |
+| One of 400 labels changes its size | 0.6 | 0.18 | 0.37 | 0.73 |
 | A video frame below a HUD that did not change, without the upload | 0.6 | 0.03 | 0.32 | 0.49 |
 
 Metal meets all targets. The CPU does not when all labels change. wgpu itself needs more than the targets for one
@@ -65,24 +66,24 @@ label on macOS. On Linux it meets them, see [backends](design-0.3-backends.md).
 
 | Other tests | CPU | Metal | wgpu |
 | --- | ---: | ---: | ---: |
-| One of 25,600 labels changes its size | 0.20 | 0.37 | 0.69 |
-| One key in a text input | 0.08 | 0.33 | 0.65 |
-| One arrow key in an open combobox | 0.14 | 0.33 | 0.66 |
-| One key in the filter of 10,000 rows | 2.97 | 2.25 | 2.56 |
-| Insert or remove a row in an `each` with 10,000 rows | 3.90 | 4.17 | 4.34 |
-| A list scrolls by 8 pixels | 3.29 | 0.33 | 0.65 |
-| One number in the dashboard | 0.07 | 0.32 | 0.64 |
-| Creating the dashboard again | 3.23 | 3.38 | 3.74 |
+| One of 25,600 labels changes its size | 0.18 | 0.36 | 0.69 |
+| One key in a text input | 0.08 | 0.33 | 0.66 |
+| One arrow key in an open combobox | 0.13 | 0.33 | 0.67 |
+| One key in the filter of 10,000 rows | 2.82 | 2.21 | 2.53 |
+| Insert or remove a row in an `each` with 10,000 rows | 3.90 | 4.20 | 4.45 |
+| A list scrolls by 8 pixels | 3.16 | 0.35 | 0.70 |
+| One number in the dashboard | 0.06 | 0.33 | 0.64 |
+| Creating the dashboard again | 3.11 | 3.36 | 3.88 |
 
 The core alone, with a stand-in for text and without a backend, in thousands of instructions:
 
 | | 400 labels | 25,600 labels |
 | --- | ---: | ---: |
-| Create | 1,682 | 86,869 |
+| Create | 1,681 | 86,640 |
 | One label changes | 9.9 | 10.6 |
-| One label changes its size | 25.5 | 25.6 |
-| All labels change | 696 | 55,880 |
-| All labels change their size | 1,150 | 49,265 |
+| One label changes its size | 25.6 | 25.7 |
+| All labels change | 694 | 55,780 |
+| All labels change their size | 1,160 | 50,052 |
 
 A row needs 454 bytes of heap with 25,600 rows, and 466 with 6,400. Creating 6,400 rows costs 27 million.
 The dashboard takes one GPU draw when it is drawn completely. The examples `whole_frame`, `core_cost` and
@@ -363,8 +364,8 @@ take it. So a separator in a menu is as wide as the widest item, and does not ma
 
 ### Containers
 
-`row`, `column`, `stack`, `block`, `scroll`, `list`, `scaled`, and overlays that are placed next to an anchor. `wrap`
-and `grid` with fixed, fit and weighted tracks are not built yet.
+`row`, `column`, `wrap`, `stack`, `block`, `scroll`, `list`, `scaled`, popups next to an anchor, and overlays in the
+window. `grid` with fixed, fit and weighted tracks is not built yet.
 
 ### What this replaces
 
@@ -383,7 +384,7 @@ The controls, the examples and one large dashboard application use these parts o
 | Alignment, `SPACE_BETWEEN`, baselines | about 150 | The same, with our own types |
 | Automatic margins | 15 | `spacer()`, or alignment of the child |
 | `absolute` with insets | 43 | A child of `stack` with an alignment and an offset |
-| `wrap` | 15 | A container, not built yet |
+| `wrap` | 15 | `ui.wrap()` |
 
 Nothing in this list needs CSS rules. Not supported: percentages of a parent that fits its
 content, shrinking by factor, reversed directions, and named grid areas.

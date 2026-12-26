@@ -187,6 +187,7 @@ impl Window {
     pub(super) fn hears_click(&self, e: u32) -> bool {
         self.hears(e, On::Click)
     }
+    #[inline]
     pub(super) fn hears(&self, e: u32, on: On) -> bool {
         let extra = self.tree.extra(e);
         extra.is_some_and(|x| x.listeners.iter().any(|l| l.on == on))

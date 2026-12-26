@@ -69,6 +69,9 @@ RXUI reserves the first 64 entries of the table for itself. A missing own color 
 debug builds name its number. A library of controls does not take numbers, because two libraries could
 take the same one. It takes a `Color` as an argument.
 
+`theme::ACCENT.with_alpha(0.3)` is a paler color that still follows the theme. The number is a share of the alpha that
+the theme gives, and has 128 steps. What is disabled replaces only `theme::ACCENT` itself, and not a paler one.
+
 **Cost:** 16 bytes for each color and window. A new theme writes this table and nothing else.
 
 ## Sizes and density
@@ -174,7 +177,7 @@ The sizes come from the theme of the application, also in a window with a theme 
 
 ```rust,ignore
 App::new()
-    .themes(Themes { light, dark, high_contrast })
+    .themes(Themes::new(light, dark).with_high_contrast(high_contrast))
     .density(Density::Compact);
 
 // In a listener:
@@ -190,7 +193,7 @@ Without a choice, the theme follows the system: light, dark or high contrast. A 
 dark theme. On Linux, the first window waits for the answer for 100 ms at most. With `theme_mode(ThemeMode::Dark)`,
 RXUI does not ask.
 
-`Themes::default()` has the three presets of 0.2. `Theme::generate(seed)` makes a theme from an accent
+`Themes::default()` has the three presets of 0.2, and `Themes::new(light, dark)` keeps the one with high contrast. `Theme::generate(seed)` makes a theme from an accent
 color, as in 0.2. `with_color`, `with_size` and `with_shadow` replace single values. RXUI does not follow the accent
 color of the system.
 

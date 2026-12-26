@@ -292,11 +292,13 @@ Several styles in one text: `out.bold().push(..)`, `out.color(c)`, `out.monospac
 
 | Entry | Meaning |
 | --- | --- |
-| `Color::hex(0xff8800)`, `Color::rgb(r, g, b)`, `Color::rgba(r, g, b, a)`, `.with_alpha(f)` | An own color, with numbers from 0 to 255. `with_alpha` takes 0 to 1, and not a color of the theme |
+| `Color::hex(0xff8800)`, `Color::rgb(r, g, b)`, `Color::rgba(r, g, b, a)` | An own color, with numbers from 0 to 255 |
+| `color.with_alpha(0.5)` | Also for a color of the theme, which it still follows |
 | `Color::NONE` | Nothing is drawn |
 | `theme::SURFACE`, `theme::TEXT_MUTED`, `theme::SUCCESS`, … | Colors of the theme. They follow light and dark |
 | `theme::ROW_HEIGHT`, `theme::CAPTION`, … | Sizes of the theme. They follow the density |
 | `Theme::light()`, `Theme::dark()`, `.with_color(name, color)`, `.with_size(..)`, `.with_own_colors([..])` | Own themes. `theme::own_color(0)` is the first own color |
+| `Themes::new(light, dark)`, `.with_high_contrast(theme)` | For `App::themes` and `cx.set_themes` |
 | `cx.set_theme_mode(ThemeMode::Dark)`, `cx.set_density(Density::Compact)` | From a listener. The modes are `System`, `Light`, `Dark` and `HighContrast` |
 
 [Style](design-0.3-style.md) has the full lists.
@@ -419,6 +421,7 @@ A template runs once, so `let color = self.color.get()` in it gives all rows the
 | `.select(&row)`, `.set(Option<RowId>)`, `.clear()` | |
 | `.derive(\|id\| ..)` | A `Derived` that follows. The function gets the `Option<RowId>` itself, not a reference |
 | `MultiSelection` | Several rows, with Shift and Command |
+| `ui.selectable_by(\|row\| !row.is_heading)` | In the template of the rows: the user can choose only these. `.selectable_by(..)` of a table and a tree does the same |
 
 A removed row does not stay selected.
 
@@ -494,6 +497,7 @@ ui.dialog(&self.review, |this, review, ui| { .. });
 
 | Entry | Meaning |
 | --- | --- |
+| `ui.overlay(\|this, ui\| ..)` | Above all of the window, also above dialogs. `align_self` and `margin` place it. See [Dialogs](design-0.3-dialogs.md#overlays) |
 | `ui.popup(&open, \|this, ui\| ..)` | Shows the content next to **the element before it**, while the `Value<bool>` is true |
 | `.side(Side)`, `.align(Align)`, `.distance(n)`, `.match_width()` | Its place. If there is no room, it takes the other side |
 | `ui.hover_card(\|this, ui\| ..)` | The same while the pointer is on the element before it |
@@ -559,13 +563,14 @@ Labels, buttons, inputs, lists and dialogs are known to screen readers without w
 | `accessibility_controls(&reference)`, `_labelled_by(&reference)` | | |
 | `accessibility_items(\|this, items\| ..)` | | Parts of a canvas: `items.add(id, role, rect).label(..)` |
 | `on_accessibility_press`, `on_accessibility_change` | | `\|this, id: u32, cx\|`, `\|this, value: f32, cx\|` |
+| `on_accessibility_expand` | | `\|this, is_open: bool, cx\|`. Without it, the element gets a click |
 
 ## Application and windows
 
 | Entry | Meaning |
 | --- | --- |
 | `App::new(id).run(\|cx\| ..)` | Starts the application |
-| `.icon`, `.font`, `.font_file`, `.font_family`, `.system_fonts`, `.shortcuts`, `.themes`, `.theme_mode`, `.density`, `.rendering`, `.keep_running` | Settings of `App`. See [Application](design-0.3-app.md#what-belongs-to-app) |
+| `.icon`, `.font`, `.font_file`, `.font_family`, `.system_fonts`, `.shortcuts`, `.texts`, `.themes`, `.theme_mode`, `.density`, `.rendering`, `.keep_running` | Settings of `App`. See [Application](design-0.3-app.md#what-belongs-to-app) |
 | `cx.open_window(options, &entity)` | Opens a window. Returns a `WindowHandle` |
 | `WindowOptions::new(title)` | The title can be a `&Value`. `size`, `min_size`, `max_size`, `background`, `fullscreen`, `resizable`, `frame`, `always_on_top`, `saved_as(name)`, `theme`, `video` |
 | `cx.window()` | The `WindowHandle` of this listener. `None` if no window shows the view, as in a message from another thread |
@@ -599,6 +604,8 @@ To ask before a window closes or the application quits, a view adds
 | `command.hint()` | The key as a text, for a label |
 | `cx.set_menus(MenuBar::standard().menu(Menu::new("View").item(MenuItem::command(&zoom))))` | The menu bar of macOS |
 | `MenuItem::new(title).on_click(listener)` | An item without a command |
+| `Menu::new("View").heading("Panels")` | A heading above the next items |
+| `cx.set_texts(\|text\| ..)`, `App::texts(..)` | Own texts for "More", "Dismiss" and the standard menus. See [Texts of RXUI](design-0.3-app.md#texts-of-rxui) |
 | `.checked(&value)`, `.disabled(&value)`, `.icon(Icon::SAVE)` | Of an item. The first two also take a `bool`. Only menus in the window and toolbars show the icon |
 | `menu.entries()`, `item.choose(cx)` and others | To show a menu in an own control |
 
@@ -654,7 +661,9 @@ screen readers need the role too: `t.click((Role::TextInput, "Search"))`, `t.cli
 | `cx.on_change` in `on_mount` | It runs once more for each time the view was shown. Warning in debug builds | `Entity::new_with` |
 | `border_color` without `border` | No border. Warning in debug builds | Set both |
 | An element between a popup and its button | The popup is at the wrong element | Write the popup right after its button |
-| `on_command`, `on_shortcut` or `on_key` on an element inside of the view | Nothing happens while nothing has the focus | Put it on the outermost element of the view |
+| `on_command`, `on_shortcut` or `on_key` on an element inside of the view | Nothing happens while nothing has the focus. Warning in debug builds for a command | Put it on the outermost element of the view, or give the focus to something inside with `cx.focus` |
+| `.on_click(Self::save)` for `fn save(&self, ..)` | "Type mismatch in function arguments", because a listener gets `&mut self` | `.on_click(\|this, cx\| this.save(cx))` |
+| A listener inside of the function for a `tree` or a `table` | "Type annotations needed". Rust does not know the view there | Name it: `\|this: &mut Self, row, cx\|` |
 | `offset` outside a `stack` | Nothing. Warning in debug builds | `translate`, or a `stack` |
 | `focusable(true)` with `on_click` | Space and Enter do nothing. Warning in debug builds | `pressable()` |
 | `ui.row();` without `.show(..)` | Nothing. Warning in debug builds | `ui.row().show(\|ui\| ..)` |
@@ -697,11 +706,11 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | Tabs, disclosure | `tabs(&page).tab(Page::Log, "Log")`, `disclosure(&open, "Advanced")` |
 | Split | `split_row(&position, first, second)`, `split_column(..)` |
 | Table | `table(&rows, 22.).column(key, "Name", Width::fill(80.), \|_, row, out\| ..).sort(&sort).selection(&selection)` |
-| Tree | `tree(&state, \|ui\| ..).selection(&selection)`, with `TreeState::new(&nodes, key, parent)` |
+| Tree | `tree(&state, \|ui\| ..).selection(&selection)`, with `TreeState::new(&nodes, key, parent)`. `nodes` can be a derived list |
 | Menu | `menu(&is_open, &menu)`, `context_menu(&at, &menu)` with a `Value<Option<[f32; 2]>>` |
-| Toolbar | `toolbar(\|bar\| { bar.item(item); bar.menu(menu); bar.separator(); bar.content(content); })` |
+| Toolbar | `toolbar(\|bar\| { bar.item(item); bar.labeled_item(item); bar.menu(menu); bar.separator(); bar.content(content); bar.content_or(content, item); })` |
 | Toasts | `toasts(&list)` with `Toast::new("Saved").tone(..).action("Undo", listener).timeout(..)` |
-| Field, callout | `field("Name", \|ui\| ..).error(&mistake)`, `callout(Tone::Danger, "..")` |
+| Field, callout | `field("Name").error(&mistake).show(ui, \|ui\| ..)`, `callout(Tone::Danger, "..")` |
 | Progress, spinner | `progress(&part)`, `spinner()` |
 
 ## Not built yet

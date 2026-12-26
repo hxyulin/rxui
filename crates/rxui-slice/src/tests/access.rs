@@ -1687,3 +1687,33 @@ fn assistive_technology_opens_and_closes_a_node() {
     assert!(t.act(parent, Action::Collapse, None));
     assert!(!state.is_open(&0));
 }
+
+struct Tags(ListValue<&'static str>);
+impl View for Tags {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().show(|ui| {
+            ui.wrap().width(60.).show(|ui| {
+                ui.label("plain");
+            });
+            ui.wrap().width(60.).accessibility_label("Tags").show(|ui| {
+                ui.each(&self.0, |ui| {
+                    ui.text(|_, tag, out| out.push(tag));
+                });
+            });
+        });
+    }
+}
+/// It is as a row: nothing without a name, and a group with one.
+#[test]
+fn a_wrap_container_is_a_group_only_with_a_name() {
+    let tags = ListValue::from(vec!["one", "two", "three"]);
+    let mut t = Test::new(Tags(tags.clone()));
+    t.start();
+    let outline = t.reader().outline();
+    let end = "Label \"plain\"\nGroup \"Tags\"\nLabel \"one\"\nLabel \"two\"\nLabel \"three\"\n";
+    assert!(outline.ends_with(end), "{outline}");
+    assert_eq!(outline.matches("Group").count(), 1, "{outline}");
+    tags.remove(1);
+    t.frame();
+    t.compare_access("one tag less");
+}

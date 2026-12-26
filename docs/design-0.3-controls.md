@@ -322,6 +322,10 @@ ui.list(&self.rows, 28., |ui| ...).selection(&self.chosen);
 - The list is one Tab stop. The row that a key selects scrolls into view.
 - If a selected row goes away, also because a filter hides it, the next one is selected, or the last one. With
   several rows, this happens only when none is left.
+- **Rows that nobody can choose,** such as headings of groups, are named in the template:
+  `ui.selectable_by(|row| !row.is_heading)`. The pointer, the keys, ranges and "select all" skip them. They get no
+  background under the pointer, and assistive technology offers no choice there. Up at the first row that can be
+  chosen shows the headings above it. A selection by the application is not limited.
 - A selected row has a fixed background, unless the template binds a background. The color is `theme::ROW_SELECTED`.
 - Assistive technology learns of a list box with options, and can select a row.
 - Two lists that show different rows of one source need a selection each, because each takes out rows that it
@@ -368,7 +372,7 @@ value. "Keeps" is what `ui.keep` holds.
 | Tabs | `tabs(&page).tab(Page::Log, "Log")` | Only the strip. The content is `ui.switch(&page, ..)` beside it. `.on_close(..)` adds buttons |
 | Disclosure | `disclosure(&open, "Advanced")` | Only the header. The content is `ui.when(..)` below it |
 | Split | `split_row(&position, first, second).min(120., 240.)`, `split_column(..)` | Position in pixels or as a fraction. `on_commit` |
-| Field | `field("Name", \|ui\| { ui.text_input(&self.name); }).help("..").error(&mistake)` | Names and describes the control. `.beside(80.)` puts the label at the left |
+| Field | `field("Name").help("..").error(&mistake).show(ui, \|ui\| { ui.text_input(&self.name); })` | Names and describes the control. `.beside(80.)` puts the label at the left |
 | Callout | `callout(Tone::Danger, "..").title("..").action("Retry", listener)` | `.on_dismiss(..)` adds a button to close it |
 | Progress, spinner | `progress(&part)`, `spinner()` | From 0 to 1. A spinner draws ten times per second |
 | Table | `table(&rows, 22.).column("id", "ID", Width::fixed(80.), \|_, row, out\| ..)` | See [below](#a-table) |
@@ -383,8 +387,8 @@ Some calls differ from the first proposal:
   text, and an application cannot read an `Out`.
 - **`.items_from(&results)` is not there.** `.matcher(PassthroughMatcher)` turns the filter off, and
   `.on_query(..)` tells what to search for.
-- **A `field` takes its content as a function.** So it works for inputs, which are methods of `Ui`, and it can
-  set the mistake at the first element of its content.
+- **A `field` ends with `.show(ui, |ui| ..)`** and not with `ui.add`. Its content is a function, so it works for
+  inputs, which are methods of `Ui`. With `ui`, Rust knows the type of the view in listeners of the content.
 - **A menu is `ui.add(menu(..))`,** and not `ui.menu(..)`. So it is as any other control, and an application can
   copy it.
 - **The selection of a tree is not in `TreeState`.** `.selection(..)` takes a `Selection` or a `MultiSelection`, as
@@ -435,10 +439,11 @@ ui.add(
   changes it: up, down, and then none. The application sorts with `derive_list`. The table does not sort by itself.
   `.on_propose(..)` gets the wish instead, and `.unsorted()` turns it off for one column.
 - `column_with(.., |ui| ...)` takes elements for a cell. They are in the template of the row.
-- **For a cell in one color or in a monospace font, use `column_with` and a `ui.text(..)` with `.color(..)` or
-  `.monospace()`.** `out.color(..)` and `out.monospace()` are for several styles in one text. Such a text costs about
-  four times as much when a row appears.
+- **A cell in one style is cheap:** `out.color(color).push(&row.text)`, and the same with `bold`, `italic` and
+  `monospace`. With real fonts, scrolling by a page costs 13 % more than with plain cells, or 25 % in a monospace
+  font. Several styles in one text cost about four times as much when a row appears.
 - `selection` takes a `Selection` or a `MultiSelection`, see [above](#a-list-with-a-selection).
+  `.selectable_by(|row| ..)` leaves out rows such as headings.
 - `on_open` runs after a double click, and after Enter if there is a selection.
 - `search_by(|row| ..)` selects a row by typing. It looks at all rows, and finds nothing in a `LazyList`.
 
@@ -473,7 +478,10 @@ ui.add(
 );
 ```
 
-- The nodes are a flat `ListValue` in any order. Nodes around the same one keep the order of the list.
+- The nodes are a flat `ListValue` or a derived list, in any order. Nodes with the same parent keep the order of the
+  list.
+- **A filter is a `derive_list` before the tree.** It has to keep the nodes around those that fit, because a node
+  without its parent moves to the top. `TreeState::new` has an example.
 - **`TreeState` holds which nodes are open,** by key. So this can be stored, with `open_nodes` and `replace_open`.
   `uncover(&key)` opens all nodes around one, and returns its row for `cx.reveal_row`.
 - `TreeState::with_branches` also tells which nodes are branches. An empty folder or one that is not loaded yet
@@ -492,8 +500,10 @@ With 11,000 nodes of which 6,000 are shown, a tree takes 343 KB and 4,073 thousa
 selected node costs 14 thousand. To open or close a branch costs 3,841, because it looks at all nodes. This is about
 one millisecond.
 
-**Limits:** a tree has one column. Assistive technology reads the level and whether a node is open. It cannot open
-a node by itself yet, only select it.
+Assistive technology reads the level and whether a node is open. It can open and close a node without choosing it.
+
+**Limits:** a tree has one column. With `.selectable_by(..)`, the keys cannot reach the other nodes, so they do not open
+or close them either.
 
 ### Menus and toolbars
 
@@ -501,7 +511,7 @@ a node by itself yet, only select it.
 let file = Menu::new("File")
     .item(MenuItem::command(&self.save).icon(Icon::SAVE))
     .item(MenuItem::new("Grid").checked(&self.has_grid).on_click(ui.listener(|this, (), _| this.toggle())))
-    .separator()
+    .heading("Recent")
     .submenu(recent);
 
 ui.button("File").on_click(|this, _| this.is_open.set(true));
@@ -513,8 +523,9 @@ ui.add(context_menu(&self.menu_at, &file));
 ui.add(toolbar(|bar| {
     bar.item(MenuItem::command(&self.save).icon(Icon::SAVE));
     bar.separator();
+    bar.labeled_item(MenuItem::command(&self.run).icon(Icon::PLAY));
     bar.menu(recent);
-    bar.content(ui.content(|this, ui| { ui.text_input(&this.query); }));
+    bar.content_or(ui.content(|this, ui| { ui.text_input(&this.query); }), MenuItem::command(&self.find));
 }));
 ```
 
@@ -532,29 +543,41 @@ ui.add(toolbar(|bar| {
 
 A toolbar is one Tab stop, and arrow keys move between its buttons. Content such as an input is a stop of its own.
 Tab comes back to the button that had the focus last. A press on a button does not take the focus, so a command goes
-to the editor. An item with an icon shows only the icon, and its title as a tooltip.
+to the editor. An item with an icon shows only the icon, and its title as a tooltip. `labeled_item` shows both.
 
-What does not fit goes into the menu "More", from the end. Content is never moved there.
+What does not fit goes into the menu "More", from the end. Content of `bar.content(..)` always stays. That of
+`bar.content_or(content, entry)` can go, and then `entry` is in the menu for it: an item or a submenu. Its item
+could open a dialog with the same input.
 
-**Limits:** a menu has no items in a warning color and no headings. It does not choose by a press, a drag and a
-release. There is no menu bar in the window and no vertical toolbar. The texts "More" and "Dismiss" are English.
+A heading such as `.heading("Recent")` names the items below it. The keys skip it, and assistive technology reads it as a
+heading. The menu bar of macOS shows it as the system does.
+
+"More", "Dismiss" and other texts of the controls are English, unless the application [gives its
+own](design-0.3-app.md#texts-of-rxui).
+
+**Limits:** a menu has no items in a warning color. It does not choose by a press, a drag and a release. There is no
+menu bar in the window and no vertical toolbar.
 
 ### Toasts
 
 ```rust,ignore
 this.toasts.push(Toast::new("Deleted").tone(Tone::Success).action("Undo", undo));
 
-ui.add(toasts(&self.toasts)); // Once in a window, at the end of its outermost stack.
+ui.add(toasts(&self.toasts)); // Once in a window, anywhere in it.
 ```
 
 - The list belongs to the application. A toast removes itself after 5 seconds, or after `.timeout(..)`. With
   `.timeout(None)` it stays until the user closes it.
 - The time of a toast stops while the pointer is over it or the focus is in it, and starts again after that.
 - `.on_propose(..)` gets the row that should go, and the application removes it.
-- They are at the bottom right. `.align_self(..)` after `ui.add` chooses another corner.
+- They are at the bottom right of the window, wherever `toasts` is written, and take no room there. They are above
+  popups and dialogs. `.align_self(..)` after `ui.add` chooses another corner.
+- Tab reaches their buttons after the last stop of the window. A dialog keeps the focus, so above one only the
+  pointer and assistive technology use them.
 - Assistive technology reads each one, without a new focus.
 
-**Limits:** a dialog is above them, so show a mistake of a dialog in the dialog.
+They use `ui.overlay(|this, ui| ..)` of the core, which an application can use too. See
+[Dialogs](design-0.3-dialogs.md#overlays).
 
 ## Left out
 
