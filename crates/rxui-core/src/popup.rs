@@ -271,6 +271,17 @@ impl Tree {
         }
         self.place_preview(text);
     }
+    #[cfg(debug_assertions)]
+    fn report_no_room(&self, e: u32) {
+        if let Some(scope) = self.extra(e).and_then(|extra| extra.scope.as_ref()) {
+            crate::record::report(
+                scope.site,
+                "this popup has no room, because the element that it belongs to fills the window. \
+                 That is the element before the popup, or the one around it if there is none. Write \
+                 the popup directly after its button",
+            );
+        }
+    }
     /// Lays out a popup and puts it next to a place in the window.
     pub(crate) fn place_beside(
         &mut self,
@@ -288,6 +299,10 @@ impl Tree {
         let mut limit = [0.; 2];
         limit[main] = before.max(after);
         limit[cross] = (window[cross] - EDGE * 2.).max(0.);
+        #[cfg(debug_assertions)]
+        if limit[main] == 0. && anchor[main + 2] > 0. {
+            self.report_no_room(e);
+        }
         if place.match_width {
             let mut style = *self.named_style(e);
             style.layout.min[0] = anchor[2].min(window[0] - EDGE * 2.).max(0.);

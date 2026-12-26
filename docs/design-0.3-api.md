@@ -676,6 +676,10 @@ screen readers need the role too: `t.click((Role::TextInput, "Search"))`, `t.cli
 | `.on_click(Self::save)` for `fn save(&self, ..)` | "Type mismatch in function arguments", because a listener gets `&mut self` | `.on_click(\|this, cx\| this.save(cx))` |
 | A listener inside of the function for a `tree` or a `table` | "Type annotations needed". Rust does not know the view there | Name it: `\|this, row, cx\|` |
 | `offset` outside a `stack` | Nothing. Warning in debug builds | `translate`, or a `stack` |
+| `fill_height()` directly in `ui.scroll()` | As high as the content, which is nothing for a block. Warning in debug builds | A height |
+| `ui.popup` before its button | The popup belongs to what is around it. Warning in debug builds if that fills the window | Write the popup right after its button |
+| `ui.text_input(&derived)` without `on_propose` | Typing does nothing. Warning in debug builds | `on_propose`, or `ui.label(..).selectable()` |
+| One `ElementRef` for two elements | `cx.focus` finds only one of them. Warning in debug builds if both are written in the same place | One for each |
 | `focusable(true)` with `on_click` | Space and Enter do nothing. Warning in debug builds | `pressable()` |
 | `ui.row();` without `.show(..)` | Nothing. Warning in debug builds | `ui.row().show(\|ui\| ..)` |
 | More than 256 elements, parts and views inside of each other, or a view that shows itself | A panic that says so | Rows with an indent for deep data |

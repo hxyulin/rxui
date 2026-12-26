@@ -880,7 +880,14 @@ impl Window {
             match (&spec.propose, &spec.write) {
                 (Some(propose), _) => propose(value.clone()),
                 (None, Some(write)) => write(&value),
-                (None, None) => {}
+                (None, None) => {
+                    #[cfg(debug_assertions)]
+                    self.report_input(
+                        e,
+                        "an input cannot change a derived value. Give the input an `on_propose`. \
+                         For a text that the user can only select, use `ui.label(..).selectable()`",
+                    );
+                }
             }
             run_deferred();
         });
@@ -918,18 +925,21 @@ impl Window {
         }
         self.run_requests();
     }
+    #[cfg(debug_assertions)]
+    fn report_input(&self, e: u32, message: &'static str) {
+        let extra = self.tree.extra(e);
+        if let Some(bind) = extra.and_then(|extra| extra.binds.first()) {
+            crate::record::report(bind.site, message);
+        }
+    }
     /// Warns about an `on_propose` that seems to wait for a change instead of making it.
     #[cfg(debug_assertions)]
     fn check_refusal(&mut self, e: u32, has_function: bool) {
-        let Some(extra) = self.tree.extra_mut(e).filter(|_| has_function) else {
-            return;
-        };
-        let site = extra.binds.first().map(|bind| bind.site);
-        if let (Some(input), Some(site)) = (extra.input_mut(), site) {
+        if let Some(input) = self.tree.input_mut(e).filter(|_| has_function) {
             input.refused = input.refused.saturating_add(1);
             if input.refused == 3 {
-                crate::record::report(
-                    site,
+                self.report_input(
+                    e,
                     "`on_propose` of this input got three texts and set none, so the input does not \
                      accept letters. It runs instead of a change: set the value there. To react \
                      after a change, use `cx.on_change`. If this is on purpose, ignore it",

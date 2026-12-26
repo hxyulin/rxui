@@ -94,6 +94,9 @@ Content of `ui.when`, `ui.part` and `ui.view` is a group. To place it in a stack
 `ui.scroll()` is a column that scrolls. It needs a limit for its height: `fill_height()`, a height, or a container
 that gives it one.
 
+Its children have no end to fill in the direction in which it scrolls. A child with `fill_height()` is as high as its
+content there, and debug builds warn about it.
+
 ```rust
 use rxui::*;
 

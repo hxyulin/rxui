@@ -27,7 +27,7 @@ pub enum ScrollAxes {
     Both,
 }
 impl ScrollAxes {
-    fn scrolls(self) -> [bool; 2] {
+    pub(crate) fn scrolls(self) -> [bool; 2] {
         [self != Self::Vertical, self != Self::Horizontal]
     }
 }
