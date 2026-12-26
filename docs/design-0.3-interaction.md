@@ -241,6 +241,28 @@ row.on_double_click(|this, cx| this.open(cx))
 **Left out:** cursors from images. Assistive technology cannot open a context menu yet. Pinch comes when an
 application needs it.
 
+## The place of an element
+
+```rust,ignore
+struct Page { save: ElementRef }                       // ElementRef::measured()
+ui.button("Save").reference(&self.save);
+ui.label("Saved").bind_translate(|this| {
+    let [x, y, width, _] = this.save.rect().unwrap_or_default();
+    [x + width, y]
+});
+```
+
+`rect()` is left, top, width and height in the window, for something of the application beside an element. A hint
+or a menu should use a popup instead, because it stays in the window.
+
+- It is there from the end of the first frame that shows the element, until the element goes. Before and
+  after, it is None.
+- It is the place of the last layout, with scrolling. What `transition` moves is only a picture, and does
+  not count.
+- A binding that reads it runs again in the frame that moves the element, so both move together.
+- Only a reference from `ElementRef::measured()` has it. Each frame of a window computes the places of these, and
+  of no others.
+
 ## Text that the user can select
 
 ```rust,ignore

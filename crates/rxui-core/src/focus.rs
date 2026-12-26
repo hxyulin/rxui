@@ -285,7 +285,7 @@ impl Tree {
             if e == root && !wraps {
                 return None;
             }
-            if self.is_focusable(e) {
+            if self.is_focusable(e) && self.style(e).look.focusable & Look::NO_TAB == 0 {
                 return Some(e);
             }
             if e == from {

@@ -3,6 +3,7 @@ pub use crate::rich::Span;
 use crate::{
     icon::Icon,
     scene::{GlyphUpload, Kind},
+    style::Ellipsis,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -69,6 +70,16 @@ pub enum Fit {
     Wrap(f32),
     /// One line that ends with an ellipsis if it is wider.
     Ellipsis(f32),
+    /// Breaks lines, and cuts the last one if there are more. In a single line, line breaks of the
+    /// text are spaces.
+    Lines {
+        /// The width.
+        width: f32,
+        /// The largest number of lines, at least one.
+        lines: u32,
+        /// Where the last line is cut.
+        ellipsis: Ellipsis,
+    },
 }
 
 /// One glyph of a text, ready for the scene.
@@ -93,7 +104,7 @@ pub struct RichText<'a> {
     pub style: FontStyle,
     /// How it fits.
     pub fit: Fit,
-    /// With [`Fit::Wrap`], the part of the free room of each line that is at its left. `None` is
+    /// With [`Fit::Wrap`] and [`Fit::Lines`], the part of the free room of each line that is at its left. `None` is
     /// for lines that start where their direction says.
     pub share: Option<f32>,
 }
@@ -137,7 +148,7 @@ impl CaretLine {
         self.carets.push(Caret { at: end, x, end: x });
         let sides = self.carets.iter().flat_map(|c| [c.x, c.end]);
         match fit {
-            Fit::Wrap(width) if share > 0. => {
+            Fit::Wrap(width) | Fit::Lines { width, .. } if share > 0. => {
                 let [left, right] = sides.fold([f32::INFINITY, f32::NEG_INFINITY], |s, x| {
                     [s[0].min(x), s[1].max(x)]
                 });
@@ -191,6 +202,11 @@ pub trait TextEngine {
             glyph.rect[0] += by.max(0.);
         }
         size
+    }
+    /// Where the first line of a text stands, from its top. An empty text has the place that a first
+    /// letter would have. This version says one font size below the top.
+    fn baseline(&mut self, text: &RichText<'_>) -> f32 {
+        text.style.size
     }
     /// Size of a text with several styles. This version ignores the styles.
     fn measure_rich(&mut self, text: &RichText<'_>) -> [f32; 2] {

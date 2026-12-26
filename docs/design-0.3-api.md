@@ -224,6 +224,7 @@ Each property is a method of the builder. *Live* properties take a value, a `&Va
 | `width_fraction(f)`, `height_fraction(f)` | Yes | A part of the space |
 | `fill_width()`, `fill_height()` | | All the space that is left |
 | `fill_width_weight(w)`, `fill_height_weight(w)` | | The space that is left, shared by weight |
+| `align_baseline()` | | For a row: the first lines of text in its children stand on one line, also in buttons, inputs and containers. An icon or an image stands on the line |
 | `shrink_width()`, `shrink_height()` | | As large as the content, but at most the space that is left |
 | `min_width(n)`, `max_width(n)`, `min_height(n)`, `max_height(n)` | | Limits |
 | `padding(n)`, `padding_x`, `padding_y`, `padding_left`, `padding_top`, `padding_right`, `padding_bottom` | | Space inside |
@@ -266,6 +267,8 @@ For labels, texts, buttons and inputs.
 | `italic()`, `monospace()`, `font_family(f)` | | |
 | `tabular()` | | Digits of the same width |
 | `text_align(Align)`, `wrap()` | | Without a width, a text with `wrap()` is at most as wide as the space that is left |
+| `max_lines(n)` | | For a label: wraps in at most `n` lines, and the last one ends with an ellipsis if there is more |
+| `ellipsis(Ellipsis)` | | For a label: where its last or only line is cut: `End`, `Start` or `Middle`. `Middle` is for paths |
 | `selectable()` | | The user can select and copy. Also on a container |
 | `bind_text(\|this, out\| ..)` | | For a button: a text that you write |
 | `placeholder("..")`, `password()` | | For an input |
@@ -281,11 +284,12 @@ Several styles in one text: `out.bold().push(..)`, `out.color(c)`, `out.monospac
 | --- | :---: | --- |
 | `disabled(bool)` | Yes | For the element and all inside: no input, and a paler look |
 | `inert(bool)` | Yes | The same without the look |
-| `focusable(bool)` | | Takes part in Tab |
+| `focusable(bool)` | | Can have the focus, and Tab stops there |
+| `tab_stop(false)` | | Tab goes past it. A click, `cx.focus` and screen readers still give it the focus |
 | `pressable()` | | Focusable, and Enter and Space click it |
 | `pointer_events(false)` | | The pointer goes through |
 | `default_button()` | | For a button in a dialog: Enter presses it |
-| `reference(&element_ref)` | | Names the element for `cx.focus`, `cx.reveal` and tests |
+| `reference(&element_ref)` | | Names the element for `cx.focus`, `cx.reveal` and tests. One from `ElementRef::measured()` also tells [its place](design-0.3-interaction.md#the-place-of-an-element) |
 | `key(key)` | | A name for tests and tools |
 | `tooltip("..")` | Yes | |
 

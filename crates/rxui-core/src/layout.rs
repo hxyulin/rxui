@@ -11,6 +11,7 @@ use crate::{
 };
 use std::cell::Cell;
 
+mod baseline;
 mod wrap;
 
 /// The width of an input without another one. Its text does not decide it.
@@ -166,8 +167,13 @@ impl Tree {
                 let after = state(self);
                 // Without a limit that matters, the size is the natural one.
                 let hides = natural(self, flag::LIMITED);
-                if e != self.root && e != self.layer && (before != after || hides) {
-                    self.mark_layout(self.parent(e));
+                if e != self.root && e != self.layer {
+                    if before != after || hides {
+                        self.mark_layout(self.parent(e));
+                    }
+                    if self.has_baselines {
+                        self.mark_baseline(e);
+                    }
                 }
             }
         }
@@ -375,6 +381,10 @@ impl Tree {
                 && a.flags & (flag::FRESH | NATURAL) == flag::FRESH
                 && b.flags & (flag::LAYOUT | NATURAL) == 0
                 && !tree.may_have_spaces(e)
+                // The letters decide where such children are.
+                && (!tree.has_baselines
+                    || a.kind != Kind::Row
+                    || tree.style(e).layout.align != LayoutStyle::BASELINE)
                 && (b.flags & flag::STEADY != 0
                     || a.kind != Kind::Image
                         && tree.texts[e as usize].as_bytes()
@@ -494,7 +504,14 @@ impl Tree {
         let mut content = [0., line];
         if wraps || exact[0].is_none() {
             let fit = match wraps {
-                true => Fit::Wrap(room),
+                true => match style.cut() {
+                    Some((lines, ellipsis)) => Fit::Lines {
+                        width: room,
+                        lines,
+                        ellipsis,
+                    },
+                    None => Fit::Wrap(room),
+                },
                 false => Fit::Line,
             };
             self.shaped += 1;
@@ -863,6 +880,12 @@ impl Tree {
             fills = exact[main].is_some() && flexible.iter().any(|f| f.weight >= 0.);
         }
 
+        let mut above = 0.;
+        let on_baseline = !SCROLLS && main == 0 && style.align == LayoutStyle::BASELINE;
+        if on_baseline {
+            let [up, down] = self.around_baseline(text, e);
+            (above, across) = (up, across.max(up + down));
+        }
         let mut across_all =
             exact[cross].unwrap_or_else(|| style.clamp(cross, across + padding[cross]));
         if scrolls[cross] {
@@ -924,6 +947,9 @@ impl Tree {
             let mut place = [0.; 2];
             place[main] = at + margin[main];
             place[cross] = style.padding[cross] + margin[cross] + free * Align::share(align);
+            if on_baseline && let Some(up) = self.above_baseline(text, child) {
+                place[cross] += above - up;
+            }
             self.set_place(child, place);
             if asks {
                 self.note_limited(e, child, Some(main));

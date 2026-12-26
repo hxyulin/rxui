@@ -2,10 +2,10 @@
 //! disabled element.
 use super::*;
 use crate::{
-    Command, DragEvent, Key, KeyEvent, Movable, PointerButton, Pose, Role, Spring, Task, TestUi,
-    Ui, Value,
+    Command, DragEvent, ElementRef, Entity, Key, KeyEvent, Movable, PointerButton, Pose, Role,
+    ScrollHandle, Spring, Task, TestUi, Ui, Value,
 };
-use std::time::Duration;
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 struct Parts {
     text: Value<String>,
@@ -218,4 +218,114 @@ fn nothing_works_below_a_disabled_element_but_reading() {
     assert!(t.window().moves_at().is_some());
     t.advance(Duration::from_secs(3));
     assert!(!t.window().needs_frame());
+}
+
+/// A box beside a button, which follows it.
+struct Beside {
+    button: ElementRef,
+    top: Value<f32>,
+    is_shown: Value<bool>,
+    scroll: ScrollHandle,
+    seen: Rc<RefCell<Vec<Option<[f32; 4]>>>>,
+}
+impl View for Beside {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        self.seen.borrow_mut().push(self.button.rect());
+        ui.stack().width(300.).height(200.).show(|ui| {
+            ui.scroll()
+                .scroll_handle(&self.scroll)
+                .height(100.)
+                .show(|ui| {
+                    ui.block().width(1.).bind_height(|this| this.top.get());
+                    ui.when(
+                        |this| this.is_shown.get(),
+                        |this, ui| {
+                            ui.button("here")
+                                .width(50.)
+                                .height(20.)
+                                .reference(&this.button)
+                                .on_click(|this, _| {
+                                    this.seen.borrow_mut().push(this.button.rect());
+                                });
+                        },
+                    );
+                    ui.block().width(1.).height(500.);
+                });
+            ui.label("beside").bind_translate(|this| {
+                let rect = this.button.rect().unwrap_or_default();
+                [rect[0] + rect[2], rect[1]]
+            });
+        });
+    }
+}
+#[test]
+fn a_measured_reference_tells_where_its_element_is() {
+    let view = Beside {
+        button: ElementRef::measured(),
+        top: Value::new(30.),
+        is_shown: Value::new(true),
+        scroll: ScrollHandle::new(),
+        seen: Rc::default(),
+    };
+    let mut t = TestUi::new(view, [400., 300.]);
+    let place = |t: &TestUi<Beside>| t.read(|b| b.button.rect());
+    // What follows it is right in the same frame.
+    assert_eq!(place(&t), Some([0., 30., 50., 20.]));
+    assert_eq!(t.find("beside").rect[..2], [50., 30.]);
+    t.click("here");
+    let seen = t.read(|b| b.seen.take());
+    // The view reads it while it is built, so it is built again as soon as there is a place.
+    assert_eq!(seen[0], None);
+    assert_eq!(seen[1..], vec![Some([0., 30., 50., 20.]); seen.len() - 1]);
+    t.update(|b, _| b.top.set(60.));
+    t.frame();
+    assert_eq!(t.find("beside").rect[..2], [50., 60.]);
+    t.update(|b, _| b.scroll.set_offset([0., 25.]));
+    t.frame();
+    assert_eq!(place(&t), Some([0., 35., 50., 20.]));
+    assert_eq!(t.find("beside").rect[..2], [50., 35.]);
+    // Then nothing runs any more.
+    assert_eq!(t.frame().bindings, 0);
+    t.update(|b, _| b.is_shown.set(false));
+    t.frame();
+    assert_eq!(place(&t), None);
+    assert_eq!(t.find("beside").rect[..2], [0., 0.]);
+    t.update(|b, _| b.is_shown.set(true));
+    t.frame();
+    assert_eq!(place(&t), Some([0., 35., 50., 20.]));
+    assert!(t.warnings().is_empty());
+    assert_eq!(ElementRef::new().rect(), None);
+    assert_eq!(t.warnings().len(), 1);
+}
+#[test]
+fn a_measured_reference_follows_its_element_to_another_window() {
+    struct Shared(ElementRef);
+    impl View for Shared {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.button("one").width(50.).height(20.).reference(&self.0);
+            ui.text(|this, out| write!(out, "{:?}", this.0.rect().map(|r| r[0])));
+        }
+    }
+    struct Second(Entity<Shared>);
+    impl View for Second {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.row().padding(7.).show(|ui| {
+                ui.view(&self.0);
+            });
+        }
+    }
+    let shared = Entity::new(Shared(ElementRef::measured()));
+    let mut t = TestUi::of(&shared, [200., 100.]);
+    let first = t.current();
+    let second = t.open(&Entity::new(Second(shared.clone())), [200., 100.]);
+    // Each window shows its own.
+    assert!(t.has("Some(0.0)"));
+    t.switch_to(second);
+    t.settle();
+    assert!(t.has("Some(7.0)"));
+    t.close(first);
+    t.switch_to(second);
+    assert_eq!(shared.read(|s| s.0.rect()), Some([7., 7., 50., 20.]));
+    t.close(second);
+    assert_eq!(shared.read(|s| s.0.rect()), None);
 }

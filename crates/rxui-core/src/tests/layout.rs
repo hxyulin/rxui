@@ -646,6 +646,88 @@ fn children_can_be_as_high_as_their_line() {
     assert_eq!(rects(Kind::Stack), [[30., 0., 30., 50.]]);
 }
 
+#[test]
+fn texts_of_a_row_stand_on_one_line() {
+    // The baseline of a text is one font size below its top here, and a line is 1.4 of it high.
+    check(
+        |ui| {
+            ui.row().padding(3.).align_baseline().show(|ui| {
+                ui.label("small").font_size(10.);
+                ui.label("large").font_size(30.);
+                // The text of a button is in its middle.
+                ui.button("button").font_size(10.).height(24.);
+                ui.column().show(|ui| {
+                    ui.block().width(5.).height(8.);
+                    ui.label("inside").font_size(10.);
+                    ui.label("below").font_size(10.);
+                });
+                ui.label("own")
+                    .font_size(10.)
+                    .align_self(Align::Start, Align::End);
+            });
+            ui.label("after");
+        },
+        &[
+            // 30 for the large one, with 3 of padding.
+            ("small", [3., 23., 25., 14.]),
+            ("large", [28., 3., 75., 42.]),
+            ("button", [103., 18., 54., 24.]),
+            ("inside", [157., 23., 30., 14.]),
+            ("below", [157., 37., 25., 14.]),
+            // The second line of the column reaches further down than the large text.
+            ("own", [187., 37., 15., 14.]),
+            ("after", [0., 54., 35., 20.]),
+        ],
+    );
+    let t = Test::new(Plain(|ui| {
+        ui.row().height(60.).align_baseline().show(|ui| {
+            ui.label("large").font_size(30.);
+            // Without a text, the lower edge is on the line.
+            ui.block().width(5.).height(8.);
+            ui.scroll().width(5.).height(10.).show(|ui| {
+                ui.label("no");
+            });
+            ui.column().width(5.).fill_height().show(|_| {});
+        });
+    }));
+    let all: Vec<_> = t.elements().into_iter().map(|e| t.rect(e)).collect();
+    for rect in [[75., 22., 5., 8.], [80., 20., 5., 10.], [85., 0., 5., 60.]] {
+        assert!(all.contains(&rect), "{rect:?} is not in {all:?}");
+    }
+}
+#[test]
+fn a_moved_text_moves_its_row() {
+    struct Moving([Value<f32>; 2]);
+    impl View for Moving {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.row().align_baseline().show(|ui| {
+                ui.label("a");
+                ui.column().height(50.).show(|ui| {
+                    ui.block().bind_height(|this| this.0[0].get()).width(1.);
+                    ui.stack().height(20.).show(|ui| {
+                        ui.block().width(1.).height(1.);
+                        ui.label("b")
+                            .bind_font_size(|this| this.0[1].get())
+                            .height(20.);
+                    });
+                });
+            });
+        }
+    }
+    let [height, size] = [Value::new(0.), Value::new(14.)];
+    let mut t = Test::new(Moving([height.clone(), size.clone()]));
+    let top = |t: &Test<Moving>| t.rect(t.find("a"))[1];
+    assert_eq!(top(&t), 0.);
+    // The column keeps its size, and in the end only the letters move.
+    height.set(20.);
+    t.frame();
+    assert_eq!(top(&t), 20.);
+    size.set(17.);
+    t.frame();
+    assert_eq!(top(&t), 23.);
+    assert_eq!(t.frame().laid_out, 0);
+}
+
 /// Containers of any size, with texts that change.
 struct Changing(Vec<Value<String>>, u64);
 impl View for Changing {
@@ -671,6 +753,10 @@ impl View for Changing {
             for i in 0..1 + r.below(3) {
                 if depth == 0 || r.below(3) == 0 {
                     let label = ui.label(&texts[(i + r.below(6)) as usize % texts.len()]);
+                    let label = match r.below(4) {
+                        0 => label.font_size(20.),
+                        _ => label,
+                    };
                     size(if r.below(2) == 0 { label.wrap() } else { label }, r);
                     continue;
                 }
@@ -679,6 +765,7 @@ impl View for Changing {
                 let mut inside = Random(r.0 ^ 77);
                 match kind {
                     0 if r.below(4) == 0 => size(ui.row().align(Align::Center), r),
+                    0 if r.below(3) == 0 => size(ui.row().align_baseline(), r),
                     0 => size(ui.row(), r),
                     1 if r.below(4) == 0 => size(ui.column().align(Align::End), r),
                     1 => size(ui.column(), r),

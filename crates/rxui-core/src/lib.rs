@@ -146,7 +146,7 @@ pub use series::Series;
 pub use settings::{ColorScheme, SystemSettings, SystemState};
 pub use source::{DialogState, OpenState};
 pub use standard_text::StandardText;
-pub use style::{Align, Gradient, Justify, Shadow, Size, TextRole};
+pub use style::{Align, Ellipsis, Gradient, Justify, Shadow, Size, TextRole};
 pub use tasks::{TaskError, TaskResult};
 pub use test_ui::{Find, TestElement, TestPicture, TestUi, Wishes};
 pub use text::FontFamily;

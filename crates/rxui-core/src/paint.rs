@@ -13,7 +13,7 @@ use crate::{
     scene::{Color, Draw, Instance, Kind as Shape, VideoId, Write},
     spaces::{Rect, Table, contains, overlap},
     style::{Align, Look},
-    text::{Glyph, RichText, TextEngine},
+    text::{Fit, Glyph, RichText, TextEngine},
     theme,
     tree::{Head, Kind, NONE, Room, Tree, flag},
     words::Words,
@@ -962,6 +962,7 @@ impl Tree {
         let words = &self.texts[i];
         let is_plain = style.layout.icons == [0; 2]
             && look.changes & Look::TEXT_SHADOW == 0
+            && style.layout.cut().is_none()
             && !words.is_rich();
         if !is_plain {
             self.write_decorated(text, e, spot);
@@ -1047,7 +1048,7 @@ impl Tree {
         // A button without an alignment moves all lines of its text together.
         let mut got = match aligned {
             _ if !PLAIN && words.is_empty() => [0.; 2],
-            _ if !PLAIN && !spans.is_empty() => {
+            _ if !PLAIN && (!spans.is_empty() || matches!(fit, Fit::Lines { .. })) => {
                 let rich = RichText {
                     text: words,
                     spans,
@@ -1055,7 +1056,11 @@ impl Tree {
                     fit,
                     share: aligned.then(|| Align::share(layout.align)),
                 };
-                text.rich_glyphs(&rich, raster, &mut glyphs, &mut parts)
+                let size = text.rich_glyphs(&rich, raster, &mut glyphs, &mut parts);
+                if spans.is_empty() {
+                    parts.clear();
+                }
+                size
             }
             true => {
                 let share = Align::share(layout.align);

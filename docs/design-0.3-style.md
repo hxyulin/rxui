@@ -294,6 +294,32 @@ ui.label("Score").font_family(BRAND);                    // const BRAND: FontFam
 
 The fast path for simple text works with every family and with italics.
 
+## Long texts
+
+```rust,ignore
+ui.label(&self.note).fill_width().max_lines(3);
+ui.label(&self.path).fill_width().ellipsis(Ellipsis::Middle);
+```
+
+A label that is too narrow for its text ends with an ellipsis. `ellipsis` moves it to the start or into the middle,
+for a path. `max_lines(n)` wraps, and cuts the last line. Both also work together, and with several styles.
+
+- `max_lines` counts the lines that are shown. If a further paragraph follows, the last line shows an ellipsis even
+  if its own words fit.
+- With `Start` and `Middle`, the last line has the end of the whole text. Line breaks in it are spaces.
+- The ellipsis has the style of the first letter.
+- Screen readers and the selection have the whole text. The place of letters that do not show is at the ellipsis.
+- A button and an input have no limit of lines.
+
+## Texts on one baseline
+
+`ui.row().align_baseline()` puts the first line of text in each child on one line, such as a large number and its small
+unit. It looks into buttons, inputs and containers. A child without a text stands on the line with its lower
+edge. So an icon beside a text looks better with `.align_self(Align::Start, Align::Center)`.
+
+Text starts at whole pixels, so two baselines can differ by half a pixel. A wrap container has no baseline, and
+neither has a grid. A row without it costs nothing more.
+
 ## Text with several styles
 
 ```rust,ignore

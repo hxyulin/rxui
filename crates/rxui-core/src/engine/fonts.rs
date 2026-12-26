@@ -260,14 +260,21 @@ impl Fonts {
         attrs(self.families.of(style.family), style).optical_size(size)
     }
     /// Shapes a paragraph. `faces` has the results of [`Self::face`] for the numbers in the
-    /// metadata of `attrs`.
+    /// metadata of `attrs`. With `has_ellipsis`, the paragraph can be cut.
     pub fn shape(
         &mut self,
         text: &str,
         attrs: &rxui_text::AttrsList,
         faces: &[(Set, Option<ID>)],
+        has_ellipsis: bool,
     ) -> rxui_text::ShapeLine {
-        let shape = |fonts: &mut _| rxui_text::ShapeLine::new(fonts, text, attrs, 8);
+        let shape = |fonts: &mut _| {
+            let line = rxui_text::ShapeLine::new(fonts, text, attrs, 8);
+            match has_ellipsis {
+                true => line.with_ellipsis(fonts, attrs),
+                false => line,
+            }
+        };
         if faces.iter().all(|(set, _)| *set == Set::Few) {
             let line = shape(&mut self.few);
             let is_complete = line.glyphs().iter().all(|glyph| {

@@ -425,8 +425,9 @@ impl Tree {
         if head.kind.has_space() || look.grouped != 0 || look.clip != 0 {
             self.update_spaces_of(e);
         }
-        for reference in self.extra(e).iter().flat_map(|x| x.references()) {
-            reference.enter(window, (e, head.birth));
+        let references = self.extra(e).and_then(|x| x.references.clone());
+        for reference in references.iter().flat_map(|r| &r.names) {
+            self.enter_reference(reference, (e, head.birth));
         }
         if head.flags & flag::LAYOUT != 0 {
             // It was in the queue of another window, or at another depth.

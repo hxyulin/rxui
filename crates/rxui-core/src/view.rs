@@ -25,7 +25,10 @@ use crate::{
     rows::{AnyList, Shown},
     scene::{Color, VideoSource},
     seal::{CORE, Core, Sealed},
-    style::{Align, Gradient, Justify, LayoutStyle, Length, Look, Shadow, Size, TextRole, clean},
+    style::{
+        Align, Ellipsis, Gradient, Justify, LayoutStyle, Length, Look, Shadow, Size, TextRole,
+        clean,
+    },
     text::FontFamily,
     theme::{self, Theme},
     tree::Kind,
@@ -1082,6 +1085,18 @@ impl<'u, U: AnyUi, K> Element<'u, U, K> {
         look.focusable = look.focusable & !Look::TAKES_FOCUS | if focusable { 1 } else { 2 };
         self
     }
+    /// Whether Tab stops at the element, if it can have the focus. Without it, a click,
+    /// [`Cx::focus`](crate::Cx::focus) and assistive technology still give it the focus, and Tab goes
+    /// on from there.
+    ///
+    /// Use it for what another key reaches, such as the parts of a control that arrow keys move
+    /// between, or for a second way to something that Tab reaches already. It says nothing about
+    /// the elements inside.
+    pub fn tab_stop(mut self, stops: bool) -> Self {
+        let look = &mut self.node().style.look;
+        look.focusable = look.focusable & !Look::NO_TAB | if stops { 0 } else { Look::NO_TAB };
+        self
+    }
     /// Makes the element act as a button: it can have the keyboard focus, Enter and Space click it,
     /// and a click that its [`on_click`](Element::on_click) gets ends there. It keeps its look.
     ///
@@ -1117,7 +1132,7 @@ impl<'u, U: AnyUi, K> Element<'u, U, K> {
     /// element has captured the pointer, its shape counts.
     pub fn cursor(mut self, cursor: Cursor) -> Self {
         let look = &mut self.node().style.look;
-        let others = look.focusable & ((1 << Look::CURSOR) - 1);
+        let others = look.focusable & !Look::CURSORS;
         look.focusable = others | (cursor as u32 + 1) << Look::CURSOR;
         self
     }
@@ -1295,6 +1310,33 @@ macro_rules! text_methods {
 }
 text_methods!(Label Button Input TextArea);
 impl<U: AnyUi> Element<'_, U, kinds::Label> {
+    /// Breaks lines as [`Self::wrap`], and shows at most this many. The last one then has an
+    /// ellipsis, at its end or where [`Self::ellipsis`] says. The largest number is 2,047.
+    ///
+    /// Assistive technology gets the whole text, and so does the clipboard if the user selects all
+    /// of it.
+    pub fn max_lines(self, lines: u32) -> Self {
+        let mut element = self.wrap();
+        let font = &mut element.node().style.layout.font;
+        *font = *font & !(u32::MAX << LayoutStyle::LINES)
+            | lines.clamp(1, LayoutStyle::MOST_LINES) << LayoutStyle::LINES;
+        element
+    }
+    /// Where a text without enough room is cut, for example
+    /// `ui.label(&self.path).ellipsis(Ellipsis::Middle)`. This needs one line, which a label has by
+    /// itself, or [`Self::max_lines`], and then it is the place in the last line.
+    ///
+    /// Without a width, it also does [`Self::shrink_width`], so the text is at most as wide as the
+    /// space that is left.
+    pub fn ellipsis(mut self, ellipsis: Ellipsis) -> Self {
+        let style = &mut self.node().style.layout;
+        style.font =
+            style.font & !(3 << LayoutStyle::ELLIPSIS) | (ellipsis as u32) << LayoutStyle::ELLIPSIS;
+        if style.size[0].kind == Length::FIT {
+            style.size[0] = Length::new(Length::SHRINK, 0.);
+        }
+        self
+    }
     /// Sets size and weight for what the text is. A screen reader hears that a subheading, a
     /// heading or a title is a heading.
     pub fn text_role(mut self, role: TextRole) -> Self {
@@ -1505,6 +1547,19 @@ macro_rules! line_methods {
     )*};
 }
 line_methods!(Line Scroll);
+impl<U: AnyUi> Element<'_, U, kinds::Line> {
+    /// Puts the texts of the children of a row on one line, also if their sizes differ. In a column,
+    /// this is [`Align::Start`].
+    ///
+    /// The first line of text in each child counts, also inside of a button, an input or a
+    /// container. A child without a text, such as an icon, an image or a scroll area, stands on the
+    /// line. A child with [`align_self`](Element::align_self) or
+    /// [`fill_height`](Element::fill_height) keeps the place that this gives it.
+    pub fn align_baseline(mut self) -> Self {
+        self.node().style.layout.align = LayoutStyle::BASELINE;
+        self
+    }
+}
 impl<U: AnyUi> Element<'_, U, kinds::Wrap> {
     numbers! {
         /// Room between two children of a line, and between two lines.
