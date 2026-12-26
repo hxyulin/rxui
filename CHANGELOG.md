@@ -24,10 +24,14 @@ Version 0.3 has another way to describe a view, so an application has to change 
   the feature `wgpu`.
 - `TestUi` finds elements by their text and role, and fails if there is not exactly one.
 - The gesture of a wheel stays in the area where it began.
+- The inspector has a window of its own. `rxui::inspector::install()` replaces `Application::inspector()`. It tells why an
+  element has its size, which value a property follows, and what changed it last.
+- The `rxui` command speaks another version of its protocol, so it needs an application with RXUI 0.3.
 - `rxui dev` keeps the focus, scroll offsets, popups and docks of all windows, and handlers of entities get the new code.
 
 ### Added
 
+- `rxui why`, `rxui values` and `rxui updates` show the causes of changes, also as tools for a coding agent.
 - `ListValue`, with rows that keep their elements when the list changes, and lists that filter and sort another one.
 - `Selection` and `MultiSelection` for lists, tables and trees.
 - `LazyList`, for rows that are not in memory.

@@ -1,7 +1,8 @@
 # RXUI 0.3 tools
 
 Part of the [0.3 design](design-0.3.md). Status: agreed. The counts of a frame are in the core.
-[Hot reload](hot-reload.md) is built, except for what `ui!` and theme files need. The rest is not built.
+[Hot reload](hot-reload.md) is built, except for what `ui!` and theme files need. The [inspector](inspector.md) and
+the [command](devtools-cli.md) are built, except for what [is open](design-0.3-open.md#tools).
 
 0.2 has hot reload (`rxui dev`), an inspector in the window, and a command and MCP server for
 scripts and agents. They stay. Building views once changes what they have to show: a screen that
@@ -32,7 +33,8 @@ records causes from the start, instead of tools finding them later.
 
 ## Inspector
 
-The panel and **Pick element** stay. Selecting an element shows these things:
+The inspector is a window of its own, so it does not cover the application and can use the ready-made controls. **Pick
+element** stays. Selecting an element shows these things:
 
 | Question | Answer |
 | --- | --- |
@@ -67,8 +69,8 @@ It works on three levels:
    can check them:
 
    ```rust,ignore
-   panel.update(cx, |panel, _| panel.voltage.set(3.2));
-   let frame = ui.frame();
+   t.read(|panel| panel.voltage.set(3.2));
+   let frame = t.frame();
    assert_eq!((frame.bindings, frame.laid_out, frame.draws), (1, 0, 1));
    ```
 
@@ -100,5 +102,6 @@ and passwords are never shown.
 
 - Without the `devtools` feature, no cause, name or place in the code is stored. Counts stay,
   because they are a few additions per frame.
-- With the feature but nothing connected, the goal is at most 1% more instructions per frame.
+- With the feature but nothing connected, the goal is at most 1% more instructions per frame. Now it is 3 to 8%. See
+  [its cost](inspector.md#effect-on-the-application).
 - The tools show the application without their own work.

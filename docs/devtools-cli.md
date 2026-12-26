@@ -1,7 +1,7 @@
 # Devtools command
 
 The `rxui` command shows, drives and measures a running application from a shell. It is
-for scripts and coding agents. For a panel inside the window, see the
+for scripts and coding agents. For a window with the same data, see the
 [inspector](inspector.md). It works on macOS and Linux, not on Windows.
 
 ## Turning it on
@@ -11,18 +11,18 @@ starts:
 
 ```sh
 cargo install --path crates/rxui-cli
-RXUI_DEVTOOLS=1 cargo run -p rxui --example gallery --features native,devtools
+RXUI_DEVTOOLS=1 cargo run -p rxui --example gallery --features devtools
 ```
 
-`Application::inspector` is not needed. Then, in another shell:
+The inspector does not have to be installed. Then, in another shell:
 
 ```console
 $ rxui windows
 "gallery" pid 87610
-  window 1 "RXUI — component gallery" 1100x860 scale 2
-$ rxui click menu-item File
+  window 1 "Gallery" 1120x760 scale 2
+$ rxui click tab Data
 $ rxui wait
-$ rxui screenshot -o menu.png
+$ rxui screenshot -o data.png
 ```
 
 With several applications, choose one with `--app` and its name or pid. With several
@@ -35,7 +35,10 @@ windows, choose one with `--window` and its number.
 | `windows` | Running applications and their windows |
 | `tree [element]` | Roles, names, keys, bounds and state. `--all` adds plain containers |
 | `inspect <element>` | One element with its padding, border, margin, parents and problems |
-| `problems` | The [layout problems and cut off controls](inspector.md#problems) |
+| `why <element>` | Where it is from, why it has its size, its properties with their sources, and its last changes |
+| `values [name]` | The values of the application, with the place that made them, their followers, and how often they were set. It does not show what is in them |
+| `updates` | Recent frames with their causes and what they changed, or those of the coming seconds with `--for` |
+| `problems` | The [problems](inspector.md#problems) that the inspector lists |
 | `screenshot [element] -o <file.png>` | The window as the application draws it, with overlays |
 | `click <element>` | `--right`, `--middle` and `--double` change the click |
 | `type <text>` | `--into <element>` clicks it first, `--clear` replaces the value |
@@ -65,7 +68,7 @@ Use the role and the accessible name, as a user would: `button "Save"`. These wo
 | --- | --- |
 | `button` | The only one with this role |
 | `"Save"` | The only one with this name |
-| `#save` or `button #save` | The one with this [key](declarative-core.md) |
+| `#save` or `button #save` | The one with this key |
 | `e12` | The one with this id in the output of `tree` |
 | `120,40` | A position in the window, for `click` and `drag` |
 
@@ -84,34 +87,23 @@ disabled, covered or out of view fails and says so.
 - Your own mouse over the window interferes.
 - Native menus and dialogs belong to the operating system, so the command cannot reach
   them.
-- The `Application::window_event` hook does not see keys from the command.
 - `type` sends one key for each character. It does not use an input method.
 
 ### While the inspector is open
 
-`tree`, element names and `problems` cover the application and never the
-[inspector](inspector.md). `screenshot` shows both.
-
-- `click`, `drag` and `scroll` fail for an element that the panel covers. While **Pick
-  element** is on, `click` and `drag` fail for every element.
-- `click` on a position reaches the panel, and so does `drag` from one. The reply says
-  that the inspector received it.
-- `key` goes to the panel while it has the keyboard, as for a user, and the reply says
-  so. Shortcuts with Command, Control or Alt still reach the application. `key f6` gives
-  the keyboard to the panel and back.
-- `type` never goes to the panel, which has no text inputs. It fails while the panel has
-  the keyboard. `--into` clicks the text input first, which gives the keyboard back.
+The [inspector](inspector.md) has a window of its own. No command lists it, reads it or gives input to it.
+`screenshot` shows its mark in the window of the application.
 
 ## Waiting
 
-`wait` returns when no view needs an evaluation, no result of a finished task waits for
-its delivery and no finite animation runs. It fails after `--timeout` seconds, 5 by
+`wait` returns when nothing waits for a frame, no result of a finished task waits for
+its delivery and no animation runs that comes to an end. It fails after `--timeout` seconds, 5 by
 default, and names what is pending.
 
-- A view that has asked for every frame for two seconds counts as endless. `wait` names
-  it and no longer waits for it.
+- A window that has drawn every frame for two seconds counts as endless. `wait` names
+  the window and no longer waits for it.
 - Running background tasks are reported. `--tasks` waits for them.
-- Timers from `request_wakeup_at` are not waited for.
+- `wait` does not wait for timers, such as those of `cx.after`.
 - An open menu may still fade in after a click. Run `wait` before `screenshot`.
 
 `wait` also waits for the application to start and to open its window.
@@ -139,10 +131,8 @@ events, so a slow client does not hold a frame. While the setting is on, the
 application records its frame times. Without the setting, the feature reads one
 environment variable at the start.
 
-A window that evaluated 100 rows on every frame ran 16.7 million instructions per frame
-without the feature, 16.8 million with the feature and 16.7 million with the setting.
-These are medians of four runs of 500 frames on an Apple M5 Max. Runs of one build
-differ by up to 3%, so this shows no difference.
+With the setting, a frame also records its causes. [The inspector](inspector.md#effect-on-the-application)
+has the numbers.
 
 `tree`, `inspect` and commands that search for an element visit the whole tree once. A
 screenshot draws the window once more. Its frames are not part of `frames`.
@@ -191,7 +181,7 @@ clients that begin with `initialize`.
 Write one JSON object on one line, and read one line back:
 
 ```json
-{"protocol":1,"window":1,"command":"click","args":{"element":"button \"Save\""}}
+{"protocol":2,"window":1,"command":"click","args":{"element":"button \"Save\""}}
 ```
 
 ```json
@@ -207,5 +197,5 @@ Write one JSON object on one line, and read one line back:
 
 A connection answers any number of requests, in order. The reply to `screenshot` has
 `bytes`, and that many bytes of RGBA pixels follow its line. The commands and arguments
-are those of `Command` in `crates/rxui/src/native/devtools/protocol.rs`. The protocol
+are those of `Command` in `crates/rxui-core/src/devtools/protocol.rs`. The protocol
 is not stable yet, so use a command of the same version as the application.
