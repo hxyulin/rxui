@@ -11,7 +11,15 @@ use winit::{
 };
 
 /// Logical pixels per step of a wheel, as in 0.2.
+#[cfg(not(windows))]
 const WHEEL_STEP: f32 = 40.;
+/// Logical pixels per notch of a wheel, to the side and down.
+fn notch() -> [f32; 2] {
+    #[cfg(windows)]
+    return super::system::notch();
+    #[cfg(not(windows))]
+    [WHEEL_STEP; 2]
+}
 
 /// Input that does not come from the system, for tests and measurements. Places and distances
 /// are in logical pixels.
@@ -25,7 +33,7 @@ pub enum TestInput {
 }
 
 /// For systems that do not go on after the fingers left. X11 always tells `Moved`, and Wayland does
-/// it for a wheel with notches.
+/// it for a wheel with notches. Windows tells `Moved` for touchpads too, in parts of a notch.
 pub(super) fn phase_of(phase: TouchPhase, has_notches: bool) -> WheelPhase {
     match phase {
         TouchPhase::Moved if has_notches => WheelPhase::None,
@@ -173,12 +181,15 @@ impl Input {
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let has_notches = matches!(delta, MouseScrollDelta::LineDelta(..));
                 let delta = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => [-x * WHEEL_STEP, -y * WHEEL_STEP],
+                    MouseScrollDelta::LineDelta(x, y) => {
+                        let [across, down] = notch();
+                        [-x * across, -y * down]
+                    }
                     MouseScrollDelta::PixelDelta(by) => [by.x, by.y].map(|v| -v as f32 / scale),
                 };
                 #[cfg(target_os = "macos")]
                 let phase = super::system::wheel_phase(phase_of(*phase, has_notches));
-                #[cfg(target_os = "linux")]
+                #[cfg(not(target_os = "macos"))]
                 let phase = phase_of(*phase, has_notches);
                 window.wheel_in(phase, delta);
             }

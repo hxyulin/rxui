@@ -100,11 +100,11 @@ fn each_kind_of_row_has_its_template() {
     assert_eq!(t.frame().bindings, 1);
     assert_eq!(t.screen.text(), "G -a1 + -b5 +");
     // The same row becomes another kind, and back.
-    items.set(1, group("H"));
-    items.set(2, param("c", 3));
+    items.set_at(1, group("H"));
+    items.set_at(2, param("c", 3));
     assert_eq!(t.text(), "G H -c3 + -b5 +");
     t.compare_with_new("other kinds");
-    items.set(3, Item::Hidden);
+    items.set_at(3, Item::Hidden);
     items.move_row(2, 0);
     assert_eq!(t.text(), "-c3 + G H");
     t.compare_with_new("a row without elements");
@@ -144,9 +144,9 @@ fn kinds_stay_right_after_many_changes() {
                     items.insert(at.min(len), new);
                 }
                 1 if len > 0 => {
-                    items.remove(at);
+                    items.remove_at(at);
                 }
-                2 | 3 if len > 0 => items.set(at, new),
+                2 | 3 if len > 0 => items.set_at(at, new),
                 4 if len > 0 => items.move_row(at, random.below(len as u32) as usize),
                 _ => {
                     items.push(new);

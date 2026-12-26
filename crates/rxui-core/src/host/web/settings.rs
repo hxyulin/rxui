@@ -45,5 +45,6 @@ fn read() -> SystemState {
         reduce_motion: fits(MOTION),
         reduce_transparency: fits(TRANSPARENCY),
         accent_color: None,
+        text_percent: 100,
     }
 }

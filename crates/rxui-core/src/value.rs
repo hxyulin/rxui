@@ -630,7 +630,10 @@ pub(crate) fn is_written() -> bool {
 }
 /// How often [`receive`] ran.
 #[cfg(any(
-    all(any(target_os = "macos", target_os = "linux"), feature = "native"),
+    all(
+        any(target_os = "macos", target_os = "linux", windows),
+        feature = "native"
+    ),
     all(target_arch = "wasm32", feature = "web")
 ))]
 pub(crate) fn received() -> u32 {

@@ -1,5 +1,5 @@
 //! Tabs of a dock go to other places and to other windows, and a file comes from the Finder.
-use super::{Check, Checks};
+use super::{Check, Checks, here};
 use rxui::{Align, DragEvent, Entity, Files, Ui, Value, View, controls::*, derive, theme};
 
 const NOTE: &str = "note";
@@ -92,7 +92,10 @@ impl Docking {
             state: checks.judged("state", "The word and the number went along each time."),
             file: checks.seen(
                 "file",
-                "Drag a file from the Finder to the right box. Only the box below the pointer lights up.",
+                here(
+                    "Drag a file from the Finder to the right box. Only the box below the pointer lights up.",
+                    "Drag a file from the Explorer to the right box. Only the box below the pointer lights up.",
+                ),
             ),
             dock: dock.clone(),
         };

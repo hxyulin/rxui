@@ -32,13 +32,12 @@ fn a_switch_takes_a_click_and_space() {
         let (on, may, log) = (on.clone(), may.clone(), log.clone());
         move |ui| {
             let (set, may, log) = (on.clone(), may.clone(), log.clone());
-            let ask = ui.listener(move |_, new, _| {
+            ui.add(switch(&on, "Wi-Fi").on_propose(ui, move |_, new, _| {
                 log.add(new);
                 if may.get() {
                     set.set(new);
                 }
-            });
-            ui.add(switch(&on, "Wi-Fi").on_propose(ask));
+            }));
         }
     });
     t.click((Role::Switch, "Wi-Fi"));

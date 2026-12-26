@@ -142,9 +142,9 @@ fn a_log_stays_at_its_end_until_the_user_scrolls_up() {
     lines.push(22);
     assert!(t.text().ends_with("end at360"));
     // Less content is not a scroll of the user.
-    (10..lines.len()).for_each(|_| drop(lines.remove(10)));
+    (10..lines.len()).for_each(|_| drop(lines.remove_at(10)));
     assert!(t.text().ends_with("end at100"));
-    (2..lines.len()).for_each(|_| drop(lines.remove(2)));
+    (2..lines.len()).for_each(|_| drop(lines.remove_at(2)));
     assert!(t.text().ends_with("end at0"));
     (0..10).for_each(|line| _ = lines.push(line));
     assert!(t.text().ends_with("end at140"));

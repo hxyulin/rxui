@@ -442,6 +442,7 @@ impl Window {
         if event == WindowEvent::Focus(false) {
             self.dismiss_tooltip();
             self.set_modifiers(Modifiers::default());
+            self.forget_alt();
         }
         if event == WindowEvent::Focus(true) {
             self.make_active();

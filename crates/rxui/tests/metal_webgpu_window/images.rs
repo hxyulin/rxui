@@ -242,9 +242,9 @@ fn change(view: &Entity<Album>, window: &mut Window, r: &mut u32) {
                 1 | 2 => v.map.set(Some(some_image(r))),
                 3 => v.width.set(20. + below(r, 200) as f32 / 1.7),
                 4 => drop(v.images.insert(at, some_image(r))),
-                5 if v.images.len() > 4 => drop(v.images.remove(at)),
+                5 if v.images.len() > 4 => drop(v.images.remove_at(at)),
                 5 => {}
-                _ => v.images.set(at, some_image(r)),
+                _ => v.images.set_at(at, some_image(r)),
             }
         });
     }

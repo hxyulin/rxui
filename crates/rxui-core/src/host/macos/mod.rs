@@ -674,6 +674,7 @@ impl State {
     }
     fn start(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.set_control_flow(ControlFlow::Wait);
+        crate::menu::show_natively();
         self.menus
             .show(&MenuBar::standard(), self.shell.has_shortcuts);
         life::start(self, event_loop);

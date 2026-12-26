@@ -5,6 +5,7 @@ use crate::{
     drag::{self, Dragged},
     entity::run_deferred,
     focus::{KeyEvent, Modifiers, RawKeyEvent, has_mac_keys},
+    menu_keys::MenuKey,
     native::{MotionEvent, WindowEvent},
     record::{Call, NodeListener, Site},
     refs::in_window,
@@ -179,6 +180,8 @@ pub(crate) enum On {
     Link,
     Motion,
     Window,
+    /// A key for a menu bar.
+    MenuKey,
     /// Assistive technology opens or closes the element.
     Expand,
     Command,
@@ -202,6 +205,7 @@ impl On {
             self,
             Self::Motion
                 | Self::Window
+                | Self::MenuKey
                 | Self::Command
                 | Self::DragEnd
                 | Self::DropOutside
@@ -221,6 +225,7 @@ pub(crate) enum Data {
     Link(u32),
     Motion(MotionEvent),
     Window(WindowEvent),
+    MenuKey(MenuKey),
     /// An entity gets it, and no element.
     Close,
     Command(commands::Call),
@@ -313,6 +318,12 @@ impl EventState {
         match self.data {
             Data::Window(change) => change,
             ref other => unreachable!("a listener for the window got {other:?}"),
+        }
+    }
+    pub(crate) fn menu_key(&self) -> MenuKey {
+        match self.data {
+            Data::MenuKey(key) => key,
+            ref other => unreachable!("a menu bar got {other:?}"),
         }
     }
     pub(crate) fn dragged(&self) -> &Dragged {
@@ -900,6 +911,7 @@ impl Window {
         }
         self.make_active();
         self.used_key = false;
+        self.alt.is_used();
         if button == PointerButton::Primary {
             self.press.add(position, self.time);
         }

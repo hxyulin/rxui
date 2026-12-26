@@ -1,12 +1,13 @@
-//! Menus: what they contain, and the menu bar of the application. macOS shows that bar, and its
-//! shortcuts work everywhere.
+//! Menus: what they contain, and the menu bar of the application. macOS shows that bar itself, and a
+//! control shows it elsewhere. Its shortcuts work everywhere.
 use crate::{
-    Command, Cx, Icon, Listener,
+    Command, Cx, Icon, Listener, Listens,
     entity::run_deferred,
     focus::{Key, KeyEvent},
     record::Prop,
     refs::{in_window, request_role},
     standard_text::StandardText,
+    value::Value,
     window::Window,
 };
 use std::{
@@ -181,10 +182,14 @@ impl MenuItem {
         self.icon = Some(icon);
         self
     }
-    /// Runs a listener of a view, from [`Cx::listener`]. There, `cx.window()` is the window with the
-    /// focus. The item does nothing after the end of the view.
-    pub fn on_click(mut self, listener: Listener<()>) -> Self {
-        self.run = Some(listener);
+    /// Runs `f`. `cx.window()` in it is the window with the focus. `ui` can also be a [`Cx`], see
+    /// [`Listens`]. The item does nothing after the end of the view.
+    pub fn on_click<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.run = Some(ui.listener(move |view, (), cx| f(view, cx)));
         self
     }
 }
@@ -277,6 +282,10 @@ impl Menu {
     pub fn item(self, item: MenuItem) -> Self {
         self.entry(MenuEntry::Item(item))
     }
+    /// Adds items from data.
+    pub fn items(self, items: impl IntoIterator<Item = MenuItem>) -> Self {
+        items.into_iter().fold(self, Self::item)
+    }
     /// Adds an item that macOS or a text field knows.
     pub fn role(self, role: MenuRole) -> Self {
         self.entry(MenuEntry::Role(role))
@@ -332,6 +341,32 @@ impl MenuBar {
         self.menus.push(menu);
         self
     }
+    /// The menus of [`Cx::set_menus`] that a menu bar in the window has to show. A part follows them.
+    /// There are none while the system shows them, as macOS does with those of an application.
+    ///
+    /// The items of [`Self::app_item`] are at the end of the first menu, because the application has
+    /// no menu with its name there. Until the application sets its own menus, these are those of
+    /// [`Self::standard`].
+    pub fn in_window() -> Vec<Menu> {
+        changes().get();
+        if IS_NATIVE.get() {
+            return Vec::new();
+        }
+        let menus = MENUS.with_borrow(Clone::clone);
+        menus.unwrap_or_else(Self::standard).into_window()
+    }
+    fn into_window(self) -> Vec<Menu> {
+        let Self { app, mut menus } = self;
+        if app.is_empty() {
+            return menus;
+        }
+        if menus.is_empty() {
+            menus.push(Menu::new(StandardText::More.get()));
+        }
+        let first = menus.remove(0).separator();
+        menus.insert(0, app.into_iter().fold(first, Menu::item));
+        menus
+    }
     /// The first item that fits, from left to right.
     pub(crate) fn find(&self, fits: impl Fn(&MenuItem) -> bool) -> Option<&MenuItem> {
         let own = self.app.iter().find(|item| fits(item));
@@ -372,6 +407,19 @@ fn follow(menus: &MenuBar) {
 thread_local! {
     static MENUS: RefCell<Option<MenuBar>> = const { RefCell::new(None) };
     static IS_NEW: Cell<bool> = const { Cell::new(false) };
+    /// The system shows the menus.
+    static IS_NATIVE: Cell<bool> = const { Cell::new(false) };
+    /// Counts the calls that set menus, for what follows them.
+    static CHANGES: Value<u32> = Value::new(0);
+}
+fn changes() -> Value<u32> {
+    CHANGES.with(Clone::clone)
+}
+/// The system shows the menus from now on.
+#[cfg(all(target_os = "macos", feature = "native"))]
+pub(crate) fn show_natively() {
+    IS_NATIVE.set(true);
+    changes().update(|count| *count += 1);
 }
 /// The menus, if they changed since the last call.
 pub(crate) fn take_new() -> Option<MenuBar> {
@@ -432,7 +480,8 @@ impl<V: 'static> Cx<'_, V> {
     /// Replaces the menus of the application. A check mark can follow a value. To change a title, set
     /// all menus again.
     ///
-    /// Only macOS shows them. The keys of commands work everywhere, also those of items with an own
+    /// macOS shows them at the top of the screen. Elsewhere, the control `menu_bar` of `rxui` shows
+    /// them in a window. The keys of commands work everywhere, also those of items with an own
     /// function.
     ///
     /// ```
@@ -447,9 +496,9 @@ impl<V: 'static> Cx<'_, V> {
     ///     fn set_menus(&mut self, cx: &mut Cx<'_, Self>) {
     ///         let grid = MenuItem::command(&self.grid)
     ///             .checked(&self.has_grid)
-    ///             .on_click(cx.listener(|this, (), _| {
+    ///             .on_click(cx, |this, _| {
     ///                 this.has_grid.toggle();
-    ///             }));
+    ///             });
     ///         cx.set_menus(MenuBar::standard().menu(Menu::new("View").item(grid)));
     ///     }
     /// }
@@ -470,6 +519,7 @@ impl<V: 'static> Cx<'_, V> {
         follow(&menus);
         let old = MENUS.replace(Some(menus));
         IS_NEW.set(true);
+        changes().update(|count| *count += 1);
         // Its listeners can hold values of the application.
         drop(old);
     }

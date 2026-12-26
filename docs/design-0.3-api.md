@@ -165,7 +165,7 @@ and `MotionEvent::new` create one for a host or a test. `Rendering`, `Density`, 
 complete.
 
 **What only RXUI implements.** `Source`, `Sources`, `AnyList`, `StoredList`, `AnySelection`, `OpenState`,
-`DialogState` and `AnyUi` are closed. A control can name them for what it accepts. Own types go through a `Value` or a
+`DialogState`, `AnyUi` and `Listens` are closed. A control can name them for what it accepts. Own types go through a `Value` or a
 `Derived`, because RXUI has to know who follows them.
 
 ## Elements
@@ -201,6 +201,7 @@ complete.
 | --- | --- |
 | `ui.part(\|this, ui\| ..)` | What the function creates. All of it runs again when something that it read changes |
 | `ui.when(\|this\| bool, \|this, ui\| ..)` | The content while the condition is true |
+| `ui.when_some(&value, \|this, item, ui\| ..)` | The content while an `Option` has an item. The elements stay for the next item, and are new after `None` |
 | `ui.switch(&value, \|this, item, ui\| ..)` | Content for the current item. New content if the item changes. The item needs `Clone + PartialEq` |
 | `ui.switch_by(&value, \|item\| key, \|this, item, ui\| ..)` | The same, but new content only if the key changes |
 | `ui.sized(\|this, size, ui\| ..)` | Content that depends on the space it has. Many levels inside of each other can take more than one frame. If the content changes this space again and again, RXUI logs it and stops |
@@ -396,11 +397,11 @@ result in several places: `derive`.
 | --- | --- |
 | `ListValue::new()`, `ListValue::from(vec)`, `.collect()` | A list with an ID for each row  |
 | `.push(x)`, `.insert(i, x)`, `.extend(rows)` | `push` and `insert` return the `RowId` |
-| `.set(i, x)`, `.update(id, \|x\| ..)` | Changes one row. `update` returns `None` if it is gone |
-| `.remove(i)`, `.take(id)` | Return the row. `.insert_row(i, row)` puts it back with its ID, for undo |
+| `.update(id, \|x\| ..)`, `.set_at(i, x)` | Changes one row. `update` returns `None` if it is gone |
+| `.remove(id)`, `.remove_at(i)` | Return the row, or `None` if the ID is gone. `.insert_row(i, row)` puts it back with its ID, for undo |
 | `.retain(\|x\| ..)`, `.clear()`, `.move_row(from, to)` | |
 | `.replace(rows, \|x\| key)` | All rows. Those with the same key keep their ID and elements |
-| `.len()`, `.is_empty()`, `.get(i)`, `.with(\|rows\| ..)`, `.find(id)`, `.position(id)` | `i` is the index, `id` is a `RowId`. `find` gives the row, `position` its index |
+| `.len()`, `.is_empty()`, `.get(id)`, `.get_at(i)`, `.with(\|rows\| ..)`, `.position(id)` | A short name takes a `RowId`, and `_at` takes a place. `position` gives the place of a row |
 | `.derive_list(\|rows: &mut Vec<Row<T>>\| ..)` | A `DerivedList` that is filtered or sorted. It keeps IDs |
 | `value.derive_list_by(\|x\| key)` | A list from a `Value<Vec<T>>` |
 | `Row<T>`, `Row::id(&row)` | A row acts like its data. Its `RowId` stays the same when the list changes |
@@ -425,7 +426,7 @@ A template runs once, so `let color = self.color.get()` in it gives all rows the
 | --- | --- |
 | `Selection::new()` | At most one row |
 | `ui.list(..).selection(&selection)` | A click and the arrow keys choose, the row stays visible, and it has the look and the role of a selected row |
-| `.get()`, `.is_selected(&row)` | `get` gives an `Option<RowId>`. `list.find(id)` gives the row |
+| `.get()`, `.is_selected(&row)` | `get` gives an `Option<RowId>`. `list.get(id)` gives the row |
 | `.select(&row)`, `.set(Option<RowId>)`, `.clear()` | |
 | `.derive(\|id\| ..)` | A `Derived` that follows. The function gets the `Option<RowId>` itself, not a reference |
 | `MultiSelection` | Several rows, with Shift and Command |
@@ -487,9 +488,10 @@ impl<V: 'static> Control<V> for Stepper {
 | `Control<V>` | The trait. Its one method is `show(self, ui)` |
 | `ui.control(state, \|this, ui\| ..)` | Elements whose functions get the state of the control as `this` |
 | `Binding<T>` | The value of a control. `From<&Value<T>>` writes, `From<&Derived<T>>` only shows. `get`, `with`, `propose(x)`, `commit(&listener)` |
-| `.on_propose(listener)` of the control | Replaces writing by a listener. The control stores it with `binding.on_propose(listener)` |
+| `.on_propose(ui, \|this, x, cx\| ..)` of the control | Replaces writing by a listener. The control stores it with `binding.on_propose(ui, f)` |
 | `Prop<T>`, `Text` | A property or a text that the control stores and passes on. A value, a `&Value` or a `&Derived`. `get` reads it |
 | `Listener<E>`, `ui.listener(\|this, event, cx\| ..)`, `cx.listener(..)` | A function of the view that a control can store and `call`. It does not keep the view alive |
+| `Listens` | What gives a listener its view: `Ui`, `Cx`, `Setup` or `WeakEntity`. A method of a control takes it before the function |
 | `Content`, `ui.content(\|this, ui\| ..)`, `ui.insert(&content)` | Elements of the application inside a control |
 | `ui.keep(key, \|\| init)` | State that the control keeps while it is shown. Two keys with the same `Hash` are the same key |
 | `ui.add_keyed(key, control)` | In a loop: the state of the control follows the key |
@@ -579,7 +581,7 @@ Labels, buttons, inputs, lists and dialogs are known to screen readers without w
 | Entry | Meaning |
 | --- | --- |
 | `App::new(id).run(\|cx\| ..)` | Starts the application |
-| `.icon`, `.font`, `.font_file`, `.font_family`, `.system_fonts`, `.shortcuts`, `.texts`, `.themes`, `.theme_mode`, `.density`, `.rendering`, `.keep_running` | Settings of `App`. See [Application](design-0.3-app.md#what-belongs-to-app) |
+| `.icon`, `.font`, `.font_file`, `.font_family`, `.system_fonts`, `.closing_shortcuts`, `.texts`, `.themes`, `.theme_mode`, `.density`, `.rendering`, `.keep_running` | Settings of `App`. See [Application](design-0.3-app.md#what-belongs-to-app) |
 | `cx.open_window(options, &entity)` | Opens a window. Returns a `WindowHandle` |
 | `WindowOptions::new(title)` | The title can be a `&Value`. `size`, `min_size`, `max_size`, `background`, `fullscreen`, `resizable`, `frame`, `always_on_top`, `saved_as(name)`, `commands_from(&element)`, `theme`, `video` |
 | `cx.window()` | The `WindowHandle` of this listener. `None` if no window shows the view, as in a message from another thread |
@@ -613,7 +615,7 @@ To ask before a window closes or the application quits, a view adds
 | `ui.button("Save").command(&command)` | Runs it, and is disabled with it |
 | `command.hint()`, `command.shortcut()` | The name with the key, for a tooltip, and only the key |
 | `cx.set_menus(MenuBar::standard().menu(Menu::new("View").item(MenuItem::command(&zoom))))` | The menu bar of macOS |
-| `MenuItem::new(title).on_click(listener)` | An item without a command |
+| `MenuItem::new(title).on_click(ui, \|this, cx\| ..)` | An item without a command |
 | `Menu::new("View").heading("Panels")` | A heading above the next items |
 | `cx.set_texts(\|text\| ..)`, `App::texts(..)` | Own texts for "More", "Dismiss" and the standard menus. See [Texts of RXUI](design-0.3-app.md#texts-of-rxui) |
 | `.checked(&value)`, `.disabled(&value)`, `.icon(Icon::SAVE)` | Of an item. The first two also take a `bool`. Only menus in the window and toolbars show the icon |
@@ -653,7 +655,7 @@ An `Entity`, a `Value` and the other handles stay on the thread of the windows. 
 | `picture(scale)` | The pixels of the window |
 | `clipboard()`, `copy(text)`, `file_dialog()`, `choose_files(paths)`, `opened()`, `drop_files(paths, x)`, `choose_menu(title)`, `set_system(state)` | The system, without a real one |
 | `request_close()`, `request_quit()`, `has_quit()` | |
-| `window_event(event)`, `wishes()` | What the system reports, and what the view asked of it |
+| `window_event(event)`, `requested()` | What the system reports, and what the view asked of it |
 | `raw_key(event)`, `raw_motion(event)` | Input for `on_raw_key` and `on_raw_motion` |
 | `scroll_in(x, phase, delta)` | A step of a touchpad gesture |
 
@@ -715,9 +717,9 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | What | Calls |
 | --- | --- |
 | Checkbox, switch | `checkbox(&on, "Wrap")`, `switch(&on, "Wi-Fi")` |
-| Radio, segmented | `radio(&unit).option(Unit::Deg, "Degrees")`, `segmented(..)` |
+| Radio, segmented | `radio(&unit).option(Unit::Deg, "Degrees")`, `segmented(..)`. `.options(all)` takes them from data |
 | Slider, number field | `slider(&gain).range(0., 1.).step(0.1)`, `number_field(&size).range(6., 72.)` |
-| Select, combobox | `select(&size).option(..)`, `combobox(&items, \|item\| item.name.clone())` |
+| Select, combobox | `select(&size).option(..)`, `.options(all)`, `combobox(&items, \|item\| item.name.clone())` |
 | Tabs, disclosure | `tabs(&page).tab(Page::Log, "Log")`, `disclosure(&open, "Advanced")` |
 | Split | `split_row(&position, first, second)`, `split_column(..)` |
 | Table | `table(&rows, 22.).column(key, "Name", Width::fill(80.), \|_, row, out\| ..).sort(&sort).selection(&selection)` |
@@ -725,10 +727,10 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | Menu | `menu(&is_open, &menu)`, `context_menu(&at, &menu)` with a `Value<Option<[f32; 2]>>` |
 | Toolbar | `toolbar(\|bar\| { bar.item(item); bar.labeled_item(item); bar.menu(menu); bar.separator(); bar.content(content); bar.content_or(content, item); })` |
 | Dock | `dock(&state)` with `DockState::new(DockNode::row(position, DockNode::tabs(["files"]), ..))` and `state.add("files", DockPanel::new("Files", &view))` |
-| Toasts | `toasts(&list)` with `Toast::new("Saved").tone(..).action("Undo", listener).timeout(..)` |
+| Toasts | `toasts(&list)` with `Toast::new("Saved").tone(..).action("Undo", cx, \|this, cx\| ..).timeout(..)` |
 | Field, callout | `field("Name").error(&mistake).show(ui, \|ui\| ..)`, `callout(Tone::Danger, "..")` |
 | Progress, spinner | `progress(&part)`, `indeterminate_progress()`, `spinner()` |
-| Buttons of a dialog | `dialog_buttons().show(ui, \|ui, role\| match role { DialogButtonRole::Affirmative => .., Alternative => .., Cancel => .. })` |
+| Buttons of a dialog | `ui.add(dialog_buttons(ui).affirmative(\|ui\| ..).alternative(\|ui\| ..).cancel(\|ui\| ..))` |
 
 ## Not built yet
 

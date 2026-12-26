@@ -130,16 +130,16 @@ application has to offer one, usually Escape.
 
 ## Tests of an application
 
-`TestUi` has no system, so a test plays its part. `wishes()` shows what the application asked for, and
+`TestUi` has no system, so a test plays its part. `requested()` shows what the application asked for, and
 `window_event` answers:
 
 ```rust,ignore
 t.click("Steer");
-assert!(t.wishes().wants_pointer_lock);
+assert!(t.requested().wants_pointer_lock);
 t.window_event(WindowEvent::Lock(PointerLock::Locked));
 ```
 
-`Wishes` has `wants_pointer_lock`, `wants_focus`, `is_fullscreen`, `is_cursor_hidden`, the title, the shape of
+`Requested` has `wants_pointer_lock`, `wants_focus`, `is_fullscreen`, `is_cursor_hidden`, the title, the shape of
 the pointer, and `color_scheme`, which is the look of the title bar.
 
 ## What was tested

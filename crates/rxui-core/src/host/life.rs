@@ -103,7 +103,7 @@ impl<S: Screens> Stage for Desk<'_, S> {
         let native = at.map(|at| self.screens.native(at));
         #[cfg(target_os = "linux")]
         let keep = at.map(|at| self.screens.kept(at));
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_os = "linux"))]
         let keep = ();
         files::show(request, native, self.event_loop, keep);
     }

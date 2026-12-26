@@ -29,7 +29,10 @@ const REST: f32 = 1e-3;
 /// How long the thread sleeps between two steps if no display asks for frames.
 #[cfg(any(
     test,
-    all(any(target_os = "macos", target_os = "linux"), feature = "native"),
+    all(
+        any(target_os = "macos", target_os = "linux", windows),
+        feature = "native"
+    ),
     all(target_arch = "wasm32", feature = "web")
 ))]
 const STEP: Duration = Duration::from_millis(4);
@@ -283,7 +286,10 @@ pub(crate) fn is_due() -> bool {
 /// When the values have to move again. One that is due already waits for a frame.
 #[cfg(any(
     test,
-    all(any(target_os = "macos", target_os = "linux"), feature = "native"),
+    all(
+        any(target_os = "macos", target_os = "linux", windows),
+        feature = "native"
+    ),
     all(target_arch = "wasm32", feature = "web")
 ))]
 pub(crate) fn next() -> Option<Duration> {
@@ -673,7 +679,10 @@ impl Window {
     /// element that is due already waits for the frame. For values, see [`next`].
     #[cfg(any(
         test,
-        all(any(target_os = "macos", target_os = "linux"), feature = "native"),
+        all(
+            any(target_os = "macos", target_os = "linux", windows),
+            feature = "native"
+        ),
         all(target_arch = "wasm32", feature = "web")
     ))]
     pub(crate) fn moves_at(&self) -> Option<Duration> {

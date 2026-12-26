@@ -113,7 +113,7 @@ impl Palette {
             }
         });
         let selected = Selection::new();
-        selected.set(found.get(0).as_ref().map(Row::id));
+        selected.set(found.get_at(0).as_ref().map(Row::id));
         Self {
             query,
             found,
@@ -132,13 +132,13 @@ impl Palette {
         cx.prevent_default();
         let at = self.selected.get().and_then(|row| self.found.position(row));
         let at = at.map_or(0, |at| at.saturating_add_signed(step));
-        if let Some(row) = self.found.get(at) {
+        if let Some(row) = self.found.get_at(at) {
             self.selected.select(&row);
             cx.reveal_row(&self.list, Row::id(&row));
         }
     }
     fn choose(&mut self) {
-        let row = self.selected.get().and_then(|row| self.found.find(row));
+        let row = self.selected.get().and_then(|row| self.found.get(row));
         if let Some(row) = row {
             self.run.call(Command::clone(&row));
         }
@@ -158,7 +158,7 @@ impl View for Palette {
                     .on_key(Self::on_key)
                     .on_propose(|this, text, _| {
                         this.query.set(text);
-                        let first = this.found.get(0);
+                        let first = this.found.get_at(0);
                         this.selected.set(first.as_ref().map(Row::id));
                     })
                     .on_submit(|this, _| this.choose());

@@ -167,7 +167,7 @@ fn heights_come_from_the_data() {
         [(5000, -10.), (5001, 40.), (5002, 60.), (5003, 80.)]
     );
     // Another height above moves nothing on the screen.
-    list.set(3, Item(3, 90.));
+    list.set_at(3, Item(3, 90.));
     list.insert(0, Item(7, 30.));
     let frame = t.frame();
     assert_eq!(scroll.offset(), [0., 230. * 500. + 110.]);
@@ -202,7 +202,7 @@ fn heights_come_from_the_content() {
     // A row that is revealed is completely visible, although those before it are guesses.
     let list_ref = t.kind(Kind::List);
     for row in [100, 700, 10, 990] {
-        let id = Row::id(&list.get(row).unwrap());
+        let id = Row::id(&list.get_at(row).unwrap());
         let birth = t.window.tree.heads[list_ref as usize].birth;
         t.window.reveals.push(((list_ref, birth), Some(id)));
         t.frame();
@@ -350,7 +350,7 @@ fn random_list(how: How, seed: u64) {
                 }
                 3 | 4 if len > 0 => {
                     let at = r.below(len) as usize;
-                    list.remove(at);
+                    list.remove_at(at);
                     items.remove(at);
                 }
                 5 if len > 0 => {

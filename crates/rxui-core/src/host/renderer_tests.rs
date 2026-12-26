@@ -23,7 +23,7 @@ fn video_count(renderer: &Renderer) -> usize {
     match &renderer.backend {
         #[cfg(target_os = "macos")]
         AnyBackend::Metal(metal) => metal.video_count(),
-        #[cfg(all(target_os = "linux", feature = "wgpu"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "wgpu"))]
         AnyBackend::Wgpu(_) => unreachable!("not tested"),
         AnyBackend::Cpu(cpu) => cpu.video_count(),
     }

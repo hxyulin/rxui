@@ -162,7 +162,7 @@ fn a_changed_end_ends_the_selection() {
     t.read(|p| p.address.set("elsewhere".into()));
     t.settle();
     assert!(selected(&mut t).starts_with("ame\telsewhere\n"));
-    t.read(|p| p.lines.remove(0));
+    t.read(|p| p.lines.remove_at(0));
     t.settle();
     assert_eq!(selected(&mut t), "");
     assert!(t.window().tree.selected.is_empty());

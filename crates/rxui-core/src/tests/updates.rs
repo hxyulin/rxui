@@ -1,6 +1,6 @@
 use super::{Test, VIDEO, logged};
 use crate::{
-    Cx, Entity, ListValue, Listener, Sources, Ui, Value, View, derive,
+    Cx, Entity, Key, ListValue, Listener, Role, Sources, TestUi, Ui, Value, View, derive,
     scene::{Color, VideoId},
 };
 use std::{
@@ -193,6 +193,43 @@ fn switch_starts_again_for_another_variant() {
     value.set(Some(10));
     assert_eq!(t.text(), "some 10 by 10");
     assert_ne!(birth(&t, "by 10"), by);
+}
+
+#[test]
+fn when_some_keeps_its_elements_while_there_is_something() {
+    struct Note(Value<Option<String>>, Value<String>);
+    impl View for Note {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.when_some(&self.0, |this, note, ui| {
+                let first = ui.keep("first", || note.clone());
+                ui.label(format!("{note} after {first}"));
+                ui.text_input(&this.1);
+            });
+            ui.label("end");
+        }
+    }
+    let note = Value::new(None);
+    let text = Value::new("text".to_owned());
+    let mut t = TestUi::new(Note(note.clone(), text.clone()), [300., 200.]);
+    assert_eq!(t.texts(), ["end"]);
+    note.set(Some("a".to_owned()));
+    t.settle();
+    t.click(Role::TextInput);
+    t.key(Key::Home);
+    note.set(Some("b".to_owned()));
+    t.settle();
+    // The state, the focus and the caret stay.
+    assert!(t.has("b after a"), "{:?}", t.texts());
+    assert!(t.find(Role::TextInput).has_focus);
+    t.write("more ");
+    assert_eq!(text.get(), "more text");
+    note.set(None);
+    t.settle();
+    assert_eq!(t.texts(), ["end"]);
+    note.set(Some("c".to_owned()));
+    t.settle();
+    assert!(t.has("c after c") && !t.find(Role::TextInput).has_focus);
+    assert_eq!(t.warnings(), []);
 }
 
 #[test]

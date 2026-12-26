@@ -81,8 +81,8 @@ fn a_nested_use_says_what_to_do() {
     assert!(nested.iter().all(|m| m.starts_with("this ")), "{nested:?}");
     let places = [
         says(&|| _ = list.insert(2, 0)),
-        says(&|| list.set(1, 0)),
-        says(&|| _ = list.remove(1)),
+        says(&|| list.set_at(1, 0)),
+        says(&|| _ = list.remove_at(1)),
         says(&|| list.move_row(0, 1)),
     ];
     assert!(places.iter().all(|m| m.contains("a list with 1 rows")));

@@ -26,5 +26,8 @@ mod tests;
 pub use rxui_core::*;
 // The compiler then says why it is missing elsewhere.
 #[doc(inline)]
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", windows),
+    feature = "native"
+))]
 pub use rxui_core::{App, AppError};

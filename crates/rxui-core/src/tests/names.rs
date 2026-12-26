@@ -33,10 +33,10 @@ fn an_undone_removal_brings_back_the_same_row() {
     let names = ListValue::from(["a", "b", "c"].map(String::from));
     let mut t = TestUi::new(Names(names.clone(), Selection::new()), [200., 200.]);
     t.click("b");
-    let row = names.get(1).unwrap();
+    let row = names.get_at(1).unwrap();
     let id = Row::id(&row);
-    let gone = names.take(id).unwrap();
-    assert!(names.take(id).is_none() && names.position(id).is_none());
+    let gone = names.remove(id).unwrap();
+    assert!(names.remove(id).is_none() && names.position(id).is_none());
     // A new row cannot get the place of one that somebody still has.
     names.push("d".into());
     t.settle();
@@ -57,7 +57,7 @@ fn an_undone_removal_brings_back_the_same_row() {
     );
     assert!(t.has("b"));
     // A second one gets another ID.
-    let copy = names.find(id).unwrap();
+    let copy = names.get(id).unwrap();
     let new = names.insert_row(0, copy);
     assert!(new != id && names.len() == 5);
 }
@@ -66,7 +66,7 @@ fn a_list_is_filled_changed_and_emptied() {
     let list: ListValue<i32> = (0..4).collect();
     list.extend([4, 5]);
     list.retain(|n| n % 2 == 0);
-    let id = Row::id(&list.get(1).unwrap());
+    let id = Row::id(&list.get_at(1).unwrap());
     assert_eq!(list.update(id, |n| std::mem::replace(n, 20)), Some(2));
     let sum = list.derive(|rows| rows.iter().map(|r| **r).sum::<i32>());
     assert_eq!((sum.get(), list.len()), (24, 3));
@@ -80,10 +80,10 @@ fn a_list_is_filled_changed_and_emptied() {
 fn a_vector_becomes_a_list_by_a_key() {
     let all = Value::new(vec![(1, "a"), (2, "b")]);
     let list = all.derive_list_by(|item| item.0);
-    let second = Row::id(&list.get(1).unwrap());
+    let second = Row::id(&list.get_at(1).unwrap());
     all.set(vec![(2, "c"), (1, "a")]);
     assert_eq!(list.position(second), Some(0));
-    assert_eq!(list.find(second).unwrap().1, "c");
+    assert_eq!(list.get(second).unwrap().1, "c");
 }
 #[test]
 fn selections_can_be_derived() {
@@ -94,7 +94,7 @@ fn selections_can_be_derived() {
         many.derive(|rows| rows.len()),
     );
     assert_eq!((has_one.get(), count.get()), (false, 0));
-    one.select(&list.get(1).unwrap());
+    one.select(&list.get_at(1).unwrap());
     list.with(|rows| rows.iter().for_each(|row| many.toggle(row)));
     assert_eq!((has_one.get(), count.get()), (true, 2));
 }

@@ -635,7 +635,8 @@ impl State {
                 }
                 System::Wayland(own) => match &mut self.input_method {
                     Some(method) if method.is_in(&own.surface) => {
-                        method.follow(keyboard, window, super::waker(self.shell.proxy.clone()));
+                        let proxy = &self.shell.proxy;
+                        method.follow(keyboard, window, || super::waker(proxy.clone()));
                     }
                     _ => {
                         keyboard.check_composition(window);

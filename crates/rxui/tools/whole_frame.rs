@@ -13,29 +13,29 @@
 //! `whole_frame start` measures the time until the first frame has ended. `shared/gpu.rs` and
 //! `shared/usage.rs` have variables that choose the GPU, the backends and the font.
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[path = "shared/controls.rs"]
 mod controls;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[path = "shared/dashboard.rs"]
 mod dashboard;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[path = "shared/gpu.rs"]
 mod gpu;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[path = "shared/usage.rs"]
 mod usage;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn main() {
     measure::main();
 }
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn main() {
     println!("this example needs macOS or Linux");
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod measure {
     use super::{
         controls::{Filtered, combobox},
@@ -392,7 +392,7 @@ mod measure {
                     rows.insert(5000, "new".into());
                 }
                 _ => {
-                    rows.remove(5000);
+                    rows.remove_at(5000);
                 }
             })
         })

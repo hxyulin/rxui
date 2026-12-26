@@ -210,14 +210,14 @@ fn change(view: &Entity<Panel>, old: &mut Window, r: &mut u32, step: u64) {
                 2 => v.fade.set(below(r, 100) as f32 / 100.),
                 3 => v.width.set(below(r, 200) as f32 / 1.7),
                 4 => drop(v.rows.insert(at, random_row(r))),
-                5 if count > 5 => drop(v.rows.remove(at)),
+                5 if count > 5 => drop(v.rows.remove_at(at)),
                 6 => v
                     .selection
-                    .set(v.rows.get(at).map(|row| rxui::Row::id(&row))),
+                    .set(v.rows.get_at(at).map(|row| rxui::Row::id(&row))),
                 _ => {
                     let name = TEXTS[below(r, 6) as usize];
                     let text = format!("{name}{}", below(r, 900));
-                    v.rows.get(at).unwrap().set(text);
+                    v.rows.get_at(at).unwrap().set(text);
                 }
             }
         });

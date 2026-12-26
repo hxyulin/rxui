@@ -30,10 +30,10 @@ fn set_system(t: &mut TestUi<Tour, impl TextEngine>, scheme: ColorScheme, reduce
 
 #[test]
 fn each_answer_opens_the_next_step_and_is_in_the_file() {
-    let mut t = start(&Step::ALL);
-    for (at, step) in Step::ALL.into_iter().enumerate() {
+    let mut t = start(Step::ALL);
+    for (at, step) in Step::ALL.iter().copied().enumerate() {
         assert!(t.has(step.title()));
-        assert!(t.has(&format!("{} of 7", at + 1)));
+        assert!(t.has(&format!("{} of {}", at + 1, Step::ALL.len())));
         assert_eq!(t.unnamed(), []);
         assert_eq!(t.warnings(), []);
         if step == Step::Docking {
@@ -50,7 +50,7 @@ fn each_answer_opens_the_next_step_and_is_in_the_file() {
         "{text}"
     );
     assert!(text.contains("answer voice: skipped 0s"), "{text}");
-    assert!(text.contains("not seen quit dock-quit"), "{text}");
+    assert!(text.contains("not seen quit button"), "{text}");
     assert!(text.ends_with("finished"), "{text}");
     assert!(t.has("the preview flickers"));
     t.click("Finish");
@@ -282,7 +282,7 @@ fn pictures() {
             let mut writer = encoder.write_header().unwrap();
             writer.write_image_data(&picture.pixels).unwrap();
         };
-        for (at, step) in Step::ALL.into_iter().enumerate() {
+        for (at, step) in Step::ALL.iter().copied().enumerate() {
             let name = format!("{}-{}", at + 1, step.name());
             match step {
                 Step::Scrolling => {
@@ -325,6 +325,8 @@ fn pictures() {
                     save(&mut t, "6-motion-middle");
                     t.advance(Duration::from_millis(700));
                 }
+                #[cfg(windows)]
+                Step::Window => {}
                 Step::Voice => {
                     t.click((Role::Button, "Save"));
                     t.click("Wrap lines");

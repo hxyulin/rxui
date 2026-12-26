@@ -1,5 +1,5 @@
 //! A text area with input methods, undo and the clipboard, and labels whose text can be selected.
-use super::{Check, Checks};
+use super::{Check, Checks, here};
 use rxui::{Entity, Ui, Value, View, theme};
 
 pub const CITIES: [&str; 2] = ["Bergen 4.2 °C", "Lisbon 17.9 °C"];
@@ -23,7 +23,10 @@ impl Writing {
             texts: vec![text],
             accent: checks.seen(
                 "accent",
-                "Click below the last line. Press Option+E and then E. An é appears.",
+                here(
+                    "Click below the last line. Press Option+E and then E. An é appears.",
+                    "Add the keyboard “United States-International”. Click below the last line. Press the key for ' and then E. An é appears. Then press right Alt+Q. An ä appears, and no menu opens.",
+                ),
             ),
             method: checks.seen(
                 "method",
@@ -31,7 +34,10 @@ impl Writing {
             ),
             undo: checks.seen(
                 "undo",
-                "Write a word. Cmd+Z takes it away, and Shift+Cmd+Z brings it back.",
+                here(
+                    "Write a word. Cmd+Z takes it away, and Shift+Cmd+Z brings it back.",
+                    "Write a word. Ctrl+Z takes it away, and Ctrl+Shift+Z brings it back.",
+                ),
             ),
             select: checks.judged(
                 "select",

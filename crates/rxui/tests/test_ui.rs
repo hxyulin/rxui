@@ -112,7 +112,7 @@ fn it_uses_elements_as_a_user() {
     assert_eq!(t.read(|v| v.keys.get()), "ann b");
     t.key(Key::Backspace);
     t.click("Add");
-    assert_eq!(t.read(|v| v.names.get(0).unwrap().to_string()), "Ann ");
+    assert_eq!(t.read(|v| v.names.get_at(0).unwrap().to_string()), "Ann ");
     assert!(t.has("Ann ") && !t.has("name 4"));
     // Two clicks are not a double click, unless the test asks for one.
     t.click(&input);
@@ -317,21 +317,21 @@ fn a_kept_handle_means_the_window_that_shows_the_panel() {
     m.handle().set_cursor_hidden(true);
     m.handle().set_fullscreen(false);
     m.t.settle();
-    let wishes = m.t.wishes();
+    let wishes = m.t.requested();
     assert!(wishes.is_cursor_hidden && !wishes.is_fullscreen);
     // Without a place, calls do nothing.
     m.move_to(None);
-    assert!(!m.t.wishes().is_cursor_hidden);
+    assert!(!m.t.requested().is_cursor_hidden);
     m.handle().lock_pointer();
     m.t.settle();
     for id in m.ids {
         m.t.switch_to(id);
-        assert!(!m.t.wishes().wants_pointer_lock);
+        assert!(!m.t.requested().wants_pointer_lock);
     }
     assert!(!m.handle().is_fullscreen());
     m.move_to(Some(0));
     m.t.switch_to(first);
-    assert!(m.t.wishes().is_cursor_hidden);
+    assert!(m.t.requested().is_cursor_hidden);
     assert_eq!(m.heard(), "Focus(true), Fullscreen(false)");
 }
 #[test]
@@ -339,8 +339,8 @@ fn a_lock_ends_when_its_panel_leaves() {
     let mut m = Moving::new();
     let [first, second] = m.ids;
     m.t.click("Steer");
-    assert_eq!(m.t.wishes().cursor, Cursor::Crosshair);
-    assert!(m.t.wishes().wants_pointer_lock && m.handle().is_waiting_for_lock());
+    assert_eq!(m.t.requested().cursor, Cursor::Crosshair);
+    assert!(m.t.requested().wants_pointer_lock && m.handle().is_waiting_for_lock());
     assert_eq!(m.heard(), "");
     m.t.window_event(WindowEvent::Lock(PointerLock::Locked));
     assert!(!m.handle().is_waiting_for_lock());
@@ -353,12 +353,12 @@ fn a_lock_ends_when_its_panel_leaves() {
         heard.contains("Lock(Off)") && heard.ends_with("up"),
         "{heard}"
     );
-    assert!(!m.t.wishes().wants_pointer_lock);
+    assert!(!m.t.requested().wants_pointer_lock);
     // A lock of the window itself does not depend on the panel.
     m.t.switch_to(second);
     m.t.click("Steer");
     m.t.window_event(WindowEvent::LockRefused);
-    assert!(!m.t.wishes().wants_pointer_lock);
+    assert!(!m.t.requested().wants_pointer_lock);
     m.t.switch_to(first);
     assert_eq!(m.t.warnings(), []);
 }
@@ -382,11 +382,11 @@ fn unlocking_at_each_change_does_not_end_the_request() {
     }
     let mut t = TestUi::new(Hasty(Value::new(false)), [100., 100.]);
     t.click("Steer");
-    assert!(t.wishes().wants_pointer_lock);
+    assert!(t.requested().wants_pointer_lock);
     t.window_event(WindowEvent::Lock(PointerLock::Locked));
-    assert!(t.wishes().wants_pointer_lock && t.read(|h| h.0.get()));
+    assert!(t.requested().wants_pointer_lock && t.read(|h| h.0.get()));
     t.window_event(WindowEvent::Focus(false));
-    assert!(!t.wishes().wants_pointer_lock);
+    assert!(!t.requested().wants_pointer_lock);
 }
 #[test]
 #[cfg(debug_assertions)]

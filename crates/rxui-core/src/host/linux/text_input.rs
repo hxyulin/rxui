@@ -244,12 +244,13 @@ impl InputMethod {
     pub fn is_in(&self, surface: &WlSurface) -> bool {
         self.surface.as_ref() == Some(surface)
     }
-    /// Tells it about the text with the focus of its window, after a turn.
-    pub fn follow(
+    /// Tells it about the text with the focus of its window, after a turn. `waker` makes the
+    /// function that wakes the thread. Dropping one wakes the thread too, so only make it once.
+    pub fn follow<W: Fn() + Send + 'static>(
         &mut self,
         keyboard: &mut Keyboard,
         window: &mut Window,
-        wake: impl Fn() + Send + 'static,
+        waker: impl FnOnce() -> W,
     ) {
         if keyboard.check_composition(window) && self.told.take().is_some() {
             // It forgets its text. It starts again below.
@@ -301,7 +302,7 @@ impl InputMethod {
         self.commit();
         if self.listener.is_none() {
             self.display.mark_keys();
-            self.listener = Listener::new(&self.display, wake)
+            self.listener = Listener::new(&self.display, waker())
                 .inspect_err(|error| log::warn!("no thread for the input method: {error}"))
                 .ok();
         }

@@ -1,8 +1,8 @@
 //! Short messages in a corner of the window that go away by themselves.
 use super::callout::Tone;
 use crate::{
-    Align, Control, Cx, Icon, ListValue, Listener, Live, Pose, Role, Row, RowId, StandardText,
-    Task, Ui, Value, theme,
+    Align, Control, Cx, Icon, ListValue, Listener, Listens, Live, Pose, Role, Row, RowId,
+    StandardText, Task, Ui, Value, theme,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -41,8 +41,13 @@ impl Toast {
         self
     }
     /// A button, such as "Undo", which also closes the toast.
-    pub fn action(mut self, title: impl Into<String>, f: Listener<()>) -> Self {
-        self.action = Some((title.into(), f));
+    pub fn action<L: Listens>(
+        mut self,
+        title: impl Into<String>,
+        ui: &L,
+        f: impl Fn(&mut L::View, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.action = Some((title.into(), ui.listener(move |view, (), cx| f(view, cx))));
         self
     }
     /// How long it shows. With `None`, it stays until the user closes it, for errors that somebody
@@ -98,14 +103,18 @@ pub fn toasts(list: &ListValue<Toast>) -> Toasts {
 }
 impl Toasts {
     /// Gets a message that should go, instead of taking it out of the list.
-    pub fn on_propose(mut self, f: Listener<RowId>) -> Self {
-        self.propose = Some(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, RowId, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.propose = Some(ui.listener(f));
         self
     }
     fn close(&self, row: RowId) {
         match &self.propose {
             Some(propose) => propose.call(row),
-            None => drop(self.list.take(row)),
+            None => drop(self.list.remove(row)),
         }
     }
 }

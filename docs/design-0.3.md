@@ -14,15 +14,16 @@ These parts have a page of their own. "Built" means that it works and has tests.
 | [Interaction](design-0.3-interaction.md) | Scrolling, long lists, tooltips, dragging, undo, tasks, commands, animation | Built |
 | [Dialogs](design-0.3-dialogs.md) | Dialogs, order of keys, variants of rows, `TestUi` | Built |
 | [Style](design-0.3-style.md) | Theme, density, icons, fonts, rich text, shadows | Built |
-| [Application](design-0.3-app.md) | Start, windows, menus, files, embedding | Built for macOS and Linux |
+| [Application](design-0.3-app.md) | Start, windows, menus, files, embedding | Built for macOS, Linux and Windows |
 | [Controls](design-0.3-controls.md) | How a control is written, and the ready-made ones | Built |
-| [Accessibility](design-0.3-accessibility.md) | Roles, names and actions for screen readers | Built for macOS and Linux |
+| [Accessibility](design-0.3-accessibility.md) | Roles, names and actions for screen readers | Built for macOS, Linux and Windows |
 | [Canvas](design-0.3-canvas.md) | Own drawing and charts | Built |
 | [Video](design-0.3-video.md) | Pictures of hardware decoders without a copy | Built |
 | [Host input](design-0.3-host-input.md) | Pointer lock, raw keys, fullscreen | Built |
 | [Docking](design-0.3-docking.md) | Live panels that move between windows, and the ready-made dock | Built, on macOS not tried in a visible window |
 | [Images](design-0.3-images.md) | Pictures from a file or from memory, as an element and in a canvas | Built |
 | [Backends](design-0.3-backends.md) | CPU, Metal and wgpu, and windows on macOS and Linux | Built |
+| [Windows](design-0.3-windows.md) | Drawing, timing and system loops on Microsoft Windows, and the menu bar in the window | Built, only tried with Wine |
 | [Web](design-0.3-web.md) | Browsers | Built. Not tried with a real screen reader |
 | [Migration](design-0.3-migration.md) | Counts and reasons behind [From 0.2 to 0.3](migrating-to-0.3.md) | |
 | [Tools](design-0.3-tools.md) | Hot reload, inspecting, profiling | Built, without the pages for the scene and memory, and without traces |
@@ -211,8 +212,9 @@ A combobox has an open state, a query and a highlight that the application does 
 - **`ui.control(value, |this, ui| ...)`** makes a scope in which `this` is `value`. This is a plain struct
   with the arguments and with what the control keeps. It is made again in each run, so it never
   has old arguments. The page about [controls](design-0.3-controls.md) has the rest.
-- **`ui.listener(|this, event, cx| ...)`** makes a listener of the application's view. The control can
-  call it from its own scope, such as `on_choose`.
+- **`.on_choose(ui, |this, event, cx| ...)`** is how the application gives a control a listener. `ui` tells
+  the compiler what `this` is. The method makes a `Listener` of the application's view, and the control
+  can call it from its own scope. `ui.listener(...)` makes one that two places share.
 - **Content** of the application inside a control, such as the rows of a popup, is a closure that
   runs with the application's view.
 
@@ -630,6 +632,7 @@ nothing about elements.
 | --- | --- | --- |
 | macOS 14 or newer | The CPU, or Metal | The CPU needs much less memory. Metal is better for large windows that change completely, and keeps wgpu out of the program |
 | Linux | The CPU, or wgpu | The CPU needs much less memory and starts faster. wgpu is better for large windows that change completely |
+| Windows | The CPU, or wgpu with Direct3D 12 | The same reasons. GDI shows the pictures of the CPU, see [Windows](design-0.3-windows.md) |
 | Browsers | The CPU, or WebGPU, or WebGL2 | The CPU has the smallest download |
 | Windows | wgpu | One implementation without unsafe code. Nothing is tried there |
 

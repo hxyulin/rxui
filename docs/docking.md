@@ -45,8 +45,8 @@ impl Workspace {
 
 impl View for Workspace {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let store = ui.listener(|this, layout: DockLayout, _| this.store(&layout));
-        ui.add(dock(&self.dock).on_commit(store)).fill_height();
+        ui.add(dock(&self.dock).on_commit(ui, |this, layout, _| this.store(&layout)))
+            .fill_height();
     }
 }
 ```
@@ -74,7 +74,7 @@ A panel is built when it is visible for the first time.
 
 | Method of `dock(&state)` | Meaning |
 | --- | --- |
-| `on_close(listener)` | Asks the application before a panel closes. It then calls `state.close(name)`, or does nothing |
+| `on_close(ui, \|this, name, cx\| ..)` | Asks the application before a panel closes. It then calls `state.close(name)`, or does nothing |
 | `empty(content)` | What an empty dock shows |
 | `min_size([200., 120.])` | The smallest size of a group |
 | `tab_menu(\|name, menu\| ..)`, `tab_actions(\|name\| ..)` | More entries in the menu of a tab, and buttons in its strip |

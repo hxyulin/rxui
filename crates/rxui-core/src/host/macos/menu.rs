@@ -395,7 +395,7 @@ mod tests {
         let view = Menu::new("View")
             .item(
                 MenuItem::command(&command("Grid", 'g'))
-                    .on_click(crate::Entity::new(()).update(|(), cx| cx.listener(|_, (), _| {})))
+                    .on_click(&crate::Entity::new(()).downgrade(), |(), _| {})
                     .checked(true),
             )
             .item(

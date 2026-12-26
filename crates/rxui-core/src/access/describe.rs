@@ -94,6 +94,7 @@ fn native(role: Role) -> Native {
         Role::Tab => Native::Tab,
         Role::TabPanel => Native::TabPanel,
         Role::Toolbar => Native::Toolbar,
+        Role::MenuBar => Native::MenuBar,
         Role::Menu => Native::Menu,
         Role::MenuItem => Native::MenuItem,
         Role::Dialog => Native::Dialog,

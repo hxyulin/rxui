@@ -77,6 +77,7 @@ that it reads.
 | Call | Shows |
 | --- | --- |
 | `ui.when(\|this\| .., \|this, ui\| ..)` | Content while the condition is true |
+| `ui.when_some(&value, \|this, item, ui\| ..)` | Content while an `Option` has something in it, such as an error |
 | `ui.switch(&value, \|this, item, ui\| ..)` | Content for the current item, such as the page of a tab |
 | `ui.switch_by(&value, \|item\| key, ..)` | The same. New content appears only if the key changes |
 | `ui.part(\|this, ui\| ..)` | Whatever the function creates. It runs again when something that it read changes |
@@ -107,10 +108,8 @@ impl View for Window {
                     ui.label("Settings");
                 }
             });
-            ui.part(|this, ui| {
-                if let Some(error) = this.error.get() {
-                    ui.label(error).color(theme::DANGER);
-                }
+            ui.when_some(&self.error, |_, error, ui| {
+                ui.label(error).color(theme::DANGER);
             });
         });
     }
@@ -119,6 +118,8 @@ impl View for Window {
 
 - New content of `switch` starts without the focus, the scroll offset and the text selection of the old one. So
   an edit cannot get into the wrong item.
+- The elements of `when_some` stay if one `Some` follows another, and only what differs changes. So the focus and the
+  caret stay. After `None`, all of it is new. If each item needs elements of its own, use `switch` or `switch_by`.
 - A `part` runs its whole function again, and then changes only the elements that differ. The others keep their focus,
   their scroll offset and a drag that is going on. Use values for what changes often, because they run no such function.
 - `ui.on_mount(|this, cx| ..)` runs when the content around it appears, and `ui.on_unmount(..)` when it goes.

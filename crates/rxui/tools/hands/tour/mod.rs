@@ -9,6 +9,8 @@ mod scrolling;
 #[cfg(test)]
 mod tests;
 mod voice;
+#[cfg(windows)]
+mod window;
 mod writing;
 
 pub use check::{Check, Checks};
@@ -26,9 +28,13 @@ pub enum Step {
     Looks,
     Motion,
     Voice,
+    #[cfg(windows)]
+    Window,
 }
 impl Step {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: &[Self] = &[
+        #[cfg(windows)]
+        Self::Window,
         Self::Scrolling,
         Self::Docking,
         Self::Writing,
@@ -47,11 +53,13 @@ impl Step {
             Self::Looks => "look",
             Self::Motion => "motion",
             Self::Voice => "voice",
+            #[cfg(windows)]
+            Self::Window => "window",
         }
     }
     #[cfg_attr(test, allow(dead_code, reason = "only `main` reads options"))]
     pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|step| step.name() == name)
+        Self::ALL.iter().copied().find(|step| step.name() == name)
     }
     fn title(self) -> &'static str {
         match self {
@@ -61,7 +69,9 @@ impl Step {
             Self::Closing => "Closing and menus",
             Self::Looks => "Colors and sizes",
             Self::Motion => "Movement",
-            Self::Voice => "VoiceOver",
+            Self::Voice => here("VoiceOver", "Narrator"),
+            #[cfg(windows)]
+            Self::Window => "The window",
         }
     }
     fn page(self, checks: &Checks) -> Page {
@@ -73,6 +83,8 @@ impl Step {
             Self::Looks => Page::Looks(looks::Looks::new(checks)),
             Self::Motion => Page::Motion(motion::Motion::new(checks)),
             Self::Voice => Page::Voice(voice::Voice::new(checks)),
+            #[cfg(windows)]
+            Self::Window => Page::Window(window::Shape::new(checks)),
         }
     }
 }
@@ -86,6 +98,8 @@ enum Page {
     Looks(Entity<looks::Looks>),
     Motion(Entity<motion::Motion>),
     Voice(Entity<voice::Voice>),
+    #[cfg(windows)]
+    Window(Entity<window::Shape>),
 }
 impl Page {
     fn show<V: 'static>(&self, ui: &mut Ui<'_, V>) {
@@ -97,6 +111,8 @@ impl Page {
             Self::Looks(page) => ui.view(page),
             Self::Motion(page) => ui.view(page),
             Self::Voice(page) => ui.view(page),
+            #[cfg(windows)]
+            Self::Window(page) => ui.view(page),
         };
     }
     fn checks(&self) -> Vec<Check> {
@@ -108,6 +124,8 @@ impl Page {
             Self::Looks(page) => page.read(looks::Looks::checks),
             Self::Motion(page) => page.read(motion::Motion::checks),
             Self::Voice(page) => page.read(voice::Voice::checks),
+            #[cfg(windows)]
+            Self::Window(page) => page.read(window::Shape::checks),
         }
     }
 }
@@ -308,10 +326,20 @@ impl View for Tour {
         });
     }
 }
+/// The words for a Mac, or those for Windows.
+fn here(mac: &'static str, windows: &'static str) -> &'static str {
+    if cfg!(windows) { windows } else { mac }
+}
 /// Opens a page of the system settings. Without the page, they open at their start.
 fn open_settings(page: &str) {
-    let address = format!("x-apple.systempreferences:com.apple.{page}-Settings.extension");
-    if let Err(error) = std::process::Command::new("open").arg(address).spawn() {
+    let (program, address) = match cfg!(windows) {
+        true => ("explorer", format!("ms-settings:{page}")),
+        false => (
+            "open",
+            format!("x-apple.systempreferences:com.apple.{page}-Settings.extension"),
+        ),
+    };
+    if let Err(error) = std::process::Command::new(program).arg(address).spawn() {
         log::warn!("the settings did not open: {error}");
     }
 }

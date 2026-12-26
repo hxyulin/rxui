@@ -175,6 +175,10 @@ impl Tree {
 pub(crate) enum Request {
     Focus(Named),
     Blur,
+    /// The focus for now, see [`crate::Cx::borrow_focus`].
+    Borrow(Named),
+    /// The end of that.
+    Return,
     /// An element, or one row of a virtual list.
     Reveal(Named, Option<RowId>),
     /// Runs a command by its number.
@@ -256,7 +260,7 @@ pub(crate) fn request_command(id: u32) {
 pub(crate) fn request_role(role: MenuRole) {
     request_here(Request::Role(role));
 }
-fn request_here(request: Request) {
+pub(crate) fn request_here(request: Request) {
     let window = match CURRENT.get() {
         0 => crate::commands::active_window(),
         window => window,

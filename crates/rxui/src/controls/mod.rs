@@ -28,6 +28,7 @@ mod dock;
 mod field;
 mod matcher;
 mod menu;
+mod menu_bar;
 mod number;
 mod number_field;
 mod options;
@@ -49,7 +50,7 @@ mod typed;
 pub use callout::{Callout, Tone, callout};
 pub use checkbox::{Checkbox, checkbox};
 pub use combobox::{Combobox, ComboboxItems, combobox};
-pub use dialog_buttons::{DialogButtonOrder, DialogButtonRole, DialogButtons, dialog_buttons};
+pub use dialog_buttons::{DialogButtonOrder, DialogButtons, dialog_buttons};
 pub use disclosure::{Disclosure, disclosure};
 pub use dock::{
     Dock, DockLayout, DockLayoutError, DockNode, DockPanel, DockState, DockTarget, DockWindow, dock,
@@ -57,6 +58,7 @@ pub use dock::{
 pub use field::{Field, field};
 pub use matcher::{FuzzyMatcher, Match, Matcher, PassthroughMatcher, SubstringMatcher};
 pub use menu::{MenuPopup, context_menu, menu};
+pub use menu_bar::{MenuBarRow, menu_bar};
 pub use number::Number;
 pub use number_field::{NumberField, number_field};
 pub use progress::{

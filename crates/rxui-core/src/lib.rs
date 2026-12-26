@@ -46,7 +46,10 @@ mod focus;
 mod follow;
 mod heights;
 mod history;
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", windows),
+    feature = "native"
+))]
 mod host;
 mod hot;
 mod hover;
@@ -62,6 +65,7 @@ mod list;
     allow(dead_code, reason = "only macOS shows them")
 )]
 mod menu;
+mod menu_keys;
 #[cfg(target_os = "macos")]
 mod metal;
 mod movable;
@@ -128,17 +132,21 @@ pub use canvas::{Canvas, Plot, Stroke, TextStyle, Transform};
 pub use close::CloseRequest;
 pub use commands::Command;
 pub use drag::{DragEvent, Files};
-pub use entity::{Cx, Entity, Listener, Setup, WeakEntity};
+pub use entity::{Cx, Entity, Listener, Listens, Setup, WeakEntity};
 pub use files::FileDialog;
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
 pub use heights::RowHeight;
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "native"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", windows),
+    feature = "native"
+))]
 pub use host::{App, AppError};
 pub use icon::{Icon, IconError};
 pub use image::{Image, ImageError, ImageFit};
 pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent, WheelPhase};
 pub use list::{DerivedList, ListValue, Row, RowId, StoredList};
 pub use menu::{Menu, MenuBar, MenuEntry, MenuItem, MenuRole};
+pub use menu_keys::MenuKey;
 pub use movable::Movable;
 pub use native::{MotionEvent, PointerLock, WindowEvent, WindowHandle, unlock_pointer};
 pub use open::Opened;
@@ -158,7 +166,7 @@ pub use source::{DialogState, OpenState};
 pub use standard_text::StandardText;
 pub use style::{Align, Ellipsis, Gradient, Justify, Shadow, Size, TextRole};
 pub use tasks::{TaskError, TaskResult};
-pub use test_ui::{Find, TestElement, TestPicture, TestUi, Wishes};
+pub use test_ui::{Find, Requested, TestElement, TestPicture, TestUi};
 pub use text::FontFamily;
 pub use text_line::TextLine;
 pub use text_target::{TextContext, TextEvent};

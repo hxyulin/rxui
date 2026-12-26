@@ -1,7 +1,7 @@
 //! One of several options, which are in a popup.
 use super::typed::Typed;
 use crate::{
-    Align, Binding, Color, Control, Cx, ElementRef, Icon, Key, KeyEvent, Listener, Role, Ui, Value,
+    Align, Binding, Color, Control, Cx, ElementRef, Icon, Key, KeyEvent, Listens, Role, Ui, Value,
     theme,
 };
 
@@ -63,6 +63,11 @@ impl<T: Clone + PartialEq + 'static> Select<T> {
         });
         self
     }
+    /// Adds options from data: `.options(units.iter().map(|unit| (*unit, unit.name())))`.
+    pub fn options<L: Into<String>>(self, all: impl IntoIterator<Item = (T, L)>) -> Self {
+        all.into_iter()
+            .fold(self, |all, (value, label)| all.option(value, label))
+    }
     /// The user cannot choose the option with this value, which is one of those before.
     pub fn disable(mut self, value: T) -> Self {
         for option in self.options.iter_mut().filter(|o| o.value == value) {
@@ -77,8 +82,12 @@ impl<T: Clone + PartialEq + 'static> Select<T> {
         self
     }
     /// Gets the choice instead of the value, and can refuse it.
-    pub fn on_propose(mut self, f: Listener<T>) -> Self {
-        self.chosen = self.chosen.on_propose(f);
+    pub fn on_propose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, T, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.chosen = self.chosen.on_propose(ui, f);
         self
     }
 }

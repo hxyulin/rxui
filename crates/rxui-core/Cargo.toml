@@ -15,11 +15,11 @@ exclude = ["tools/"]
 all-features = true
 
 [features]
-# The GPU on Linux, WebGPU, and views in programs that draw with wgpu. macOS has Metal without it.
+# The GPU on Linux and Windows, WebGPU, and views in programs that draw with wgpu. macOS has Metal without it.
 wgpu = ["dep:ash", "dep:wgpu"]
 # The tree for assistive technology. Without it, elements still take what it would show.
 accessibility = ["dep:accesskit"]
-# `App`, with windows on macOS and Linux. On Linux, the GPU needs `wgpu`. Other systems have no windows yet.
+# `App`, with windows on macOS, Linux and Windows. On Linux and Windows, the GPU needs `wgpu`.
 native = [
     "accessibility",
     "dep:accesskit_winit",
@@ -32,6 +32,7 @@ native = [
     "dep:rustix",
     "dep:smithay-clipboard",
     "dep:softbuffer",
+    "dep:windows-sys",
     "dep:wayland-backend",
     "dep:wayland-client",
     "dep:wayland-protocols",
@@ -86,14 +87,16 @@ unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.13.3"
 wgpu = { workspace = true, optional = true }
 
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
 accesskit_winit = { version = "0.34.1", optional = true }
 # Dialogs for files, and the thread that waits for them.
 pollster = { version = "1.0.1", optional = true }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"], optional = true }
+winit = { workspace = true, optional = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 # Loads the patches of `rxui dev`.
 subsecond = { version = "0.7.10", optional = true }
-winit = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6.2", optional = true }
@@ -202,6 +205,24 @@ x11rb = { version = "0.14.0", default-features = false, features = ["xinput"], o
 # The settings of the desktop. The adapter for accessibility already has it.
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"], optional = true }
 
+[target.'cfg(windows)'.dependencies]
+arboard = { version = "3.7.0", default-features = false, optional = true }
+# Finds the window below a drag.
+draglet = { workspace = true, features = ["win32"], optional = true }
+# Copies pictures to windows, hears messages that winit keeps, and reads settings. draglet has the same version.
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+], optional = true }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "0.2.129", optional = true }
 wasm-bindgen-futures = { version = "0.4.79", optional = true }
@@ -262,7 +283,7 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "objc2-core-video",
 ] }
 
-# Only the Metal backend, some loops of the CPU backend, the layers, surfaces, notices and text of a window, and the menus and the question to quit on macOS, and hot reload may allow unsafe code, in their own modules.
+# Only the Metal backend, some loops of the CPU backend, the layers, surfaces, notices and text of a window, and the menus and the question to quit on macOS, the folder for Windows, and hot reload may allow unsafe code, in their own modules.
 [lints.rust]
 missing_docs = "warn"
 unsafe_code = "deny"

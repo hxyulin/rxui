@@ -254,6 +254,25 @@ fn a_missing_color_is_reported_once() {
     assert_eq!(logged(), [text]);
 }
 #[test]
+fn text_follows_the_size_that_the_user_wants() {
+    theme::set_theme_mode(ThemeMode::System);
+    let size = |name: Size| theme::sizes(|all, _| name.resolve(all));
+    let names = [theme::BODY, theme::CONTROL_HEIGHT, theme::RADIUS];
+    let usual = names.map(size);
+    let tell = |text_percent| {
+        settings::set_system(SystemState {
+            text_percent,
+            ..SystemState::default()
+        });
+        // This is what the windows see in their next frame.
+        theme::set_system(&settings::value().now());
+    };
+    tell(150);
+    assert_eq!(names.map(size), [19.5, 42., usual[2]]);
+    tell(100);
+    assert_eq!(names.map(size), usual);
+}
+#[test]
 fn any_order_of_changes_looks_like_a_new_window() {
     for seed in 0..80 {
         let r = &mut Random(seed * 13 + 3);
@@ -276,6 +295,7 @@ fn any_order_of_changes_looks_like_a_new_window() {
                         cx.set_theme_mode(ThemeMode::System);
                         settings::set_system(SystemState {
                             high_contrast: r.below(2) == 0,
+                            text_percent: [100, 150][r.below(2) as usize],
                             ..SystemState::default()
                         });
                     }
@@ -416,7 +436,7 @@ fn a_chosen_row_shows_whether_its_list_has_the_focus() {
         rows: ListValue::from_iter(0..50),
         selection: Selection::new(),
     };
-    view.selection.select(&view.rows.get(1).unwrap());
+    view.selection.select(&view.rows.get_at(1).unwrap());
     let mut t = Test::new(view);
     t.frame();
     let list = t.rect(t.kind(Kind::List));
@@ -515,22 +535,22 @@ fn a_window_follows_the_system_until_the_application_chooses() {
     assert_eq!(t.window().colors[accent], shown);
     t.set_system(state(ColorScheme::Light, true));
     // The title bar follows the system by itself.
-    assert_eq!(t.wishes().color_scheme, None);
+    assert_eq!(t.requested().color_scheme, None);
     t.update(|_, cx| cx.set_theme_mode(ThemeMode::Dark));
     assert_eq!(background(&mut t), of(Theme::dark()));
-    assert_eq!(t.wishes().color_scheme, Some(ColorScheme::Dark));
+    assert_eq!(t.requested().color_scheme, Some(ColorScheme::Dark));
     t.set_system(state(ColorScheme::Light, false));
     assert_eq!(background(&mut t), of(Theme::dark()));
     // The window looks the same, but a later change of the system must not reach the title bar.
     t.update(|_, cx| cx.set_theme_mode(ThemeMode::Light));
     assert_eq!(background(&mut t), of(Theme::light()));
-    assert_eq!(t.wishes().color_scheme, Some(ColorScheme::Light));
+    assert_eq!(t.requested().color_scheme, Some(ColorScheme::Light));
     t.update(|_, cx| cx.set_theme_mode(ThemeMode::HighContrast));
     assert_eq!(background(&mut t), of(Theme::high_contrast()));
-    assert_eq!(t.wishes().color_scheme, Some(ColorScheme::Dark));
+    assert_eq!(t.requested().color_scheme, Some(ColorScheme::Dark));
     t.update(|_, cx| cx.set_theme_mode(ThemeMode::System));
     assert_eq!(background(&mut t), of(Theme::light()));
-    assert_eq!(t.wishes().color_scheme, None);
+    assert_eq!(t.requested().color_scheme, None);
     // A window can have colors of its own.
     let options = WindowOptions::new("dark").theme(Theme::dark());
     let other = Entity::new(Plain);
@@ -540,5 +560,5 @@ fn a_window_follows_the_system_until_the_application_chooses() {
     let id = *t.windows().last().unwrap();
     t.switch_to(id);
     assert_eq!(background(&mut t), of(Theme::dark()));
-    assert_eq!(t.wishes().color_scheme, Some(ColorScheme::Dark));
+    assert_eq!(t.requested().color_scheme, Some(ColorScheme::Dark));
 }

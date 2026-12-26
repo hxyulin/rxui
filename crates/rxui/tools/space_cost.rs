@@ -4,23 +4,23 @@
 //! The numbers are thousands of CPU instructions, the median of all frames: of the core with
 //! layout, and then of each backend without the wait for the GPU. A frame that does not depend
 //! on the size of the window has the same number in each line of a case.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[path = "shared/gpu.rs"]
 mod gpu;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[path = "shared/usage.rs"]
 mod usage;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn main() {
     measure::main();
 }
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn main() {
     println!("this example needs macOS or Linux");
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod measure {
     use super::{
         gpu::Gpu,
@@ -107,7 +107,7 @@ mod measure {
     const CASES: [(&str, bool, Change); 14] = [
         ("nothing", true, |_, _, _| ()),
         ("one opacity of many", true, |page, _, t| {
-            let row = page.rows.get(t % 12).expect("a row");
+            let row = page.rows.get_at(t % 12).expect("a row");
             row.on.toggle();
         }),
         ("one opacity beside many", true, |page, _, t| {
@@ -153,7 +153,7 @@ mod measure {
                 let (name, on) = ("another row".into(), Value::new(false));
                 page.rows.insert(5, Item { name, on });
             } else {
-                page.rows.remove(5);
+                page.rows.remove_at(5);
             }
         }),
     ];

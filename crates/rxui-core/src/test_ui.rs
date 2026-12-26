@@ -441,10 +441,10 @@ impl fmt::Debug for TestPicture {
     }
 }
 
-/// What the content of a window wants from the system, see [`TestUi::wishes`].
+/// What the content of a window wants from the system, see [`TestUi::requested`].
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
-pub struct Wishes {
+pub struct Requested {
     /// It has the pointer, or asks for it.
     pub wants_pointer_lock: bool,
     /// The last call of [`WindowHandle::set_fullscreen`](crate::WindowHandle::set_fullscreen), or
@@ -496,7 +496,7 @@ pub struct TestUi<V: 'static, E = FixedText> {
     /// The current one has the elements.
     windows: Windows,
     current: WindowId,
-    wishes: Vec<(WindowId, Wishes)>,
+    wishes: Vec<(WindowId, Requested)>,
     life: Life,
     /// Dialogs for files that wait for an answer.
     files: Vec<FileRequest>,
@@ -814,21 +814,21 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     ///
     /// let mut t = TestUi::new(Game(Value::new(false)), [400., 300.]);
     /// t.click("Steer");
-    /// assert!(t.wishes().wants_pointer_lock);
+    /// assert!(t.requested().wants_pointer_lock);
     /// t.window_event(WindowEvent::Lock(PointerLock::Locked));
     /// assert!(t.read(|game| game.0.get()));
     /// ```
-    pub fn wishes(&self) -> Wishes {
+    pub fn requested(&self) -> Requested {
         let found = self.wishes.iter().find(|w| w.0 == self.current);
         let window = self.shown();
-        Wishes {
+        Requested {
             cursor: window.cursor(),
             is_cursor_hidden: window.hides_cursor(),
-            ..found.map_or_else(Wishes::default, |w| w.1.clone())
+            ..found.map_or_else(Requested::default, |w| w.1.clone())
         }
     }
     /// Tells the current window that something about it changed, as the host does. This can be the
-    /// answer to one of the [`Self::wishes`]. The loss of the focus ends the pointer lock.
+    /// answer to something in [`Self::requested`]. The loss of the focus ends the pointer lock.
     pub fn window_event(&mut self, event: WindowEvent) {
         let id = self.current;
         if event == WindowEvent::Focus(false) {
@@ -844,10 +844,10 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.on(id).window_event(event);
         self.settle();
     }
-    fn wishes_of(&mut self, id: WindowId) -> &mut Wishes {
+    fn wishes_of(&mut self, id: WindowId) -> &mut Requested {
         let at = self.wishes.iter().position(|w| w.0 == id);
         let at = at.unwrap_or_else(|| {
-            self.wishes.push((id, Wishes::default()));
+            self.wishes.push((id, Requested::default()));
             self.wishes.len() - 1
         });
         &mut self.wishes[at].1
@@ -858,6 +858,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             return;
         }
         let window = self.on(id);
+        window.forget_alt();
         while let Some((code, _)) = window.raw_held.last() {
             window.raw_key(RawKeyEvent {
                 code: *code,

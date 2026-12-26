@@ -1,8 +1,8 @@
 //! A text input that searches in a list.
 use super::matcher::{FuzzyMatcher, Matcher};
 use crate::{
-    Align, Binding, Color, Control, DerivedList, ElementRef, Key, KeyEvent, ListValue, Listener,
-    Row, RowId, RowUi, StandardText, Text, Ui, Value, derive, theme,
+    Align, Binding, Color, Control, Cx, DerivedList, ElementRef, Key, KeyEvent, ListValue,
+    Listener, Listens, Row, RowId, RowUi, StandardText, Text, Ui, Value, derive, theme,
 };
 use std::{cmp::Reverse, fmt, rc::Rc};
 
@@ -49,9 +49,9 @@ pub struct Combobox<I, T: 'static> {
 /// ui.add(
 ///     combobox(&self.cities, |city| city.clone())
 ///         .value(&self.city)
-///         .on_choose(ui.listener(|this, city: Row<String>, _| {
+///         .on_choose(ui, |this, city, _| {
 ///             this.city.set(String::clone(&city));
-///         })),
+///         }),
 /// );
 /// #     }
 /// # }
@@ -80,8 +80,12 @@ pub fn combobox<I: ComboboxItems<T>, T: 'static>(
 }
 impl<I, T: 'static> Combobox<I, T> {
     /// Gets the row that the user chose.
-    pub fn on_choose(mut self, f: Listener<Row<T>>) -> Self {
-        self.choose = Some(f);
+    pub fn on_choose<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, Row<T>, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.choose = Some(ui.listener(f));
         self
     }
     /// What the input shows while the user does not search, usually the label of the chosen item.
@@ -103,8 +107,12 @@ impl<I, T: 'static> Combobox<I, T> {
     }
     /// Gets what the user typed, for a search by the application. It puts the results into the items,
     /// and usually needs [`PassthroughMatcher`](super::PassthroughMatcher).
-    pub fn on_query(mut self, f: Listener<String>) -> Self {
-        self.query = Some(f);
+    pub fn on_query<L: Listens>(
+        mut self,
+        ui: &L,
+        f: impl Fn(&mut L::View, String, &mut Cx<'_, L::View>) + 'static,
+    ) -> Self {
+        self.query = Some(ui.listener(f));
         self
     }
     /// A text that is visible while the input is empty.
@@ -198,7 +206,7 @@ impl<T: 'static> Scope<T> {
             Key::Home if m.control || m.meta => 0,
             Key::End if m.control || m.meta => count - 1,
             Key::Enter => {
-                if let Some(row) = self.shown.get(lit).filter(|_| !e.is_repeat) {
+                if let Some(row) = self.shown.get_at(lit).filter(|_| !e.is_repeat) {
                     self.choose(row);
                 }
                 return (true, None);

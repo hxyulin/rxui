@@ -46,11 +46,10 @@ fn main() {
         t.click(Find::from("README.md").inside(Role::Table));
         t.key(Key::Up);
         t.update(|page, cx| {
-            let undo = cx.listener(|_: &mut Page, (), _| {});
             let messages = [
                 Toast::new("Copied"),
                 Toast::new("Saved").tone(Tone::Success),
-                Toast::new("main.rs was deleted").action("Undo", undo),
+                Toast::new("main.rs was deleted").action("Undo", cx, |_: &mut Page, _| {}),
                 Toast::new("The file could not be stored")
                     .tone(Tone::Danger)
                     .description("The disk is full. Remove something and try again, or choose another folder."),

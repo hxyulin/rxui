@@ -295,7 +295,7 @@ fn rows_leave_inside_of_their_area_and_leave_no_memory() {
     let size = t.window().tree.heads.len();
     for n in 0..20 {
         t.update(|p, _| {
-            p.rows.remove(0);
+            p.rows.remove_at(0);
             p.rows.push(n);
         });
         let [picture] = left(&mut t)[..] else {
@@ -314,7 +314,7 @@ fn rows_leave_inside_of_their_area_and_leave_no_memory() {
     let mut t = page();
     assert!(is_idle(&mut t));
     // A change of the size ends pictures.
-    t.update(|p, _| drop(p.rows.remove(0)));
+    t.update(|p, _| drop(p.rows.remove_at(0)));
     t.resize([200., 200.]);
     assert!(left(&mut t).is_empty());
 }
@@ -403,7 +403,9 @@ fn random_changes_leave_nothing_behind() {
                 .animate_to(r.below(10) as f32 / 9., Spring::default()),
             4 => p.by.animate_to([r.below(50) as f32, 0.], Spring::default()),
             5 => drop(p.rows.push(step)),
-            6 if !p.rows.is_empty() => drop(p.rows.remove(r.below(p.rows.len() as u32) as usize)),
+            6 if !p.rows.is_empty() => {
+                drop(p.rows.remove_at(r.below(p.rows.len() as u32) as usize))
+            }
             _ => {}
         });
         t.settle();
