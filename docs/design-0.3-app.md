@@ -377,7 +377,7 @@ same time as before this work: 35 ms with an integrated GPU and 9 ms on a fast d
 | What | How |
 | --- | --- |
 | Opening from a listener, refusing, quitting with several windows, hidden tabs, menus, the clipboard, settings, dialogs for files, addresses and files for other programs | Tests with `TestUi` |
-| A second window that opens later, a panel that moves into it, the button of the title bar, refusing, quitting while a task runs, saved places | `examples/app_window.rs` in GNOME on Wayland and in KWin on Wayland and X11, without a screen, with the CPU and the GPU. A script used the close request of the desktop |
+| A second window that opens later, a panel that moves into it, the button of the title bar, refusing, quitting while a task runs, saved places | `tools/app_window.rs` in GNOME on Wayland and in KWin on Wayland and X11, without a screen, with the CPU and the GPU. A script used the close request of the desktop |
 | A drag from one window to another that opened later, in both directions | A virtual pointer in GNOME on Wayland |
 | "Quit" in the Dock and the end of a session on macOS | A program without a visible window sends itself the events of the system. `tests/macos_quit.rs` |
 | Above another wgpu program | `tests/embed.rs` compares pixels, clicks on a button, and checks who gets which error |

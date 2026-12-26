@@ -3,6 +3,9 @@
 //! The content of a window is a [`View`], which creates its elements once in [`View::build`].
 //! After that, a [`Value`] updates the properties that follow it.
 //!
+//! The [guide](https://github.com/hxyulin/rxui/blob/main/docs/guide.md) starts with a first program, and links a page for
+//! each topic.
+//!
 //! `use rxui::*` brings all names that an application needs. The other modules are for
 //! special programs:
 //!
@@ -12,6 +15,8 @@
 //! - [`render`] has the fonts and the backends, for `embed` and for backends of your own.
 
 pub mod controls;
+#[cfg(doctest)]
+mod documents;
 #[cfg(test)]
 mod tests;
 

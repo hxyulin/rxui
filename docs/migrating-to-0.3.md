@@ -1,0 +1,183 @@
+# From 0.2 to 0.3
+
+Version 0.3 has another way to describe a view. In 0.2, `view` ran again after each change. In 0.3, `build` runs once,
+and what changes is in values. So an application has to change its views. Its data, its threads and most of its logic
+stay.
+
+**0.3 has no windows on Microsoft Windows yet.** An application that needs them stays on 0.2.
+
+## What else to check first
+
+| | 0.2 | 0.3 |
+| --- | --- | --- |
+| Microsoft Windows | Yes | No windows yet. `App` does not exist there |
+| Drawing | GPU | CPU by default. `App::rendering(Rendering::Gpu)` asks for the GPU |
+| `grid()` | Yes | Not there. Use rows, columns, `width_fraction` and `ui.wrap()` |
+| A theme for a part of a window | Yes | Only for a whole window |
+| Pinch gestures | Yes | No |
+| Files with keymaps | Yes | Read the file yourself, and call `Command::set_shortcut` |
+| An editor of the application with an input method | Yes | Not possible. `ui.text_area` is ready-made |
+| Rust | 1.98.1 | 1.98.1 |
+
+## Two passes
+
+Move an application on a branch, and move all of it. Cargo can link both versions into one program, but winit permits
+only one event loop in a process.
+
+**The first pass translates.** Put the body of `view` into one `ui.part`, and keep the fields as they are:
+
+```rust
+use rxui::*;
+
+struct Meter {
+    volts: f32,
+}
+
+impl Meter {
+    fn receive(&mut self, volts: f32, cx: &mut Cx<'_, Self>) {
+        self.volts = volts;
+        cx.notify(); // new in 0.3
+    }
+}
+
+impl View for Meter {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.part(|this, ui| {
+            ui.label(format!("{:.1} V", this.volts));
+        });
+    }
+}
+```
+
+The part runs again as a whole, as `view` did.
+
+**One difference makes no error.** In 0.2, each listener and each `update` marked its view as changed. In 0.3, code that
+changes a plain field has to call `cx.notify()`, or the screen shows the old state. Debug builds log a warning if the
+call is missing. An extra call does no harm.
+
+**The second pass makes the hot parts cheap.** Turn fields that change often into values, one page after another:
+
+```rust
+use rxui::*;
+
+struct Meter {
+    volts: Value<f32>,
+}
+
+impl Meter {
+    fn receive(&mut self, volts: f32) {
+        self.volts.set(volts);
+    }
+}
+
+impl View for Meter {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.text(|this, out| write!(out, "{:.1} V", this.volts.get()));
+    }
+}
+```
+
+Now a change runs one function and creates no element. Lists become a `ListValue`, and inputs need a `Value<String>`
+already in the first pass.
+
+## Names
+
+| 0.2 | 0.3 |
+| --- | --- |
+| `Application::new().run(..)` | `App::new("org.example.app").run(..)` |
+| `fn view(&self, cx) -> impl IntoElement` | `fn build(&self, ui: &mut Ui<'_, Self>)` |
+| `cx.new(\|_\| state)` | `Entity::new(state)` |
+| `cx.open_window(options, view)?` | `cx.open_window(options, &view)`. The system can refuse later, which goes to the log |
+| `row().child(a).child(b)` | `ui.row().show(\|ui\| { .. })` |
+| `label(format!(..))` | `ui.text(\|this, out\| write!(out, ..))` |
+| `cx.listener(\|this, event, cx\| ..)` at an element | `\|this, cx\| ..`, or `\|this, event, cx\| ..` |
+| `use_state` | `ui.keep(key, \|\| ..)` |
+| An entity as a child | `ui.view(&entity)` |
+| `cx.unchanged()` | Delete it |
+| `ThemeColor::Surface` | `theme::SURFACE` |
+| `virtual_list(count, height, &scroll, cx, \|i\| ..)` | `ui.list(&rows, height, \|ui\| ..)` |
+| `text_input(text).on_change(..)` | `ui.text_input(&value)` |
+| `on_change` that checks the text | `on_propose` |
+| `popover(anchor, content)` in an `if` | `ui.popup(&is_open, \|this, ui\| ..)`, right after its anchor |
+| `modal(..)` | `ui.dialog(&item, \|this, item, ui\| ..)` |
+| `CustomElement::paint` | `ui.canvas(\|this, c\| ..)` |
+| `image(source)`, `ImageFit::Stretch` | `ui.image(&image)`, `ImageFit::Fill` |
+| `font_weight(BOLD)` | `font_weight(700)` |
+| `t.click("save")?`, with a key | `t.click(Find::key("save"))` |
+| `TestUi::render` | `TestUi::picture` |
+
+`cx.spawn` and `cx.spawn_blocking` work as before, and dropping a `Task` still cancels it.
+
+## Lists
+
+The function of a list describes one row, and not the row with the number `i`:
+
+```rust
+use rxui::*;
+
+struct Item {
+    name: String,
+    is_group: bool,
+}
+
+struct Items {
+    items: ListValue<Item>,
+}
+
+impl View for Items {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.list(&self.items, 28., |ui| {
+            ui.variant(|item| item.is_group, |ui| {
+                ui.text(|_, item, out| out.bold().push(&item.name));
+            });
+            ui.text(|_, item, out| out.push(&item.name));
+        })
+        .fill_height();
+    }
+}
+```
+
+- An `if` about the row becomes `ui.variant` or `ui.when`.
+- Filtering and sorting move into [`derive_list`](lists.md#searching-and-sorting).
+- A row has an ID of its own, so it needs no key.
+
+## Layout
+
+0.2 followed the rules of CSS. 0.3 has [rules of its own](layout.md). These differences matter most:
+
+| 0.2 | 0.3 |
+| --- | --- |
+| `flex_shrink(0.)`, `min_width(0.)` | Delete them |
+| `fill_width` on a container in a column | Delete it. The container takes the whole width |
+| `fill_width` in a row, `fill_height` in a column | Keep it. It takes the space that is left |
+| `flex_grow(1.)` | `fill_width()` in a row, `fill_height()` in a column |
+| `align_self` on a child that fills | Add `fill_width()` |
+| `justify_content(SPACE_BETWEEN)` | `justify(Justify::SpaceBetween)`, or `ui.spacer()` between the children |
+| `absolute().left(x).top(y)` | A child of `ui.stack()` with `offset([x, y])` |
+| A border takes space | It takes none. Add padding |
+
+The compiler does not find these. Compare pictures of both versions, from `TestUi::render` and `TestUi::picture`.
+
+Popups and dialogs have no background any more. Call `raised()` on their outermost element, and
+`backdrop(theme::SCRIM)` on a dialog.
+
+## Features
+
+| 0.2 | 0.3 |
+| --- | --- |
+| `layout`, `rendering`, `tasks` | Delete them. They are always there |
+| The default is `layout` | The default is `native`. A library and a page turn it off |
+| `native-dialogs`, `desktop-services`, `native-menus`, `native-docking` | `native` |
+| `gles` | Delete it. The CPU draws without a GPU |
+| `accessibility`, `image-decoding` | The same. `native` includes `accessibility` |
+| `web` | The same, with `default-features = false`. `webgl` adds WebGL2 |
+| | `wgpu`: the GPU on Linux, WebGPU, and [embedding](embedding.md) |
+
+## What is gone
+
+- **`rxui::drawing` and `rxui-draw`.** A program that uses the painter alone stays on `rxui-draw` 0.2. The types for a
+  canvas are in `rxui`.
+- **The types of winit and Taffy.** RXUI has [events of its own](interaction.md#games-and-remote-control) for raw keys
+  and motion.
+- **`DockTree` and the parts around it.** A [dock](docking.md) now has a `DockState`, which stores its layout as a line of
+  text.

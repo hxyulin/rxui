@@ -209,7 +209,7 @@ ui.add(
 
 ### Cost
 
-Heap in the core for each one, from 2,000 in one window with a stand-in for text. The example `control_cost`
+Heap in the core for each one, from 2,000 in one window with a stand-in for text. The tool `control_cost`
 measures it. The numbers on this page are from an M5 Max at `dfe152e`, with one codegen unit.
 
 The last two columns are thousands of instructions. The last one is a frame after the value of one control
@@ -408,7 +408,7 @@ draws the border of the focus itself. The group names itself with `accessibility
 
 ### Only the public API
 
-The example `control_pictures` compiles the sources of `src/controls` as its own code. So it does not build if
+The tool `control_pictures` compiles the sources of `src/controls` as its own code. So it does not build if
 a control uses something that an application cannot use, a method included. It also draws the controls in all
 themes, `data_pictures` draws the table, the tree, the toolbar, menus and toasts, and `dock_pictures` draws the
 dock. `cargo test` builds all of them.

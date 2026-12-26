@@ -6,7 +6,7 @@ use rxui::{
     render::{engine::Engine, text::TextEngine},
 };
 
-#[path = "../../examples/shared/canvas.rs"]
+#[path = "../../tools/shared/canvas.rs"]
 mod views;
 use views::{Chart, Hud};
 

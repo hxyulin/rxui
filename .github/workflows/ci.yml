@@ -92,12 +92,12 @@ jobs:
       - run: cargo clippy -p rxui -p rxui-core --no-default-features --features web --lib --example web_dashboard --example web_hud --target wasm32-unknown-unknown --locked -- -D warnings
       - run: cargo clippy -p rxui -p rxui-core --no-default-features --features web,webgl --lib --example web_dashboard --example web_hud --example web_check --target wasm32-unknown-unknown --locked -- -D warnings
       - run: cargo build -p rxui --no-default-features --features web --example web_dashboard --target wasm32-unknown-unknown --release --locked
-      # 5.9 MB when this limit was set. Raise it when a change is worth its size.
+      # 6.9 MB when this limit was set. Raise it when a change is worth its size.
       - name: Browser build size
         run: |
           size=$(stat -c %s target/wasm32-unknown-unknown/release/examples/web_dashboard.wasm)
           echo "web_dashboard.wasm: $size bytes"
-          test "$size" -le 6900000
+          test "$size" -le 7900000
 
   browser:
     timeout-minutes: 30

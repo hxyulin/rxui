@@ -82,6 +82,16 @@ impl Title {
 }
 
 /// How a window looks when it opens. All sizes are those of the content, in logical pixels.
+///
+/// ```
+/// use rxui_core::*;
+///
+/// let name = Value::new("notes.txt".to_string());
+/// let options = WindowOptions::new(&name) // the title follows the value
+///     .size([800., 600.])
+///     .min_size([400., 300.])
+///     .saved_as("editor");
+/// ```
 #[derive(Clone, Debug)]
 #[must_use = "`cx.open_window` takes them"]
 pub struct WindowOptions {

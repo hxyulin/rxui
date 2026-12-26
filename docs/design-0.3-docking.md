@@ -301,4 +301,4 @@ ranges and movables.
 - All tabs of a group cannot be dragged at once.
 - The menu of a tab that opens with a key is at the start of the strip, because a control cannot ask for the place
   of another element.
-- Nobody has tried the dock with real windows and a real pointer. The example `hands` has a step for it.
+- Nobody has tried the dock with real windows and a real pointer. The tool `hands` has a step for it.

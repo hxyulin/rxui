@@ -455,6 +455,10 @@ impl Window {
             path.retain(|p| self.tree.is_live(p.0, p.1));
         }
         let had_focus = !self.focus.is_empty() && !path.is_empty();
+        // Without a former focus, a popup acts as if it had not opened.
+        if path.is_empty() && !around.is_empty() {
+            path = self.outermost_path();
+        }
         all.extend(path);
         for holder in around {
             let parent = self.tree.links[holder as usize].parent;

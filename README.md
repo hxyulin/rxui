@@ -6,16 +6,18 @@
   <a href="#license"><img alt="MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue"></a>
 </p>
 <p align="center">
-  <a href="docs/design-0.3-api.md">API</a> ·
+  <a href="docs/guide.md">Guide</a> ·
   <a href="crates/rxui/examples">Examples</a> ·
-  <a href="docs/design-0.3.md">Design</a> ·
+  <a href="docs/migrating-to-0.3.md">From 0.2 to 0.3</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-This is the development version of RXUI 0.3. Its API differs from the one of 0.2, which is on the
-branch `main` and on [crates.io](https://crates.io/crates/rxui). 0.3 is not released.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/gallery-controls-dark.png">
+  <img alt="The gallery with buttons, choices, numbers, fields and messages" src="docs/images/gallery-controls-light.png">
+</picture>
 
-A view creates its elements once. After that, a `Value` updates what shows it, and nothing else runs.
+This is RXUI 0.3, which is not released yet. Version 0.2 is on [crates.io](https://crates.io/crates/rxui).
 
 ```rust,no_run
 use rxui::*;
@@ -26,35 +28,65 @@ struct Counter {
 
 impl View for Counter {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().padding(24.).gap(12.).show(|ui| {
-            ui.label(&self.count);
-            ui.button("Increase").on_click(|this, _| this.count.update(|n| *n += 1));
-        });
+        ui.row()
+            .padding(16.)
+            .gap(12.)
+            .align(Align::Center)
+            .show(|ui| {
+                ui.button("Less")
+                    .on_click(|this, _| this.count.update(|n| *n -= 1));
+                ui.text(|this, out| write!(out, "{}", this.count.get()));
+                ui.button("More")
+                    .on_click(|this, _| this.count.update(|n| *n += 1));
+            });
     }
 }
 
 fn main() -> Result<(), AppError> {
     App::new("org.example.counter").run(|cx| {
-        let counter = Entity::new(Counter { count: Value::new(0) });
-        cx.open_window(WindowOptions::new("Counter"), &counter);
+        let counter = Entity::new(Counter {
+            count: Value::new(0),
+        });
+        cx.open_window(WindowOptions::new("Counter").size([240., 80.]), &counter);
     })
 }
 ```
 
-The CPU or the GPU draws. The CPU is the default, because it needs much less memory. The GPU is Metal on macOS and
-wgpu elsewhere.
+A view creates its elements once, in `build`. After that, a `Value` updates what follows it, and nothing else runs.
+
+RXUI contains:
+
+- buttons, inputs, sliders, selects, tabs, menus, dialogs, toasts and other [controls](docs/controls.md),
+- [lists, tables and trees](docs/lists.md) that create elements only for visible rows,
+- a [dock](docs/docking.md) with panels that move between windows,
+- [charts and drawings](docs/drawing.md), [images and live video](docs/images.md),
+- light, dark and high contrast [themes](docs/style.md) that follow the system,
+- names and states for [screen readers](docs/accessibility.md),
+- [tests](docs/testing.md) that need no window and no screen.
+
+![A dashboard with charts, a table and a dock](docs/images/dashboard.png)
 
 ## Systems
 
 | System | State |
 | --- | --- |
-| macOS 14 or newer | Windows, menus, dialogs for files, screen readers |
-| Linux with Wayland or X11 | Windows, dialogs for files, screen readers |
-| Browsers | A view on a canvas, without screen readers |
-| Windows | No windows yet. `App` is missing there, and the rest of the crate compiles |
+| macOS 14 or newer | Works |
+| Linux with Wayland or X11 | Works |
+| Browsers | A view in a canvas. Tested in Chromium only |
+| Microsoft Windows | **No windows yet.** `App` does not exist there, and the rest of the crate compiles |
 
-The inspector, hot reload and the `rxui` command of 0.2 do not work with 0.3 yet. [What is
-open](docs/design-0.3-open.md) lists what waits.
+The CPU draws by default. The GPU is a choice, with Metal on macOS and wgpu on Linux.
+[The CPU and the GPU](docs/performance/cpu-and-gpu-0.3.md) compares them.
+
+## What does not work yet
+
+- The inspector, hot reload and the `rxui` command of 0.2 do not work with 0.3.
+- An application cannot write an editor of its own that takes an input method.
+- On Wayland, files from other programs cannot be dropped into a window.
+- An application on macOS does not hear about a file that the Finder opens with it.
+- Screen readers were hardly tested by people. The tests read the tree that they get.
+
+The pages list more limits of each part. The API can change with each minor version until 1.0.
 
 ## Features
 
@@ -64,19 +96,34 @@ open](docs/design-0.3-open.md) lists what waits.
 | `wgpu` | The GPU on Linux, WebGPU in browsers, and views in a program that draws with wgpu |
 | `accessibility` | The tree for screen readers, without a window |
 | `image-decoding` | PNG and JPEG files as images |
-| `web` | A view on the canvas of a page, on `wasm32` |
+| `web` | A view in the canvas of a page, on `wasm32` |
 | `webgl` | `web` and `wgpu`, with WebGL2 for browsers without WebGPU |
 
-Without the default feature, `TestUi` still tests views, and `embed` shows them in a program with windows of its own.
+## Documents
 
-## Documentation
+Start with the [guide](docs/guide.md). It goes from the program above to an application with several windows, and links
+a page for each topic. [From 0.2 to 0.3](docs/migrating-to-0.3.md) is for applications that use 0.2. The
+[design](docs/design-0.3.md) is for people who work on RXUI itself.
 
-- [The API](docs/design-0.3-api.md) has all names and a complete program. Start there.
-- [The design](docs/design-0.3.md) explains how it works and links the pages about each part.
-- [Migration](docs/design-0.3-migration.md) says how to move from 0.2.
-- The other pages in `docs/` describe 0.2. [What is open](docs/design-0.3-open.md) lists them.
+Run an example with `cargo run -p rxui --example gallery`:
 
-Run an example with `cargo run -p rxui --example tasks`.
+| Example | Shows |
+| --- | --- |
+| [`counter`](crates/rxui/examples/counter.rs) | The program above |
+| [`gallery`](crates/rxui/examples/gallery) | All ready-made controls, in all themes |
+| [`dashboard`](crates/rxui/examples/dashboard.rs) | Live values from a thread, charts, a table and a dock |
+| [`notes`](crates/rxui/examples/notes.rs) | A window for each item of a list. The guide explains it |
+| [`editor`](crates/rxui/examples/editor.rs) | Files, menus, and a question before closing |
+| [`tasks`](crates/rxui/examples/tasks.rs), [`contacts`](crates/rxui/examples/contacts.rs) | A list with a search, a dialog, and undo |
+| [`lists`](crates/rxui/examples/lists.rs) | A tree, long lists, and rows of different heights |
+| [`chat`](crates/rxui/examples/chat.rs) | Text that wraps, links, and a list that stays at its end |
+| [`sign_up`](crates/rxui/examples/sign_up.rs), [`settings`](crates/rxui/examples/settings.rs) | A form that checks its fields, and a dialog with an own control |
+| [`command_palette`](crates/rxui/examples/command_palette.rs) | Commands that a few letters find |
+| [`monitor`](crates/rxui/examples/monitor.rs) | A chart and an alarm with numbers from a thread |
+| [`images`](crates/rxui/examples/images.rs), [`animation`](crates/rxui/examples/animation.rs) | Pictures from tasks, and springs |
+| [`hud`](crates/rxui/examples/hud.rs) | A layer above live video, with raw keys and a locked pointer |
+| [`embed`](crates/rxui/examples/embed.rs) | A panel in a program that draws with wgpu. Add `--features wgpu` |
+| [`web_dashboard`](crates/rxui/examples/web_dashboard.rs), [`web_hud`](crates/rxui/examples/web_hud.rs) | The same views in a [browser](docs/web.md) |
 
 The independently versioned [draglet](crates/draglet/README.md) crate supplies native drags between windows for any
 winit application.
