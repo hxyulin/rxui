@@ -50,7 +50,7 @@ fn each_answer_opens_the_next_step_and_is_in_the_file() {
         "{text}"
     );
     assert!(text.contains("answer voice: skipped 0s"), "{text}");
-    assert!(text.contains("not seen quit dock-quit"), "{text}");
+    assert!(text.contains("not seen quit button"), "{text}");
     assert!(text.ends_with("finished"), "{text}");
     assert!(t.has("the preview flickers"));
     t.click("Finish");
