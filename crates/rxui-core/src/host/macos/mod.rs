@@ -516,6 +516,11 @@ impl Screens for State {
         let window = self.shell.contents.get(shown.content);
         (self.shell.renderer).frame_without_drawing(&mut shown.canvas, window);
     }
+    #[cfg(feature = "devtools")]
+    fn resized(&mut self, at: usize, size: PhysicalSize<u32>) {
+        let id = self.windows[at].native.id();
+        self.event(id, &WindowEvent::Resized(size));
+    }
     fn end(&mut self, event_loop: &ActiveEventLoop) {
         if quit::is_waiting() {
             quit::answer(self.mtm, true);

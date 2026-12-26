@@ -31,6 +31,9 @@ pub(super) trait Screens {
     /// Brings the elements up to date without drawing them.
     #[cfg(feature = "devtools")]
     fn advance(&mut self, at: usize);
+    /// The window has another size, and no event tells it.
+    #[cfg(feature = "devtools")]
+    fn resized(&mut self, at: usize, size: winit::dpi::PhysicalSize<u32>);
     /// The application has quit.
     fn end(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.exit();

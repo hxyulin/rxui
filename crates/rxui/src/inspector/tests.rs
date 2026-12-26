@@ -79,6 +79,11 @@ fn the_tree_shows_why_an_element_looks_as_it_does() {
     assert!(test.has_part("inspector/tests.rs:"));
     assert!(test.has_part("speed.set at"));
 
+    // A ready-made control is where the application adds it.
+    test.t.click((Role::TreeItem, "toolbar"));
+    assert!(test.has_part("inspector/tests.rs:"), "{:?}", test.t.texts());
+    test.t.click((Role::TreeItem, "label #speed"));
+
     // The next change shows without a hand of the user.
     test.t.switch_to(test.app);
     test.t.click("Faster");

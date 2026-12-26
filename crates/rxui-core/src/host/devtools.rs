@@ -25,8 +25,10 @@ impl<S: Screens> Access for Seen<'_, S> {
     fn resize(&mut self, id: WindowId, [width, height]: [f32; 2]) {
         if let Some(at) = self.0.place(id) {
             let size = LogicalSize::new(width, height);
-            // The new size comes as an event.
-            let _ = self.0.native(at).request_inner_size(size);
+            // The new size comes as an event, except where the window decides alone, as on Wayland.
+            if let Some(size) = self.0.native(at).request_inner_size(size) {
+                self.0.resized(at, size);
+            }
         }
     }
     fn time(&self) -> Duration {

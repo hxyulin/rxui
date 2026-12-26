@@ -247,23 +247,26 @@ pub(crate) fn effect(effect: &trace::Effect) -> String {
 
 /// `voltage.set at src/link.rs:88`, with how often if that is more than once.
 pub(crate) fn causes(frame: &trace::Record) -> Vec<String> {
-    let causes = frame.causes.iter().map(|cause| {
+    let mut counted: Vec<(String, u32)> = Vec::new();
+    for cause in &frame.causes {
         let name = names::made(cause.made).or_else(|| names::set(cause.set));
         let name = name.map_or(String::new(), |name| name + ".");
-        let times = match cause.times {
-            1 => String::new(),
-            times => format!(", {times} times"),
-        };
-        format!("{name}set at {}{times}", names::place(cause.set))
+        let text = format!("{name}set at {}", names::place(cause.set));
+        // Several values can come from one line.
+        match counted.iter_mut().find(|(other, _)| *other == text) {
+            Some((_, times)) => *times += cause.times,
+            None => counted.push((text, cause.times)),
+        }
+    }
+    let causes = counted.into_iter().map(|(text, times)| match times {
+        1 => text,
+        times => format!("{text}, {times} times"),
     });
     let mut causes: Vec<_> = causes.collect();
     if causes.is_empty() {
         // The frame before, or one of another window, has counted the change.
-        for link in frame
-            .effects
-            .iter()
-            .filter_map(|effect| effect.link.as_ref())
-        {
+        let effects = frame.effects.iter();
+        for link in effects.filter_map(|effect| effect.link.as_ref()) {
             let first = link.chain().first().map(|link| set_at(link));
             causes.extend(first.filter(|first| !causes.contains(first)));
         }

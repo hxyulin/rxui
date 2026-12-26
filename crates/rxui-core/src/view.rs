@@ -710,6 +710,11 @@ impl<'a, V: 'static> Ui<'a, V> {
             );
             add(self.rec, Kind::Stack);
         }
+        // The tools show the line that adds the control, and not one in the control.
+        #[cfg(feature = "devtools")]
+        {
+            self.rec.nodes[at].site = Site::here();
+        }
         self.rec.repeated = repeated;
         if let Some(key) = key {
             let parent = self.rec.nodes[at].parent;
