@@ -703,3 +703,12 @@ fn a_change_has_its_cause_in_each_window_that_shows_it() {
         assert!(causes.contains(&place(line)), "{window:?}: {causes}");
     }
 }
+
+#[test]
+fn numbers_have_no_digits_from_a_conversion() {
+    use super::protocol::shortest;
+    assert_eq!(shortest(f64::from(0.8_f32)), "0.8");
+    assert_eq!(shortest(0.8), "0.8");
+    assert_eq!(shortest(0.123_456_789), "0.123456789");
+    assert_eq!(shortest(40.), "40");
+}
