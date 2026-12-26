@@ -303,7 +303,8 @@ Several styles in one text: `out.bold().push(..)`, `out.color(c)`, `out.monospac
 | `theme::SURFACE`, `theme::TEXT_MUTED`, `theme::SUCCESS`, … | Colors of the theme. They follow light and dark |
 | `theme::ROW_HEIGHT`, `theme::CAPTION`, … | Sizes of the theme. They follow the density |
 | `Theme::light()`, `Theme::dark()`, `.with_color(name, color)`, `.with_size(..)`, `.with_own_colors([..])` | Own themes. `theme::own_color(0)` is the first own color |
-| `Themes::new(light, dark)`, `.with_high_contrast(theme)` | For `App::themes` and `cx.set_themes` |
+| `theme.with_accent(color)` | The same theme with another accent, its states, its text, the focus and selections |
+| `Themes::new(light, dark)`, `.with_high_contrast(theme)`, `.with_system_accent()` | For `App::themes` and `cx.set_themes` |
 | `cx.set_theme_mode(ThemeMode::Dark)`, `cx.set_density(Density::Compact)` | From a listener. The modes are `System`, `Light`, `Dark` and `HighContrast` |
 
 [Style](design-0.3-style.md) has the full lists.
@@ -720,7 +721,8 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 | Dock | `dock(&state)` with `DockState::new(DockNode::row(position, DockNode::tabs(["files"]), ..))` and `state.add("files", DockPanel::new("Files", &view))` |
 | Toasts | `toasts(&list)` with `Toast::new("Saved").tone(..).action("Undo", listener).timeout(..)` |
 | Field, callout | `field("Name").error(&mistake).show(ui, \|ui\| ..)`, `callout(Tone::Danger, "..")` |
-| Progress, spinner | `progress(&part)`, `spinner()` |
+| Progress, spinner | `progress(&part)`, `indeterminate_progress()`, `spinner()` |
+| Buttons of a dialog | `dialog_buttons().show(ui, \|ui, role\| match role { DialogButtonRole::Affirmative => .., Alternative => .., Cancel => .. })` |
 
 ## Not built yet
 

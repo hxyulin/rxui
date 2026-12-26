@@ -22,6 +22,7 @@
 mod callout;
 mod checkbox;
 mod combobox;
+mod dialog_buttons;
 mod disclosure;
 mod dock;
 mod field;
@@ -48,6 +49,7 @@ mod typed;
 pub use callout::{Callout, Tone, callout};
 pub use checkbox::{Checkbox, checkbox};
 pub use combobox::{Combobox, ComboboxItems, combobox};
+pub use dialog_buttons::{DialogButtonOrder, DialogButtonRole, DialogButtons, dialog_buttons};
 pub use disclosure::{Disclosure, disclosure};
 pub use dock::{
     Dock, DockLayout, DockLayoutError, DockNode, DockPanel, DockState, DockTarget, DockWindow, dock,
@@ -57,7 +59,9 @@ pub use matcher::{FuzzyMatcher, Match, Matcher, PassthroughMatcher, SubstringMat
 pub use menu::{MenuPopup, context_menu, menu};
 pub use number::Number;
 pub use number_field::{NumberField, number_field};
-pub use progress::{Progress, Spinner, progress, spinner};
+pub use progress::{
+    IndeterminateProgress, Progress, Spinner, indeterminate_progress, progress, spinner,
+};
 pub use radio::{Radio, radio};
 pub use rows::{RowSelection, TableRows};
 pub use segmented::{Segmented, segmented};

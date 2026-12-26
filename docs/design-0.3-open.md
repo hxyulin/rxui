@@ -42,9 +42,9 @@ both crates or beside the others of its topic. "Missing" is described below the 
 | Text | 26 | Covered for one line, wrapping and links | | | |
 | Scrolling and lists | 49 | Covered | A gesture stays in its area. No smooth steps of the wheel | Content that gets smaller, areas in areas, `on_wheel` | |
 | Scroll bars and splits | 13 | Covered | The core draws the bars, and they are no elements | A split in too little room | |
-| Theme, animation, icons, images | 86 | Covered | One theme for a window, springs only. A new theme and popups have no transition | Density of the controls | A part of an image, the accent of the system |
-| Popups, dialogs, commands, menus | 59 | Covered | No sequences of keys. A hover card opens only by the pointer | Page behind a dialog, places at the edge, a card in a popup | A menu bar in the window, order of dialog buttons |
-| Other controls | 104 | Covered | Options have the type of the application. A combobox has no list without a popup | Choice of a long select, a toolbar with other items, errors, an empty table | Vertical toolbars, moving columns, an error at the input of a number field |
+| Theme, animation, icons, images | 86 | Covered | One theme for a window, springs only. A new theme and popups have no transition | Density of the controls | A part of an image |
+| Popups, dialogs, commands, menus | 59 | Covered | No sequences of keys. A hover card opens only by the pointer | Page behind a dialog, places at the edge, a card in a popup | A menu bar in the window |
+| Other controls | 104 | Covered | Options have the type of the application. A combobox has no list without a popup | Choice of a long select, a toolbar with other items, errors, an empty table | Vertical toolbars, moving columns |
 | Docking | 70 | Covered | A bar stops at the least size and pushes no other one. Tabs without room go into a menu | | |
 | Accessibility | 38 | Covered on macOS, Linux and in browsers | | Disabled elements, very long characters | |
 | Windows and system | 51 | Covered on macOS and Linux | Requests go through `WindowHandle` and `Cx` | | Windows |
@@ -66,10 +66,6 @@ What is missing, and not designed on another page:
 | --- | --- |
 | `clip()` and scroll areas that cut at round corners | They cut at a rectangle. A picture in a round box covers its corners |
 | A part of an image | The application makes another image |
-| A theme from the accent color of the system | `SystemSettings::accent_color` and `Theme::generate` exist. The application has to connect them |
-| Buttons of a dialog in the order of the system | The application writes them in an order |
-| A progress without a number | `spinner()` |
-| An error at the input inside of a number field | `field` marks the frame around it. A screen reader reads the new text of the error, but not that the input is wrong |
 
 ## Examples
 

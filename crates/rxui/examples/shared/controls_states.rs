@@ -118,6 +118,7 @@ impl Page {
                 |this| this.goes_on.get(),
                 |_, ui| {
                     ui.add(spinner());
+                    ui.add(indeterminate_progress()).width(100.);
                 },
             );
             ui.add(slider(&self.zero))

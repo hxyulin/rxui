@@ -1,5 +1,8 @@
 //! A dialog that changes a copy of the settings, and keeps it only with "Save".
-use rxui::{controls::checkbox, *};
+use rxui::{
+    controls::{DialogButtonRole, checkbox, dialog_buttons},
+    *,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 struct Settings {
@@ -69,13 +72,17 @@ impl View for Page {
             ui.column().width(320.).padding(20.).gap(16.).show(|ui| {
                 ui.label("Settings").text_role(TextRole::Heading);
                 ui.view(draft);
-                ui.row().gap(8.).show(|ui| {
-                    ui.spacer();
-                    ui.button("Cancel").on_click(|this, _| this.draft.set(None));
-                    ui.button("Save")
-                        .primary()
-                        .default_button()
-                        .on_click(|this, _| this.save());
+                dialog_buttons().show(ui, |ui, role| match role {
+                    DialogButtonRole::Affirmative => {
+                        ui.button("Save")
+                            .primary()
+                            .default_button()
+                            .on_click(|this, _| this.save());
+                    }
+                    DialogButtonRole::Alternative => {}
+                    DialogButtonRole::Cancel => {
+                        ui.button("Cancel").on_click(|this, _| this.draft.set(None));
+                    }
                 });
             });
         });

@@ -96,6 +96,24 @@ inside it goes too.
 | The first button gets the focus | Enter would press "Cancel" or "Delete", whichever comes first |
 | A press on the backdrop closes | It loses what was typed |
 
+### Buttons in the order of the system
+
+```rust,ignore
+dialog_buttons().show(ui, |ui, role| match role {
+    DialogButtonRole::Affirmative => { ui.button("Save").primary().default_button().on_click(..); }
+    DialogButtonRole::Alternative => { ui.button("Don't save").on_click(..); }
+    DialogButtonRole::Cancel => { ui.button("Cancel").on_click(..); }
+});
+```
+
+macOS and GNOME have "Don't save", "Cancel", "Save" from the left. Windows and KDE have "Save", "Don't save", "Cancel".
+The function writes the buttons of each role, and the control calls it in the order of the system. A role can have no
+button or several ones. On Linux, `XDG_CURRENT_DESKTOP` tells KDE. A browser does not tell the system, so it has the
+order of macOS. `.order(..)` chooses one.
+
+It is a function and not a list of texts. So a button has all that `ui.button` has, such as `danger()` or
+`bind_disabled`.
+
 ## Overlays
 
 ```rust,ignore
