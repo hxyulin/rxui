@@ -14,10 +14,10 @@ use std::{
 mod access;
 // `controls_states.rs` has them as its own.
 use rxui::controls;
-#[path = "../../examples/shared/controls_states.rs"]
+#[path = "../../tools/shared/controls_states.rs"]
 #[allow(dead_code, reason = "another example uses the rest")]
 mod controls_states;
-#[path = "../../examples/shared/data_page.rs"]
+#[path = "../../tools/shared/data_page.rs"]
 #[allow(dead_code, reason = "another example uses the rest")]
 mod data_page;
 
