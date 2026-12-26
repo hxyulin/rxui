@@ -76,13 +76,46 @@ impl Image {
             return Err(ImageError::InvalidSize);
         }
         let is_opaque = pixels::premultiply(&mut pixels);
-        Ok(Self(Arc::new(Data {
+        Ok(Self::premultiplied([width, height], pixels, is_opaque))
+    }
+    fn premultiplied(size: [u32; 2], pixels: Vec<u8>, is_opaque: bool) -> Self {
+        Self(Arc::new(Data {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
-            size: [width, height],
+            size,
             pixels,
             is_opaque,
             smaller: OnceLock::new(),
-        })))
+        }))
+    }
+    /// Copies a rectangle of pixels, measured from the top left. The whole image shares
+    /// its pixels with the original. For repeated drawing, keep the result.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ImageError::InvalidSize`] for an empty rectangle or one outside the image.
+    pub fn crop(&self, [x, y, width, height]: [u32; 4]) -> Result<Self, ImageError> {
+        let [w, h] = self.size();
+        if width == 0 || height == 0 || width > w.saturating_sub(x) || height > h.saturating_sub(y)
+        {
+            return Err(ImageError::InvalidSize);
+        }
+        if [width, height] == [w, h] {
+            return Ok(self.clone());
+        }
+        // The source already fits in memory, so a contained rectangle does too.
+        let stride = w as usize * 4;
+        let start = y as usize * stride;
+        let left = x as usize * 4;
+        let right = left + width as usize * 4;
+        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+        for row in self.0.pixels[start..]
+            .chunks_exact(stride)
+            .take(height as usize)
+        {
+            pixels.extend_from_slice(&row[left..right]);
+        }
+        let opaque = self.0.is_opaque || pixels[3..].iter().step_by(4).all(|&a| a == 255);
+        Ok(Self::premultiplied([width, height], pixels, opaque))
     }
     /// The pixels without the alpha in their colors, as [`Self::from_rgba`] takes them.
     #[cfg(all(any(target_os = "linux", windows), feature = "native"))]

@@ -270,7 +270,11 @@ impl Tree {
                     None => {
                         self.heads[i].flags |= flag::STEADY;
                         let padding = sides(&style.padding);
-                        let natural = [INPUT_WIDTH, style.line() + padding[1]];
+                        let mut height = style.line();
+                        if style.icons != [0; 2] {
+                            height = height.max(style.icon_size);
+                        }
+                        let natural = [INPUT_WIDTH, height + padding[1]];
                         [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a])))
                     }
                 }

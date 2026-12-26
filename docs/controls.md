@@ -97,6 +97,10 @@ impl View for Sharing {
 
 ## Fields
 
+Use `ui.text_input(&search).leading_icon(Icon::SEARCH).placeholder("Search")` for a search field.
+The leading and trailing icons stay in place as the text scrolls. They are decorative.
+Use a separate named button for an action such as clearing a field.
+
 A `field` puts a label, a help text and a mistake around an input. A screen reader reads them with the input.
 
 ```rust

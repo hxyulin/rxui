@@ -12,7 +12,7 @@ use crate::{
     rich::simplify,
     scene::{Color, Draw, Instance, Kind as Shape, VideoId, Write},
     spaces::{Rect, Table, contains, overlap},
-    style::{Align, Look},
+    style::{Align, LayoutStyle, Look},
     text::{Fit, Glyph, RichText, TextEngine},
     theme,
     tree::{Head, Kind, NONE, Room, Tree, flag},
@@ -847,7 +847,7 @@ impl Tree {
         let head = self.heads[i];
         // Most elements are texts without a box, and a frame can have thousands of them.
         if head.kind == Kind::Label
-            && self.styles.get(head.style).look.changes == Look::BARE
+            && self.styles.get(head.style).look.changes & !Look::TEXT_COLOR == Look::BARE
             && head.flags & flag::FOCUS == 0
             && !self.has_colors_in_motion()
             && !self.texts[i].is_rich()
@@ -909,7 +909,7 @@ impl Tree {
                 has_focus,
             )
         {
-        } else if look.changes & !Look::BARE != 0
+        } else if look.changes & !(Look::BARE | Look::TEXT_COLOR) != 0
             || look.hover_background != Color::NONE
             || look.pressed_background != Color::NONE
             || self.gets_focus_border(e)
@@ -918,6 +918,24 @@ impl Tree {
             self.scene.data.push(Instance::default());
         }
         if head.kind == Kind::Input {
+            let layout = &style.layout;
+            if layout.icons != [0; 2] {
+                let left = spot.at[0] + layout.padding[0];
+                let right = spot.at[0] + size[0] - layout.padding[2] - layout.icon_size;
+                let y = snap(spot.at[1] + (size[1] - layout.icon_size) / 2.);
+                if right >= left && layout.icon_size <= size[1] {
+                    let color = self.shown_color(e, TEXT, look.color);
+                    push_icons(
+                        &mut self.scene.data,
+                        text,
+                        spot,
+                        layout,
+                        [left, right],
+                        y,
+                        color,
+                    );
+                }
+            }
             return self.write_input(text, e, first);
         }
         if head.kind == Kind::Video {
@@ -1097,7 +1115,7 @@ impl Tree {
             let height = size[1] - layout.padding[1] - layout.padding[3];
             at[1] += (height - got[1]) / 2.;
         }
-        let color = match self.shown_color(e, TEXT, look.color) {
+        let color = match self.text_color(e, look) {
             theme::ACCENT_TEXT if self.looks_disabled(e) => theme::DISABLED_ACCENT_TEXT,
             color => color,
         };
@@ -1110,18 +1128,7 @@ impl Tree {
                 at[0] + icons[0] + got[0] + icons[1] - layout.icon_size,
             ];
             let y = snap(at[1] + (-higher).max(0.) / 2.);
-            for (code, left) in layout.icons.into_iter().zip(lefts) {
-                let icon = Icon::from_code(code);
-                if let Some(g) = icon.and_then(|icon| text.icon(icon, layout.icon_size, raster)) {
-                    self.scene.data.push(Instance {
-                        rect: [snap(left) + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
-                        shape: g.texels,
-                        color,
-                        space_kind: Instance::pack(spot.space, g.kind),
-                        ..Instance::default()
-                    });
-                }
-            }
+            push_icons(&mut self.scene.data, text, spot, layout, lefts, y, color);
             at = [at[0] + icons[0], at[1] + higher.max(0.) / 2.];
         }
         let [x, y] = at.map(snap);
@@ -1212,6 +1219,30 @@ impl Tree {
             }
         }
         self.scene.data.splice(first..first, shadows);
+    }
+}
+fn push_icons(
+    data: &mut Vec<Instance>,
+    text: &mut dyn TextEngine,
+    spot: Spot,
+    layout: &LayoutStyle,
+    lefts: [f32; 2],
+    y: f32,
+    color: Color,
+) {
+    let raster = spot.raster;
+    let snap = snap_to(raster);
+    for (code, left) in layout.icons.into_iter().zip(lefts) {
+        let icon = Icon::from_code(code);
+        if let Some(g) = icon.and_then(|icon| text.icon(icon, layout.icon_size, raster)) {
+            data.push(Instance {
+                rect: [snap(left) + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
+                shape: g.texels,
+                color,
+                space_kind: Instance::pack(spot.space, g.kind),
+                ..Instance::default()
+            });
+        }
     }
 }
 /// Appends the shadow, the fill and the border of an element. Returns whether it has any.

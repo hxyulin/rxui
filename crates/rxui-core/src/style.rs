@@ -349,6 +349,11 @@ impl Look {
     /// Another flag there, which only [`Styles`] sets: a text with this style draws letters and nothing
     /// else, unless it has the focus, moves its colors or has several styles.
     pub const BARE: u32 = 32;
+    /// The application chose a text color, even if it chose the theme default.
+    pub const TEXT_COLOR: u32 = 64;
+    pub fn has_text_color(&self) -> bool {
+        self.changes & Self::TEXT_COLOR != 0
+    }
     /// Sets the border of one side. Others stay, unless all had the same one before.
     pub fn border_side(&mut self, side: usize, width: Size) {
         if self.changes & Self::SIDES == 0 {
@@ -514,6 +519,12 @@ impl LayoutStyle {
                 0.
             },
         ]
+    }
+    /// Keep the caret and its clip clear of icons even when the field is empty.
+    pub fn input_padding(&self) -> [f32; 4] {
+        let [left, top, right, bottom] = self.padding;
+        let [before, after] = self.icon_room(true);
+        [left + before, top, right + after, bottom]
     }
     pub fn text(&self) -> FontStyle {
         FontStyle {
@@ -695,12 +706,12 @@ fn resolve(style: &Style, sizes: &[f32]) -> Style {
     ];
     if colors == [Color::NONE; 4]
         && look.borders[0] <= 0.
-        && look.changes == 0
+        && look.changes & !Look::TEXT_COLOR == 0
         && look.focusable & Look::TAKES_FOCUS != 1
         && style.layout.icons == [0; 2]
         && style.layout.font >> LayoutStyle::ELLIPSIS == 0
     {
-        look.changes = Look::BARE;
+        look.changes |= Look::BARE;
     }
     style
 }

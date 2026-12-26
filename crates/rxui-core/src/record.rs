@@ -178,7 +178,10 @@ impl Setting {
                 style.look.background = paint;
                 style.look.changes &= !(Look::DOWN | Look::RIGHT);
             }
-            Self::Color(paint) => style.look.color = paint,
+            Self::Color(paint) => {
+                style.look.color = paint;
+                style.look.changes |= Look::TEXT_COLOR;
+            }
             Self::BorderColor(paint) => style.look.border_color = paint,
             Self::Opacity(opacity) => style.look.opacity = clean(opacity),
             Self::Translate(by) => style.look.translate = by.map(clean),

@@ -616,7 +616,10 @@ impl Tree {
         style.look.disabled = 0;
         style.look.background = self.shown_color(e, BACKGROUND, style.look.background);
         style.look.border_color = self.shown_color(e, BORDER, style.look.border_color);
-        style.look.color = self.shown_color(e, TEXT, style.look.color);
+        style.look.color = self.text_color(e, &style.look);
+        if self.heads[i].kind == Kind::Label {
+            style.look.changes |= Look::TEXT_COLOR;
+        }
         // The host shows a video in one place only.
         let kind = match self.heads[i].kind {
             Kind::Video => Kind::Stack,
@@ -720,6 +723,7 @@ impl Window {
                     tree.queue_spaces(e);
                 }
             }
+            let changes_text = running.colors[TEXT].is_some();
             let targets = paints(&tree.style(e).look);
             let mut differs = false;
             for (tint, target) in running.colors.iter_mut().zip(targets) {
@@ -741,6 +745,9 @@ impl Window {
             }
             if differs {
                 tree.mark_paint(e);
+                if changes_text {
+                    tree.paint_inherited(e);
+                }
             }
             if running.is_over() {
                 over.push(e);

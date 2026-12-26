@@ -407,7 +407,10 @@ impl Tree {
     }
     /// The room for the text of an input.
     fn room_of(&self, e: u32) -> [f32; 2] {
-        let (size, padding) = (self.geometry[e as usize].size, self.style(e).layout.padding);
+        let (size, padding) = (
+            self.geometry[e as usize].size,
+            self.style(e).layout.input_padding(),
+        );
         [0, 1].map(|a| size[a] - padding[a] - padding[a + 2])
     }
     /// Finds the places of the carets, and scrolls inputs to theirs.

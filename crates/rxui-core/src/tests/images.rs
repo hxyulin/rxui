@@ -213,6 +213,31 @@ fn all_that_gives_an_image_works() {
     assert_eq!(shown[6].rect, [1., 25., 8., 8.]);
 }
 #[test]
+fn cropping_preserves_alpha_and_checks_each_edge() {
+    let image = Image::from_rgba(
+        [2, 2],
+        [0, 0, 0, 0, 200, 100, 50, 128, 1, 2, 3, 255, 4, 5, 6, 255],
+    )
+    .unwrap();
+    assert_eq!(image.crop([0, 0, 2, 2]).unwrap(), image);
+    let right = image.crop([1, 0, 1, 2]).unwrap();
+    assert_eq!(right.size(), [1, 2]);
+    assert!(!right.is_opaque());
+    let source = image.level(0).1;
+    assert_eq!(&right.level(0).1[..4], &source[4..8]);
+    assert_eq!(&right.level(0).1[4..], &source[12..16]);
+    assert!(image.crop([0, 1, 2, 1]).unwrap().is_opaque());
+    for rect in [
+        [0, 0, 0, 1],
+        [0, 2, 1, 1],
+        [1, 0, 2, 1],
+        [u32::MAX, 0, 1, 1],
+        [0, 1, 1, u32::MAX],
+    ] {
+        assert!(matches!(image.crop(rect), Err(ImageError::InvalidSize)));
+    }
+}
+#[test]
 fn a_wrong_size_is_an_error() {
     for (width, height, bytes) in [(0, 4, 0), (2, 2, 15), (2, 2, 17), (u32::MAX, u32::MAX, 4)] {
         let error = Image::from_rgba([width, height], vec![0; bytes]).unwrap_err();

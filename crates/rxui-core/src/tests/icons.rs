@@ -44,6 +44,68 @@ fn place(t: &Test<Page>, icon: Icon) -> [f32; 4] {
 }
 
 #[test]
+fn input_icons_stay_in_place_when_the_text_changes_and_scrolls() {
+    struct Search {
+        text: Value<String>,
+        icon: Value<Option<Icon>>,
+    }
+    impl View for Search {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.text_input(&self.text)
+                .width(140.)
+                .leading_icon(&self.icon)
+                .trailing_icon(Icon::STAR)
+                .placeholder("Find");
+        }
+    }
+    let mut t = Test::new(Search {
+        text: Value::default(),
+        icon: Value::new(Some(Icon::SEARCH)),
+    });
+    let first = |t: &Test<Search>| {
+        t.screen
+            .shown()
+            .into_iter()
+            .find(|s| s.glyph == 'F')
+            .unwrap()
+            .rect[0]
+    };
+    let icons = |t: &Test<Search>| {
+        [Icon::SEARCH, Icon::STAR].map(|icon| {
+            let glyph = char::from_u32(0xe000 + Icon::code(Some(icon))).unwrap();
+            t.screen
+                .shown()
+                .into_iter()
+                .find(|s| s.glyph == glyph)
+                .unwrap()
+                .rect
+        })
+    };
+    let bounds = icons(&t);
+    assert_eq!(first(&t), bounds[0][0] + 16. + 6.);
+    t.view.peek(|v| v.text.set("Find".to_owned()));
+    t.frame();
+    let left = first(&t);
+    t.view.peek(|v| v.icon.set(None));
+    t.frame();
+    assert_eq!(first(&t), left - 22.);
+    t.compare_with_new("the icon disappeared");
+    t.view.peek(|v| v.icon.set(Some(Icon::SEARCH)));
+    t.click("Find");
+    t.window
+        .text_committed("a long entry that scrolls beyond the field");
+    t.frame();
+    assert_eq!(bounds, icons(&t));
+    let caret = t
+        .screen
+        .shown()
+        .into_iter()
+        .find(|s| s.color == theme::CARET)
+        .unwrap();
+    assert!(caret.rect[0] > left && caret.rect[0] < bounds[1][0]);
+}
+
+#[test]
 fn icons_are_beside_the_middle_of_the_first_line() {
     let mut t = Test::of(&page(), [400., 600.]);
     let save = t.rect(t.find("save"));

@@ -371,6 +371,8 @@ pub(crate) struct Tree {
     pub measured: Vec<ElementRef>,
     /// A row had its children on one baseline.
     pub has_baselines: bool,
+    /// Only windows that use inherited text colors need to look up a label's ancestors.
+    has_inherited_colors: bool,
     /// Scroll areas that wait for their handle, and inputs whose selected range can differ.
     pub new_areas: Vec<Named>,
     /// Scroll areas whose bars show for a while.
@@ -455,6 +457,7 @@ impl Tree {
             changed_areas: Vec::new(),
             measured: Vec::new(),
             has_baselines: false,
+            has_inherited_colors: false,
             new_areas: Vec::new(),
             lit: Vec::new(),
             inputs: Vec::new(),
@@ -542,6 +545,9 @@ impl Tree {
         self.geometry[i] = NO_GEOMETRY;
         Words::put(&mut self.texts[i], text);
         let look = &self.styles.get(style).look;
+        if look.has_text_color() && !matches!(kind, Kind::Label | Kind::Input | Kind::Button) {
+            self.has_inherited_colors = true;
+        }
         if kind.has_space() || look.grouped != 0 || look.clip != 0 {
             self.update_spaces_of(e);
         }
@@ -1031,11 +1037,46 @@ impl Tree {
             self.mark_layout(e);
         }
     }
+    /// A label follows the closest container with a color, across parts and views.
+    pub(crate) fn text_color(&self, e: u32, look: &crate::style::Look) -> crate::Color {
+        let mut source = e;
+        let mut color = look.color;
+        if self.has_inherited_colors
+            && !look.has_text_color()
+            && self.heads[e as usize].kind == Kind::Label
+        {
+            let mut parent = self.links[e as usize].parent;
+            while parent != NONE {
+                let inherited = &self.style(parent).look;
+                if inherited.has_text_color() {
+                    source = parent;
+                    color = inherited.color;
+                    break;
+                }
+                parent = self.links[parent as usize].parent;
+            }
+        }
+        self.shown_color(source, crate::animation::TEXT, color)
+    }
+    /// An explicit color ends the effect of its parent's color.
+    pub(crate) fn paint_inherited(&mut self, e: u32) {
+        let mut child = self.links[e as usize].first;
+        while child != NONE {
+            if !self.style(child).look.has_text_color() {
+                if self.heads[child as usize].kind == Kind::Label {
+                    self.mark_paint(child);
+                } else {
+                    self.paint_inherited(child);
+                }
+            }
+            child = self.links[child as usize].next;
+        }
+    }
     /// Paints what shows other colors while it is disabled. All else only fades.
     fn paint_accents(&mut self, e: u32) {
         let look = &self.style(e).look;
         let accents = [theme::ACCENT, theme::ACCENT_TEXT];
-        if accents.contains(&look.background) || look.color == theme::ACCENT_TEXT {
+        if accents.contains(&look.background) || self.text_color(e, look) == theme::ACCENT_TEXT {
             self.mark_paint(e);
         }
         let mut child = self.links[e as usize].first;
@@ -1077,6 +1118,15 @@ impl Tree {
                 self.note_look(e, &before.look, &style.look);
             }
             let (a, b) = (&before.look, &style.look);
+            if (a.color != b.color || a.has_text_color() != b.has_text_color())
+                && !matches!(
+                    self.heads[e as usize].kind,
+                    Kind::Label | Kind::Input | Kind::Button
+                )
+            {
+                self.has_inherited_colors |= b.has_text_color();
+                self.paint_inherited(e);
+            }
             if a.radii != b.radii || a.radii != [0.; 4] && a.borders != b.borders {
                 // Content can end at the corners.
                 if self.spaces_of(e)[1] != NONE {

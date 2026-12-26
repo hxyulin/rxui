@@ -96,6 +96,10 @@ pub(crate) struct Dashboard {
     /// Number of values so far.
     step: Value<u32>,
     timer: Option<Task>,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+    rendering: Value<Rendering>,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+    error: Value<Option<String>>,
 }
 
 impl Dashboard {
@@ -128,6 +132,10 @@ impl Dashboard {
             clear: Command::new("Clear").with_shortcut(Key::Char('k').with_command()),
             step: Value::new(0),
             timer: None,
+            #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+            rendering: Value::new(Rendering::Adaptive),
+            #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+            error: Value::default(),
         }
     }
     /// Takes one value of each signal. An application would get them from a device.
@@ -146,9 +154,11 @@ impl Dashboard {
         self.step.set(step + 1);
     }
     fn run(&mut self, cx: &mut Cx<'_, Self>) {
-        if !self.model.is_paused.get() {
-            self.sample();
+        if self.model.is_paused.get() {
+            self.timer = None;
+            return;
         }
+        self.sample();
         let time = Duration::from_secs(1) / self.model.rate.get();
         self.timer = Some(cx.after(time, Self::run));
     }
@@ -170,8 +180,9 @@ impl View for Dashboard {
         ui.column()
             .fill()
             .background(theme::BACKGROUND)
-            .on_command(&self.pause, |this, _| {
+            .on_command(&self.pause, |this, cx| {
                 this.model.is_paused.toggle();
+                this.run(cx);
             })
             .on_command(&self.clear, |this, _| this.clear())
             .show(|ui| {
@@ -195,10 +206,51 @@ impl View for Dashboard {
                             .command(&self.pause);
                         ui.button("Clear").command(&self.clear);
                         ui.spacer();
-                        ui.text(|this, out| write!(out, "{} values", this.step.get()))
-                            .color(theme::TEXT_MUTED)
-                            .tabular();
+                        #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+                        {
+                            let rendering = segmented(&self.rendering)
+                                .option(Rendering::Adaptive, "Adaptive")
+                                .option(Rendering::Cpu, "CPU")
+                                .option(Rendering::Gpu, "GPU")
+                                .on_propose(ui, |this, choice, cx| {
+                                    this.rendering.set(choice);
+                                    this.error.set(None);
+                                    cx.try_set_rendering(choice, |this, result, cx| {
+                                        if let Err(error) = result
+                                            && error != RenderingError::Superseded
+                                        {
+                                            this.rendering.set(cx.rendering());
+                                            this.error.set(Some(error.to_string()));
+                                        }
+                                    });
+                                });
+                            ui.add(rendering)
+                                .width(260.)
+                                .accessibility_label("Renderer");
+                            ui.text(|_, out| {
+                                out.push(match Rendering::current() {
+                                    Rendering::Gpu => "GPU active",
+                                    _ => "CPU active",
+                                })
+                            })
+                            .width(72.)
+                            .color(theme::TEXT_MUTED);
+                        }
+                        ui.text(|this, out| match this.step.get() {
+                            1 => out.push("1 value"),
+                            count => write!(out, "{count} values"),
+                        })
+                        .width(96.)
+                        .text_align(Align::End)
+                        .color(theme::TEXT_MUTED)
+                        .tabular();
                     });
+                #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+                ui.when_some(&self.error, |_, error, ui| {
+                    ui.add(
+                        callout(Tone::Danger, error).on_dismiss(ui, |this, _| this.error.set(None)),
+                    );
+                });
                 ui.add(dock(&self.dock)).fill();
             });
     }
@@ -210,7 +262,9 @@ struct Signals(Model);
 impl View for Signals {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column().fill_height().padding(8.).gap(8.).show(|ui| {
-            ui.text_input(&self.0.search).placeholder("Search");
+            ui.text_input(&self.0.search)
+                .leading_icon(Icon::SEARCH)
+                .placeholder("Search");
             ui.list(&self.0.found, theme::ROW_HEIGHT, |ui| {
                 let row = ui.row().fill_height().align(Align::Center);
                 row.padding_x(theme::ROW_PADDING).show(|ui| {
@@ -373,10 +427,14 @@ impl View for Settings {
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 fn main() -> Result<(), AppError> {
-    App::new("org.example.dashboard").run(|cx| {
-        let options = WindowOptions::new("Dashboard").size([1080., 720.]);
-        cx.open_window(options, &Entity::new(Dashboard::new()));
-    })
+    App::new("org.example.dashboard")
+        .rendering(Rendering::Adaptive)
+        .run_window(
+            WindowOptions::new("Dashboard")
+                .size([1080., 720.])
+                .min_size([680., 380.]),
+            Dashboard::new(),
+        )
 }
 
 #[test]
@@ -387,10 +445,28 @@ fn values_arrive_until_the_pause() {
     assert!(count > 10, "{count}");
     t.key(Key::Char('p').with_command());
     t.find("Go on");
+    let paused = t.read(|this| this.step.get());
+    assert!(t.read(|this| this.timer.is_none()));
     t.advance(Duration::from_secs(1));
-    t.find(format!("{} values", t.read(|this| this.step.get())).as_str());
+    t.find(format!("{paused} values").as_str());
+    t.click("Go on");
+    t.advance(Duration::from_millis(100));
+    assert!(t.read(|this| this.step.get()) > paused);
     assert_eq!(t.unnamed(), []);
     assert_eq!(t.warnings(), []);
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+#[test]
+fn an_unavailable_gpu_leaves_the_current_choice_visible() {
+    let mut t = TestUi::new(Dashboard::new(), [680., 380.]);
+    t.click((Role::RadioButton, "GPU"));
+    t.find("CPU active");
+    assert_eq!(t.read(|this| this.rendering.get()), Rendering::Cpu);
+    assert!(t.read(|this| this.error.get().is_some()));
+    t.click((Role::RadioButton, "Adaptive"));
+    assert!(t.read(|this| this.error.get().is_none()));
+    assert!(t.warnings().is_empty());
 }
 
 #[test]

@@ -365,7 +365,7 @@ impl Window {
             run.set_character_lengths(lengths);
             let (line, count) = lines.place_of(first).unwrap_or((index, 1));
             let at = [
-                layout.padding[0] - scroll[0],
+                layout.input_padding()[0] - scroll[0],
                 top - scroll[1] + line as f32 * layout.line(),
             ];
             let height = count as f32 * layout.line();

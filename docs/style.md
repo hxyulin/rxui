@@ -11,19 +11,24 @@ use rxui::*;
 fn connection<V: 'static>(ui: &mut Ui<'_, V>) {
     ui.row()
         .padding(12.)
+        .color(theme::SUCCESS)
         .radius(theme::RADIUS_LARGE)
         .background(theme::SURFACE)
         .border(1.)
         .border_color(theme::BORDER)
         .hover_background(theme::CONTROL_HOVER)
         .show(|ui| {
-            ui.label("Connected").color(theme::SUCCESS);
+            ui.label("Connected");
             ui.label("Channel 4").color(Color::hex(0xff8800));
         });
 }
 ```
 
 ## Colors
+
+A container can set a default color for the labels and icons inside it. The nearest explicit `color`
+wins, even when it is `theme::TEXT`. A binding on the container updates the labels together.
+Buttons and inputs retain their own colors.
 
 `theme::SURFACE` is a color like others. It gets its value from the theme, so an element follows light and dark
 without code. [`theme`](https://docs.rs/rxui/latest/rxui/theme/index.html) lists all names. These are the most

@@ -641,12 +641,13 @@ impl Tree {
                     false => [clip[1], clip[3]],
                 };
                 // The caret can be directly at the edge.
-                let left = (layout.padding[0] - 2.).max(0.);
-                let right = size[0] - (layout.padding[2] - 2.).max(0.);
+                let padding = layout.input_padding();
+                let left = (padding[0] - 2.).max(0.);
+                let right = size[0] - (padding[2] - 2.).max(0.);
                 let from = base.offset[0] + (at[0] + left) * base.scale;
                 let to = base.offset[0] + (at[0] + right) * base.scale;
                 let new = Space {
-                    offset: self.snap(shift([layout.padding[0] - scroll, top])),
+                    offset: self.snap(shift([padding[0] - scroll, top])),
                     clip: [
                         clip[0].max(from),
                         clip[1].max(low),

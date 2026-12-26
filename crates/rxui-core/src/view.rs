@@ -1015,7 +1015,8 @@ impl<'u, U: AnyUi, K> Element<'u, U, K> {
         width_fraction f32, WidthFraction;
         /// A part of the limit, from 0 to 1.
         height_fraction f32, HeightFraction;
-        /// Color of the text.
+        /// Color of the text. On a container, labels and icons without their own color
+        /// inherit it. Buttons and inputs keep their control colors.
         color Color, Color;
         /// Moves the element from its place in a stack, which lays the stack out again.
         offset [f32; 2], Offset;
@@ -2079,7 +2080,7 @@ macro_rules! icons {
         }
     )*};
 }
-icons!(Label Button);
+icons!(Label Button Input);
 macro_rules! text_shadows {
     ($($kind:ident)*) => {$(
         impl<U: AnyUi> Element<'_, U, kinds::$kind> {

@@ -144,6 +144,13 @@ arrive as their keys. [Commands](interaction.md#commands) work as everywhere.
 - **For an editor with modes,** return `false` from `accepts_text` while letters are commands. No input method gets them
   then.
 
+## Measuring a line outside a canvas
+
+`TextLine::lay_out(&mut engine, style, |out| out.push(text))` gives you the width, height, caret positions
+and selection rectangles before drawing. Reuse a `render::engine::Engine` with the same fonts and families
+as the application. Tests can use `render::text::FixedText`. Inside a canvas, `c.lay_out` already uses the
+window's engine.
+
 ## Long texts
 
 Put the canvas into `ui.scroll()` with a [`ScrollHandle`](layout.md#scrolling), and give it the height of all lines.

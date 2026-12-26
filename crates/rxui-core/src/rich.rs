@@ -289,10 +289,7 @@ impl Tree {
         let words = std::mem::replace(&mut self.texts[e as usize], crate::words::Words::EMPTY);
         let spans = words.spans();
         let style = self.style(e);
-        let (color, size) = (
-            self.shown_color(e, crate::animation::TEXT, style.look.color),
-            style.layout.font_size,
-        );
+        let (color, size) = (self.text_color(e, &style.look), style.layout.font_size);
         let raster = spot.raster;
         let snap = |v: f32| (v * raster).round() / raster;
         let pixel = Instance {

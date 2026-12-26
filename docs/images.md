@@ -25,6 +25,8 @@ let image = Image::from_rgba([2, 2], checker).expect("four bytes for each pixel"
 let view = Entity::new(Photo { photo: Value::new(Some(image)) });
 ```
 
+- `image.crop([x, y, width, height])` copies a rectangle measured in pixels from the top left.
+  It returns an error if any part lies outside the image or a side is zero. Keep the result for repeated use.
 - `Image::from_rgba([width, height], pixels)` takes pixels. `Image::decode(&bytes)` reads a PNG or JPEG file, and
   needs the feature `image-decoding`.
 - **Decode in a [task](tasks.md).** An `Image` can go to other threads.

@@ -47,7 +47,27 @@ impl PartialEq for TextLine {
     }
 }
 impl TextLine {
-    pub(crate) fn new(engine: &mut dyn TextEngine, style: TextStyle, out: &Out) -> Self {
+    /// Lays out a line outside a canvas, using the supplied engine. Load the same fonts and
+    /// families as the window that will draw it. In a canvas use [`Canvas::lay_out`](crate::Canvas::lay_out)
+    /// to share the window's fonts and caches.
+    ///
+    /// ```
+    /// use rxui_core::{TextLine, TextStyle, render::text::FixedText, theme};
+    /// let mut engine = FixedText::default();
+    /// let style = TextStyle::new(10., theme::TEXT);
+    /// let line = TextLine::lay_out(&mut engine, style, |out| out.push("abc"));
+    /// assert_eq!(line.width(), 15.);
+    /// assert_eq!(line.x(2), 10.);
+    /// ```
+    pub fn lay_out(
+        engine: &mut dyn TextEngine,
+        style: TextStyle,
+        text: impl FnOnce(&mut Out) -> fmt::Result,
+    ) -> Self {
+        let mut out = Out::default();
+        if text(&mut out).is_err() {
+            log::warn!("writing a line of text reported an error");
+        }
         let (text, spans) = (out.as_str(), &out.spans[..]);
         let rich = RichText {
             text,

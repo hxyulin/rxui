@@ -7,6 +7,41 @@ use crate::{
 };
 use std::cell::Cell;
 
+#[test]
+fn labels_inherit_a_color_unless_they_have_their_own() {
+    struct Colors(Value<Color>);
+    impl View for Colors {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().color(&self.0).show(|ui| {
+                ui.row().show(|ui| {
+                    ui.label("A");
+                    ui.label("B").color(theme::TEXT);
+                    ui.button("C");
+                });
+                ui.column().color(theme::WARNING).show(|ui| {
+                    ui.label("D");
+                });
+            });
+        }
+    }
+    let mut t = Test::new(Colors(Value::new(theme::SUCCESS)));
+    let colors = |t: &Test<Colors>| {
+        let shown = t.screen.shown();
+        ['A', 'B', 'C', 'D'].map(|ch| shown.iter().find(|s| s.glyph == ch).unwrap().color)
+    };
+    assert_eq!(
+        colors(&t),
+        [theme::SUCCESS, theme::TEXT, theme::TEXT, theme::WARNING]
+    );
+    t.view.peek(|v| v.0.set(theme::ACCENT));
+    t.frame();
+    assert_eq!(
+        colors(&t),
+        [theme::ACCENT, theme::TEXT, theme::TEXT, theme::WARNING]
+    );
+    t.compare_with_new("a container changed its color");
+}
+
 /// Two themes whose sizes differ too.
 fn themes() -> Themes {
     let light = Theme::light()

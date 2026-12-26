@@ -65,11 +65,6 @@ What is missing, and not designed on another page:
 
 | Missing | Today |
 | --- | --- |
-| A part of an image | The application makes another image |
-| `color` on a container for the texts inside | It has no effect there. Each text gets its own color |
-| Timers and tasks in `Entity::new_with` | `Setup` has none. A view starts them in `ui.on_mount` |
-| An icon inside of an input | The application puts one beside it |
-| `TextLine`s outside of a canvas, for an editor | Only `Canvas::lay_out` makes them, so the editor keeps those of the last drawing |
 | The text of an editor that is not drawn, for screen readers | They read the drawn lines |
 
 ## Documents

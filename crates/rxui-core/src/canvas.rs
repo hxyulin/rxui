@@ -693,11 +693,7 @@ impl<'a> Canvas<'a> {
         style: TextStyle,
         text: impl FnOnce(&mut Out) -> fmt::Result,
     ) -> TextLine {
-        let mut out = Out::default();
-        if text(&mut out).is_err() {
-            log::warn!("a text of a canvas reported an error");
-        }
-        TextLine::new(self.engine, style, &out)
+        TextLine::lay_out(self.engine, style, text)
     }
     /// Draws a line of [`Self::lay_out`] next to a point, as [`Self::text`] does.
     pub fn text_line(&mut self, at: Point, line: &TextLine) {
