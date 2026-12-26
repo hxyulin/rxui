@@ -956,6 +956,10 @@ impl<'u, U: AnyUi, K> Element<'u, U, K> {
     pub(crate) fn node(&mut self) -> &mut Node {
         &mut self.ui.recorder(CORE).nodes[self.at as usize]
     }
+    /// The element and all that was recorded after it. For a control, this is what it consists of.
+    pub(crate) fn nodes_inside(&mut self) -> &mut [Node] {
+        &mut self.ui.recorder(CORE).nodes[self.at as usize..]
+    }
     properties! {
         /// A fixed width.
         width Size, Width;

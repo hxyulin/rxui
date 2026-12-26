@@ -106,9 +106,10 @@ pub enum Live {
     Assertive,
 }
 /// The state of a check box.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[expect(missing_docs, reason = "the names say it")]
 pub enum Checked {
+    #[default]
     No,
     Yes,
     Mixed,
@@ -406,7 +407,7 @@ macro_rules! texts {
         #[track_caller]
         pub fn $name(mut self, text: impl Into<Text>) -> Self {
             self.access().note(Fact::$fact);
-            self.fact(text_fact(text.into(), Fact::$fact))
+            self.say(Fact::$fact, text_fact(text.into(), Fact::$fact))
         }
     )*};
 }
@@ -415,7 +416,8 @@ macro_rules! states {
         $(#[$doc])+
         #[track_caller]
         pub fn $name(self, value: impl Into<Prop<$t>>) -> Self {
-            self.fact(fact(value.into(), $make))
+            let make: fn($t) -> Fact = $make;
+            self.say(make(<$t>::default()), fact(value.into(), make))
         }
     )*};
 }
@@ -427,6 +429,22 @@ impl<U: AnyUi, K: Placed> Element<'_, U, K> {
     #[track_caller]
     fn fact(mut self, fact: FactRun) -> Self {
         push_few(&mut self.access().facts, 2, (fact, Site::here()));
+        self
+    }
+    /// Adds one fact. What is said about the value of a control belongs to its input, if it has one:
+    /// the frame around an input has no focus, so nobody would hear it there.
+    #[track_caller]
+    fn say(mut self, what: Fact, run: FactRun) -> Self {
+        if !matches!(what, Fact::Invalid(_) | Fact::Description) {
+            return self.fact(run);
+        }
+        let nodes = self.nodes_inside();
+        let is_frame = nodes[0].access.as_ref().is_none_or(|a| a.role.is_none());
+        let input = nodes.iter().position(|n| n.kind == Kind::Input);
+        match input.filter(|_| is_frame) {
+            Some(at) => push_few(&mut access(&mut nodes[at]).facts, 2, (run, Site::here())),
+            None => return self.fact(run),
+        }
         self
     }
     /// What the element is. Without this, its kind decides.
@@ -462,7 +480,8 @@ impl<U: AnyUi, K: Placed> Element<'_, U, K> {
         accessibility_active bool, Fact::Active;
         /// Whether what the element opens is open.
         accessibility_expanded bool, |is_open| Fact::Expanded(Some(is_open));
-        /// Whether the value cannot be used.
+        /// Whether the value cannot be used. For a control with an input inside, such as
+        /// a number field, this says it at the input.
         accessibility_invalid bool, Fact::Invalid;
         /// Whether assistive technology skips the element and its content. Everybody else can
         /// still use them.
@@ -579,7 +598,7 @@ macro_rules! bindings {
             pub fn $name(self, f: impl Fn(&V) -> bool + 'static) -> Self {
                 let entity = self.view().clone();
                 let make: fn(bool) -> Fact = $make;
-                self.fact(FactRun::Shared(Rc::new(move |_| make(entity.peek(&f)))))
+                self.say(make(true), FactRun::Shared(Rc::new(move |_| make(entity.peek(&f)))))
             })*
             $($(#[$text_doc])+
             #[track_caller]
@@ -589,7 +608,7 @@ macro_rules! bindings {
             ) -> Self {
                 self.access().note(Fact::$fact);
                 let entity = self.view().clone();
-                self.fact(FactRun::Shared(Rc::new(move |out| {
+                self.say(Fact::$fact, FactRun::Shared(Rc::new(move |out| {
                     entity
                         .peek(|view| f(view, out))
                         .expect("formatting a text works");
@@ -638,8 +657,13 @@ macro_rules! bindings {
         impl<V: 'static, T: 'static, K: Placed> Element<'_, RowUi<'_, V, T>, K> {
             #[track_caller]
             fn row_fact(mut self, fact: RowFact<V, T>) -> Self {
+                let what = match &fact {
+                    RowFact::Text(_, what) => *what,
+                    RowFact::Bool(_, make) => make(true),
+                    _ => Fact::Value,
+                };
                 let n = self.ui().add_fact(fact);
-                self.fact(FactRun::Row(n))
+                self.say(what, FactRun::Row(n))
             }
             $($(#[$doc])+
             #[track_caller]
