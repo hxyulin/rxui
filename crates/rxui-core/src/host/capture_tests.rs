@@ -561,7 +561,10 @@ fn an_input_method_of_wayland_deletes_around_the_caret() {
         composed: Some(("s".into(), None)),
         ..deletes(1, 0)
     };
-    assert_eq!(after_steps("cafe", &[accent.clone()]), is("café", true));
+    assert_eq!(
+        after_steps("cafe", std::slice::from_ref(&accent)),
+        is("café", true)
+    );
     assert_eq!(
         after_steps("cafe", &[composed("x"), accent]),
         is("café", true)

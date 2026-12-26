@@ -39,7 +39,7 @@ both crates or beside the others of its topic. "Missing" is described below the 
 | Tasks | 33 | Covered | One queue with a limit of time | | |
 | Layout and containers | 64 | Covered where it is not flexbox | No flexbox, no borders in the layout | | `grid` |
 | Pointer, focus and dragging | 63 | Covered | A click ends at its control. A disabled element can keep the focus. No pinch | The other buttons, double clicks, order of the focus, rings, held keys | |
-| Text input | 53 | Covered | `Movable` keeps the state of an input in another window. A composition goes on if the text changes elsewhere | Pasting, Enter during a composition, characters of several parts | Input for own editors |
+| Text input | 53 | Covered | `Movable` keeps the state of an input in another window. A composition goes on if the text changes elsewhere | Pasting, Enter during a composition, characters of several parts, [editors of the application](editors.md) | |
 | Text | 26 | Covered for one line, wrapping and links | | | |
 | Scrolling and lists | 49 | Covered | A gesture stays in its area. No smooth steps of the wheel | Content that gets smaller, areas in areas, `on_wheel` | |
 | Scroll bars and splits | 13 | Covered | The core draws the bars, and they are no elements | A split in too little room | |
@@ -69,6 +69,8 @@ What is missing, and not designed on another page:
 | `color` on a container for the texts inside | It has no effect there. Each text gets its own color |
 | Timers and tasks in `Entity::new_with` | `Setup` has none. A view starts them in `ui.on_mount` |
 | An icon inside of an input | The application puts one beside it |
+| `TextLine`s outside of a canvas, for an editor | Only `Canvas::lay_out` makes them, so the editor keeps those of the last drawing |
+| The text of an editor that is not drawn, for screen readers | They read the drawn lines |
 
 ## Documents
 

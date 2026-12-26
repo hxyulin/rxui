@@ -45,6 +45,7 @@ impl View for Player {
 | `accessibility_checked`, `_selected`, `_expanded`, `_invalid`, `_hidden` | Its state |
 | `accessibility_live(Live::Polite)` | A screen reader says the text when it changes. It belongs to the label itself |
 | `accessibility_items(..)` | The parts of a [drawing](drawing.md#clicks) |
+| `on_text(..)`, `text_context(..)` | The lines, the caret and the selection of [an editor](editors.md) |
 
 **Names that RXUI finds.** A button has the name of its text, and a container with `on_click` that of the labels in
 it. An input has the name of the label directly before it, or of its [field](controls.md#fields). An image without a

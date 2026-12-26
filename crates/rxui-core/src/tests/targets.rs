@@ -1,4 +1,5 @@
 //! Typed text for an element that keeps its text itself.
+#[cfg(feature = "accessibility")]
 use super::{
     Test,
     access::{Reader, id},
@@ -7,6 +8,7 @@ use crate::{
     Canvas, Command, Cx, Key, KeyEvent, Movable, PointerButton, PointerEvent, Role, TestUi,
     TextContext, TextEvent, TextStyle, Ui, Value, View, WindowId, theme,
 };
+#[cfg(feature = "accessibility")]
 use accesskit::{Action, ActionData, ActionRequest, TextPosition, TextSelection, TreeId};
 use std::{cell::Cell, ops::Range, rc::Rc};
 
@@ -305,6 +307,7 @@ fn a_movable_editor_ends_what_it_composes_in_the_new_window() {
     assert!(t.window().caret_rect().is_none());
 }
 #[test]
+#[cfg(feature = "accessibility")]
 fn a_screen_reader_reads_the_drawn_lines_and_selects() {
     let mut t = Test::new(Editor::new("one\ntwo\n", [5, 6]));
     t.window.key_pressed(Key::Tab);

@@ -105,8 +105,8 @@ impl Answers for SystemText {
         Some(self.to_units(at))
     }
     fn bytes(&self, range: std::ops::Range<usize>) -> std::ops::Range<usize> {
-        let start = self.from_units(range.start);
-        start..self.from_units(range.end).max(start)
+        let start = self.position_of(range.start);
+        start..self.position_of(range.end).max(start)
     }
 }
 

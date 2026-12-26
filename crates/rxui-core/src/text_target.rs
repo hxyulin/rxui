@@ -112,10 +112,12 @@ pub(crate) struct Composition {
     /// The part of the document that the system chose for it. Otherwise it is at the selection.
     range: Option<Range<usize>>,
 }
+/// Tells what is around the caret.
+type Describe = Rc<dyn Fn(&mut TextContext)>;
 /// What an application wrote about the text of an element.
 #[derive(Clone, Default)]
 pub(crate) struct TextTarget {
-    context: Option<Rc<dyn Fn(&mut TextContext)>>,
+    context: Option<Describe>,
     accepts: Option<Rc<dyn Fn() -> bool>>,
     /// It moves along if the element gets other functions.
     composition: Rc<RefCell<Option<Composition>>>,
@@ -257,7 +259,7 @@ impl SystemText {
         start + text[..inside].encode_utf16().count()
     }
     /// The position of a number of UTF-16 units.
-    pub fn from_units(&self, units: usize) -> usize {
+    pub fn position_of(&self, units: usize) -> usize {
         let TextState { start, text, .. } = &self.state;
         let mut left = units.saturating_sub(*start);
         for (at, c) in text.char_indices() {
@@ -790,11 +792,11 @@ mod tests {
         };
         // Bytes 100, 102, 106 and 107.
         for (byte, unit) in [(100, 100), (102, 101), (106, 103), (107, 104)] {
-            assert_eq!((text.to_units(byte), text.from_units(unit)), (unit, byte));
+            assert_eq!((text.to_units(byte), text.position_of(unit)), (unit, byte));
         }
         // The middle of the crab, and places outside.
-        assert_eq!(text.from_units(102), 102);
-        assert_eq!((text.from_units(500), text.from_units(0)), (107, 100));
+        assert_eq!(text.position_of(102), 102);
+        assert_eq!((text.position_of(500), text.position_of(0)), (107, 100));
         assert_eq!(text.rect(100..101), text.caret);
     }
 }

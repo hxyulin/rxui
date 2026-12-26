@@ -59,6 +59,7 @@ RXUI contains:
 - buttons, inputs, sliders, selects, tabs, menus, dialogs, toasts and other [controls](docs/controls.md),
 - [lists, tables and trees](docs/lists.md) that create elements only for visible rows,
 - a [dock](docs/docking.md) with panels that move between windows,
+- text input for [an editor of your own](docs/editors.md), such as one for code,
 - [charts and drawings](docs/drawing.md), [images and live video](docs/images.md),
 - light, dark and high contrast [themes](docs/style.md) that follow the system,
 - names and states for [screen readers](docs/accessibility.md),
@@ -80,7 +81,6 @@ The CPU draws by default. The GPU is a choice, with Metal on macOS and wgpu on L
 
 ## What does not work yet
 
-- An application cannot write an editor of its own that takes an input method.
 - On Wayland, files from other programs cannot be dropped into a window.
 - An application on macOS does not hear about a file that the Finder opens with it.
 - Screen readers were hardly tested by people. The tests read the tree that they get.
@@ -115,6 +115,7 @@ Run an example with `cargo run -p rxui --example gallery`:
 | [`dashboard`](crates/rxui/examples/dashboard.rs) | Live values from a thread, charts, a table and a dock |
 | [`notes`](crates/rxui/examples/notes.rs) | A window for each item of a list. The guide explains it |
 | [`editor`](crates/rxui/examples/editor.rs) | Files, menus, and a question before closing |
+| [`code_editor`](crates/rxui/examples/code_editor) | An editor that keeps and draws its text itself |
 | [`tasks`](crates/rxui/examples/tasks.rs), [`contacts`](crates/rxui/examples/contacts.rs) | A list with a search, a dialog, and undo |
 | [`lists`](crates/rxui/examples/lists.rs) | A tree, long lists, and rows of different heights |
 | [`chat`](crates/rxui/examples/chat.rs) | Text that wraps, links, and a list that stays at its end |

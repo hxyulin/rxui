@@ -119,6 +119,7 @@ impl TextLine {
         &self.0.carets.carets
     }
     /// Appends what the line shows. `at` is the point of its style.
+    #[expect(clippy::too_many_arguments, reason = "the locals of one caller")]
     pub(crate) fn write(
         &self,
         engine: &mut dyn TextEngine,
