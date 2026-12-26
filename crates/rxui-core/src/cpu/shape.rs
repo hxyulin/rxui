@@ -70,6 +70,64 @@ fn edge(offset: f32, place: f32) -> f32 {
     }
 }
 
+/// Left, top, right and bottom of the box of an instance. All four at once, which a processor does
+/// in one go.
+#[inline(always)]
+fn edges(instance: &Instance, place: &Place) -> [f32; 4] {
+    let ([x, y, w, h], scale) = (instance.rect, place.scale);
+    let [left, top] = place.offset;
+    let [x, y, w, h] = [x * scale, y * scale, w * scale, h * scale];
+    let (offsets, places) = ([left, top, left, top], [x, y, x + w, y + h]);
+    std::array::from_fn(|i| near(edge(offsets[i], places[i])))
+}
+/// A box without radii and border: left, top, right and bottom in pixels. A chart can have very many
+/// of them, so they have a shorter way than a [`Shape`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Plain([f32; 4]);
+impl Plain {
+    /// None for everything else. One without pixels is possible.
+    #[inline(always)]
+    pub fn new(instance: &Instance, place: &Place) -> Option<Self> {
+        let is_plain = matches!(kind(instance), Kind::Box | Kind::Shadow)
+            && instance.shape == [0.; 4]
+            && instance.border == 0.;
+        is_plain.then(|| Self(edges(instance, place)))
+    }
+    /// The pixels that it can cover, if its picture only moved when its space moved by whole pixels.
+    /// None where the answer needs more work.
+    #[inline(always)]
+    pub fn area_after(self, by: [i32; 2]) -> Option<Area> {
+        let [l, t, r, b] = self.0;
+        if !(r > l && b > t) {
+            return Some(Area::NONE);
+        }
+        let [low, high] = [self.0.map(f32::floor), self.0.map(f32::ceil)];
+        let is_whole = |a: usize| low[a] == high[a] && low[a + 2] == high[a + 2];
+        let is_exact = (by[0] == 0 || is_whole(0)) && (by[1] == 0 || is_whole(1));
+        // They are not too large after `near`.
+        is_exact.then_some(Area([low[0], low[1], high[2], high[3]].map(|v| v as i32)))
+    }
+    /// The columns or rows, in up to three parts with the same cover each.
+    #[inline]
+    pub fn bands(self, axis: usize) -> [([i32; 2], f32); 3] {
+        let (low, high) = (self.0[axis], self.0[axis + 2]);
+        let [first, last] = [low.floor() as i32, high.ceil() as i32];
+        let start = low.ceil() as i32;
+        let end = (high.floor() as i32).max(start);
+        [
+            ([first, start], between([low, high], first)),
+            ([start, end], 1.),
+            ([end, last.max(end)], between([low, high], end)),
+        ]
+    }
+}
+/// How much of a column or row is between two edges.
+#[inline(always)]
+fn between([low, high]: [f32; 2], pixel: i32) -> f32 {
+    let at = pixel as f32;
+    ((high - at).clamp(0., 1.) - (low - at).clamp(0., 1.)).max(0.)
+}
+
 /// A glyph image, or a part of one, in pixels.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Image {
@@ -140,16 +198,8 @@ pub(super) struct Shape {
 impl Shape {
     #[inline]
     pub fn new(instance: &Instance, place: &Place) -> Option<Self> {
-        let [x, y, w, h] = instance.rect;
-        let [left, top] = place.offset;
-        let [x, y] = [x * place.scale, y * place.scale];
-        // Written out, because a chart has very many boxes and the compiler does not inline a
-        // `map` in a `map`.
-        let low = [near(edge(left, x)), near(edge(top, y))];
-        let high = [
-            near(edge(left, x + w * place.scale)),
-            near(edge(top, y + h * place.scale)),
-        ];
+        let [left, top, right, bottom] = edges(instance, place);
+        let (low, high) = ([left, top], [right, bottom]);
         let size = [high[0] - low[0], high[1] - low[1]];
         // This also leaves out what is not a number.
         if !(size[0] > 0. && size[1] > 0.) {
@@ -210,22 +260,12 @@ impl Shape {
     /// How much of a column or row is between two edges that are `inset` inside of the box.
     #[inline(always)]
     fn band(&self, axis: usize, pixel: i32, inset: f32) -> f32 {
-        let at = pixel as f32;
-        let [low, high] = [self.low[axis] + inset, self.high[axis] - inset];
-        ((high - at).clamp(0., 1.) - (low - at).clamp(0., 1.)).max(0.)
+        between([self.low[axis] + inset, self.high[axis] - inset], pixel)
     }
-    /// The columns or rows of a square box without a border, in up to three parts with the same
-    /// cover each.
-    pub fn bands(&self, axis: usize) -> [([i32; 2], f32); 3] {
-        let (low, high) = (self.low[axis], self.high[axis]);
-        let [first, last] = [low.floor() as i32, high.ceil() as i32];
-        let start = low.ceil() as i32;
-        let end = (high.floor() as i32).max(start);
-        [
-            ([first, start], self.band(axis, first, 0.)),
-            ([start, end], 1.),
-            ([end, last.max(end)], self.band(axis, end, 0.)),
-        ]
+    /// The same as a box without radii and border, if it is one.
+    pub fn plain(&self) -> Option<Plain> {
+        let ([l, t], [r, b]) = (self.low, self.high);
+        (self.is_square() && self.border == 0.).then_some(Plain([l, t, r, b]))
     }
     /// The part where all pixels have the same cover.
     pub fn flat(&self) -> Area {
