@@ -6,7 +6,10 @@ use crate::{
     text::Glyph,
 };
 use rustc_hash::FxHashMap;
-use swash::scale::{Render, ScaleContext, Source, StrikeWith, image::Content};
+use swash::{
+    scale::{Render, ScaleContext, Source, StrikeWith, image::Content},
+    zeno,
+};
 
 const FIRST_SIZE: u32 = 512;
 /// Every GPU that wgpu supports by default has textures of twice this size.
@@ -150,6 +153,7 @@ impl Images {
     }
     pub fn take_uploads(&mut self) -> Vec<GlyphUpload> {
         self.cleared = false;
+        self.raster.shapes.clear();
         for key in self.without_room.drain(..) {
             self.images.remove(&key);
         }
@@ -414,17 +418,31 @@ enum Drawn {
     /// The glyph has a color or bitmap image, which cannot start at a part of a pixel.
     Unaligned,
 }
+/// What the images of a glyph at all parts of a pixel are drawn from.
+enum Shape {
+    Outline(swash::scale::outline::Outline),
+    Blank,
+    Unaligned,
+}
+/// Outlines to keep. When there are more, all go.
+const MAX_SHAPES: usize = 512;
 
 /// Draws glyphs with swash, as 0.2 does.
 struct Raster {
     context: ScaleContext,
     keys: FxHashMap<rxui_text::fontdb::ID, swash::CacheKey>,
+    /// Those of this frame. A letter has up to four images in a text, and its outline with the
+    /// hints takes most of the time of each.
+    shapes: FxHashMap<(Face, u16), Shape>,
+    scratch: zeno::Scratch,
 }
 impl Default for Raster {
     fn default() -> Self {
         Self {
             context: ScaleContext::new(),
             keys: FxHashMap::default(),
+            shapes: FxHashMap::default(),
+            scratch: zeno::Scratch::new(),
         }
     }
 }
@@ -442,6 +460,37 @@ impl Raster {
         phase: [u8; 2],
         glyph: u16,
     ) -> Drawn {
+        if !self.shapes.contains_key(&(face, glyph)) {
+            if self.shapes.len() >= MAX_SHAPES {
+                self.shapes.clear();
+            }
+            let shape = self.shape(font, face, size, glyph);
+            self.shapes.insert((face, glyph), shape);
+        }
+        let outline = match &self.shapes[&(face, glyph)] {
+            Shape::Outline(outline) => outline,
+            Shape::Blank => return Drawn::Blank,
+            Shape::Unaligned => return Drawn::Unaligned,
+        };
+        // As in `Render`, which would make the outline again.
+        let [x, y] = phase.map(|quarter| f32::from(quarter) * 0.25);
+        let mut image = swash::scale::image::Image::new();
+        image.content = Content::Mask;
+        image.source = Source::Outline;
+        let data = &mut image.data;
+        image.placement = zeno::Mask::with_scratch(outline.path(), &mut self.scratch)
+            .format(zeno::Format::Alpha)
+            .origin(zeno::Origin::BottomLeft)
+            .offset(zeno::Vector::new(x, y))
+            .render_offset(zeno::Vector::new(x, y))
+            .inspect(|format, w, h| data.resize(format.buffer_size(w, h), 0))
+            .render_into(&mut data[..], None);
+        match image.placement.width == 0 || image.placement.height == 0 {
+            true => Drawn::Blank,
+            false => Drawn::Image(image),
+        }
+    }
+    fn shape(&mut self, font: &rxui_text::Font, face: Face, size: f32, glyph: u16) -> Shape {
         let font_ref = font.as_swash();
         let ppem = size as u16;
         let mut scaler = scaler(&mut self.context, &mut self.keys, font, face, size);
@@ -449,15 +498,20 @@ impl Raster {
             || (font_ref.color_strikes())
                 .find_by_nearest_ppem(ppem, glyph)
                 .is_some()
-            || scaler.scale_outline(glyph).is_none()
-                && (font_ref.alpha_strikes())
-                    .find_by_nearest_ppem(ppem, glyph)
-                    .is_some()
         {
-            return Drawn::Unaligned;
+            return Shape::Unaligned;
         }
-        let phase = phase.map(|quarter| f32::from(quarter) * 0.25);
-        render(&mut scaler, face, phase, glyph).map_or(Drawn::Blank, Drawn::Image)
+        let Some(mut outline) = scaler.scale_outline(glyph) else {
+            let strike = font_ref.alpha_strikes().find_by_nearest_ppem(ppem, glyph);
+            return match strike {
+                Some(_) => Shape::Unaligned,
+                None => Shape::Blank,
+            };
+        };
+        if face.italic {
+            outline.transform(&slant());
+        }
+        Shape::Outline(outline)
     }
     fn draw_free(
         &mut self,
@@ -467,7 +521,7 @@ impl Raster {
         glyph: u16,
     ) -> Option<swash::scale::image::Image> {
         let mut scaler = scaler(&mut self.context, &mut self.keys, font, face, size);
-        let mut image = render(&mut scaler, face, [0.; 2], glyph)?;
+        let mut image = render(&mut scaler, face, glyph)?;
         if image.content == Content::Color {
             premultiply(
                 &mut image.data,
@@ -498,10 +552,16 @@ fn scaler<'a>(
         .normalized_coords(coords)
         .build()
 }
+/// For a font without an italic face.
+fn slant() -> zeno::Transform {
+    zeno::Transform::skew(
+        zeno::Angle::from_degrees(14.),
+        zeno::Angle::from_degrees(0.),
+    )
+}
 fn render(
     scaler: &mut swash::scale::Scaler<'_>,
     face: Face,
-    [x, y]: [f32; 2],
     glyph: u16,
 ) -> Option<swash::scale::image::Image> {
     let mut render = Render::new(&[
@@ -510,13 +570,9 @@ fn render(
         Source::Outline,
         Source::Bitmap(StrikeWith::BestFit),
     ]);
-    render.format(swash::zeno::Format::Alpha);
-    render.offset(swash::zeno::Vector::new(x, y));
+    render.format(zeno::Format::Alpha);
     if face.italic {
-        render.transform(Some(swash::zeno::Transform::skew(
-            swash::zeno::Angle::from_degrees(14.),
-            swash::zeno::Angle::from_degrees(0.),
-        )));
+        render.transform(Some(slant()));
     }
     let image = render.render(scaler, glyph)?;
     let empty = image.placement.width == 0 || image.placement.height == 0;
@@ -546,5 +602,60 @@ fn premultiply(data: &mut [u8], premultiplied: bool) {
             };
             *channel = (encoded * 255.).round() as u8;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        engine::tests::engine,
+        text::{Fit, FontStyle, TextEngine},
+    };
+
+    /// An outline that several images share gives those of `Render`, which makes its own for each.
+    #[test]
+    fn images_from_kept_outlines_are_those_of_swash() {
+        let mut engine = engine();
+        let style = FontStyle {
+            size: 14.,
+            line_height: 20.,
+            ..FontStyle::default()
+        };
+        engine.glyphs("a", &style, Fit::Line, 2., &mut Vec::new());
+        let (upright, _) = engine.images.last.unwrap();
+        let font = engine.fonts.font(upright.font, upright.instance).unwrap();
+        let mut raster = Raster::default();
+        let mut drawn = 0;
+        for (italic, size) in [(false, 28f32), (true, 28.), (false, 11.5)] {
+            let face = Face {
+                italic,
+                size: size.to_bits(),
+                ..upright
+            };
+            for (glyph, phase) in (0..120).flat_map(|g| (0..16).map(move |p| (g, [p % 4, p / 4]))) {
+                let mut scaler = scaler(&mut raster.context, &mut raster.keys, &font, face, size);
+                let sources = [Source::Outline];
+                let mut render = Render::new(&sources);
+                render.format(zeno::Format::Alpha);
+                let [x, y] = phase.map(|quarter| f32::from(quarter) * 0.25);
+                render.offset(zeno::Vector::new(x, y));
+                render.transform(italic.then(slant));
+                let expected = render.render(&mut scaler, glyph);
+                let expected = expected.filter(|i| i.placement.width > 0 && i.placement.height > 0);
+                match (raster.draw(&font, face, size, phase, glyph), expected) {
+                    (Drawn::Image(image), Some(expected)) => {
+                        let places = [image.placement, expected.placement]
+                            .map(|p| (p.left, p.top, p.width, p.height));
+                        assert_eq!(places[0], places[1], "{glyph} {phase:?}");
+                        assert!(image.data == expected.data, "{glyph} {phase:?}");
+                        drawn += 1;
+                    }
+                    (Drawn::Blank, None) => {}
+                    _ => panic!("only one of them draws {glyph} at {phase:?}"),
+                }
+            }
+        }
+        assert!(drawn > 4000, "{drawn}");
     }
 }

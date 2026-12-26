@@ -477,7 +477,7 @@ fn a_key_in_a_long_text_writes_only_the_view() {
     go(&mut t, 0);
     assert!(t.window().text_committed("x"));
     t.frame();
-    let mut window = t.window();
+    let window = t.window();
     // Unused room is all zeros.
     let written = window.scene().data.iter().filter(|i| i.space_kind != 0);
     let written = written.count();

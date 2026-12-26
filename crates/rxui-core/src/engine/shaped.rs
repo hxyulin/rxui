@@ -219,11 +219,11 @@ fn line_carets(line: &rxui_text::LayoutLine, text: &str, first: usize, out: &mut
         // Their places follow when their number is known.
         let begin = out.len();
         let more = std::iter::from_fn(|| characters.next_if(|next| *next < end));
-        out.extend(std::iter::once(at).chain(more).map(|at| Caret {
-            at,
-            x: 0.,
-            end: 0.,
-        }));
+        out.extend(
+            std::iter::once(at)
+                .chain(more)
+                .map(|at| Caret { at, x: 0., end: 0. }),
+        );
         // The first one usually starts the cluster. A mark of its own can come before.
         debug_assert!(start <= at);
         let edge = |part: f32| match rtl {
