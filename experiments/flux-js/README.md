@@ -27,12 +27,12 @@ how Flux compiles the handlers.
 
 | Page | Raw bytes | gzip bytes | Brotli bytes |
 | --- | ---: | ---: | ---: |
-| Counter, optimized WebDom | 106,648 | 46,073 | 39,775 |
+| Counter, optimized WebDom | 107,288 | 46,277 | 39,933 |
 | Counter, Flux | 7,254 | 2,208 | 1,807 |
-| Sign-up, optimized WebDom | 164,846 | 68,281 | 58,550 |
-| Sign-up, Flux | 17,020 | 4,544 | 3,902 |
-| Guest list, optimized WebDom | 165,626 | 69,401 | 59,246 |
-| Guest list, Flux | 25,092 | 6,759 | 5,805 |
+| Sign-up, optimized WebDom | 165,535 | 68,420 | 58,644 |
+| Sign-up, Flux | 17,792 | 5,046 | 4,377 |
+| Guest list, optimized WebDom | 239,963 | 100,019 | 84,479 |
+| Guest list, Flux | 26,912 | 7,428 | 6,489 |
 
 The totals include all files requested, compressed separately. Measurements used
 Rust 1.100.1, wasm-bindgen 0.2.130, wasm-opt 133, Bun 1.5.0 and Node 26.15.1.
@@ -57,22 +57,22 @@ Try entering the confirmation first. Changing the first address rechecks the
 confirmation. Enter and the button use the same guarded action. Undo changes
 the collection, both inputs and the conditional panel in one update.
 
-The [build recipe](compare.mjs) passes a list of Playwright locators and
-Rust export names to [buildReactive](snapshot.mjs). For a view with one
-dynamic label and one button, the complete binding list can be this small.
+Declare a binding beside the RXUI control. The example's
+[bind! macro](../../crates/rxui/examples/guest_list/bindings.rs)
+introduces the model function for Rust to call and an optional element
+reference for capture. For example, the counter above the list uses
 
-```js
-const html = await buildReactive(page, scratch, "model.rs", {
-    init: "start",
-    bindings: [
-        [page.locator("[data-rx=label]"), { text: "summary" }],
-        [page.getByRole("button", { name: "Reset" }), { click: "reset" }],
-    ],
-});
+```rust,ignore
+bind!(self, count, text: summary);
+ui.text(move |this, out| this.state.with(|s| out.push(&text(s))))
+    .bound(count);
 ```
 
-The compiler checks each export against the record returned by `init`.
-Each locator must identify a single element in the snapshot.
+The `?capture` mount displays each conditional group and one sample row.
+WebDom resolves the references to elements. [buildReactive](snapshot.mjs)
+reads the bindings, checks the DOM structure and removes the capture
+annotations. The compiler checks the signatures against the type returned
+by `init`. The comparison script needs no list of guest controls or action names.
 
 | Binding | Rust signature for model `M` |
 | --- | --- |
@@ -83,10 +83,18 @@ Each locator must identify a single element in the snapshot.
 | `click`, `submit` | `fn(&mut M)` |
 | `when`, `disabled`, `checked` | `fn(&M) -> bool` |
 | `toggle` | `fn(&mut M, bool)` |
+| `each` | `fn(&M) -> Vec<String>` |
+| `row_text` | `fn(&M, &str) -> String` |
+| `row_label` | `fn(&str) -> String` |
+| `row_click` | `fn(&mut M, &str)` |
 
 The [runtime](reactive.mjs) tracks record fields and vectors read during
 each binding evaluation. A branch can change those dependencies. Writes in
-one action trigger each affected binding once. A hidden group detaches its
+one action trigger each affected binding once. For `--view`, use fields with
+immutable JavaScript values, such as scalars and strings, or one vector
+of such values. The runtime cannot track nested mutations, so the compiler
+rejects fields such as `Vec<Vec<u32>>` and shared mutable state.
+A hidden group detaches its
 nodes and skips its readers until the group returns. The runtime reuses
 WebDom's input, composition, checkbox, caret and disabled-state helpers.
 
@@ -96,16 +104,17 @@ their disabled state, and error slots empty. For field errors, supply a
 The builder copies the shared error style and live region. It clears bound
 label text and initializes the offline view from `init`. Use synthetic data.
 
-This supports arbitrary combinations of the listed bindings in a captured
-layout. The recipe is still explicit. It cannot translate an arbitrary
-`impl View`, create a variable number of controls, or capture mutually
-exclusive groups in one pass. The guest list renders the roster as text.
-Use WebDom when a view needs the full RXUI runtime.
+Each list needs unique string keys and a flat template of labels and
+buttons. The runtime moves existing rows by key and gives each action
+the current key. The key also supplies the accessible button name.
+Nested lists, row inputs and mutually exclusive layouts that cannot be
+shown together are outside this adapter. It does not compile arbitrary
+`impl View` code. Use WebDom when the full RXUI runtime is needed.
 
-The 18 guest-list comparison states include editing either address,
-Unicode whitespace, provisional and committed IME input, duplicate guests,
-conditional controls, checkbox clicks and keyboard toggling, undo, reset
-and resizing.
+The 25 guest-list states cover cross-field validation, Unicode whitespace,
+IME composition, duplicate guests, keyboard toggles, editing, removing,
+undoing, resetting and resizing. They check focus and the identity of
+surviving rows as the list changes.
 
 ## Reuse the form pattern
 
@@ -159,13 +168,20 @@ node --input-type=module -e 'import {advance} from "file:///tmp/navigation.mjs";
 cargo run --locked -- --form ../../crates/rxui/examples/sign_up.rs
 cargo run --locked -- --counter
 cargo test --locked
-node --test reactive.test.mjs
+node --test reactive.test.mjs view.test.mjs
 ```
 
 [The driver](src/main.rs) asks Flux to parse, type check and build MIR.
-[The emitter](src/js.rs) accepts safe, non-generic functions and flat named
-records with scalar, string or vector fields. It handles direct calls,
-branches, loops, early returns and selected pattern matches.
+[The emitter](src/js.rs) specializes internal generic functions for the types
+used by the program. It compiles closures with captures, function pointers,
+selected trait methods, enum matches and the `?` operator. Use concrete
+function signatures at the JavaScript boundary. A closure or generic function
+can be used internally but cannot be exported directly.
+
+[The language tests](language.rs) show lazy iterator chains, custom iterators,
+early exit, collecting into strings, options and results, and formatting with
+width, precision, radix, derived `Debug` and custom `Display`. They run the same
+inputs through Rust and JavaScript.
 
 ## Standard library boundary
 
@@ -178,9 +194,12 @@ own MIR even if their names match a library function.
 | --- | --- |
 | `bool`, `i8` through `u32`, `usize` | Boolean or Number with width conversion after arithmetic. Web indices are 32-bit. |
 | Signed and unsigned 64- and 128-bit integers | BigInt with explicit width. Pass BigInt values at the JS boundary. |
+| Floating point | JavaScript numbers. Formatting supports `f64`. Formatting `f32` is rejected. |
 | `char`, `&str`, `String` | Unicode scalar number or string. UTF-8 byte length, character counting, whitespace, ASCII case, substring checks, splitting, comparison, cloning, push and clear. |
 | `Vec<T>`, `&[T]` | Arrays of supported scalars or strings. Read-only UTF-8 bytes use a typed array. Supports push, pop, remove, indexing, get, last, contains, clone, clear and iteration. |
-| `Option<T>`, parsed `u32` | A non-null payload or `null`. Includes string pairs from `split_once`, predicates, matching and defaults. |
+| `Option<T>`, `Result<T, E>` | Option uses a payload or `null`. Result uses `[0, value]` or `[1, error]`. |
+| Enum | A variant number or a tagged array with its fields. |
+| Closures and function pointers | JavaScript functions. Captured writes reach the original binding. |
 | Named record | Object with named properties. Pass the same object to actions. Mutable scalar, string and vector arguments use a cell such as `{ value: 0 }`. |
 
 JavaScript manages allocations. The generated code has no simulated Rust
@@ -188,9 +207,15 @@ heap or allocator. Arithmetic wraps at release widths. Checked indexing,
 division by zero and signed division overflow throw a JavaScript
 `RangeError`. There is no Rust unwinder. Library calls with observable
 capacity, memory layout or pointer requirements are outside the adapter.
-Unsafe blocks, raw pointers, custom destructors, general trait dispatch,
-closures, arbitrary enums, nested options, floats and unsupported MIR are
-rejected. This is a target for trusted modules. It provides no sandbox.
+The compiler rejects unsafe code, raw pointers, custom destructors, arbitrary
+trait objects, async functions, nested options, `RefCell`, atomics and unsupported
+library calls. In particular, a mutable subslice cannot be replaced by a copied
+array while preserving aliasing. The adapter rejects that operation.
+
+Panic messages can differ for indexing or slicing. If a custom `Display`
+implementation prints as a side effect, its output precedes the surrounding
+formatted text in JavaScript. Compile and execute only trusted modules.
+The experiment provides no sandbox.
 
 The tests compare 748 caret moves with native Rust. They also cover wide
 integers, UTF-8 and Unicode scalars, collection operations, traps, binding
@@ -199,19 +224,26 @@ signatures, invalid programs and changing reactive dependencies.
 ## Measure compiler coverage
 
 Run the optional [survey](src/survey.rs) from this directory against the
-pinned Flux checkout. It tries each top-level Rust file in `tests/run`
-and separately tries each top-level function except `main`. It never
-executes the generated modules.
+pinned Flux checkout. The first test counts emission without executing generated
+code. The second builds runnable fixtures with rustc and executes both versions.
+Use a trusted checkout. The tests require Node and rustc on PATH.
 
 ```sh
-FLUX_RUN_DIR=/path/to/flux-lang/tests/run cargo test --release --locked survey -- --ignored --nocapture
+export FLUX_RUN_DIR=/path/to/flux-lang/tests/run
+cargo test --release --locked survey::survey -- --ignored --nocapture
+cargo test --release --locked emitted_files_print_what_rustc_builds_print -- --ignored --nocapture
 ```
 
-At `fd043b23`, the compiler emitted 220 of 2,947 isolated functions and
-2 of 1,367 complete files. The two files exercise division traps. Of the
-isolated functions, 1,651 failed the input restrictions and 781 had Flux
-diagnostics, including missing surrounding declarations. That left 515
-functions for the backend, of which 295 used unsupported features. Common
-gaps included formatting arguments, closures and borrowed return values.
-These counts measure emission on compiler fixtures. They say little about
-the share of a particular app that can run correctly in JavaScript.
+At `fd043b23`, the previous emitter handled 220 of 2,947 isolated functions
+and 2 of 1,367 complete files. The current emitter handles **592 isolated
+functions and 368 complete files**. The isolated count excludes `main`.
+Extracting a function can remove required declarations. Flux reported
+diagnostics for 1,520 of the isolated inputs.
+
+Of the 368 complete files, 366 built with rustc. All 366 matched JavaScript
+on standard output and whether the process succeeded. The two other files,
+`str_ascii_owned.rs` and `unicode_properties.rs`, count only toward emission.
+The test does not compare stderr or require identical error messages.
+The largest file exclusions were unsafe code (410) and custom destructors
+(111). These tests measure coverage of compiler fixtures. Application
+coverage depends on which language and library features the application uses.

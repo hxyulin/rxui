@@ -350,8 +350,14 @@ async function exercise(browser, url, example, offline) {
         });
     await page.goto(url);
     await page.locator("[data-rx=button]").first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
     const states = [];
     await exercise(page, async step => {
+        // Removing a focused row changes focus and layout together. Let Chromium
+        // paint the new layout before comparing pixels, including hover styles.
+        await page.evaluate(() => new Promise(done =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        ));
         const controls = await page.evaluate(() => ({
             focus:
                 document.activeElement.tagName === "BUTTON"

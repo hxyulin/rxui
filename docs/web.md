@@ -279,10 +279,10 @@ This lets the linker leave out unused code. A page that uses no icon setters can
 | Page | Standard Brotli | Optimized raw | Optimized gzip | Optimized Brotli |
 | --- | ---: | ---: | ---: | ---: |
 | Counter | 43.0 | 104.8 | 45.2 | 39.0 |
-| Sign-up form | 61.4 | 161.6 | 66.9 | 57.4 |
-| Scratchpad editor | 63.2 | 155.9 | 66.8 | 57.6 |
-| Task list | 73.0 | 185.3 | 80.5 | 68.8 |
-| Signal monitor with 100,000 rows and the editing fixture | 108.2 | 289.0 | 123.4 | 103.4 |
+| Sign-up form | 61.4 | 161.7 | 66.8 | 57.3 |
+| Scratchpad editor | 62.1 | 156.0 | 66.7 | 57.5 |
+| Task list | 73.0 | 185.4 | 80.5 | 68.9 |
+| Signal monitor with 100,000 rows and the editing fixture | 111.0 | 304.9 | 127.7 | 105.9 |
 
 Measured with Rust 1.100.1, wasm-bindgen 0.2.130, Binaryen 133, Bun 1.5.0 and Node 26.15.1.
 Use the same commands without and with `--optimize` to compare builds.
@@ -292,8 +292,11 @@ The [Flux experiment](../experiments/flux-js/README.md) builds the counter,
 sign-up form and [guest list](../crates/rxui/examples/guest_list.rs) as
 standalone HTML. It captures WebDom at build time. Flux compiles selected
 Rust callbacks or a small Rust model to JavaScript. The guest list rechecks
-both email fields on edits and shows conditional controls. These pages work
-offline with WebAssembly disabled.
+both email fields on edits and shows conditional controls. Rust declarations
+associate the controls with their model functions through WebDom element
+references. Keyed rows reuse their buttons when other guests leave. The
+prototype supports flat rows of labels and buttons with unique string keys.
+These pages work offline with WebAssembly disabled.
 
 ### Compare hosts
 
@@ -305,8 +308,8 @@ the Brotli-compressed Wasm portion in `wasmBrotli`.
 
 | Optimized page, KiB with Brotli | WebDom | WebCanvas CPU | WebCanvas with WebGPU |
 | --- | ---: | ---: | ---: |
-| Counter | 39.0 | 883.4 | 934.1 |
-| Sign-up form | 57.4 | 891.5 | 941.9 |
+| Counter | 39.0 | 883.5 | 933.9 |
+| Sign-up form | 57.3 | 891.0 | 941.9 |
 
 The WebCanvas builds include RXUI layout, text and drawing plus a 327 KiB
 uncompressed Source Sans font. The WebGPU build retains the CPU fallback.
