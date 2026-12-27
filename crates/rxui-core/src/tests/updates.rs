@@ -928,3 +928,25 @@ fn conditional_content_follows_notify() {
     assert_eq!(t.text(), "when2 switch2 row2");
     assert_eq!(logged(), Vec::<String>::new());
 }
+
+#[test]
+fn a_borrowed_entity_tracks_updates_in_a_part() {
+    struct Label(Entity<(String, usize)>);
+    impl View for Label {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.part(|this, ui| {
+                let state = this.0.borrow();
+                ui.label(format!("{} {}", state.0, state.1));
+            });
+        }
+    }
+    let value = Entity::new(("Row".to_owned(), 1));
+    let mut ui = TestUi::new(Label(value.clone()), [200., 100.]);
+    assert!(ui.has("Row 1"));
+    value.update(|row, cx| {
+        row.1 = 2;
+        cx.notify();
+    });
+    ui.settle();
+    assert!(ui.has("Row 2"));
+}

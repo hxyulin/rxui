@@ -704,7 +704,7 @@ impl<'a> Canvas<'a> {
     /// Draws a line of [`Self::lay_out`] next to a point, as [`Self::text`] does.
     pub fn text_line(&mut self, at: Point, line: &TextLine) {
         let (at, scale) = (self.transform.apply(at), self.transform.size());
-        if is_finite(&at) && scale > 0. && scale.is_finite() && !line.text().is_empty() {
+        if is_finite(&at) && scale > 0. && scale.is_finite() && line.has_glyphs() {
             let line = line.clone();
             self.drawing.shapes.push(Shape::Line { at, scale, line });
         }

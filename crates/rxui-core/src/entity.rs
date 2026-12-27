@@ -167,6 +167,16 @@ impl<V: 'static> Entity<V> {
         self.follow();
         self.peek(f)
     }
+    /// Borrows the state for a series of reads, with the same tracking as [`Self::read`].
+    /// Drop the guard before updating the entity or calling code that may do so.
+    ///
+    /// # Panics
+    /// If the entity is being updated.
+    #[track_caller]
+    pub fn borrow(&self) -> std::cell::Ref<'_, V> {
+        self.follow();
+        self.0.value.borrow()
+    }
     /// Changes the state.
     ///
     /// # Panics

@@ -25,6 +25,7 @@ pub struct TextLine(Rc<Line>);
 #[derive(Clone)]
 struct Line {
     text: Box<str>,
+    document: Option<Box<str>>,
     spans: Box<[Span]>,
     style: TextStyle,
     size: [f32; 2],
@@ -40,6 +41,7 @@ impl PartialEq for TextLine {
         let (a, b) = (&*self.0, &*other.0);
         Rc::ptr_eq(&self.0, &other.0)
             || a.text == b.text
+                && a.document == b.document
                 && a.spans == b.spans
                 && a.style == b.style
                 && a.size == b.size
@@ -87,15 +89,65 @@ impl TextLine {
         };
         Self(Rc::new(Line {
             text: text.into(),
+            document: None,
             spans: spans.into(),
             style,
             size,
             carets: lines.into_iter().next().unwrap_or_default(),
         }))
     }
-    /// The text, without its styles.
+    /// Marks ranges of the displayed text as inlay hints. They still draw and take up
+    /// space, but text input, accessibility, and the positions returned by this line
+    /// use bytes of the document without the hints. A caret at a hint follows it.
+    ///
+    /// Ranges must be ordered, disjoint, nonempty, and start and end at caret
+    /// boundaries. Returns `None` for invalid ranges or a line already marked.
+    pub fn with_inlays(mut self, ranges: &[Range<usize>]) -> Option<Self> {
+        if self.0.document.is_some() {
+            return None;
+        }
+        if ranges.is_empty() {
+            return Some(self);
+        }
+        let line = Rc::make_mut(&mut self.0);
+        let mut text = String::with_capacity(line.text.len());
+        let mut previous = 0;
+        for range in ranges {
+            if range.is_empty() || range.start < previous || range.end > line.text.len() {
+                return None;
+            }
+            for edge in [range.start, range.end] {
+                line.carets
+                    .carets
+                    .binary_search_by_key(&edge, |c| c.at)
+                    .ok()?;
+            }
+            text.push_str(line.text.get(previous..range.start)?);
+            previous = range.end;
+        }
+        text.push_str(line.text.get(previous..)?);
+        let mut next = ranges.iter().peekable();
+        let mut removed = 0;
+        line.carets.carets.retain_mut(|caret| {
+            while let Some(range) = next.next_if(|r| r.end <= caret.at) {
+                removed += range.len();
+            }
+            if next.peek().is_some_and(|r| r.contains(&caret.at)) {
+                return false;
+            }
+            caret.at -= removed;
+            true
+        });
+        line.carets.range = 0..text.len();
+        line.document = Some(text.into_boxed_str());
+        Some(self)
+    }
+    /// The text, without styles or inlay hints.
     pub fn text(&self) -> &str {
-        &self.0.text
+        self.0.document.as_deref().unwrap_or(&self.0.text)
+    }
+    pub(crate) fn has_glyphs(&self) -> bool {
+        !self.0.text.is_empty()
     }
     /// How wide the text is.
     pub fn width(&self) -> f32 {
@@ -285,4 +337,31 @@ pub(crate) fn position_at(lines: &[DocumentLine], [x, y]: [f32; 2]) -> Option<us
     };
     let closest = lines.iter().min_by(|a, b| away(a).total_cmp(&away(b)))?;
     Some(closest.position(x))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{render::text::FixedText, theme};
+
+    #[test]
+    fn inlays_keep_display_positions_and_leave_the_source_intact() {
+        let mut engine = FixedText::default();
+        let visual = TextLine::lay_out(&mut engine, TextStyle::new(12., theme::TEXT), |o| {
+            o.push("a字12b!")
+        });
+        let line = visual.clone().with_inlays(&[1..4, 4..6, 7..8]).unwrap();
+        assert_eq!(line.text(), "ab");
+        assert_eq!(line.x(1), visual.x(6));
+        assert_eq!(line.position(visual.x(6)), 1);
+        assert_eq!(line.x(2), visual.x(8));
+        assert_eq!(line.width(), visual.width());
+        assert!(visual.clone().with_inlays(&[1..2, 4..6]).is_none());
+        assert!(visual.clone().with_inlays(&[4..6, 5..7]).is_none());
+        assert!(visual.clone().with_inlays(&[1..4, 7..10]).is_none());
+        let only_hint = visual.with_inlays(&[0..4, 4..8]).unwrap();
+        assert_eq!(only_hint.text(), "");
+        assert!(only_hint.has_glyphs());
+        assert_eq!(only_hint.position(90.), 0);
+    }
 }
