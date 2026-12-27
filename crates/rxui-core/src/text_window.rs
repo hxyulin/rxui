@@ -46,6 +46,20 @@ impl TextWindow {
         self.replace_lines(0..self.lines, lengths);
     }
 
+    /// Load a known number of logical lines when every line fits in one row.
+    /// This avoids materializing line lengths for an already indexed document.
+    /// Include the final empty line after a trailing LF.
+    ///
+    /// # Panics
+    /// Panics if `lines` is zero. An empty document has one line.
+    pub fn reset_unwrapped(&mut self, lines: usize) {
+        assert!(lines > 0, "a document has at least one line");
+        self.top = 0;
+        self.mounted = 0..0;
+        self.lines = lines;
+        self.breaks.clear();
+    }
+
     /// Update only the complete logical lines touched by an edit, including the
     /// first and last changed lines. Returns true if the old projection is stale.
     /// Call [fit](Self::fit) afterwards.
@@ -253,6 +267,22 @@ impl TextProjection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unwrapped_load_discards_old_breaks_and_resets_the_viewport() {
+        let mut view = TextWindow::new(4);
+        view.reset([1000]);
+        view.scroll(200, 5);
+        assert!(view.fit());
+        view.reset_unwrapped(100_000);
+        assert!(view.fit());
+        assert_eq!(view.mounted(), 0..10);
+        assert_eq!(view.total_rows(), 100_000);
+        assert_eq!(view.start(99_999), (99_999, 0));
+        assert!(view.replace_lines(1..2, [9]));
+        assert_eq!(view.total_rows(), 100_002);
+        assert_eq!(view.start(3), (1, 8));
+    }
 
     #[test]
     fn projected_replacements_respect_continuations_and_clipped_selections() {

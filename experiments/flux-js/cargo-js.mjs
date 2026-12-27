@@ -1,0 +1,106 @@
+// Optional compatibility path for Cargo libraries outside the direct Flux subset.
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export function compileCargoJs({ root, args, input, stage, name, initialize }) {
+    // wasm2js needs a single function table and scalar returns. Disable externref
+    // in the Rust bindings as well as in the CLI. Prebuilt std can advertise
+    // newer features even when nothing in the linked module uses them.
+    const key = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS";
+    const flags = "-Ctarget-feature=-reference-types,-multivalue";
+    const env = { ...process.env, [key]: [process.env[key], flags].filter(Boolean).join(" ") };
+    const run = (tool, ...args) => execFileSync(tool, args, { cwd: root, env, stdio: "inherit" });
+    run(process.env.RXUI_CARGO ?? "cargo", ...args);
+    const stripped = join(stage, "stripped.wasm");
+    const scalar = join(stage, "scalar.wasm");
+    run("wasm-opt", input, "--strip-target-features", "-o", stripped);
+    run(
+        "wasm-opt",
+        stripped,
+        "--enable-bulk-memory",
+        "--enable-nontrapping-float-to-int",
+        "--enable-sign-ext",
+        "--enable-mutable-globals",
+        "--emit-target-features",
+        "-o",
+        scalar,
+    );
+    run(
+        "wasm-bindgen",
+        "--target",
+        "bundler",
+        "--no-typescript",
+        "--remove-name-section",
+        "--remove-producers-section",
+        "--out-dir",
+        stage,
+        "--out-name",
+        name,
+        scalar,
+    );
+
+    const base = join(stage, name + "_bg");
+    const translated = base + ".mjs";
+    let module = base + ".wasm";
+    if (initialize) {
+        // Run a deterministic, host-independent export exactly once. Wizer
+        // rejects calls into the host and removes the initializer export.
+        const image = join(stage, "initialized.wasm");
+        run("wizer", "--init-func", initialize, "--wasm-bulk-memory", "true", "-o", image, module);
+        verifyImage(module, image, initialize);
+        module = image;
+    }
+    const reduced = join(stage, "reduced.wasm");
+    run("wasm-opt", module, "--precompute-propagate", "-O1", "--converge", "-o", reduced);
+    run("wasm2js", reduced, "--pedantic", "-Os", "-o", translated);
+    // wasm-bindgen caches views until the previous buffer detaches. Binaryen
+    // copies on grow and leaves those views live. Transfer detaches them and
+    // preserves all bytes without a second copy in JS.
+    const source = readFileSync(translated, "utf8");
+    const grow =
+        /var newBuffer = new ArrayBuffer\(newPages << 16\);\s*var newHEAP8 = new Int8Array\(newBuffer\);\s*newHEAP8.set\(HEAP8\);/;
+    if (!grow.test(source)) throw new Error("Unrecognized wasm2js memory growth. Expected Binaryen 133.");
+    writeFileSync(translated, source.replace(grow, "var newBuffer = buffer.transfer(newPages * 65536);"));
+    const entry = join(stage, name + ".js");
+    const loader = readFileSync(entry, "utf8");
+    const specifier = "./" + name + "_bg.wasm";
+    if (!loader.includes(specifier)) throw new Error("Expected wasm-bindgen bundler output");
+    let js = loader.replace(specifier, "./" + name + "_bg.mjs");
+    if (initialize) {
+        // Wizer consumed this build-only entry. Do not expose a dead binding.
+        js = js.replace(
+            /export \{([^}]+)\} from/,
+            (_, names) =>
+                "export {" +
+                names
+                    .split(",")
+                    .filter(n => n.trim() !== initialize)
+                    .join(",") +
+                "} from",
+        );
+    }
+    writeFileSync(entry, js);
+}
+
+// The original and initialized engines must have identical linear memory
+// before any browser effects. Never call an imported function at build time.
+function verifyImage(source, image, initialize) {
+    function instantiate(file) {
+        const module = new WebAssembly.Module(readFileSync(file));
+        const imports = Object.create(null);
+        for (const { module: path, name, kind } of WebAssembly.Module.imports(module)) {
+            if (kind !== "function") throw new Error("Unsupported initialization import " + name);
+            (imports[path] ??= Object.create(null))[name] = () => {
+                throw new Error("Initialization called " + name);
+            };
+        }
+        return new WebAssembly.Instance(module, imports).exports;
+    }
+    const before = instantiate(source);
+    const after = instantiate(image);
+    before[initialize]();
+    if (initialize in after || !Buffer.from(before.memory.buffer).equals(Buffer.from(after.memory.buffer)))
+        throw new Error("Initialized heap differs from runtime initialization");
+    console.log("Verified initialized heap bytes", after.memory.buffer.byteLength);
+}

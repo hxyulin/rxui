@@ -225,3 +225,32 @@ test("a conditional host releases its listeners, drops late signals and may remo
     );
     assert.deepEqual(events, ["starttrue", "destroytrue", "starttrue", "destroytrue", 0]);
 });
+
+test("build-time values keep aliases within a mount and bind live host objects", async () => {
+    const { materialize } = await import("./materialize.mjs");
+    const host = { now: () => 17 };
+    const shared = { data: [undefined, , -0, 12n, "é"], host };
+    const source = [shared, shared];
+    shared.parent = source;
+    const code = "export default " + materialize(source, [host]);
+    const { default: make } = await import("data:text/javascript," + encodeURIComponent(code));
+    const browser = { now: () => 35 };
+    const first = make([browser]);
+    assert.equal(first[0], first[1]);
+    assert.equal(first[0].parent, first);
+    assert.equal(first[0].host.now(), 35);
+    assert.deepEqual(first[0].data, shared.data);
+    first[0].data.push("changed");
+    assert.deepEqual(make([browser])[0].data, shared.data);
+    assert.throws(() => materialize(host), /Unbound host/);
+    assert.throws(() => materialize(new Map()), /plain mutable/);
+    assert.throws(
+        () =>
+            materialize({
+                get x() {
+                    throw Error("read accessor");
+                },
+            }),
+        /Unsupported property/,
+    );
+});

@@ -168,6 +168,54 @@ dependency loading, the complete `Cx` and row APIs, GPU drawing, paths and
 text painting still need another host or a component. The optional Guest List
 `?capture` entry point runs only in WebDom.
 
+### Precompute a model
+
+For a deterministic Flux module, call its constructor and first update in
+Node during the build. [`materialize(value, live)`](materialize.mjs) emits a
+JavaScript factory for the resulting records, arrays and primitive values.
+Pass live browser handles in the same order when mounting. Each invocation
+creates fresh data and preserves shared references and cycles within it.
+
+```js
+const doc = engine.create(strings, name, source);
+const frame = engine.command(doc, "start", 0, 0);
+const factory = materialize({ doc, frame }, [strings]);
+// Embed the factory expression in a trusted module before bundling.
+const code = `export const initial = ${factory};`;
+```
+
+Call `initial([browserStrings])` in the browser. Only evaluate code whose
+results are valid for every user of the bundle. Unsupported objects and
+unbound functions fail the build.
+
+### Translate a Cargo component
+
+[`compileCargoJs`](cargo-js.mjs) is an optional build step for a
+`wasm-bindgen` library that must run on a JavaScript-only host. Pass the
+Cargo working directory in `root`, build arguments in `args`, the linked
+Wasm path in `input`, an existing intermediate directory in `stage` and
+the bindings basename in `name`. Import the resulting `<name>.js` from
+the component host. Bundle with `compileApp` and auto-start enabled.
+
+Cargo compiles the dependency graph for `wasm32-unknown-unknown`. The
+builder requests scalar returns and a single function table. It validates
+the linked module with the restricted feature set before generating bindings.
+Binaryen 133 translates the module to ES modules. The builder requires the
+known memory growth code and uses `ArrayBuffer.transfer` to invalidate
+cached binding views. This path retains linear memory at runtime.
+
+An optional `initialize` names a zero-argument, build-only export.
+Wizer 11 executes it and removes the export. The builder verifies the
+resulting linear memory against a fresh execution. Host calls during
+initialization fail the build. Attach the DOM and read clocks or files
+after mounting. This is a snapshot of known state. It cannot determine
+the allocation graph produced by later user input.
+
+This experiment targets single-threaded components with the tested
+`wasm-bindgen` 0.2.130 and Binaryen output. The direct Flux compiler
+still accepts only its supported Rust subset. Native system APIs, threads
+and unsupported Wasm operations require a different target.
+
 ## Bind a reactive model
 
 The following sections describe the older snapshot adapters. Use them when
