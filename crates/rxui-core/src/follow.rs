@@ -81,6 +81,9 @@ struct Current {
 }
 
 thread_local! {
+    // Register the processor at first use so Wasm pages without this queue never link it.
+    #[cfg(target_arch = "wasm32")]
+    static RUN_DERIVES: Cell<fn()> = const { Cell::new(|| {}) };
     static CURRENT: Current = const { Current {
         mode: Cell::new(Mode::Off),
         me: Cell::new(Follower::NOBODY), list: Cell::new(Follower::NOBODY),
@@ -770,6 +773,8 @@ impl Drop for DeriveSlot {
 impl DeriveSlot {
     #[track_caller]
     pub fn new() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        RUN_DERIVES.set(update_derives);
         let site = std::panic::Location::caller();
         DERIVES.with_borrow_mut(|d| {
             let entry = DeriveEntry {
@@ -858,6 +863,12 @@ pub(crate) fn leave_derive() {
 }
 /// Runs derived values whose sources changed, those that others depend on first.
 pub(crate) fn run_derives() {
+    #[cfg(target_arch = "wasm32")]
+    RUN_DERIVES.get()();
+    #[cfg(not(target_arch = "wasm32"))]
+    update_derives();
+}
+fn update_derives() {
     let later = has_later() && !is_updating();
     if !(later || has_changes(DERIVED)) || DERIVING.replace(true) {
         return;

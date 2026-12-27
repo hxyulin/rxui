@@ -47,12 +47,12 @@ extern "C" {
     fn focus(el: &JsValue);
     fn reveal_element(el: &JsValue);
     fn blur();
+    fn prefers_dark() -> bool;
     fn mac_keys() -> bool;
     fn range(el: &JsValue, min: f64, max: f64, step: f64);
     fn number(el: &JsValue, value: f64);
     fn checked(el: &JsValue, value: bool, mixed: bool);
     fn connect(el: &JsValue, label: &JsValue);
-
 }
 
 /// Mounts an RXUI view under an HTML element.
@@ -62,11 +62,15 @@ pub struct WebDom<'a> {
     theme: Theme,
 }
 impl<'a> WebDom<'a> {
-    /// The ID of an empty element in the page.
+    /// The ID of an empty element in the page. Choose light or dark from the browser at startup.
     pub fn new(id: &'a str) -> Self {
         Self {
             id,
-            theme: Theme::light(),
+            theme: if prefers_dark() {
+                Theme::dark()
+            } else {
+                Theme::light()
+            },
         }
     }
     /// Use the sizes and colors of this theme.
@@ -100,14 +104,7 @@ impl<'a> WebDom<'a> {
             })
         });
         let root = mount(self.id, &dispatch)?;
-        css::color(
-            &root,
-            &page.theme,
-            "background-color",
-            crate::theme::BACKGROUND,
-        );
-        css::color(&root, &page.theme, "--rx-accent", crate::theme::ACCENT);
-        css::color(&root, &page.theme, "accent-color", crate::theme::ACCENT);
+        css::root(&root, &page.theme);
         let mut app = DomApp {
             page: page.clone(),
             root,
@@ -346,12 +343,12 @@ impl Page {
                         .node
                         .binds
                         .iter()
-                        .any(|(b, _, _)| matches!(b,Bound::View(run) if run.owner()==f.birth))
+                        .any(|(b, _, _)| matches!(b, Bound::View(run) if run.owner() == f.birth))
                         || item.row.as_ref().is_some_and(|r| r.rows.owner() == f.birth)
                     {
                         item.props();
                     }
-                    if matches!(&item.node.content,Some(NodeContent::When(shows,_)) if shows.owner==f.birth)
+                    if matches!(&item.node.content, Some(NodeContent::When(shows, _)) if shows.owner == f.birth)
                     {
                         item.content().unwrap_throw();
                     }

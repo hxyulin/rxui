@@ -1004,6 +1004,8 @@ fn set<T: 'static>(
     make: fn(T) -> Setting,
     target: Target,
 ) {
+    #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+    crate::icon::register_dom_paths(target);
     match prop.0 {
         PropOf::Fixed(value) => {
             let node = &mut ui.recorder(CORE).nodes[at as usize];
@@ -1988,6 +1990,8 @@ macro_rules! converted_bindings {
             $($(#[$doc])+
             #[track_caller]
             pub fn $name<S: Into<$t>>(self, f: impl Fn(&V) -> S + 'static) -> Self {
+                #[cfg(all(target_arch="wasm32", feature="dom"))]
+                crate::icon::register_dom_paths(Target::$setting);
                 $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
                 let run: Run = Rc::new(OfView {
                     entity: self.ui.entity.clone(),
@@ -2002,6 +2006,8 @@ macro_rules! converted_bindings {
             $($(#[$doc])+
             #[track_caller]
             pub fn $name<S: Into<$t>>(self, f: impl Fn(&V, &Row<T>) -> S + 'static) -> Self {
+                #[cfg(all(target_arch="wasm32", feature="dom"))]
+                crate::icon::register_dom_paths(Target::$setting);
                 $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
                 let f = Box::new(move |view: &V, row: &Row<T>| f(view, row).into());
                 let bind = RowBind::$row(f, Setting::$setting);

@@ -15,7 +15,7 @@ impl Entry {
     }
 }
 
-struct SignUp {
+pub(crate) struct SignUp {
     name: Entry,
     email: Entry,
     age: Entry,
@@ -25,7 +25,7 @@ struct SignUp {
 }
 
 impl SignUp {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             name: Entry::new(|name| name.trim().is_empty().then_some("Enter your name")),
             email: Entry::new(|email| match email.split_once('@') {

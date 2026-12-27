@@ -49,6 +49,9 @@ where
     }
 }
 thread_local! {
+    // Register the processor at first use so Wasm pages without this queue never link it.
+    #[cfg(target_arch = "wasm32")]
+    static RUN_HANDLERS: Cell<fn()> = const { Cell::new(|| {}) };
     /// By [`key_of`] their follower, which also gives their order.
     static HANDLERS: RefCell<FxHashMap<u64, Rc<dyn React>>> = RefCell::default();
 }
@@ -143,6 +146,8 @@ pub(crate) fn on_change<V: 'static, S: Source>(
 where
     S::Item: ToOwned,
 {
+    #[cfg(target_arch = "wasm32")]
+    RUN_HANDLERS.set(run_handlers);
     follow::prepare_queues();
     let key = new_key();
     let me = follower_of(key);
@@ -168,6 +173,12 @@ pub(crate) fn settle() {
         return;
     }
     run_derives();
+    #[cfg(target_arch = "wasm32")]
+    RUN_HANDLERS.get()();
+    #[cfg(not(target_arch = "wasm32"))]
+    run_handlers();
+}
+fn run_handlers() {
     let mut queue = Vec::new();
     let mut waiting = BTreeSet::new();
     let mut runs = FxHashMap::<u64, u32>::default();

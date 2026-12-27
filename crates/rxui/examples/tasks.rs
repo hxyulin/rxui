@@ -11,7 +11,7 @@ struct Draft {
     name: Value<String>,
 }
 
-struct Tasks {
+pub(crate) struct Tasks {
     tasks: ListValue<Todo>,
     search: Value<String>,
     shown: DerivedList<Todo>, // the tasks that match the search
@@ -21,7 +21,7 @@ struct Tasks {
 }
 
 impl Tasks {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let tasks = ListValue::from(vec![
             Todo {
                 name: "Water the plants".into(),

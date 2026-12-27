@@ -166,6 +166,10 @@ required-features = ["native"]
 test = true
 
 [[example]]
+name = "scratchpad"
+test = true
+
+[[example]]
 name = "sign_up"
 test = true
 

@@ -127,6 +127,7 @@ Run an example with `cargo run -p rxui --example gallery`:
 | [`gallery`](crates/rxui/examples/gallery) | All ready-made controls, in all themes |
 | [`dashboard`](crates/rxui/examples/dashboard.rs) | Live charts, a table, a dock and a renderer selector |
 | [`notes`](crates/rxui/examples/notes.rs) | A window for each item of a list. The guide explains it |
+| [`scratchpad`](crates/rxui/examples/scratchpad.rs) | A [plain text editor](docs/web.md#edit-a-text-file) for desktop and HTML |
 | [`editor`](crates/rxui/examples/editor.rs) | Files, menus, and a question before closing |
 | [`code_editor`](crates/rxui/examples/code_editor) | An editor that keeps and draws its text itself |
 | [`tasks`](crates/rxui/examples/tasks.rs), [`contacts`](crates/rxui/examples/contacts.rs) | A list with a search, a dialog, and undo |

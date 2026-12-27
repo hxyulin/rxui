@@ -188,6 +188,8 @@ impl<T: 'static> Value<T> {
             slot: slot.clone(),
             value: Rc::downgrade(&self.0),
         });
+        #[cfg(target_arch = "wasm32")]
+        RUN_WRITERS.set(drain_writers);
         let mut retired = Vec::new();
         WRITERS.with_borrow_mut(|writers| {
             // Ends of writers or values that are gone stay until the map has doubled.
@@ -536,6 +538,9 @@ impl Inbox {
     }
 }
 thread_local! {
+    // Register the processor at first use so Wasm pages without this queue never link it.
+    #[cfg(target_arch = "wasm32")]
+    static RUN_WRITERS: Cell<fn(Vec<u64>)> = const { Cell::new(|_| {}) };
     static RECEIVED: Cell<u32> = const { Cell::new(0) };
     pub(crate) static INBOX: Arc<Inbox> = Arc::default();
     static WRITERS: RefCell<HashMap<u64, Rc<dyn Drain>>> = RefCell::default();
@@ -653,6 +658,12 @@ fn open_inbox() {
         ));
         std::mem::take(&mut *inbox.queued.lock().expect("lock poisoned"))
     });
+    #[cfg(target_arch = "wasm32")]
+    RUN_WRITERS.get()(queued);
+    #[cfg(not(target_arch = "wasm32"))]
+    drain_writers(queued);
+}
+fn drain_writers(queued: Vec<u64>) {
     for id in queued {
         let end = WRITERS.with_borrow(|w| w.get(&id).cloned());
         if let Some(end) = end {

@@ -13,6 +13,9 @@ use std::{
 
 type Key = (Duration, u64);
 thread_local! {
+    // Pages without timers can skip the B-tree removal code.
+    #[cfg(target_arch="wasm32")]
+    static RUN_TIMERS: Cell<fn()> = const { Cell::new(|| {}) };
     /// What the first call of [`set_now`] got. Before it, the clock stands still.
     static START: Cell<Option<Duration>> = const { Cell::new(None) };
     /// Time since then.
@@ -99,6 +102,8 @@ pub(crate) fn after(time: Duration, f: Rc<dyn Fn()>) -> (Task, End) {
     set_now(Duration::from_secs_f64(crate::web::now()));
     #[cfg(all(target_arch = "wasm32", feature = "dom", not(feature = "web")))]
     crate::dom::tick();
+    #[cfg(target_arch = "wasm32")]
+    RUN_TIMERS.set(fire);
     let key = (ELAPSED.get().saturating_add(time), crate::follow::new_key());
     TIMERS.with_borrow_mut(|t| t.insert(key, f));
     // Any code of a page can call this, and no event loop looks afterwards.
@@ -130,6 +135,12 @@ pub(crate) fn is_due() -> bool {
 }
 /// Runs the timers that are due. Those that begin meanwhile have to wait, also without a time.
 pub(crate) fn run_due() {
+    #[cfg(target_arch = "wasm32")]
+    RUN_TIMERS.get()();
+    #[cfg(not(target_arch = "wasm32"))]
+    fire();
+}
+fn fire() {
     if !is_due() {
         return;
     }

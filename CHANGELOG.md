@@ -39,8 +39,10 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Added
 
-- The experimental [HTML host](docs/web.md#html) runs the counter, sign-up form and task list
-  in a browser with the same Rust views as on desktop. Enable the `dom` feature for `WebDom`.
+- The experimental [HTML host](docs/web.md#html) runs the counter, sign-up form, task list and
+  [Scratchpad editor](docs/web.md#edit-a-text-file) with the same Rust views as on desktop.
+  It follows the browser's color scheme at startup and uses RXUI's colors, control sizes and built-in icons.
+  Enable the `dom` feature for `WebDom`.
 
 - `Canvas::scale_factor()` gives the pixel density of the display. A canvas that uses it draws
   again on a move to a display with a different density.

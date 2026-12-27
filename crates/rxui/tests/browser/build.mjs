@@ -60,7 +60,9 @@ export async function serve(folder, port = 0) {
   const server = createServer((request, response) => {
     const name = new URL(request.url, "http://localhost").pathname.slice(1) || "index.html";
     const file = join(folder, name);
-    const snippet = /^snippets\/rxui-core-[a-f0-9]+\/src\/dom\/host\.js$/.test(name);
+    const snippet =
+      /^snippets\/rxui-[a-f0-9]+\/examples\/scratchpad\.js$/.test(name) ||
+      /^snippets\/rxui-core-[a-f0-9]+\/src\/dom\/host\.js$/.test(name);
     if (!types[extname(name)] || (name.includes("/") && !snippet) || !existsSync(file)) {
       response.writeHead(404).end();
       return;

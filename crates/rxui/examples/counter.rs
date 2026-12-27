@@ -2,7 +2,7 @@
 use rxui::*;
 
 #[derive(Default)]
-struct Counter {
+pub(crate) struct Counter {
     count: Value<i32>,
 }
 

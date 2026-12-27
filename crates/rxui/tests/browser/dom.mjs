@@ -1,14 +1,27 @@
-// Run with node dom.mjs [--optimize] [--serve]. Count exactly the assets each page requested.
+// Run with node dom.mjs [--optimize] [--serve | --pictures DIR]. Count exactly the assets each page requested.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { chromium } from "playwright-core";
 import { compile, serve } from "./build.mjs";
 
+const picturesAt = process.argv.indexOf("--pictures");
+if (picturesAt >= 0 && (!process.argv[picturesAt + 1] || process.argv.includes("--serve"))) {
+    throw new Error("Use --pictures DIR to compare both renderers or --serve to run the pages.");
+}
+const pictures = picturesAt < 0 ? null : resolve(process.argv[picturesAt + 1]);
+if (pictures) {
+    mkdirSync(pictures, { recursive: true });
+    execFileSync(
+        process.env.RXUI_CARGO ?? "cargo",
+        ["run", "-p", "rxui", "--example", "dom_check", "--features", "dom", "--locked", "--", pictures],
+        { cwd: new URL("../../../../", import.meta.url), stdio: "inherit" },
+    );
+}
 const optimize = process.argv.includes("--optimize");
-const examples = ["counter", "sign_up", "tasks", "dom_check"];
+const examples = ["counter", "sign_up", "tasks", "dom_check", "scratchpad"];
 const folder = compile(examples, "dom", "web-small", optimize ? "rxui-dom-small" : "rxui-dom");
 for (const name of examples) {
     let script = name + ".js";
@@ -53,12 +66,24 @@ ${check ? 'window.start=start; window.demo=start("app");' : ""}
     );
 }
 
+async function capture(name, page) {
+    if (!pictures) return;
+    await page.screenshot({
+        path: join(pictures, name + "-html.png"),
+        caret: "hide",
+        clip: { x: 0, y: 0, width: 420, height: 460 },
+    });
+}
+
 async function check(name, page) {
     const button = name => page.getByRole("button", { name, exact: true });
     const field = name => page.getByRole("textbox", { name });
     const text = value => page.getByText(value, { exact: true });
     const focused = locator => locator.evaluate(el => el === document.activeElement);
     if (name === "counter") {
+        const more = await button("More").boundingBox();
+        assert.equal(more.y + more.height / 2, 300);
+        assert.equal(more.height, 28);
         await button("More").click();
         await button("More").press("Space");
         await text("2").waitFor();
@@ -69,6 +94,11 @@ async function check(name, page) {
         await button("Sign up").click();
         await text("Enter your name").waitFor();
         assert.equal(await field("Name").getAttribute("aria-invalid"), "true");
+        await capture("errors", page);
+        assert.equal(
+            await text("Enter your name").evaluate(el => getComputedStyle(el, "::before").width),
+            "12px",
+        );
         await field("Name").fill("Ada <b>𠮷</b>");
         await text("Enter your name").waitFor({ state: "detached" });
         assert.equal(await field("Name").getAttribute("aria-invalid"), "false");
@@ -86,6 +116,53 @@ async function check(name, page) {
         await age.press("Enter");
         await page.keyboard.press("Enter");
         assert.equal(await page.locator("dialog[open]").count(), 0);
+    } else if (name === "scratchpad") {
+        const body = field("Document");
+        const file = async (name, data) => {
+            const chooser = page.waitForEvent("filechooser");
+            await button("Open…").click();
+            await (await chooser).setFiles({ name, mimeType: "text/plain", buffer: Buffer.from(data) });
+        };
+        const downloadIcon = await button("Save copy").evaluate(
+            el => getComputedStyle(el, "::before").maskImage,
+        );
+        assert.equal(decodeURIComponent(downloadIcon).split("<path ").length - 1, 3);
+        await body.fill("One two");
+        await body.press("Enter");
+        await body.pressSequentially("Three");
+        await text("2 lines · 3 words").waitFor();
+        await body.press("Shift+ArrowLeft");
+        await body.press("Shift+ArrowLeft");
+        await body.press("x");
+        assert.equal(await body.inputValue(), "One two\nThrx");
+        await body.press("ControlOrMeta+z");
+        assert.equal(await body.inputValue(), "One two\nThree");
+        await body.press("ControlOrMeta+Shift+z");
+        assert.equal(await body.inputValue(), "One two\nThrx");
+        await file("雪.txt", "猫 𠮷\r\n三\n");
+        await button("Cancel").click();
+        assert.equal(await body.inputValue(), "One two\nThrx");
+        await file("雪.txt", "猫 𠮷\r\n三\n");
+        await button("Discard and open").click();
+        await text("雪.txt").waitFor();
+        await text("3 lines · 3 words").waitFor();
+        assert.equal(await body.inputValue(), "猫 𠮷\n三\n");
+        await file("invalid.txt", [255, 255]);
+        await text("Could not read the file as UTF-8.").waitFor();
+        assert.equal(await body.inputValue(), "猫 𠮷\n三\n");
+        await body.fill("a\n\nHello 🌏\n");
+        const downloaded = page.waitForEvent("download");
+        await button("Save copy").click();
+        const copy = await downloaded;
+        assert.equal(copy.suggestedFilename(), "雪.txt");
+        assert.equal(readFileSync(await copy.path(), "utf8"), "a\n\nHello 🌏\n");
+        await copy.delete();
+        await page.setViewportSize({ width: 320, height: 420 });
+        assert(
+            await body.evaluate(
+                el => el.clientHeight > 270 && document.documentElement.scrollWidth === 320,
+            ),
+        );
     } else if (name === "tasks") {
         const row = await text("Read").elementHandle();
         await button("Done").click();
@@ -93,6 +170,7 @@ async function check(name, page) {
         assert(await row.evaluate(el => el.isConnected));
         await button("Add…").click();
         assert(await focused(page.getByPlaceholder("Name")));
+        assert.equal((await page.locator("dialog").boundingBox()).height, 96);
         await page.keyboard.type("Buy milk");
         await page.keyboard.press("Enter");
         await text("Buy milk").waitFor();
@@ -115,6 +193,8 @@ async function check(name, page) {
         assert.equal(await button("Reopen").count(), 3);
     } else {
         const grid = page.getByRole("checkbox", { name: "Grid" });
+        assert.equal((await page.getByRole("switch").boundingBox()).width, 28);
+        assert.equal((await page.locator("canvas").boundingBox()).height, 80);
         const pixels = () => page.locator("canvas").evaluate(el => el.toDataURL());
         const initial = await pixels();
         await grid.press("Space");
@@ -192,6 +272,33 @@ async function check(name, page) {
     }
 }
 
+// Use a separate page for pictures so tests still exercise the same viewport.
+async function compare(browser, name, origin) {
+    const page = await browser.newPage({
+        viewport: { width: 420, height: 460 },
+        colorScheme: name === "dark" ? "dark" : "light",
+    });
+    await page.goto(origin + "/" + (name === "dark" ? "dom_check" : name) + ".html");
+    await page.locator(".rx-root").waitFor();
+    if (name === "dark") {
+        assert.equal(
+            await page.locator(".rx-root").evaluate(el => getComputedStyle(el).colorScheme),
+            "dark",
+        );
+    }
+    if (name === "scratchpad") {
+        const sample = readFileSync(new URL("./sample.txt", import.meta.url), "utf8").trimEnd();
+        await page.locator("textarea").fill(sample);
+        await page.locator("textarea").blur();
+    }
+    await capture(name, page);
+    if (name === "tasks") {
+        await page.getByText("Add…").click();
+        await capture("dialog", page);
+    }
+    await page.close();
+}
+
 const server = await serve(folder);
 if (process.argv.includes("--serve")) {
     for (const name of examples) console.log(server.origin + "/" + name + ".html");
@@ -200,7 +307,10 @@ if (process.argv.includes("--serve")) {
     try {
         const results = {};
         for (const name of examples) {
-            const page = await browser.newPage({ viewport: { width: 420, height: 600 } });
+            const page = await browser.newPage({
+                viewport: { width: 420, height: 600 },
+                colorScheme: "light",
+            });
             page.setDefaultTimeout(5000);
             const files = new Set();
             const errors = [];
@@ -223,6 +333,8 @@ if (process.argv.includes("--serve")) {
             };
             await page.close();
         }
+        await compare(browser, "dark", server.origin);
+        if (pictures) for (const name of examples) await compare(browser, name, server.origin);
         console.table(results);
     } finally {
         await browser.close();

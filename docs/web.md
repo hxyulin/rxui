@@ -12,7 +12,8 @@ A dynamic part can replace its own children. There is no HTML generation step on
 
 The [counter](../crates/rxui/examples/counter.rs), [sign-up form](../crates/rxui/examples/sign_up.rs)
 and [task list](../crates/rxui/examples/tasks.rs) share their views with the desktop versions.
-Only the entry point changes.
+Only the entry point changes. By default, `WebDom` chooses the light or dark theme from
+the browser preference when it starts. Set `.theme(Theme::light())` to choose one explicitly.
 
 ```toml
 [dependencies]
@@ -45,6 +46,18 @@ The [signal monitor](../crates/rxui/tests/browser/dom.rs) puts its own 2D canvas
 It draws the waveform from the same values as the HTML controls. Look up the element again if
 a dynamic part replaces it.
 
+### Edit a text file
+
+[Scratchpad](../crates/rxui/examples/scratchpad.rs) uses the same `ui.text_area` and document state on
+desktop and in the browser. The browser supplies selection, undo, redo and composition. The
+[file picker and downloader](../crates/rxui/examples/scratchpad.js) are the only JavaScript specific to the editor.
+
+Open a local UTF-8 text file or type in the empty document. **Save copy** downloads the current
+text in the browser and asks for a destination on desktop. Line endings become LF. **Edited** means
+the text differs from the original. The editor asks before replacing edits with an opened file.
+Closing the page loses unsaved edits. The binding sends the text of the whole document to Rust
+on each edit, so this example is intended for small files.
+
 ### Try the examples
 
 From this repository, install the Rust target and the browser test dependencies once.
@@ -61,18 +74,31 @@ for each page. The script builds with the `web-small` profile and installs a mat
 under `target` if needed. Add `--optimize` to run Binaryen's `wasm-opt` and bundle the JavaScript with Bun.
 The optimized page needs only its `.html`, `.min.js` and `_bg.wasm` files. Serve Wasm as `application/wasm`.
 
+To compare the same views at 420 × 460 logical pixels, run the following from the repository root.
+
+```sh
+node crates/rxui/tests/browser/dom.mjs --pictures target/dom-pictures
+```
+
+Each pair has a `-cpu.png` from RXUI's offscreen CPU renderer and an `-html.png` from Chromium.
+The pictures include form errors, a focused dialog, edited text and both themes of the signal monitor.
+System fonts and antialiasing can differ. The browser tests check geometry and interaction directly.
+
 ### Download size
 
 KiB for all assets requested by each page, including HTML, CSS, JavaScript and Wasm.
 The script compresses each file separately. HTTP headers and caching are excluded.
 These examples use system fonts. The signal monitor generates its samples on demand.
+The Wasm build registers timers, computed values, change handlers and writers on first use.
+This lets the linker leave out unused code. A page that uses no icon setters can omit the icon paths.
 
 | Page | Standard Brotli | Optimized raw | Optimized gzip | Optimized Brotli |
 | --- | ---: | ---: | ---: | ---: |
-| Counter | 48.1 | 121.2 | 52.7 | 44.8 |
-| Sign-up form | 58.3 | 156.6 | 65.1 | 55.2 |
-| Task list | 73.4 | 190.6 | 82.4 | 70.3 |
-| Signal monitor with 100,000 rows | 94.0 | 249.2 | 107.8 | 90.1 |
+| Counter | 41.6 | 102.1 | 44.2 | 38.1 |
+| Sign-up form | 58.7 | 155.2 | 64.2 | 55.1 |
+| Scratchpad editor | 59.3 | 149.3 | 64.0 | 55.2 |
+| Task list | 70.3 | 179.0 | 78.0 | 66.6 |
+| Signal monitor with 100,000 rows | 99.4 | 264.6 | 113.9 | 95.2 |
 
 Measured with Rust 1.100.1, wasm-bindgen 0.2.130, Binaryen 133, Bun 1.5.0 and Node 26.15.1.
 Use the same commands without and with `--optimize` to compare builds.
@@ -80,7 +106,8 @@ Use the same commands without and with `--optimize` to compare builds.
 ### What works in HTML
 
 - Rows, columns, wrapping, basic stacks, scrolling, text and buttons use CSS. The browser can
-  measure and wrap text differently from the desktop host.
+  measure and wrap text differently from the desktop host. Built-in icons work on labels and buttons.
+  Custom SVG paths and icons inside inputs are outside this subset.
 - Text fields use browser editing. Labels, validation, submission, checkboxes, switches, sliders
   and modal dialogs support the interactions in the examples.
 - `ui.each` shows all rows. `ui.list` needs a fixed row height and a bounded viewport.

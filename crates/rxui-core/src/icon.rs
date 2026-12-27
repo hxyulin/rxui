@@ -45,6 +45,23 @@ const MOST: usize = FILL as usize - 1;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Icon(u16);
 
+// Only reference the SVG path table from icon setters. An HTML app without icons can
+// then omit all the paths, even though it shares the same element styling code.
+#[cfg(all(target_arch = "wasm32", feature = "dom"))]
+type Paths = &'static [(&'static str, &'static [&'static str])];
+#[cfg(all(target_arch = "wasm32", feature = "dom"))]
+thread_local! {
+    static DOM_PATHS: std::cell::Cell<Paths> = const { std::cell::Cell::new(&[]) };
+}
+#[cfg(all(target_arch = "wasm32", feature = "dom"))]
+#[inline]
+pub(crate) fn register_dom_paths(target: crate::record::Target) {
+    use crate::record::Target;
+    if matches!(target, Target::LeadingIcon | Target::TrailingIcon) {
+        DOM_PATHS.set(&DATA);
+    }
+}
+
 /// The shapes of an icon.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Shapes {
@@ -126,6 +143,10 @@ impl Icon {
     }
     pub(crate) fn is_filled(self) -> bool {
         self.0 & FILL != 0
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+    pub(crate) fn paths(self) -> Option<&'static [&'static str]> {
+        DOM_PATHS.get().get(self.at()).map(|(_, paths)| *paths)
     }
     pub(crate) fn shapes(self) -> Arc<Shapes> {
         static BUILT_IN: [OnceLock<Arc<Shapes>>; DATA.len()] =

@@ -12,40 +12,76 @@ export function wake() {
 }
 
 const css = `
-.rx-root { font: 14px/1.4 system-ui, sans-serif; height:100%; }
+.rx-root { font:14px/1.4 system-ui, sans-serif; -webkit-font-smoothing:antialiased; height:100%; color:var(--rx-ink); accent-color:var(--rx-accent) }
 .rx-root :where([data-rx]) {
-  box-sizing:border-box; min-width:0; min-height:0; border:0 solid transparent;
+  box-sizing:border-box; min-width:0; min-height:0; border:0; outline:none;
   font:inherit; color:inherit; margin:0; padding:0; flex:none;
   background-color:var(--rx-bg,transparent);
 }
-.rx-root [data-rx]:focus-visible { outline:2px solid var(--rx-focus); outline-offset:2px }
-.rx-root [data-rx][inert] { opacity:.5 }
-.rx-root [data-rx=checkbox], .rx-root [data-rx=switch] { display:flex; align-self:start; cursor:pointer }
-.rx-root [data-rx=checkbox] input, .rx-root [data-rx=switch] input { margin:0; width:16px; height:16px }
-.rx-root [data-rx=switch] input { appearance:none; height:18px; width:32px; padding:3px; border-radius:20px; background:#808792 }
-.rx-root [data-rx=switch] input:checked { background:var(--rx-accent) }
-.rx-root [data-rx=switch] input::before { display:block; content:""; width:12px; height:12px; background:white; border-radius:50% }
-.rx-root [data-rx=switch] input:checked::before { transform:translateX(14px) }
+.rx-root [data-rx]:focus-visible, .rx-root label[data-rx]:has(>input:focus-visible) {
+  outline:2px solid var(--rx-focus); outline-offset:-2px
+}
+.rx-root [data-click]:hover { background-color:var(--rx-hover) }
+.rx-root [data-click]:active { background-color:var(--rx-down) }
+.rx-root [data-rx=checkbox], .rx-root [data-rx=switch] { display:flex; cursor:pointer }
+.rx-root label[data-rx] > input {
+  box-sizing:border-box; appearance:none; outline:none; flex:none; cursor:inherit;
+  margin:0; width:var(--rx-icon); height:var(--rx-icon); background:var(--rx-input);
+  box-shadow:inset 0 0 0 1px var(--rx-muted); border-radius:var(--rx-small);
+}
+.rx-root label[data-rx] > input:is(:checked,:indeterminate) { background:var(--rx-accent); box-shadow:none }
+.rx-root [data-rx=checkbox] input:checked::before {
+  content:""; display:block; width:50%; height:25%; margin:25% 0 0 19%; transform:rotate(-45deg);
+  border:solid var(--rx-on-accent); border-width:0 0 1.5px 1.5px;
+}
+.rx-root [data-rx=checkbox] input:indeterminate::before {
+  content:""; display:block; width:60%; margin:0 auto; border-bottom:2px solid var(--rx-on-accent)
+}
+.rx-root label[data-rx=switch] input { height:16px; width:28px; padding:2px; border-radius:8px }
+.rx-root [data-rx=switch] input::before { display:block; content:""; width:12px; height:12px; background:var(--rx-muted); border-radius:50% }
+.rx-root [data-rx=switch] input:checked::before { transform:translateX(12px); background:var(--rx-on-accent) }
+.rx-root [data-rx=range] {
+  appearance:none; cursor:pointer;
+  background:linear-gradient(to right,var(--rx-accent) var(--rx-value),var(--rx-rail) var(--rx-value)) center / 100% 4px no-repeat;
+}
+.rx-root [data-rx=range]::-webkit-slider-thumb { appearance:none; box-sizing:border-box; width:16px; height:16px; background:var(--rx-on-accent); border:2px solid var(--rx-accent); border-radius:50% }
+.rx-root [data-rx=range]:active::-webkit-slider-thumb { border-width:4px }
+.rx-root [data-rx=range]::-moz-range-thumb { box-sizing:border-box; width:16px; height:16px; background:var(--rx-on-accent); border:2px solid var(--rx-accent); border-radius:50% }
+.rx-root [data-rx=range]::-moz-range-track { background:transparent }
 .rx-root [data-rx=column], .rx-root [data-rx=row], .rx-root [data-rx=wrap] { display:flex }
 .rx-root [data-rx=column] { flex-direction:column }
-.rx-root [data-rx=row], .rx-root [data-rx=wrap] { align-items:center }
+.rx-root [data-rx=row], .rx-root [data-rx=wrap] { align-items:start }
 .rx-root [data-rx=wrap] { flex-wrap:wrap }
 .rx-root [data-rx=group] { display:contents }
-.rx-root [data-rx=stack] { display:grid }
+.rx-root [data-rx=stack] { display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr) }
 .rx-root [data-rx=stack] > * { grid-area:1/1 }
 .rx-root [data-rx=spacer] { flex:1 }
 .rx-root [data-rx=scroll], .rx-root [data-rx=list] { overflow:auto }
-.rx-root [data-selected] { background:color-mix(in srgb, var(--rx-focus) 12%,transparent) }
+.rx-root [data-rx=list][tabindex] > [data-record]:hover { background:var(--rx-row-hover) }
+.rx-root [data-rx=list] > [data-selected] { background:var(--rx-inactive) }
+.rx-root [data-rx=list]:focus-within > [data-selected] { background:var(--rx-selected) }
 .rx-root [data-record] > [data-rx=row] { height:100% }
 .rx-root [data-rx=label] { display:block; white-space:pre; overflow:hidden; text-overflow:ellipsis }
 .rx-root [data-rx=button] { cursor:pointer; white-space:nowrap }
-.rx-root [data-rx=button]:hover { background-color:var(--rx-hover,var(--rx-bg)) }
-.rx-root [data-rx=button]:active { background-color:var(--rx-down,var(--rx-bg)) }
-.rx-root [data-rx=input], .rx-root [data-rx=textarea] { width:100% }
-.rx-root [data-rx=dialog] { margin:auto; max-width:calc(100% - 32px); border-radius:12px; box-shadow:0 12px 60px #0003 }
-.rx-root [data-rx=dialog]::backdrop { background:var(--rx-scrim,#11182766) }
+.rx-root [data-leading]::before, .rx-root [data-trailing]::after {
+  content:""; display:inline-block; vertical-align:middle; width:var(--rx-size); height:var(--rx-size); background:currentColor
+}
+.rx-root [data-leading]::before { mask:var(--leading) center/contain no-repeat }
+.rx-root [data-trailing]::after { mask:var(--trailing) center/contain no-repeat }
+.rx-root [data-leading]:not(:empty)::before { margin-right:6px }
+.rx-root [data-trailing]:not(:empty)::after { margin-left:6px }
+.rx-root [data-rx=input], .rx-root [data-rx=textarea] { width:100%; caret-color:var(--rx-caret); resize:none }
+.rx-root [data-rx]::placeholder {color:var(--rx-muted); opacity:1}
+.rx-root [data-rx]::selection {color:var(--rx-selected-text); background:var(--rx-selection)}
+.rx-root [data-rx=dialog] { margin:auto; max-width:calc(100% - 32px); overflow:visible }
+.rx-root [data-rx=dialog]::backdrop { background:var(--rx-scrim) }
 .rx-root [data-rx=dialog] > * { max-width:100% }
-.rx-root > [data-rx=column] { height:100% }
+.rx-root > :is([data-rx=column],[data-rx=row],[data-rx=stack]) { height:100% }
+@media (forced-colors:active) {
+  .rx-root label[data-rx] > input, .rx-root [data-rx=range] { appearance:auto }
+  .rx-root [data-rx]:focus-visible { outline-color:Highlight }
+  .rx-root :is(input,textarea,button)[data-rx] { border:1px solid ButtonText }
+}
 `;
 
 export function mount(id, dispatch) {
@@ -217,10 +253,15 @@ export function modal(el, open) {
 }
 
 // The parent decides which axis consumes spare space.
-export function dimension(el, axis, kind, value, min, max) {
+const alignments = ["", "start", "center", "end", "baseline"];
+export function dimension(el, axis, kind, value, min, max, align) {
     const s = el.style;
     const main = el.parentElement.closest("[data-rx]:not([data-rx=group])")?.dataset.rx;
     const along = axis === 0 ? main === "row" || main === "wrap" : main === "column";
+    if (!along && align) {
+        if (main === "stack" && axis === 0) s.justifySelf = alignments[align];
+        else s.alignSelf = alignments[align];
+    }
     const name = axis ? "height" : "width";
     s[name] =
         kind === 1 ? value + "px" : kind === 3 ? value * 100 + "%" : kind === 2 && !along ? "100%" : "";
@@ -230,11 +271,24 @@ export function dimension(el, axis, kind, value, min, max) {
     s.setProperty("max-" + name, Number.isFinite(max) ? max + "px" : "");
 }
 export function sides(el, name, top, right, bottom, left) {
+    // RXUI paints borders inside the box without reserving layout space.
+    if (name === "border-width") {
+        const line = " var(--rx-line)";
+        el.style.boxShadow =
+            top === left && left === bottom && bottom === right
+                ? top
+                    ? "inset 0 0 0 " + top + "px" + line
+                    : ""
+                : ["0 " + top + "px", -right + "px 0", "0 " + -bottom + "px", left + "px 0"]
+                      .map(offset => "inset " + offset + line)
+                      .join(",");
+        return;
+    }
     el.style.setProperty(name, top + "px " + right + "px " + bottom + "px " + left + "px");
 }
 export function flow(el, align, justify, gap, columns, clip) {
     const s = el.style;
-    if (align) s.alignItems = ["", "start", "center", "end", "baseline"][align];
+    if (align) s.alignItems = alignments[align];
     if (justify) s.justifyContent = ["", "center", "end", "space-between"][justify];
     if (gap) s.gap = gap + "px";
     if (columns) {
@@ -243,22 +297,61 @@ export function flow(el, align, justify, gap, columns, clip) {
     }
     if (clip) s.overflow = "hidden";
 }
-export function font(el, size, weight, line, wrap, italic) {
+export function palette(el, dark, icon, small) {
+    el.style.colorScheme = dark ? "dark" : "light";
+    el.style.setProperty("--rx-icon", icon + "px");
+    el.style.setProperty("--rx-small", small + "px");
+}
+export function shadow(el, x, y, blur, spread) {
+    el.style.boxShadow +=
+        (el.style.boxShadow ? "," : "") +
+        [x, y, blur, spread].map(n => n + "px").join(" ") +
+        " var(--rx-shadow)";
+}
+export function icon(el, side, path, filled, size) {
+    const name = side ? "trailing" : "leading";
+    if (!path && !(name in el.dataset)) return;
+    el.toggleAttribute("data-" + name, !!path);
+    if (!path) return;
+    const pen = filled
+        ? 'fill="black"'
+        : 'fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+    // Relative moves start at the origin of each original path.
+    const shapes = path
+        .split("|")
+        .map(d => '<path d="' + d + '"/>')
+        .join("");
+    const svg =
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ' + pen + ">" + shapes + "</svg>";
+    el.style.setProperty("--" + name, 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")');
+    el.style.setProperty("--rx-size", size + "px");
+}
+export function font(el, size, weight, line, wrap, italic, mono, tabular) {
     const s = el.style;
     s.fontSize = size + "px";
     s.fontWeight = weight;
-    s.lineHeight = line;
-    if (wrap) s.whiteSpace = "pre-wrap";
+    s.lineHeight = line + "px";
+    if (mono)
+        s.fontFamily =
+            "Menlo, Consolas, Adwaita Mono, Ubuntu Mono, Noto Sans Mono, DejaVu Sans Mono, monospace";
+    if (tabular) s.fontVariantNumeric = "tabular-nums";
+    if (wrap) {
+        s.whiteSpace = "pre-wrap";
+        s.overflowWrap = "anywhere";
+    }
     if (italic) s.fontStyle = "italic";
 }
 export function paint(el, property, rgba) {
+    // Convert translucent black from RXUI's linear-light compositing to a CSS alpha.
+    if (rgba >>> 8 === 0 && rgba > 0 && rgba < 255)
+        rgba = Math.round(255 * (1 - (1 - rgba / 255) ** (1 / 2.2)));
     el.style.setProperty(property, "#" + (rgba >>> 0).toString(16).padStart(8, "0"));
 }
 export function state(el, disabled, inert, opacity) {
     el.inert = disabled || inert;
     if ("disabled" in el) el.disabled = disabled;
     if (el.box) el.box.disabled = disabled;
-    el.style.opacity = disabled ? opacity * 0.5 : opacity === 1 ? "" : opacity;
+    el.style.opacity = opacity === 1 ? "" : opacity;
 }
 
 export function viewport(list, total) {
@@ -315,7 +408,10 @@ export function range(el, min, max, step) {
     el.step = step > 0 ? step : "any";
 }
 export function number(el, value) {
-    if (el.type === "range" && el.valueAsNumber !== value) el.valueAsNumber = value;
+    if (el.type !== "range") return;
+    if (el.valueAsNumber !== value) el.valueAsNumber = value;
+    const t = (el.valueAsNumber - Number(el.min)) / (Number(el.max) - Number(el.min)) || 0;
+    el.style.setProperty("--rx-value", "calc(" + t * 100 + "% + " + (8 - 16 * t) + "px)");
 }
 export function checked(el, value, mixed) {
     if (el.box) {
@@ -350,6 +446,7 @@ export function schedule(at) {
     );
 }
 export const clock = () => performance.now();
+export const prefers_dark = () => matchMedia("(prefers-color-scheme: dark)").matches;
 export const mac_keys = () => /Mac|iPhone|iPad/.test(navigator.platform);
 export const focus = el => (el.box ?? el).focus();
 export const blur = () => document.activeElement?.blur();
