@@ -1,0 +1,17 @@
+[package]
+name = "rxui-flux-js"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Keep the experimental compiler out of RXUI's dependency graph.
+[workspace]
+
+[dependencies]
+flux-hir = { git = "https://github.com/hxyulin/flux-lang.git", rev = "fd043b2373e521dddee46c97910256b46e7026fd" }
+flux-mir = { git = "https://github.com/hxyulin/flux-lang.git", rev = "fd043b2373e521dddee46c97910256b46e7026fd" }
+flux-syntax = { git = "https://github.com/hxyulin/flux-lang.git", rev = "fd043b2373e521dddee46c97910256b46e7026fd" }
+flux-ty = { git = "https://github.com/hxyulin/flux-lang.git", rev = "fd043b2373e521dddee46c97910256b46e7026fd" }
+
+[profile.dev]
+debug = false

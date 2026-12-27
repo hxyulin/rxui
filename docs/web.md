@@ -279,6 +279,10 @@ Measured with Rust 1.100.1, wasm-bindgen 0.2.130, Binaryen 133, Bun 1.5.0 and No
 Use the same commands without and with `--optimize` to compare builds.
 The separate offline Scratchpad file was 89.1 KiB on disk.
 
+The [Flux experiment](../experiments/flux-js/README.md) compares the counter with
+two JavaScript builds. One translates the whole Wasm program. The other captures
+WebDom's HTML at build time and compiles just the two Rust button handlers.
+
 ### Compare hosts
 
 Both hosts run Rust compiled to Wasm. With Binaryen and Bun installed, run

@@ -4,10 +4,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { brotliCompressSync, gzipSync } from "node:zlib";
 import { chromium } from "playwright-core";
 import { inlineModule } from "../../web/standalone.mjs";
 import { compile, serve } from "./build.mjs";
+import { domPage, optimizeFiles, sizes } from "./bundle.mjs";
 import { parity } from "./parity.mjs";
 
 const picturesAt = process.argv.indexOf("--pictures");
@@ -28,43 +28,6 @@ const optimize = canvasSizes || process.argv.includes("--optimize");
 const examples = ["counter", "sign_up", "tasks", "dom_check", "scratchpad"];
 const folder = compile(examples, "dom", "web-small", optimize ? "rxui-dom-small" : "rxui-dom");
 const standalone = join(folder, "../Scratchpad.html");
-function optimizeFiles(folder, name) {
-    const wasm = join(folder, name + "_bg.wasm");
-    execFileSync("wasm-opt", [
-        wasm,
-        "-Oz",
-        "--gufa",
-        "-Oz",
-        "--converge",
-        "--strip-debug",
-        "--strip-producers",
-        "-o",
-        wasm,
-    ]);
-    const script = name + ".min.js";
-    execFileSync("bun", [
-        "build",
-        join(folder, name + ".js"),
-        "--minify",
-        "--target=browser",
-        "--outfile",
-        join(folder, script),
-    ]);
-    return script;
-}
-
-function sizes(folder, files) {
-    const size = { raw: 0, gzip: 0, brotli: 0, wasmBrotli: 0 };
-    for (const file of files) {
-        const bytes = readFileSync(join(folder, file));
-        const brotli = brotliCompressSync(bytes).length;
-        size.raw += bytes.length;
-        size.gzip += gzipSync(bytes, { level: 9 }).length;
-        size.brotli += brotli;
-        if (file.endsWith(".wasm")) size.wasmBrotli += brotli;
-    }
-    return size;
-}
 
 // Same views, profile, minifier, compression and target. WebCanvas embeds Source Sans.
 async function measureCanvas(browser, results, features, backend) {
@@ -110,24 +73,14 @@ await init();
 for (const name of examples) {
     const script = optimize ? optimizeFiles(folder, name) : name + ".js";
     const check = name === "dom_check";
-    const page = entry => `<!doctype html>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:,">
-<title>RXUI · ${name}</title>
-<style>body{margin:0}main{height:100dvh}</style>
-<main id="app"></main>
-<script type="module">
-${entry}
-</script>`;
     const entry = `import init${check ? ",{start}" : ""} from "./${script}";
 await init();
 ${check ? 'window.start=start; window.demo=start("app");' : ""}`;
-    writeFileSync(join(folder, name + ".html"), page(entry));
+    writeFileSync(join(folder, name + ".html"), domPage(name, entry));
     if (optimize && name === "scratchpad") {
         const js = readFileSync(join(folder, script));
         const wasm = readFileSync(join(folder, name + "_bg.wasm"));
-        writeFileSync(standalone, page(inlineModule(js, wasm)));
+        writeFileSync(standalone, domPage(name, inlineModule(js, wasm)));
     }
 }
 
