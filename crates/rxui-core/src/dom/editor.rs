@@ -181,3 +181,91 @@ fn byte_at(text: &str, (units, byte): (usize, usize), target: usize) -> Option<u
     }
     (left == 0).then_some(at)
 }
+
+#[wasm_bindgen(module = "/src/dom/viewport.js")]
+extern "C" {
+    fn watch(el: &JsValue, on_scroll: JsValue);
+    fn position(
+        el: &JsValue,
+        first: usize,
+        end: usize,
+        total: usize,
+        current: usize,
+        anchor: usize,
+        head: usize,
+        reveal: bool,
+        labels: &[u32],
+    );
+    fn highlight(el: &JsValue, spans: &[u32]);
+}
+
+impl TextArea {
+    /// Enable windowed display after mounting this text area as the only child of
+    /// a dedicated, sized row. Use a fixed line height and zero padding and border.
+    /// The callback receives the first visible row and viewport height in rows.
+    /// Feed both to [TextWindow::scroll](crate::TextWindow::scroll).
+    pub fn watch_window(&self, on_scroll: impl Fn(usize, usize) + 'static) {
+        if let Some(el) = self.element() {
+            let f = Closure::<dyn Fn(usize, usize)>::new(on_scroll);
+            watch(&el, f.into_js_value());
+        }
+    }
+
+    /// Position a [window](crate::TextWindow) and show its line numbers. Call
+    /// [reset](Self::reset) with the projected slice first when the window moves.
+    /// `current` is the caret row in the document. The selection is a directed
+    /// pair of UTF-16 offsets in the displayed text. `reveal` focuses the field
+    /// and scrolls the caret row into view.
+    pub fn show_window(
+        &self,
+        window: &crate::TextWindow,
+        current: usize,
+        selection: [usize; 2],
+        reveal: bool,
+    ) {
+        let Some(el) = self.element() else { return };
+        let rows = window.mounted();
+        let labels = if window.start(rows.end).0 != rows.end {
+            rows.clone()
+                .map(|row| {
+                    let (line, column) = window.start(row);
+                    if column == 0 { line as u32 + 1 } else { 0 }
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        position(
+            &el,
+            rows.start,
+            rows.end,
+            window.total_rows(),
+            current,
+            selection[0],
+            selection[1],
+            reveal,
+            &labels,
+        );
+    }
+
+    /// Color sorted, non-overlapping ranges of the mounted text. Each pair is
+    /// a local UTF-16 range and an sRGB foreground. Empty input clears colors.
+    /// Call after [watch_window](Self::watch_window). The browser draws native
+    /// text during composition and in forced colors mode.
+    pub fn highlight(&self, colors: impl IntoIterator<Item = (Range<usize>, [u8; 3])>) {
+        let Some(el) = self.element() else { return };
+        let mut spans = Vec::new();
+        let mut last = 0;
+        for (range, [r, g, b]) in colors {
+            if range.start >= last && !range.is_empty() {
+                spans.extend([
+                    range.start as u32,
+                    range.end as u32,
+                    u32::from_be_bytes([0, r, g, b]),
+                ]);
+                last = range.end;
+            }
+        }
+        highlight(&el, &spans);
+    }
+}

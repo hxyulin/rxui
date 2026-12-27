@@ -124,6 +124,7 @@ export function mount(id, dispatch) {
                 dispatch(0, "resize", "", width(root), 0);
                 dispatch(1, "resize", "", height(root), 0);
             } else if (target.space) send(target, "scroll");
+            else target.rxViewport?.();
         }
     });
     page.resize.observe(root);
@@ -252,7 +253,7 @@ export function create(parent, id, kind) {
 }
 export function clear(el) {
     const page = el.closest(".rx-root")?.page;
-    for (const list of el.querySelectorAll("[data-rx=list]")) page?.resize.unobserve(list);
+    for (const area of el.querySelectorAll("[data-rx=list],.rx-editor")) page?.resize.unobserve(area);
     el.replaceChildren();
 }
 export function set(el, name, value) {

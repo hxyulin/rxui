@@ -105,6 +105,8 @@ mod tests;
 mod text;
 mod text_line;
 mod text_target;
+#[cfg(any(feature = "dom", test))]
+mod text_window;
 pub mod theme;
 mod timer;
 mod tooltip;
@@ -172,6 +174,8 @@ pub use test_ui::{Find, Requested, TestElement, TestPicture, TestUi};
 pub use text::FontFamily;
 pub use text_line::TextLine;
 pub use text_target::{TextContext, TextEvent};
+#[cfg(any(feature = "dom", test))]
+pub use text_window::TextWindow;
 pub use theme::{Density, Theme, ThemeMode, ThemeSeed, Themes};
 pub use timer::Task;
 pub use value::{Derived, Source, Sources, Value, Writer, derive};

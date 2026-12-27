@@ -87,6 +87,48 @@ element mounts. Mirror application changes with `area.replace(range, inserted)` 
 `area.reset(&snapshot)` after a file load or if replacement returns false. Neither method
 emits another input event. Use `area.element()` to connect selection and keyboard handlers.
 
+### Window large documents
+
+For a document with many lines, combine `dom::TextArea` with `TextWindow`.
+The latter is available with the `dom` feature on native targets too, so you can
+test the projection without a browser. It stores row counts and continuation
+positions. Your document retains the text, selection and undo history.
+
+```rust,ignore
+let mut window = TextWindow::new(512);
+window.reset(document.lines().map(|line| line.chars().count()));
+window.scroll(first_visible_row, visible_rows);
+if window.fit() {
+    let rows = window.mounted();
+    let (line, column) = window.start(rows.start);
+    // Read this slice from the document. Preserve a trailing empty line.
+    area.reset(&document.display_rows(line, column, rows.len()));
+    area.highlight(colors);
+}
+area.show_window(&window, caret_row, [anchor, head], reveal);
+```
+
+Here `document.lines()` includes the final empty line and excludes LF from
+each length. `display_rows` is an application method. It inserts a display-only
+LF between adjacent rows, including continuations of a single long line.
+Use `window.start(row)` and `window.row(line, column)` to map between the two.
+The width uses the same units as your line lengths. Only the browser selection,
+edit and color ranges count UTF-16 units.
+
+Mount the text area alone in a sized row with a fixed line height, zero border
+and zero padding. Call `area.watch_window` once after mount. Its callback receives
+the first visible row and height in rows. Forward them to `window.scroll` and
+refresh the field when `fit` returns true. Use `window.reveal` for keyboard jumps.
+After an edit, pass the affected range of complete logical lines and their new
+lengths to `window.replace_lines`, then call `fit` again. Rebuild the display
+slice when either returns true. A color is a pair such as `(0..2, [198, 120, 221])`.
+Supply sorted, disjoint ranges. Text is never interpreted as HTML.
+
+Keep document positions for selection, clipboard and search. Map edits across
+continuations back to the source and exclude display-only breaks from copies.
+Browser Find and assistive tools can read only mounted rows. For whole-file
+reading, expose a selectable text view of the original document on demand.
+
 ### Try the examples
 
 From this repository, install the Rust target and the browser test dependencies once.
