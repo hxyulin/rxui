@@ -266,19 +266,41 @@ impl TextArea {
     /// Call after [watch_window](Self::watch_window). The browser draws native
     /// text during composition and in forced colors mode.
     pub fn highlight(&self, colors: impl IntoIterator<Item = (Range<usize>, [u8; 3])>) {
-        let Some(el) = self.element() else { return };
-        let mut spans = Vec::new();
-        let mut last = 0;
-        for (range, [r, g, b]) in colors {
-            if range.start >= last && !range.is_empty() {
-                spans.extend([
-                    range.start as u32,
-                    range.end as u32,
-                    u32::from_be_bytes([0, r, g, b]),
-                ]);
-                last = range.end;
-            }
+        let mut spans = Highlights::default();
+        for (range, color) in colors {
+            spans.push(range, color);
         }
-        highlight(&el, &spans);
+        self.set_highlights(&spans);
+    }
+
+    /// Apply prepared spans, leaving the buffer available for the next frame.
+    pub fn set_highlights(&self, spans: &Highlights) {
+        if let Some(el) = self.element() {
+            highlight(&el, &spans.0);
+        }
+    }
+}
+
+/// Reusable foreground spans for [TextArea::set_highlights].
+#[derive(Default, Debug)]
+pub struct Highlights(Vec<u32>);
+
+impl Highlights {
+    /// Remove all spans while retaining their storage.
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// Append a nonempty, sorted UTF-16 range and its sRGB foreground.
+    /// Empty, out-of-order and overlapping spans are ignored.
+    pub fn push(&mut self, range: Range<usize>, [r, g, b]: [u8; 3]) {
+        let last = self.0.last_chunk::<3>().map_or(0, |span| span[1]);
+        if range.start >= last as usize && !range.is_empty() && range.end <= u32::MAX as usize {
+            self.0.extend([
+                range.start as u32,
+                range.end as u32,
+                u32::from_be_bytes([0, r, g, b]),
+            ]);
+        }
     }
 }

@@ -254,3 +254,27 @@ test("build-time values keep aliases within a mount and bind live host objects",
         /Unsupported property/,
     );
 });
+
+test("the UTF-8 reader respects subviews and split scalar boundaries", async () => {
+    const { utf8_reader, read_utf8 } = await import("../../crates/rxui-core/src/dom/files.js");
+    for (const text of ["", "a\r\n漢ß𠮷\0\udfff\ud800z", "a".repeat(2047) + "🌲\n".repeat(42)]) {
+        const expected = new TextEncoder().encode(text);
+        for (const size of [1, 2, 3, 4, 7, 2048]) {
+            const reader = utf8_reader(text);
+            const actual = [];
+            const buffer = new Uint8Array(size + 2).fill(255);
+            const dest = buffer.subarray(1, -1);
+            while (actual.length < expected.length) {
+                assert.equal(read_utf8(reader, dest.subarray(0, 0)), 0);
+                const count = read_utf8(reader, dest);
+                assert(count > 0 && count <= size);
+                actual.push(...dest.subarray(0, count));
+            }
+            assert.equal(read_utf8(reader, dest), 0);
+            assert.equal(read_utf8(reader, dest), 0);
+            assert.equal(buffer[0], 255);
+            assert.equal(buffer.at(-1), 255);
+            assert.deepEqual(Uint8Array.from(actual), expected);
+        }
+    }
+});

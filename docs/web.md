@@ -116,6 +116,11 @@ It strips a leading byte order mark and preserves line endings. Cancellation ret
 `Ok(None)`. The callback runs only while the view exists. A download starts a copy.
 The browser does not report whether the user saved it.
 
+For a parser that accepts `std::io::Read`, use `cx.pick_text_source` with
+the same callback shape. Pass `dom::text_reader(&file.text)` to the parser.
+The decoded file stays in JavaScript. Each read encodes into the supplied
+byte slice, so Rust can avoid a second document-sized string.
+
 Open a local UTF-8 text file or type in the empty document. **Save copy** downloads the current
 text in the browser and asks for a destination on desktop. Line endings become LF. **Edited** means
 the text differs from the original. The editor asks before replacing edits with an opened file.
@@ -197,6 +202,10 @@ refresh the field when `fit` returns true. Use `window.reveal` for keyboard jump
 After an edit, pass the affected range of complete logical lines and their new
 lengths to `window.replace_lines`, then call `fit` again. Rebuild the display
 slice when either returns true. A color is a pair such as `(0..2, [198, 120, 221])`.
+
+To reuse storage across updates, keep a `dom::Highlights::default()` in the
+view. Call `clear()` before each pass and `push(range, rgb)` for each span
+in order. Finish with `area.set_highlights(&spans)`.
 Supply sorted, disjoint ranges. Text is never interpreted as HTML.
 
 Cache the `TextProjection` until the mounted rows or document change.

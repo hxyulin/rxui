@@ -686,6 +686,14 @@ impl<V> Cx<'_, V> {
     ) {
         (self.pick)(accept, Box::new(f));
     }
+    // Flux strings already live in the JavaScript heap.
+    fn pick_text_source(
+        &mut self,
+        accept: &str,
+        f: impl Fn(&mut V, Result<Option<TextFile>, String>, &mut Cx<'_, V>) + 'static,
+    ) {
+        (self.pick)(accept, Box::new(f));
+    }
 }
 fn rx_download(name: &str, text: &str) {
     unreachable!()

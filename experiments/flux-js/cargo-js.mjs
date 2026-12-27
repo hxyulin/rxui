@@ -16,14 +16,15 @@ export function compileCargoJs({ root, args, input, stage, name, initialize, sca
     run(process.env.RXUI_CARGO ?? "cargo", ...args);
     const stripped = join(stage, "stripped.wasm");
     const scalar = join(stage, "scalar.wasm");
-    run("wasm-opt", input, "--strip-target-features", "-o", stripped);
-    run("wasm-opt", stripped, ...features, "--emit-target-features", "-o", scalar);
+    const debug = scalarize ? ["-g"] : [];
+    run("wasm-opt", ...debug, input, "--strip-target-features", "-o", stripped);
+    run("wasm-opt", ...debug, stripped, ...features, "--emit-target-features", "-o", scalar);
     run(
         "wasm-bindgen",
         "--target",
         "bundler",
         "--no-typescript",
-        "--remove-name-section",
+        ...(scalarize ? [] : ["--remove-name-section"]),
         "--remove-producers-section",
         "--out-dir",
         stage,
@@ -44,11 +45,23 @@ export function compileCargoJs({ root, args, input, stage, name, initialize, sca
         module = image;
     }
     const reduced = join(stage, "reduced.wasm");
-    run("wasm-opt", module, "--precompute-propagate", "-O1", "--converge", "-o", reduced);
+    const symbols = execFileSync(
+        "wasm-opt",
+        [
+            module,
+            "--precompute-propagate",
+            "-O1",
+            "--converge",
+            ...(scalarize ? ["--print-function-map"] : []),
+            "-o",
+            reduced,
+        ],
+        { cwd: root, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 },
+    );
     let engine = reduced;
     if (scalarize) {
         engine = join(stage, "promoted.wasm");
-        console.log("Scalar replacement", scalarizeModule(reduced, engine));
+        console.log("Scalar replacement", scalarizeModule(reduced, engine, symbols));
     }
     run("wasm2js", engine, "--pedantic", "-Os", "-o", translated);
     // wasm-bindgen caches views until the previous buffer detaches. Binaryen

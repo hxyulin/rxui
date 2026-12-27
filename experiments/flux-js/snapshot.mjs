@@ -380,7 +380,7 @@ export function compileApp(
         ROWS: has("each_by") || has("list"),
         LIST: has("list"),
         INPUT: has("text_input") || has("text_area"),
-        FILES: has("pick_text_file") || has("rx_download"),
+        FILES: has("pick_text_file") || has("pick_text_source") || has("rx_download"),
         CHECK: has("checkbox"),
         DISABLE: has("disabled"),
         FIELD: has("field"),

@@ -216,7 +216,7 @@ This experiment targets single-threaded components with the tested
 still accepts only its supported Rust subset. Native system APIs, threads
 and unsupported Wasm operations require a different target.
 
-#### Scalar replacement for Rust stack frames
+#### Scalar replacement for Rust stack frames and temporary allocations
 
 Set `scalarize: true` to run the [experimental pass](scalar.mjs) before
 translation. It needs Binaryen 133's `wasm-dis`, `wasm-as` and `wasm-opt`.
@@ -230,14 +230,27 @@ unsigned values. An unknown pointer use, an overlapping field or a read
 without a proven initialization rules out the whole frame. Calls and stack
 observers keep the stack reservation even when its fields move to locals.
 
-Use this only with trusted, single-threaded Rust components that respect
-private stack frames. It assumes valid stack bounds and no host inspection
-of private or released stack bytes. It recognizes the stripped, folded
-output of the Cargo pipeline. Missing stack metadata disables promotion.
-The build reports matched frames, promoted fields, inlined calls and
-rewritten accesses. These are static counts before dead-code removal.
-The pass leaves allocator calls and the initial memory reservation intact.
-Inlining can increase download size, so compare each application before enabling it.
+The pass also recognizes Rust's infallible `box_new_uninit` helper, which
+some fixed-length `vec!` expressions use too. Binaryen preserves names up to
+the function map for the optimized module. The shipped code omits the names.
+The pass checks the helper's failure path for the layout and requires a
+matching `__rust_dealloc` or a wrapper containing only that call. Allocation
+and release must be at function scope. A field must have a definite first
+write. A masked index into two initialized 32-bit words can become a select
+or a shift, even if Rust stored both words together.
+
+An escaping address, unknown layout, arbitrary index or custom destructor
+keeps the allocation. Missing function names disable heap promotion.
+Missing stack metadata disables stack promotion. The build reports static
+counts before dead-code removal. `boxCandidates` counts recognized bindings,
+`elidedBoxes` counts eliminated allocation sites and `boxBytes` sums their
+layouts once each. These counts do not measure runtime allocation frequency.
+
+Use this only with trusted single-threaded Rust components and the standard
+Rust allocation contract. The pass assumes valid stack bounds, private
+storage and no inspection of released bytes. It can remove the last user
+of an allocator. The initial linear memory reservation remains. Inlining
+can increase download size, so compare each application before enabling it.
 
 ## Bind a reactive model
 

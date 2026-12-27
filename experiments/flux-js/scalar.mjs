@@ -238,16 +238,7 @@ function promote(fn, sp, writers, local, stats) {
     const initialized = new Set();
     for (let i = start + 1; i < fn.length; i++) analyze(fn[i], initialized, fn, i);
     if (escapes || !pops.length || !fields.size) return;
-    let end = 0;
-    for (const offset of [...fields.keys()].sort((a, b) => a - b)) {
-        if (offset < end) return;
-        end = offset + fields.get(offset).bytes;
-    }
-    for (const entry of fields.values()) entry.slot = local(entry.type);
-    for (const { node, access, entry } of uses) {
-        const replacement = access.load ? read(entry.slot, access) : ["local.set", entry.slot, node.at(-1)];
-        node.splice(0, node.length, ...replacement);
-    }
+    if (!replaceFields(fields, uses, local)) return;
     for (const call of calls) {
         expand(call, local);
         stats.replaced += call.outputs.length;
@@ -269,15 +260,248 @@ function promote(fn, sp, writers, local, stats) {
     stats.replaced += uses.length;
 }
 
-function scalarize(wat) {
+function replaceFields(fields, uses, local) {
+    let end = 0;
+    for (const offset of [...fields.keys()].sort((a, b) => a - b)) {
+        if (offset < end) return false;
+        end = offset + fields.get(offset).bytes;
+    }
+    for (const entry of fields.values()) entry.slot = local(entry.type);
+    for (const { node, access, entry } of uses) {
+        const replacement = access.load ? read(entry.slot, access) : ["local.set", entry.slot, node.at(-1)];
+        node.splice(0, node.length, ...replacement);
+    }
+    return true;
+}
+
+// Binaryen prints the Rust function map just before discarding names. Its
+// indices include imports, while wasm-dis numbers defined functions from 0.
+function heapCalls(wat, functions, symbols) {
+    const imports = [...wat.matchAll(/^ \(import .* \(func /gm)].length;
+    const names = new Map();
+    for (const [, index, name] of symbols.matchAll(/^(\d+):(.+)$/gm)) {
+        names.set("$" + (Number(index) - imports), name);
+    }
+    const boxes = new Map(),
+        drops = new Map();
+    const dealloc = id =>
+        /^(?:__rustc\[[\da-f]+\]::__rust_dealloc|_RNvCs\w+_7___rustc14___rust_dealloc)$/.test(names.get(id));
+    for (const [id, name] of names) {
+        const fn = functions.get(id)?.fn;
+        if (!fn) continue;
+        if (
+            /^(?:alloc\[[\da-f]+\]::boxed::box_new_uninit|_RNvNtCs\w+_5alloc5boxed14box_new_uninit(?:_\d+)?)$/.test(
+                name,
+            )
+        ) {
+            const layout = boxLayout(fn, names);
+            if (layout) boxes.set(id, layout);
+        }
+        // A destructor may have arbitrary effects. Accept a forwarding
+        // wrapper only if its entire body is the release of this pointer.
+        const call = fn[3];
+        if (
+            fn.length === 4 &&
+            fn[2][0] === "param" &&
+            call[0] === "call" &&
+            dealloc(call[1]) &&
+            call[2]?.[0] === "local.get" &&
+            call[2][1] === fn[2][1]
+        )
+            drops.set(id, call);
+    }
+    return { boxes, drops, dealloc };
+}
+
+// The infallible helper passes (align, size) to handle_alloc_error. This
+// survives specialization even when one or both parameters disappear.
+function boxLayout(fn, names) {
+    const check = fn.at(-2),
+        result = fn.at(-1);
+    const body = fn.slice(bodyStart(fn), -2);
+    if (
+        body.length &&
+        !(
+            body.length === 1 &&
+            body[0].length === 2 &&
+            body[0][0] === "call" &&
+            /::__rust_no_alloc_shim_is_unstable_v2$/.test(names.get(body[0][1]))
+        )
+    )
+        return;
+    if (check[0] !== "if" || check.length !== 3 || check[1][0] !== "i32.eqz") return;
+    const tee = check[1][1],
+        failure = check[2][1];
+    if (
+        tee[0] !== "local.tee" ||
+        tee[2][0] !== "call" ||
+        result[0] !== "local.get" ||
+        tee[1] !== result[1] ||
+        check[2].length !== 3 ||
+        check[2][2][0] !== "unreachable" ||
+        failure[0] !== "call" ||
+        failure.length !== 4 ||
+        !/^(?:alloc\[[\da-f]+\]::alloc::|_RNvNtCs\w+_5alloc5alloc18)handle_alloc_error$/.test(
+            names.get(failure[1]),
+        )
+    )
+        return;
+    const target = names.get(tee[2][1]);
+    if (
+        !/^(?:__rustc\[[\da-f]+\]::__rust_alloc|_RNvCs\w+_7___rustc12___rust_alloc|_RNv\w+_8dlmalloc8dlmalloc\w+6mallocCs\w+_3std|_RNv\w+_5alloc5allocNtB5_6Global18alloc_impl_runtime(?:_\d+)?)$/.test(
+            target,
+        )
+    )
+        return;
+    const layout = failure.slice(2);
+    const simple = arg =>
+        arg[0] === "i32.const" ||
+        (arg[0] === "local.get" && fn[2 + Number(arg[1].slice(1))]?.[0] === "param" && arg[1] !== tee[1]);
+    if (layout.every(simple) && tee[2].slice(2).every(simple)) return layout;
+}
+
+// LLVM may pack two adjacent u32s into one i64 store. A masked index can
+// only select the low or high word. No address or dynamic lookup is needed.
+function pairRead(a, ptr, fields) {
+    const [add, base, shift] = a.ptr;
+    if (
+        !a.load ||
+        a.type !== "i32" ||
+        a.bytes !== 4 ||
+        add !== "i32.add" ||
+        base[0] !== "local.get" ||
+        base[1] !== ptr ||
+        shift[0] !== "i32.shl" ||
+        shift[2][0] !== "i32.const" ||
+        shift[2][1] !== "2"
+    )
+        return;
+    const bit = shift[1];
+    if (
+        bit[0] !== "i32.and" ||
+        bit[1][0] !== "local.get" ||
+        bit[1][1] === ptr ||
+        bit[2][0] !== "i32.const" ||
+        bit[2][1] !== "1"
+    )
+        return;
+    const lo = fields.get(a.offset),
+        hi = fields.get(a.offset + 4);
+    if (lo?.bytes === 8) {
+        return () => [
+            "i32.wrap_i64",
+            ["i64.shr_u", ["local.get", lo.slot], ["i64.extend_i32_u", ["i32.shl", bit, ["i32.const", "5"]]]],
+        ];
+    }
+    if (lo?.bytes === 4 && lo.type === "i32" && hi?.bytes === 4 && hi.type === "i32") {
+        return () => ["select", ["local.get", hi.slot], ["local.get", lo.slot], bit];
+    }
+}
+
+// One allocation and one matching drop at function scope. Only direct
+// stores establish initialization. Branches can update initialized slots.
+// Reject aliases and uses of the address outside its lifetime.
+function promoteBoxes(fn, heap, local, stats) {
+    if (!heap.boxes.size) return;
+    const start = bodyStart(fn);
+    if (start < 0) return;
+    for (let i = start; i < fn.length; i++) {
+        const first = fn[i],
+            access = memory(first);
+        const bind = first[0] === "local.set" ? first : access && !access.load && access.ptr;
+        if (!bind || (bind !== first && bind[0] !== "local.tee")) continue;
+        const [, ptr, alloc] = bind;
+        if (alloc[0] !== "call" || !heap.boxes.has(alloc[1])) continue;
+        stats.boxCandidates++;
+        if (alloc.slice(2).some(arg => arg[0] !== "i32.const")) continue;
+        const [align, size] = heap.boxes.get(alloc[1]).map(arg => {
+            if (arg[0] === "i32.const") return Number(arg[1]);
+            return Number(alloc[2 + Number(arg[1].slice(1))]?.[1]);
+        });
+        if (!(size > 0 && align > 0)) continue;
+        const fields = new Map(),
+            uses = [],
+            pairs = [];
+        let release,
+            invalid = false,
+            live = false;
+        function check(node) {
+            const [op, id] = node;
+            if (op.startsWith("local.") && id === ptr) invalid = true;
+            if (invalid || !live) return;
+            if (op.startsWith("return") || op === "unreachable") invalid = true;
+            const a = memory(node);
+            if (!a) return;
+            if (a.ptr !== bind && !(a.ptr[0] === "local.get" && a.ptr[1] === ptr)) {
+                const read = pairRead(a, ptr, fields);
+                if (!read) return;
+                pairs.push({ node, read });
+                return false;
+            }
+            if (!a.load) visit(node.at(-1), check);
+            const field = fields.get(a.offset);
+            if (
+                (!field && (a.load || !fn.includes(node))) ||
+                (field && (field.type !== a.type || field.bytes !== a.bytes)) ||
+                a.offset + a.bytes > size
+            )
+                invalid = true;
+            if (!field) fields.set(a.offset, { type: a.type, bytes: a.bytes });
+            uses.push({ node, access: a, entry: fields.get(a.offset) });
+            return false;
+        }
+        for (let j = start; j < fn.length && !invalid; j++) {
+            const node = fn[j];
+            if (j === i) {
+                live = true;
+                if (bind === first) continue;
+            }
+            if (live && node[0] === "call" && node[2]?.[0] === "local.get" && node[2][1] === ptr) {
+                const drop = node.length === 3 ? heap.drops.get(node[1]) : node;
+                if (
+                    drop?.length === 5 &&
+                    heap.dealloc(drop[1]) &&
+                    drop[3][0] === "i32.const" &&
+                    Number(drop[3][1]) === size &&
+                    drop[4][0] === "i32.const" &&
+                    Number(drop[4][1]) === align
+                ) {
+                    release = node;
+                    live = false;
+                    continue;
+                }
+            }
+            visit(node, check);
+        }
+        if (invalid || !release || !fields.size || !replaceFields(fields, uses, local)) continue;
+        for (const { node, read } of pairs) node.splice(0, node.length, ...read());
+        if (bind === first) first.splice(0, first.length, "nop");
+        release.splice(0, release.length, "nop");
+        stats.elidedBoxes++;
+        stats.boxBytes += size;
+    }
+}
+
+function scalarize(wat, symbols) {
     const memories = wat.match(/^ \(memory .*$/gm);
     if (memories?.length !== 1 || !/^ \(memory \$\d+ \d+( \d+)?\)$/.test(memories[0])) {
         throw new Error("Expected one unshared wasm32 memory");
     }
-    const stats = { frames: 0, privateFrames: 0, removedFrames: 0, fields: 0, inlined: 0, replaced: 0 };
+    const stats = {
+        frames: 0,
+        privateFrames: 0,
+        removedFrames: 0,
+        fields: 0,
+        inlined: 0,
+        replaced: 0,
+        boxCandidates: 0,
+        elidedBoxes: 0,
+        boxBytes: 0,
+    };
     const functions = functionsIn(wat);
     const sp = stackPointer(wat, functions);
-    if (!sp) return { wat, stats };
+    const heap = heapCalls(wat, functions, symbols);
+    if (!sp && !heap.boxes.size) return { wat, stats };
     const writers = new Map();
     // Analyze callees first so a chain of small wrappers can collapse.
     // A recursive edge has no summary yet and stays an ordinary call.
@@ -294,7 +518,8 @@ function scalarize(wat) {
             locals.push(["local", id, type]);
             return id;
         }
-        promote(fn, sp, writers, local, stats);
+        promoteBoxes(fn, heap, local, stats);
+        if (sp) promote(fn, sp, writers, local, stats);
         if (locals.length) {
             fn.splice(bodyStart(fn), 0, ...locals);
             record.changed = true;
@@ -313,11 +538,11 @@ function scalarize(wat) {
     return { wat: output + wat.slice(end), stats };
 }
 
-export function scalarizeModule(source, dest) {
+export function scalarizeModule(source, dest, symbols = "") {
     const options = { encoding: "utf8", maxBuffer: 128 * 1024 * 1024 };
-    const { wat, stats } = scalarize(execFileSync("wasm-dis", [source], options));
+    const { wat, stats } = scalarize(execFileSync("wasm-dis", [source], options), symbols);
 
-    if (!stats.privateFrames) {
+    if (!stats.privateFrames && !stats.elidedBoxes) {
         copyFileSync(source, dest);
         return stats;
     }

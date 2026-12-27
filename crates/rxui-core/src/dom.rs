@@ -6,8 +6,8 @@ mod editor;
 mod files;
 pub(crate) mod items;
 pub(crate) use editor::{Editor, string_editor};
-pub use editor::{TextArea, TextEdit};
-pub use files::{ReadTextError, TextFile, download_text};
+pub use editor::{Highlights, TextArea, TextEdit};
+pub use files::{ReadTextError, TextFile, download_text, text_reader};
 pub(crate) mod rows;
 use crate::{
     Checked, Entity, Role, Theme, Value, View,

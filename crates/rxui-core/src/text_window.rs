@@ -75,14 +75,26 @@ impl TextWindow {
         assert!(old.start < old.end && old.end <= self.lines);
         let visible = self.row(old.start, 0) >= self.mounted.start
             && self.row(old.end, 0) <= self.mounted.end;
-        let first = self.breaks.partition_point(|b| b.line < old.start);
+        let mut first = self.breaks.partition_point(|b| b.line < old.start);
         let last = self.breaks.partition_point(|b| b.line < old.end);
+        let wrapped = first != last;
         let mut count = 0;
         let mut added = Vec::new();
         for length in lengths {
             let line = old.start + count;
             count += 1;
-            for _ in 0..length.saturating_sub(1) / self.width {
+            let mut continuations = length.saturating_sub(1) / self.width;
+            // Keep the common prefix in place. Most edits within a very
+            // long line don't change the number of continuation rows.
+            if continuations > 0 && added.is_empty() {
+                let same = self.breaks[first..last].partition_point(|b| b.line <= line);
+                if same > 0 && self.breaks[first].line == line {
+                    let keep = same.min(continuations);
+                    first += keep;
+                    continuations -= keep;
+                }
+            }
+            for _ in 0..continuations {
                 added.push(Break { line, row: 0 });
             }
         }
@@ -98,7 +110,7 @@ impl TextWindow {
                 b.row = b.line + i + 1;
             }
         }
-        let stale = !visible || first != last || inserted != 0;
+        let stale = !visible || wrapped || inserted != 0;
         if stale {
             self.mounted = 0..0;
         } else {
@@ -341,6 +353,30 @@ mod tests {
         assert_eq!(window.mounted().end, 100_002);
         assert!(window.replace_lines(0..1, [4]));
         assert!(window.fit());
+    }
+
+    #[test]
+    fn edits_preserving_some_wraps_match_a_fresh_index() {
+        let mut lengths = vec![12, 9, 4, 18, 13];
+        let mut window = TextWindow::new(4);
+        window.reset(lengths.iter().copied());
+        for (old, new) in [
+            (0..2, &[11, 10][..]),
+            (0..1, &[8]),
+            (0..3, &[8, 4, 5, 20]),
+            (2..5, &[6, 1]),
+            (1..3, &[14, 4, 14]),
+        ] {
+            window.fit();
+            assert!(window.replace_lines(old.clone(), new.iter().copied()));
+            lengths.splice(old, new.iter().copied());
+            let mut fresh = TextWindow::new(4);
+            fresh.reset(lengths.iter().copied());
+            assert_eq!(window.total_rows(), fresh.total_rows());
+            for row in 0..fresh.total_rows() {
+                assert_eq!(window.start(row), fresh.start(row));
+            }
+        }
     }
 
     #[test]
