@@ -91,7 +91,7 @@ fn pattern(p: &Program, expr: &str, ty: Ty) -> Res<Pattern> {
     }
 }
 
-fn path(p: &Program, function: FunctionId) -> String {
+pub(crate) fn path(p: &Program, function: FunctionId) -> String {
     let data = &p.hir.items.functions[function];
     let path = p.hir.items.function_path(data);
     if data.owner.is_none() && data.ctor.is_none() {
@@ -130,6 +130,11 @@ pub fn call(
     let found = p.resolve(function, generics);
     if let Some((_, variant)) = items.functions[found.function].ctor {
         return p.aggregate(ret, variant, &values());
+    }
+    if p.tag_equality(found.function)
+        && let [a, b] = args
+    {
+        return Ok(format!("({}==={})", a.0, b.0));
     }
     if p.hir.is_program(found.function) {
         return Ok(format!("{}({})", p.name(found), values().join(",")));
@@ -268,19 +273,12 @@ fn integer_method(p: &Program, ty: Ty, method: &str, x: &[&str], ret: Ty) -> Res
         }
         ("min_value", []) => low,
         ("max_value", []) => high,
-        // Bytes.
-        ("is_ascii_digit", [c]) => format!("({c}>=48&&{c}<=57)"),
-        ("is_ascii_alphabetic", [c]) => format!("/[A-Za-z]/.test(String.fromCodePoint({c}))"),
-        ("is_ascii_alphanumeric", [c]) => {
-            format!("/[A-Za-z0-9]/.test(String.fromCodePoint({c}))")
+        (name, [c])
+            if int == IntTy::U8
+                && (name.starts_with("is_ascii") || name.starts_with("to_ascii_")) =>
+        {
+            return char_method(p, name, &[c]);
         }
-        ("is_ascii_whitespace", [c]) => {
-            format!("/[ \\t\\n\\f\\r]/.test(String.fromCodePoint({c}))")
-        }
-        ("is_ascii_uppercase", [c]) => format!("({c}>=65&&{c}<=90)"),
-        ("is_ascii_lowercase", [c]) => format!("({c}>=97&&{c}<=122)"),
-        ("to_ascii_lowercase", [c]) => format!("({c}>=65&&{c}<=90?{c}+32:{c})"),
-        ("to_ascii_uppercase", [c]) => format!("({c}>=97&&{c}<=122?{c}-32:{c})"),
         _ => return Err(String::new()),
     })
 }
@@ -309,13 +307,13 @@ fn char_method(p: &Program, method: &str, x: &[&str]) -> Res {
         ("is_ascii_digit", [c]) => format!("({c}>=48&&{c}<=57)"),
         ("is_ascii", [c]) => format!("({c}<128)"),
         ("is_ascii_control", [c]) => format!("({c}<32||{c}===127)"),
-        ("is_ascii_alphabetic", [c]) => test("[A-Za-z]", c),
-        ("is_ascii_alphanumeric", [c]) => test("[A-Za-z0-9]", c),
+        ("is_ascii_alphabetic", [c]) => format!("((({c}|32)-97>>>0)<26)"),
+        ("is_ascii_alphanumeric", [c]) => format!("((({c}|32)-97>>>0)<26||({c}-48>>>0)<10)"),
         ("is_ascii_uppercase", [c]) => format!("({c}>=65&&{c}<=90)"),
         ("is_ascii_lowercase", [c]) => format!("({c}>=97&&{c}<=122)"),
         ("is_ascii_hexdigit", [c]) => test("[0-9A-Fa-f]", c),
         ("is_ascii_punctuation", [c]) => test("[!-\\/:-@[-`{-~]", c),
-        ("is_ascii_whitespace", [c]) => test("[ \\t\\n\\f\\r]", c),
+        ("is_ascii_whitespace", [c]) => format!("({c}===32||({c}-9>>>0)<5&&{c}!==11)"),
         ("is_whitespace", [c]) => test("\\p{White_Space}", c),
         ("is_alphabetic", [c]) => test("\\p{Alphabetic}", c),
         ("is_numeric", [c]) => test("\\p{N}", c),
@@ -431,6 +429,10 @@ fn text_method(
             };
             format!("{}({s},{t},{s}.{find}({t}))", p.need("splitOnce"))
         }
+        ("split_inclusive", [_, c]) if args[1].1 == Ty::CHAR => format!(
+            "{}({s},String.fromCodePoint({c}))",
+            p.need("splitInclusive")
+        ),
         ("split", [_, _]) => list(split(1)?),
         ("splitn", [_, n, _]) => {
             let Pattern::Text(t) = pattern(p, &args[2].0, args[2].1)? else {
@@ -446,8 +448,7 @@ fn text_method(
         },
         ("is_char_boundary", [_, i]) => format!("({}({s},{i})>=0)", p.need("units")),
         ("split_at", [_, i]) => {
-            let slice = p.need("sliceText");
-            format!("[{slice}({s},0,{i}),{slice}({s},{i})]")
+            format!("{}({s},{i})", p.need("splitAtText"))
         }
         ("get", [_, _]) => {
             let (r, ty) = p.view(args[1].0.clone(), args[1].1);

@@ -70,6 +70,7 @@ pub struct Emitter<'a, 'p> {
     used: RefCell<BTreeSet<usize>>,
     /// Single uses of a temporary in the block that sets it.
     moves: HashSet<Local>,
+    fused: HashMap<BasicBlock, crate::fusion::Step>,
     cells: HashSet<usize>,
     aliases: RefCell<HashMap<Local, String>>,
     /// The number of edges into each reachable block.
@@ -112,10 +113,12 @@ impl<'a, 'p> Emitter<'a, 'p> {
                 }
             }
         }
+        let (moves, once) = single_uses(&body);
         let mut emitter = Self {
             cells,
             p,
-            moves: single_uses(&body),
+            moves,
+            fused: HashMap::new(),
             aliases: RefCell::default(),
             body,
             used: RefCell::default(),
@@ -134,6 +137,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
                 }
             }
         }
+        emitter.fused = crate::fusion::text(p, &emitter.body, &once, &emitter.edges);
         Ok(emitter)
     }
 
@@ -653,7 +657,11 @@ impl<'a, 'p> Emitter<'a, 'p> {
                 } => {
                     let args = self.operands(args)?;
                     let ret = self.p.normalize(self.body.place_ty(dest, self.p.sigs));
-                    let call = stdlib::call(self.p, *func, generic_args, &args, ret)?;
+                    let call = if let Some(step) = self.fused.get(&block) {
+                        step.emit(self.p, &args)
+                    } else {
+                        stdlib::call(self.p, *func, generic_args, &args, ret)?
+                    };
                     self.call(js, call, dest, target.is_none())?;
                     let Some(target) = target else { return Ok(()) };
                     *target
@@ -817,7 +825,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
 
 /// Temporaries set once and read once, later in the same block. Reading
 /// one of these is a move even where MIR says the type allows a copy.
-fn single_uses(body: &Body) -> HashSet<Local> {
+fn single_uses(body: &Body) -> (HashSet<Local>, HashSet<Local>) {
     #[derive(Default)]
     struct Uses {
         set: Vec<usize>,
@@ -874,7 +882,18 @@ fn single_uses(body: &Body) -> HashSet<Local> {
             set(&mut uses, dest, usize::MAX);
         }
     }
-    uses.into_iter()
+    let once = uses
+        .iter()
+        .filter_map(|(&local, u)| {
+            (u.set.len() == 1
+                && u.read.len() + u.other == 1
+                && !body.is_param(local)
+                && local != Body::RETURN)
+                .then_some(local)
+        })
+        .collect();
+    let moves = uses
+        .into_iter()
         .filter(|(local, uses)| {
             matches!((&*uses.set, &*uses.read), ([a], [b]) if a == b)
                 && uses.other == 0
@@ -882,5 +901,6 @@ fn single_uses(body: &Body) -> HashSet<Local> {
                 && *local != Body::RETURN
         })
         .map(|(local, _)| local)
-        .collect()
+        .collect();
+    (moves, once)
 }

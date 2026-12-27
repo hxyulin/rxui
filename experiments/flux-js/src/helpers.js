@@ -139,6 +139,47 @@ const encoder = new TextEncoder();
 function encode(s) {
     return encoder.encode(s);
 }
+function firstByte(s) {
+    const c = s.codePointAt(0);
+    return c === undefined ? null : c < 128 ? c : c < 2048 ? 192 | c >> 6 : c < 65536 ? 224 | c >> 12 : 240 | c >> 18;
+}
+function charCount(s) {
+    let count = 0;
+    for (let i = 0; i < s.length; ++count) i += s.codePointAt(i) > 65535 ? 2 : 1;
+    return count;
+}
+// Pack one scalar with its leading UTF-8 byte in the low bits. A run
+// can stop inside a multi-byte character, even when scanning backwards.
+function utf8Word(c) {
+    if (c < 128) return c;
+    const last = 128 | (c & 63);
+    if (c < 2048) return (192 | c >> 6) | last << 8;
+    const tail = (128 | (c >> 6 & 63)) | last << 8;
+    if (c < 65536) return (224 | c >> 12) | tail << 8;
+    return (240 | c >> 18) | (128 | (c >> 12 & 63)) << 8 | tail << 16;
+}
+function byteRun(s, test, back, left) {
+    let n = 0;
+    for (let i = back ? s.length : 0; back ? i > 0 : i < s.length;) {
+        if (back) i -= i > 1 && s.codePointAt(i - 2) > 65535 ? 2 : 1;
+        const c = s.codePointAt(i);
+        if (!back) i += c > 65535 ? 2 : 1;
+        if (c < 128) {
+            if (left) { --left; continue; }
+            if (!test(c)) return n;
+            ++n;
+        } else {
+            const word = utf8Word(c);
+            const last = c < 2048 ? 8 : c < 65536 ? 16 : 24;
+            for (let bit = 0; bit <= last; bit += 8) {
+                if (left) { --left; continue; }
+                if (!test(word >>> (back ? last - bit : bit) & 255)) return n;
+                ++n;
+            }
+        }
+    }
+    return n;
+}
 function byteLength(s) {
     let n = 0;
     for (let i = 0; i < s.length;) {
@@ -148,36 +189,49 @@ function byteLength(s) {
     }
     return n;
 }
-// Consume ASCII prefixes and suffixes directly. Only encode the remaining
-// slice when a byte crosses a multi-byte character or we need its exact size.
+// A retained cursor can stop in the middle of a scalar at either end.
+// Buffer just the remaining bytes of those two scalars, in UTF-8 order.
 function textBytes(s) {
-    let i = 0, j = s.length, data;
-    const expand = () => {
-        data = encode(s.slice(i, j));
-        i = 0;
-        j = data.length;
-    };
-    return {
-        n() {
-            if (i >= j) return;
-            if (!data) {
-                const c = s.charCodeAt(i);
-                if (c < 128) { ++i; return c; }
-                expand();
+    let i = 0, j = s.length, front = 0, back = 0, used = 0, size;
+    function read(reverse) {
+        let word = reverse ? back : front;
+        if (!word && i < j) {
+            if (reverse) j -= j - i > 1 && s.codePointAt(j - 2) > 65535 ? 2 : 1;
+            const c = s.codePointAt(reverse ? j : i);
+            if (!reverse) i += c > 65535 ? 2 : 1;
+            ++used;
+            if (c < 128) return c;
+            word = utf8Word(c);
+        } else {
+            // When the cursors meet, consume the other end's pending bytes.
+            if (!word) {
+                word = front || back;
+                if (!word) return;
+                front = back = 0;
             }
-            return data[i++];
-        },
-        b() {
-            if (i >= j) return;
-            if (!data) {
-                const c = s.charCodeAt(j - 1);
-                if (c < 128) { --j; return c; }
-                expand();
-            }
-            return data[--j];
-        },
-        l() { if (!data) expand(); return j - i; }
-    };
+            ++used;
+        }
+        if (reverse) {
+            const shift = (31 - Math.clz32(word)) & 24;
+            back = word & ((1 << shift) - 1);
+            return word >>> shift;
+        }
+        front = word >>> 8;
+        return word & 255;
+    }
+    return { n: () => read(false), b: () => read(true), l: () => (size ??= byteLength(s)) - used };
+}
+function testBytes(s, test, until) {
+    for (let i = 0; i < s.length;) {
+        const c = s.codePointAt(i);
+        i += c > 65535 ? 2 : 1;
+        let bytes = utf8Word(c);
+        do {
+            if (test(bytes & 255) === until) return until;
+            bytes >>>= 8;
+        } while (bytes);
+    }
+    return !until;
 }
 function utf16(s) {
     let i = 0;
@@ -202,6 +256,10 @@ function sliceText(s, from, to) {
 function boundary(s, i) {
     const at = units(s, i);
     return at < 0 ? bounds("string index is out of bounds or not on a char boundary") : at;
+}
+function splitAtText(s, i) {
+    const at = boundary(s, i);
+    return [s.slice(0, at), s.slice(at)];
 }
 function insertText(s, i, text) {
     const at = boundary(s, i);
@@ -234,6 +292,24 @@ function asciiFold(s) {
 }
 function splitOnce(s, p, i) {
     return i < 0 ? null : [s.slice(0, i), s.slice(i + p.length)];
+}
+function splitInclusive(s, p) {
+    let i = 0, j = s.length;
+    return {
+        n() {
+            if (i >= j) return;
+            const start = i, at = s.indexOf(p, i);
+            i = at < 0 || at >= j ? j : at + p.length;
+            return s.slice(start, i);
+        },
+        b() {
+            if (i >= j) return;
+            const end = j, offset = j - p.length - 1;
+            const at = offset < i ? -1 : s.lastIndexOf(p, offset);
+            j = at < i ? i : at + p.length;
+            return s.slice(j, end);
+        },
+    };
 }
 function splitText(s, p) {
     return p ? s.split(p) : ["", ...s, ""];
@@ -268,11 +344,18 @@ function byteOffset(s, i) {
     return i < 0 ? null : byteLength(s.slice(0, i));
 }
 function trimTest(s, f, start, end) {
-    const list = [...s];
-    let a = 0, b = list.length;
-    while (start && a < b && f(list[a].codePointAt(0))) ++a;
-    while (end && a < b && f(list[b - 1].codePointAt(0))) --b;
-    return list.slice(a, b).join("");
+    let i = 0, j = s.length;
+    while (start && i < j) {
+        const c = s.codePointAt(i);
+        if (!f(c)) break;
+        i += c > 65535 ? 2 : 1;
+    }
+    while (end && j > i) {
+        const k = j - (j - i > 1 && s.codePointAt(j - 2) > 65535 ? 2 : 1);
+        if (!f(s.codePointAt(k))) break;
+        j = k;
+    }
+    return s.slice(i, j);
 }
 function trimText(s, p, start, end) {
     while (start && p && s.startsWith(p)) s = s.slice(p.length);
@@ -427,12 +510,24 @@ function chars(s) {
     };
 }
 function charIndices(s) {
-    let i = 0;
-    return iter(Array.from(s, x => {
-        const c = x.codePointAt(0), at = i;
-        i += c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4;
-        return [at, c];
-    }));
+    let i = 0, j = s.length, front = 0, back;
+    return {
+        n() {
+            if (i >= j) return;
+            const c = s.codePointAt(i), at = front;
+            i += c > 65535 ? 2 : 1;
+            front += c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4;
+            return [at, c];
+        },
+        b() {
+            if (i >= j) return;
+            back ??= byteLength(s);
+            j -= j - i > 1 && s.codePointAt(j - 2) > 65535 ? 2 : 1;
+            const c = s.codePointAt(j);
+            back -= c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4;
+            return [back, c];
+        },
+    };
 }
 function next(r) {
     return r.start < r.end ? r.start++ : null;

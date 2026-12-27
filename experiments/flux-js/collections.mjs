@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { brotliCompressSync } from "node:zlib";
 
 import { compileCargoJs } from "./cargo-js.mjs";
+import { compareNative } from "./native.mjs";
 import { compileModule } from "./snapshot.mjs";
 
 function build(root, native) {
@@ -36,8 +37,9 @@ function build(root, native) {
         file,
     ]);
     const src = readFileSync(file);
-    console.log(native ? "Native" : "Scalar", src.length, "bytes,", brotliCompressSync(src).length, "Brotli");
-    return pathToFileURL(file);
+    const brotli = brotliCompressSync(src).length;
+    console.log(native ? "Native" : "Scalar", src.length, "bytes,", brotli, "Brotli");
+    return { url: pathToFileURL(file), brotli };
 }
 
 function keys(seed) {
@@ -73,7 +75,7 @@ function compare(Scalar, Native, flux) {
     console.log("16,384 operations matched across three builds,", hits, "restores found a snapshot");
 }
 
-function bench(Scalar, Native) {
+function bench(Scalar, Native, scalar, native) {
     const sample = (History, ids) => {
         const log = new History();
         let sum = 0;
@@ -94,6 +96,13 @@ function bench(Scalar, Native) {
         assert.deepEqual(samples[0].digest, samples[1].digest);
         if (i >= 0) order.forEach((k, j) => times[k].push(samples[j].ms));
     }
+    console.table({
+        LOG: compareNative(
+            { ...scalar, samples: { edit: times[0] } },
+            { ...native, samples: { edit: times[1] } },
+            20,
+        ),
+    });
     for (const [i, t] of times.entries()) {
         t.sort((a, b) => a - b);
         console.log(
@@ -155,10 +164,10 @@ impl History {
     const direct = join(root, "direct.mjs");
     compileModule(join(root, "log.rs"), direct);
     globalThis.WebAssembly = undefined;
-    const { History: Scalar } = await import(scalar);
-    const { History: Native } = await import(native);
+    const { History: Scalar } = await import(scalar.url);
+    const { History: Native } = await import(native.url);
     compare(Scalar, Native, await import(pathToFileURL(direct)));
-    if (process.argv.includes("--bench")) bench(Scalar, Native);
+    if (process.argv.includes("--bench")) bench(Scalar, Native, scalar, native);
 } finally {
     rmSync(root, { recursive: true, force: true });
 }

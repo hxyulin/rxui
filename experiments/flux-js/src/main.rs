@@ -1,5 +1,6 @@
 //! A small JavaScript target for Flux's typed, initialization-checked MIR.
 mod bindings;
+mod fusion;
 mod js;
 mod native;
 mod source;
@@ -36,10 +37,8 @@ fn run() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
     let source = match args.as_slice() {
-        [flag, path] if flag == "--native" => {
-            let sources = source::Sources::module(&read(path)?, std::path::Path::new(path))?;
-            return emit_program(&sources.text, &[], Some(&sources), true);
-        }
+        [flag, path] if flag == "--native" => return native::compile(path.as_ref()),
+        [flag, root] if flag == "--candidates" => return native::candidates(root.as_ref()),
         [flag, path] if flag == "--module" => {
             return module(&read(path)?, std::path::Path::new(path));
         }
@@ -63,7 +62,7 @@ fn run() -> Result<String, String> {
         [path] => read(path)?,
         _ => {
             return Err(
-                "expected FILE.rs, --module FILE.rs, --native FILE.rs, --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
+                "expected FILE.rs, --module FILE.rs, --native FILE.rs, --candidates DIR, --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
             );
         }
     };
@@ -322,7 +321,7 @@ fn emit_program(
         ));
     }
     if let Some(bridge) = bridge {
-        return Ok(bridge.finish(&js));
+        return bridge.finish(&js);
     }
     Ok(js)
 }

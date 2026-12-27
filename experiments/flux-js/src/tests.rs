@@ -1056,3 +1056,219 @@ fn only_collection_views_request_the_reactive_map_runtime() {
         assert_eq!(js.lines().next().unwrap().contains("rx_maps"), maps);
     }
 }
+
+#[test]
+fn fused_text_operations_keep_rust_byte_offsets_and_short_circuiting() {
+    let js = compile(
+        r#"
+        pub fn probe(s:&str, stop:u8) -> Vec<usize>{
+            let mut calls=0;
+            let prefix=s.bytes().take_while(|b|{calls+=1;*b!=stop}).count();
+            vec![
+                s.bytes().next().unwrap_or(0) as usize,
+                s.chars().next().unwrap_or(' ') as usize,
+                s.bytes().count(),s.chars().count(),s.encode_utf16().count(),
+                prefix,calls,s.bytes().rev().take_while(|b| *b!=stop).count(),
+                s.bytes().skip(1).take_while(|b| *b!=stop).count(),
+            ]
+        }
+    "#,
+    )
+    .unwrap();
+    for name in [
+        "textBytes",
+        "utf16",
+        "chars",
+        "takeWhile",
+        "fold",
+        "skip",
+        "rev",
+        "encode",
+    ] {
+        assert!(
+            !js.contains(&format!("function {name}(")),
+            "unexpected {name}"
+        );
+    }
+    assert!(js.contains("function byteRun("));
+    let mut checks = String::new();
+    for s in [
+        "",
+        "\0",
+        "a",
+        "ß",
+        "中𠮷",
+        "𠮷𠮷",
+        "áB𠮷中é",
+        "e\u{301}",
+        "\u{7f}\u{80}\u{7ff}\u{800}\u{ffff}\u{10000}\u{10ffff}",
+    ] {
+        for stop in s.bytes().chain([0, 255]) {
+            let mut calls = 0;
+            let prefix = s
+                .bytes()
+                .take_while(|b| {
+                    calls += 1;
+                    *b != stop
+                })
+                .count();
+            let expected = [
+                s.bytes().next().unwrap_or(0) as usize,
+                s.chars().next().unwrap_or(' ') as usize,
+                s.len(),
+                s.chars().count(),
+                s.encode_utf16().count(),
+                prefix,
+                calls,
+                s.bytes().rev().take_while(|b| *b != stop).count(),
+                s.bytes().skip(1).take_while(|b| *b != stop).count(),
+            ];
+            writeln!(
+                checks,
+                "assert.deepEqual(m.probe({},{stop}),{expected:?});",
+                serde_json::json!(s)
+            )
+            .unwrap();
+        }
+    }
+    assert_module(&js, &checks);
+}
+
+#[test]
+fn retained_cursors_and_bidirectional_text_splits() {
+    assert_js(
+        r#"
+        pub fn keep(s:&str)->Vec<u8>{
+            let mut it=s.bytes();
+            let a=it.next().unwrap();
+            let b=it.next().unwrap();
+            let mut out=vec![b,a];
+            out.extend(it);
+            out
+        }
+        pub fn indices(s:&str)->Vec<(usize,char)>{
+            let mut it=s.char_indices();
+            let mut out=vec![];
+            while let Some(c)=it.next_back(){
+                out.push(c);
+                if let Some(c)=it.next() {out.push(c);}
+            }
+            out
+        }
+        pub fn parts(s:&str,sep:char)->Vec<&str>{
+            let mut it=s.split_inclusive(sep);
+            let mut out=vec![];
+            while let Some(v)=it.next_back(){
+                out.push(v);
+                if let Some(v)=it.next(){out.push(v);}
+            }
+            out
+        }
+        pub fn trim(s:&str)->&str{s.trim_matches(|c|c=='𠮷'||c==' ')}
+        pub fn split(s:&str, i:usize)->(&str,&str){s.split_at(i)}
+    "#,
+        r#"
+        const bytes=Array.from(new TextEncoder().encode("𠮷abc"));
+        [bytes[0],bytes[1]]=[bytes[1],bytes[0]];
+        assert.deepEqual(m.keep("𠮷abc"),bytes);
+        assert.deepEqual(m.indices("éA𠮷中"),[[7,20013],[0,233],[3,134071],[2,65]]);
+        const sep="𠮷".codePointAt(0);
+        assert.deepEqual(m.parts("",sep),[]);
+        assert.deepEqual(m.parts("𠮷",sep),["𠮷"]);
+        assert.deepEqual(m.parts("𠮷a𠮷𠮷b",sep),["b","𠮷","𠮷","a𠮷"]);
+        assert.deepEqual(m.parts("a,b,,",44),[",","a,","b,"]);
+        assert.equal(m.trim(" 𠮷𠮷aé𠮷 "),"aé");
+        assert.deepEqual(m.split("𠮷b",4),["𠮷","b"]);
+        assert.throws(()=>m.split("𠮷b",2),RangeError);
+    "#,
+    );
+}
+
+#[test]
+fn only_derived_fieldless_equality_is_a_tag_comparison() {
+    let js = compile(
+        r#"
+        #[derive(PartialEq)]
+        pub enum Tag{One,Two}
+        pub enum Custom{One,Two}
+        impl PartialEq for Custom {fn eq(&self,_:&Self)->bool {true}}
+        pub fn test()->bool {
+            Tag::One!=Tag::Two && Tag::One==Tag::One && Custom::One==Custom::Two
+        }
+    "#,
+    )
+    .unwrap();
+    assert!(!js.contains("BigInt("));
+    assert_module(&js, "assert(m.test());");
+}
+
+#[test]
+fn byte_cursors_can_meet_inside_any_utf8_scalar() {
+    let js = compile(
+        r#"
+        pub fn drain(s:&str, mask:u32)->Vec<usize> {
+            let mut bytes=s.bytes();
+            let mut n=0;
+            let mut v=Vec::new();
+            while bytes.len()>0 {
+                let b=if mask & (1<<n)==0 {bytes.next()}else{bytes.next_back()};
+                v.push(b.unwrap() as usize);
+                v.push(bytes.len());
+                n+=1;
+            }
+            assert!(bytes.next().is_none() && bytes.next_back().is_none());
+            v
+        }
+        pub fn predicate(s:&str,b:u8)->(bool,bool,usize){
+            let mut calls=0;
+            let found=s.bytes().any(|c| {calls+=1;c==b});
+            (found,s.bytes().all(|c|c!=b),calls)
+        }
+    "#,
+    )
+    .unwrap();
+    assert!(!js.contains("TextEncoder"));
+    assert!(js.contains("function testBytes("));
+    assert_module(
+        &js,
+        r#"
+        for (const s of ["","\0","𠮷","é𠮷","é\0中","𠮷𠮷","a𠮷中bé"]) {
+            const bytes=Array.from(new TextEncoder().encode(s));
+            for(let mask=0;mask<2**bytes.length;++mask) {
+                const left=bytes.slice(),out=[];
+                for(let i=0;left.length;++i) out.push((mask>>i)&1 ? left.pop() : left.shift(),left.length);
+                assert.deepEqual(m.drain(s,mask),out);
+            }
+            for(const b of [...bytes,255]) {
+                const i=bytes.indexOf(b);
+                assert.deepEqual(m.predicate(s,b),[i>=0,i<0,i<0?bytes.length:i+1]);
+            }
+        }
+    "#,
+    );
+}
+
+#[test]
+fn candidate_scan_checks_the_actual_public_boundary() {
+    let dir = std::env::temp_dir().join(format!("flux-candidates-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::create_dir(dir.join("nested")).unwrap();
+    std::fs::write(dir.join("nested/log.rs"), include_str!("../collections.rs")).unwrap();
+    std::fs::write(dir.join("private.rs"), "fn private() -> u32 { 1 }").unwrap();
+    std::fs::write(dir.join("wide.rs"), "pub fn wide() -> u64 { 1 }").unwrap();
+    let result = super::native::candidates(&dir);
+    std::fs::remove_dir_all(dir).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&result.unwrap()).unwrap();
+    let name = std::path::Path::new("nested").join("log.rs");
+    assert_eq!(report["candidates"], serde_json::json!([name]));
+    assert_eq!(
+        report["rejected"]["private.rs"],
+        "no public functions at module scope"
+    );
+    assert!(
+        report["rejected"]["wide.rs"]
+            .as_str()
+            .unwrap()
+            .contains("boundary")
+    );
+}

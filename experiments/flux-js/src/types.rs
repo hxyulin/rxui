@@ -135,6 +135,7 @@ const LIBRARY: &[(&str, &str)] = &[
     ("core::str::CharIndices", "CharIndices"),
     ("core::str::Bytes", "Bytes"),
     ("core::str::Split", "Split"),
+    ("core::str::SplitInclusive", "SplitInclusive"),
     ("core::str::SplitN", "SplitN"),
     ("core::str::SplitWhitespace", "SplitWhitespace"),
     ("core::str::Lines", "Lines"),
@@ -1023,6 +1024,12 @@ impl<'a> Program<'a> {
         }
     }
 
+    // Only a compiler-derived implementation can compare the variant
+    // numbers directly. User equality may ignore the discriminant.
+    pub fn tag_equality(&self, function: FunctionId) -> bool {
+        matches!(self.hir.items.functions[function].derived,Some((id,flux_hir::Derive::PartialEq)) if self.plain_enum(id))
+    }
+
     /// `PartialEq::eq`.
     pub fn equal(&self, a: (&str, Ty), b: (&str, Ty)) -> Res {
         let (x, l) = self.view(a.0.into(), a.1);
@@ -1080,6 +1087,12 @@ impl<'a> Program<'a> {
                 self.equal((&format!("{x}.value"), l), (&format!("{y}.value"), r))
             }
             _ => {
+                if matches!(self.kind(l), Kind::Enum(_)) {
+                    let eq = self.method("core::cmp::PartialEq", "eq")?;
+                    if self.tag_equality(self.resolve(eq, Ty::list(&[l, r])).function) {
+                        return Ok(format!("({x}==={y})"));
+                    }
+                }
                 let name = self.implementation("core::cmp::PartialEq", "eq", &[l, r])?;
                 Ok(format!("{name}({x},{y})"))
             }
@@ -1450,8 +1463,8 @@ impl<'a> Program<'a> {
                 }
                 "Enumerate" => self.double_ended(args[0]) && self.exact(args[0]),
                 "Chain" => self.double_ended(args[0]) && self.double_ended(args[1]),
-                "Chars" | "CharIndices" | "Bytes" | "Split" | "SplitWhitespace" | "Lines"
-                | "Once" | "Empty" => true,
+                "Chars" | "CharIndices" | "Bytes" | "Split" | "SplitInclusive"
+                | "SplitWhitespace" | "Lines" | "Once" | "Empty" => true,
                 _ => tag.contains("::"),
             },
             Kind::Record(_) | Kind::Enum(_) => self

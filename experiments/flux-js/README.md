@@ -270,9 +270,62 @@ On an Apple M5 Max with Rust 1.100.1, Binaryen 133 and Node 26.15.1,
 the scalar build took 17,892 Brotli bytes. Moving the log to JS took
 9,795. These are minified modules without an application shell. Across
 20 alternating rounds after four warmups, 4,096 edits and restores took
-2.13 ms at the median and 2.65 ms at p95 in the scalar build. The JS
-log took 1.97 ms and 4.24 ms respectively. Checksums and snapshot copies
+2.11 ms at the median and 2.42 ms at p95 in the scalar build. The JS
+log took 1.96 ms and 4.33 ms respectively. Checksums and snapshot copies
 run outside the timer. The smaller bundle had a slower tail.
+
+#### Find and compare native modules
+
+From the compiler directory, run the following on a trusted source tree.
+
+```sh
+cargo run --release --locked -- --candidates /path/to/crate/src
+```
+
+The JSON report lists each Rust file that compiles as a standalone module
+and gives the first diagnostic for each rejection. This uses the native
+binding generator. A file that needs its parent module or Cargo dependencies
+can fail in isolation. A successful probe still needs a Cargo binding site.
+
+For several binding sites, pass the same key-to-path object to
+[`nativeVariants`](native.mjs). Build the original component, each module
+alone and all together. Use the same optimized host and run the same
+correctness checks for each build. Compare complete downloads and record
+each operation in the same order in every round.
+
+```js
+import { compareNative, nativeVariants } from "./native.mjs";
+
+const baseline = await measure({});
+for (const modules of nativeVariants({ SCAN: "src/scan.rs", STATUS: "src/status.rs" })) {
+    const result = await measure(modules);
+    console.log(Object.keys(modules), compareNative(baseline, result, rounds));
+}
+```
+
+The application supplies `measure`. It returns `{ brotli, samples }` with
+compressed bytes and an array of timings per operation. Use the same number
+of samples per round for a given operation. The comparison pairs the medians
+within each round. It reports a direction when at least three quarters of
+eight or more rounds agree. With at least 20 samples, a p95 increase above
+20% also counts as a cost. These are descriptive thresholds.
+
+A candidate saves bytes or consistently wins a timing with no measured cost.
+A tradeoff has gains and costs. Short runs get no recommendation. The report
+leaves build settings unchanged. See [the revision log](collections.mjs) for
+a runnable comparison.
+
+#### Text iterators
+
+[The compiler](src/fusion.rs) follows single-use temporaries between adjacent
+library calls. It compiles immediate byte and character reads, UTF-16 counts,
+byte predicates and byte prefix or suffix counts into string operations and
+loops. The same rule covers a constant byte skip before `take_while`.
+Reused iterators keep their cursor. A UTF-8 byte cursor can stop inside a
+character at either end without encoding the rest of the string.
+`char_indices` computes offsets as it advances. Splitting at a byte index
+checks the scalar boundary once. `split_inclusive` supports a character
+separator and iteration from either end.
 
 #### Scalar replacement for Rust stack frames and temporary allocations
 

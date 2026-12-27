@@ -2,7 +2,10 @@
 //! record crosses the boundary as a handle. Its fields stay in JavaScript.
 use crate::types::{Kind, Program, Res};
 use flux_ty::{Mutability, Ty, TyKind};
-use std::{collections::BTreeSet, fmt::Write};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 #[derive(Default)]
 pub struct Bindings {
@@ -101,7 +104,10 @@ impl Bindings {
         Ok(())
     }
 
-    pub fn finish(self, js: &str) -> String {
+    pub fn finish(self, js: &str) -> Res {
+        if self.imports.is_empty() {
+            return Err("no public functions at module scope".into());
+        }
         let mut out = String::from("use ::wasm_bindgen::prelude::wasm_bindgen;\n");
         if !self.records.is_empty() {
             out.push_str("use ::wasm_bindgen::JsValue;\n");
@@ -115,7 +121,7 @@ impl Bindings {
             self.imports, self.wrappers
         )
         .unwrap();
-        out
+        Ok(out)
     }
 }
 
@@ -125,4 +131,51 @@ fn plain(p: &Program, ty: Ty) -> Res {
         Kind::Text if p.tag(ty) == Some("String") => Ok("String".into()),
         _ => Err(format!("unsupported native JS boundary type {ty}")),
     }
+}
+
+pub fn compile(path: &std::path::Path) -> Res {
+    let input = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let sources = crate::source::Sources::module(&input, path)?;
+    crate::emit_program(&sources.text, &[], Some(&sources), true)
+}
+
+/// Probe each file as a module root. This tests the same bindings as a build
+/// without generating files or assuming it is profitable to move the module.
+pub fn candidates(root: &std::path::Path) -> Res {
+    fn visit(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let ty = entry.file_type()?;
+            let path = entry.path();
+            if ty.is_dir()
+                && !matches!(
+                    entry.file_name().to_str(),
+                    Some("target" | ".git" | "node_modules")
+                )
+            {
+                visit(&path, files)?;
+            } else if ty.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+                files.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    visit(root, &mut files).map_err(|e| format!("{}: {e}", root.display()))?;
+    files.sort();
+    let mut candidates = Vec::new();
+    let mut rejected = BTreeMap::new();
+    for path in files {
+        let name = path.strip_prefix(root).unwrap().display().to_string();
+        match compile(&path) {
+            Ok(_) => candidates.push(name),
+            Err(reason) => {
+                rejected.insert(
+                    name,
+                    reason.lines().next().unwrap_or("unsupported").to_owned(),
+                );
+            }
+        }
+    }
+    Ok(serde_json::json!({"candidates":candidates,"rejected":rejected}).to_string())
 }
