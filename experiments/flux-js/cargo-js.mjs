@@ -3,7 +3,9 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export function compileCargoJs({ root, args, input, stage, name, initialize }) {
+import { features, scalarizeModule } from "./scalar.mjs";
+
+export function compileCargoJs({ root, args, input, stage, name, initialize, scalarize = false }) {
     // wasm2js needs a single function table and scalar returns. Disable externref
     // in the Rust bindings as well as in the CLI. Prebuilt std can advertise
     // newer features even when nothing in the linked module uses them.
@@ -15,17 +17,7 @@ export function compileCargoJs({ root, args, input, stage, name, initialize }) {
     const stripped = join(stage, "stripped.wasm");
     const scalar = join(stage, "scalar.wasm");
     run("wasm-opt", input, "--strip-target-features", "-o", stripped);
-    run(
-        "wasm-opt",
-        stripped,
-        "--enable-bulk-memory",
-        "--enable-nontrapping-float-to-int",
-        "--enable-sign-ext",
-        "--enable-mutable-globals",
-        "--emit-target-features",
-        "-o",
-        scalar,
-    );
+    run("wasm-opt", stripped, ...features, "--emit-target-features", "-o", scalar);
     run(
         "wasm-bindgen",
         "--target",
@@ -53,7 +45,12 @@ export function compileCargoJs({ root, args, input, stage, name, initialize }) {
     }
     const reduced = join(stage, "reduced.wasm");
     run("wasm-opt", module, "--precompute-propagate", "-O1", "--converge", "-o", reduced);
-    run("wasm2js", reduced, "--pedantic", "-Os", "-o", translated);
+    let engine = reduced;
+    if (scalarize) {
+        engine = join(stage, "promoted.wasm");
+        console.log("Scalar replacement", scalarizeModule(reduced, engine));
+    }
+    run("wasm2js", engine, "--pedantic", "-Os", "-o", translated);
     // wasm-bindgen caches views until the previous buffer detaches. Binaryen
     // copies on grow and leaves those views live. Transfer detaches them and
     // preserves all bytes without a second copy in JS.

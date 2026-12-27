@@ -216,6 +216,29 @@ This experiment targets single-threaded components with the tested
 still accepts only its supported Rust subset. Native system APIs, threads
 and unsupported Wasm operations require a different target.
 
+#### Scalar replacement for Rust stack frames
+
+Set `scalarize: true` to run the [experimental pass](scalar.mjs) before
+translation. It needs Binaryen 133's `wasm-dis`, `wasm-as` and `wasm-opt`.
+Run `node --test experiments/flux-js/scalar.test.mjs` from the RXUI root.
+
+The pass follows the Rust stack pointer through the generated bindings.
+It analyzes callees first. A small helper can write a struct to its first
+argument without retaining that address. Inlining this case lets the caller
+keep the struct's integer fields in locals, including narrow signed and
+unsigned values. An unknown pointer use, an overlapping field or a read
+without a proven initialization rules out the whole frame. Calls and stack
+observers keep the stack reservation even when its fields move to locals.
+
+Use this only with trusted, single-threaded Rust components that respect
+private stack frames. It assumes valid stack bounds and no host inspection
+of private or released stack bytes. It recognizes the stripped, folded
+output of the Cargo pipeline. Missing stack metadata disables promotion.
+The build reports matched frames, promoted fields, inlined calls and
+rewritten accesses. These are static counts before dead-code removal.
+The pass leaves allocator calls and the initial memory reservation intact.
+Inlining can increase download size, so compare each application before enabling it.
+
 ## Bind a reactive model
 
 The following sections describe the older snapshot adapters. Use them when
