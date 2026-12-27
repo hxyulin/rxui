@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
-import { buildCounter, buildForm } from "./snapshot.mjs";
+import { buildCounter, buildForm, buildReactive } from "./snapshot.mjs";
 import { compile, serve } from "../../crates/rxui/tests/browser/build.mjs";
 import { domPage, optimizeFiles, sizes } from "../../crates/rxui/tests/browser/bundle.mjs";
 
@@ -119,7 +119,164 @@ async function signUp(page, capture) {
     await capture("default button");
 }
 
+function guestControls(page) {
+    const byName = (role, name) => page.getByRole(role, { name, exact: true });
+    return {
+        email: byName("textbox", "Email"),
+        confirm: byName("textbox", "Confirm email"),
+        add: byName("button", "Add guest"),
+        undo: byName("button", "Undo"),
+        clear: byName("button", "Clear list"),
+    };
+}
+
+async function buildGuests(page, dir) {
+    const { email, confirm, add, undo, clear } = guestControls(page);
+    // Reveal the conditional subtree for the snapshot. The offline page
+    // always starts from model::start, without the example guest.
+    const sample = "sample@example.org";
+    await email.fill(sample);
+    await confirm.fill(sample);
+    await add.click();
+    await undo.waitFor();
+    const latest = page.getByText("Last added", { exact: false });
+    const html = await buildReactive(page, dir, join(root, "crates/rxui/examples/guest_list/model.rs"), {
+        init: "start",
+        bindings: [
+            [email, { text: "email", edit: "edit_email", error: "email_error", submit: "add" }],
+            [
+                confirm,
+                {
+                    text: "confirmation",
+                    edit: "edit_confirmation",
+                    error: "confirmation_error",
+                    submit: "add",
+                },
+            ],
+            [add, { click: "add", disabled: "blocked" }],
+            [page.getByText("1 guest", { exact: true }), { text: "summary" }],
+            [page.locator("[data-rx=group]").filter({ has: undo }), { when: "has_guests" }],
+            [latest, { text: "details" }],
+            [page.locator("[data-rx=checkbox]"), { checked: "show_all", toggle: "set_show_all" }],
+            [undo, { click: "undo" }],
+            [clear, { click: "reset" }],
+        ],
+        showErrors: async () => {
+            await email.fill("x");
+            await confirm.fill("y");
+        },
+    });
+    assert(!html.includes(sample));
+    return html;
+}
+
+async function guestList(page, capture) {
+    const { email, confirm, add, undo, clear } = guestControls(page);
+    const message = el => el.getAttribute("aria-description");
+    const ada = "ada@example.org";
+    const other = "漢字<b>𠮷</b>@example.org";
+    const count = async n => {
+        await page.getByText(n + " guest" + (n === 1 ? "" : "s"), { exact: true }).waitFor();
+        assert.equal(await undo.count(), n ? 1 : 0);
+    };
+    await count(0);
+    assert(await add.isDisabled());
+    await capture("initial");
+    await confirm.fill(ada);
+    assert.equal(await message(confirm), "The addresses differ");
+    await confirm.press("Enter");
+    await count(0);
+    await capture("blocked keyboard submission");
+    await email.fill("ada");
+    assert.equal(await message(email), "Enter an address such as ada@example.org");
+    await capture("both errors");
+    await email.fill("ada\u0085@example.org");
+    assert.equal(await message(email), "Remove spaces and control characters");
+    await capture("Unicode whitespace");
+    await email.fill(ada);
+    assert.equal(await message(confirm), "");
+    assert(await add.isEnabled());
+    await capture("edit the other field");
+    await confirm.evaluate(input => {
+        input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        input.value = "未";
+        input.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+        input.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }),
+        );
+    });
+    assert(await add.isEnabled());
+    await count(0);
+    await capture("provisional input");
+    await confirm.dispatchEvent("compositionend", { bubbles: true });
+    assert(await add.isDisabled());
+    await capture("commit composition");
+    await confirm.fill(ada);
+    await email.focus();
+    await email.evaluate(el => el.setSelectionRange(0, 3));
+    await page.keyboard.type("bob");
+    assert(await add.isDisabled());
+    await capture("invalidate a match");
+    await email.fill(ada);
+    await confirm.press("Enter");
+    await count(1);
+    assert.equal(await email.inputValue(), "");
+    assert.equal(await confirm.inputValue(), "");
+    await capture("show conditional controls");
+    await email.fill(ada);
+    await confirm.fill(ada);
+    assert.equal(await message(email), "Already on the guest list");
+    assert(await add.isDisabled());
+    await capture("duplicate");
+    await email.fill(other);
+    await confirm.fill(other);
+    await add.click();
+    await count(2);
+    await page.getByText("Last added · " + other, { exact: true }).waitFor();
+    assert.equal(await page.locator("b").count(), 0);
+    await capture("second guest");
+    const all = page.getByRole("checkbox", { name: "Show all" });
+    await all.check();
+    assert.equal(await all.isChecked(), true);
+    await page.getByText(ada + " " + other, { exact: true }).waitFor();
+    await capture("show all guests");
+    await all.press("Space");
+    assert.equal(await all.isChecked(), false);
+    await capture("hide earlier guests");
+    await all.check();
+    await undo.click();
+    assert.equal(await email.inputValue(), other);
+    await count(1);
+    await capture("undo");
+    await undo.click();
+    assert.equal(await email.inputValue(), ada);
+    await count(0);
+    await capture("hide conditional controls");
+    await confirm.fill(ada);
+    await add.click();
+    await count(1);
+    assert(await all.isChecked());
+    await capture("restore controls");
+    await email.fill("draft");
+    await clear.click();
+    await count(0);
+    assert.equal(await email.inputValue(), "");
+    assert.equal(await message(email), "");
+    await page.setViewportSize({ width: 320, height: 460 });
+    await capture("replace model");
+    await email.fill(ada);
+    await confirm.fill(ada);
+    await add.click();
+    assert.equal(await all.isChecked(), false);
+    await capture("reset checkbox");
+}
+
 const examples = {
+    guest_list: {
+        viewport: { width: 380, height: 448 },
+        build: buildGuests,
+        exercise: guestList,
+    },
     counter: {
         viewport: { width: 320, height: 110 },
         build: buildCounter,
@@ -165,6 +322,7 @@ async function exercise(browser, url, example, offline) {
                     : document.activeElement.getAttribute("aria-labelledby"),
             fields: Array.from(document.querySelectorAll("input"), input => [
                 input.value,
+                input.checked,
                 input.selectionStart,
                 input.selectionEnd,
                 input.getAttribute("aria-invalid"),

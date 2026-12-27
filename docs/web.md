@@ -279,9 +279,11 @@ Measured with Rust 1.100.1, wasm-bindgen 0.2.130, Binaryen 133, Bun 1.5.0 and No
 Use the same commands without and with `--optimize` to compare builds.
 The separate offline Scratchpad file was 89.1 KiB on disk.
 
-The [Flux experiment](../experiments/flux-js/README.md) also builds the counter
-and sign-up form as standalone HTML. It captures WebDom at build time and
-compiles selected Rust callbacks to JavaScript. The resulting pages work
+The [Flux experiment](../experiments/flux-js/README.md) builds the counter,
+sign-up form and [guest list](../crates/rxui/examples/guest_list.rs) as
+standalone HTML. It captures WebDom at build time. Flux compiles selected
+Rust callbacks or a small Rust model to JavaScript. The guest list rechecks
+both email fields on edits and shows conditional controls. These pages work
 offline with WebAssembly disabled.
 
 ### Compare hosts

@@ -13,6 +13,28 @@ export function counter(actions) {
     }
 }
 
+export function fieldError(input, error) {
+    const slot = input.nextElementSibling;
+    const border = input.style.getPropertyValue("--rx-line");
+    let previous = null;
+    return message => {
+        if (message !== previous) {
+            previous = message;
+            const invalid = message !== null;
+            input.setAttribute("aria-invalid", invalid);
+            input.setAttribute("aria-description", message ?? "");
+            input.style.setProperty("--rx-line", invalid ? error.dataset.line : border);
+            slot.replaceChildren();
+            if (invalid) {
+                const label = error.content.firstElementChild.cloneNode(true);
+                text(label, message);
+                slot.append(label);
+            }
+        }
+        return message === null;
+    };
+}
+
 // A single submit action reveals all mistakes. Later edits update their own
 // field, without replacing the input or re-announcing unchanged messages.
 export function form(rules, echo) {
@@ -25,27 +47,9 @@ export function form(rules, echo) {
     const inputs = [...root.querySelectorAll("[data-rx=input]")];
     inputs.forEach((input, i) => {
         const [accept, check] = rules[i];
-        const slot = input.nextElementSibling;
-        const border = input.style.getPropertyValue("--rx-line");
         input.model = input.value;
-        let previous = null;
-        function validate() {
-            const message = check(input.model);
-            if (message !== previous) {
-                previous = message;
-                const invalid = message !== null;
-                input.setAttribute("aria-invalid", invalid);
-                input.setAttribute("aria-description", message ?? "");
-                input.style.setProperty("--rx-line", invalid ? error.dataset.line : border);
-                slot.replaceChildren();
-                if (invalid) {
-                    const label = error.content.firstElementChild.cloneNode(true);
-                    text(label, message);
-                    slot.append(label);
-                }
-            }
-            return message === null;
-        }
+        const show = fieldError(input, error);
+        const validate = () => show(check(input.model));
         fields.set(input, { accept, validate });
     });
 

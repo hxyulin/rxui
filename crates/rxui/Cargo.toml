@@ -136,6 +136,10 @@ required-features = ["native"]
 test = true
 
 [[example]]
+name = "guest_list"
+test = true
+
+[[example]]
 name = "hud"
 required-features = ["native"]
 test = true

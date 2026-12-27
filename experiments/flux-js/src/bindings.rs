@@ -1,7 +1,61 @@
-//! Lift the closed callbacks of two supported RXUI patterns. Flux checks
-//! each body with the parameter and return types supplied by its binding.
+//! Type check model bindings and lift the two original callback patterns.
+use crate::stdlib;
+use flux_mir::Body;
 use flux_syntax::ast::{AstNode, Expr, MethodCallExpr, Pat, RecordExprField};
+use flux_ty::{Mutability, Ty, TyKind};
 use std::{collections::BTreeMap, fmt::Write};
+
+/// Every action and reader must agree with the initializer on the exact
+/// record type. JavaScript arity alone cannot distinguish an edit from a read.
+pub fn check_view(
+    bindings: &[[String; 2]],
+    exports: &BTreeMap<&str, &Body>,
+    first_record: usize,
+) -> Result<(), String> {
+    let lookup = |name: &str| {
+        exports
+            .get(name)
+            .copied()
+            .ok_or_else(|| format!("missing exported function {name}"))
+    };
+    let [kind, name] = &bindings[0];
+    let init = lookup(name)?;
+    let model = init.locals[Body::RETURN].ty;
+    if kind != "init"
+        || init.param_count != 0
+        || !matches!(model.kind(), TyKind::Adt(id,[]) if id.strukt.index()>=first_record)
+    {
+        return Err("expected an initializer returning a data record".into());
+    }
+    let is_text = |t: Ty| stdlib::string(t) || stdlib::named(t, "String");
+    for [kind, name] in &bindings[1..] {
+        let f = lookup(name)?;
+        let output = f.locals[Body::RETURN].ty;
+        let mut params = f.params().map(|id| f.locals[id].ty);
+        let first = params.next().map(|ty| ty.kind());
+        let reads = matches!(first,Some(TyKind::Ref(Mutability::Not,t)) if t==model);
+        let writes =
+            matches!(first,Some(TyKind::Ref(Mutability::Mut,t)) if t==model) && output == Ty::UNIT;
+        let valid = match kind.as_str() {
+            "text" => reads && is_text(output),
+            "error" => {
+                reads
+                    && matches!(output.kind(),TyKind::Adt(id,[t]) if id.name.as_str()=="Option" && is_text(*t))
+            }
+            "disabled" | "when" | "checked" => reads && output == Ty::BOOL,
+            "toggle" => writes && params.next() == Some(Ty::BOOL),
+            "edit" => writes && params.next().is_some_and(|t| stdlib::named(t, "String")),
+            "click" | "submit" => writes,
+            _ => false,
+        };
+        if !valid || params.next().is_some() {
+            return Err(format!(
+                "{name} has the wrong signature for {kind} on {model}"
+            ));
+        }
+    }
+    Ok(())
+}
 
 pub fn counter(source: &str) -> Result<String, String> {
     let parsed = flux_syntax::parse_source_file(source);

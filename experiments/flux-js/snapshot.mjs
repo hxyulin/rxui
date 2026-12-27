@@ -36,6 +36,12 @@ async function snapshot(page) {
     const html = await page.evaluate(() => {
         const doc = document.documentElement.cloneNode(true);
         doc.querySelector("script").remove();
+        // The capture can contain expanded groups that start out closed.
+        if (doc.querySelector("[data-bind]")) doc.querySelector(".rx-root").hidden = true;
+        for (const el of doc.querySelectorAll("[data-bind]")) {
+            if (el.dataset.rx === "label") el.textContent = "";
+            if (el.dataset.rx === "input") el.removeAttribute("value");
+        }
         return "<!doctype html>" + doc.outerHTML;
     });
     assert(!html.includes("<script"), "expected a static WebDom snapshot");
@@ -44,6 +50,26 @@ async function snapshot(page) {
 
 function inline(html, js, templates = "") {
     return html.replace("</body>", () => `${templates}<script type="module">${js}</script></body>`);
+}
+
+async function errorTemplate(page) {
+    return page.evaluate(() => {
+        const template = document.createElement("template");
+        template.id = "error";
+        for (const input of document.querySelectorAll("[data-rx=input]")) {
+            const message = input.nextElementSibling.querySelector('[aria-live="polite"]')?.cloneNode(true);
+            if (!message) continue;
+            message.textContent = "";
+            const line = input.style.getPropertyValue("--rx-line");
+            const first = template.content.firstElementChild;
+            if (first && (!first.isEqualNode(message) || line !== template.dataset.line))
+                throw new Error("expected a shared error presentation");
+            template.dataset.line = line;
+            template.content.replaceChildren(message);
+        }
+        if (!template.content.firstElementChild) throw new Error("no visible error to capture");
+        return template.outerHTML;
+    });
 }
 
 export async function buildCounter(page, dir) {
@@ -84,23 +110,7 @@ export async function buildForm(page, dir, source, sample, echo) {
     assert(labels.includes(echo) && sample[echo], "missing example for dialog");
     const submit = page.getByRole("button");
     await submit.click();
-    const error = await page.evaluate(() => {
-        const template = document.createElement("template");
-        template.id = "error";
-        for (const input of document.querySelectorAll("[data-rx=input]")) {
-            const message = input.nextElementSibling.querySelector('[aria-live="polite"]')?.cloneNode(true);
-            if (!message) continue;
-            message.textContent = "";
-            const line = input.style.getPropertyValue("--rx-line");
-            const first = template.content.firstElementChild;
-            if (first && (!first.isEqualNode(message) || line !== template.dataset.line))
-                throw new Error("expected a shared error presentation");
-            template.dataset.line = line;
-            template.content.replaceChildren(message);
-        }
-        if (!template.content.firstElementChild) throw new Error("no empty-field error to capture");
-        return template.outerHTML;
-    });
+    const error = await errorTemplate(page);
 
     const bindings = [];
     for (const label of labels) {
@@ -139,4 +149,75 @@ export async function buildForm(page, dir, source, sample, echo) {
         form([${bindings.join(",")}], ${labels.indexOf(echo)});`,
     );
     return inline(html, js, error + success);
+}
+
+// Each locator names a node in the rendered layout. The builder resolves it
+// once and emits only function references. No selectors or sample data ship.
+export async function buildReactive(page, dir, source, { init, bindings, showErrors }) {
+    const spec = [["init", init], ...bindings.flatMap(([, props]) => Object.entries(props))];
+    actions(dir, "--view", source, JSON.stringify(spec));
+    const reference = name => {
+        assert(/^[A-Za-z_][A-Za-z_0-9]*$/.test(name), "invalid model export " + name);
+        return "model." + name;
+    };
+    const entries = [];
+    for (const [locator, props] of bindings) {
+        const kinds = Object.keys(props);
+        assert(kinds.length, "empty binding");
+        assert.equal(await locator.count(), 1, "expected one node for " + locator);
+        await locator.evaluate(
+            (el, { id, kinds }) => {
+                const type = el.dataset.rx;
+                if (el.hasAttribute("data-bind") || !el.closest(".rx-root"))
+                    throw new Error("bad binding target");
+                if (kinds.includes("when") && (type !== "group" || !el.childElementCount))
+                    throw new Error("show each conditional group before capture");
+                if (kinds.includes("disabled") && !el.disabled)
+                    throw new Error("capture the disabled style");
+                for (const kind of kinds) {
+                    if (["edit", "error", "submit"].includes(kind) && type !== "input")
+                        throw new Error("expected an input");
+                    if (kind === "click" && type !== "button") throw new Error("expected a button");
+                    if (kind === "text" && !["input", "label", "button"].includes(type))
+                        throw new Error("expected text");
+                }
+                if (kinds.includes("edit") && !kinds.includes("text"))
+                    throw new Error("missing input reader");
+                if (kinds.includes("checked") || kinds.includes("toggle")) {
+                    if (
+                        !kinds.includes("checked") ||
+                        !kinds.includes("toggle") ||
+                        !["checkbox", "switch"].includes(type)
+                    )
+                        throw new Error("expected a checkbox or switch with a reader and writer");
+                }
+                if (
+                    kinds.includes("error") &&
+                    (el.nextElementSibling?.dataset.rx !== "group" ||
+                        el.getAttribute("aria-invalid") === "true")
+                )
+                    throw new Error("capture fields without errors");
+                el.dataset.bind = id;
+            },
+            { id: entries.length, kinds },
+        );
+        entries.push("{" + kinds.map(k => k + ":" + reference(props[k])).join(",") + "}");
+    }
+
+    const html = await snapshot(page);
+    let error = "";
+    if (bindings.some(([, b]) => b.error)) {
+        assert(showErrors, "showErrors must reveal a field error for capture");
+        await showErrors();
+        error = await errorTemplate(page);
+    }
+    const runtime = JSON.stringify(join(import.meta.dirname, "reactive.mjs"));
+    const js = bundle(
+        dir,
+        `
+        import * as model from "./actions.mjs";
+        import {mount} from ${runtime};
+        mount(${reference(init)}(), [${entries.join(",")}]);`,
+    );
+    return inline(html, js, error);
 }
