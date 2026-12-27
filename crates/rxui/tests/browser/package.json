@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "pretest": "npm ci --ignore-scripts --no-audit --no-fund && playwright-core install --no-shell chromium",
-    "test": "node check.mjs"
+    "test": "node check.mjs",
+    "test:flux": "node --test ../../../../experiments/flux-js/*.test.mjs && node ../../../../experiments/flux-js/compare.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.66.1"

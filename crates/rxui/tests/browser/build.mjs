@@ -45,7 +45,7 @@ export function compile(examples, features, profile, name) {
       "--root", tools);
     bindgen = join(tools, "bin/wasm-bindgen");
   }
-  const out = join(target, name);
+  const out = resolve(target, name);
   const strip = profile === "web-small" ? ["--remove-name-section", "--remove-producers-section"] : [];
   for (const example of examples) {
     run(bindgen, "--target", "web", "--no-typescript", ...strip, "--out-dir", out,

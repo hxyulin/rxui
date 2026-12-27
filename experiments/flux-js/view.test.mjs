@@ -75,16 +75,18 @@ test("keyed parts rebind replacements and dispose nested readers", async t => {
                         part.node("group", "");
                         part.each(m.list, {
                             key: item => item.id,
-                            parts: [
-                                (_, item, row) => {
-                                    row.node("button", "");
-                                    row.read("text", s => {
-                                        reads++;
-                                        return item.name + s.edits;
-                                    });
-                                    row.event("click", s => {
-                                        s.edits++;
-                                    });
+                            steps: [
+                                {
+                                    part: (_, item, row) => {
+                                        row.node("button", "");
+                                        row.read("text", s => {
+                                            reads++;
+                                            return item.name + s.edits;
+                                        });
+                                        row.event("click", s => {
+                                            s.edits++;
+                                        });
+                                    },
                                 },
                             ],
                         });
@@ -108,4 +110,60 @@ test("keyed parts rebind replacements and dispose nested readers", async t => {
         "data:text/javascript;base64," + js.toString("base64"),
     );
     assert.deepEqual(result, ["new0", "new1", false, 1, 4]);
+});
+
+test("a virtual list keeps one window of rows through scrolling, selection and filtering", async t => {
+    const browser = await chromium.launch({ channel: "chromium", args: ["--disable-gpu"] });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ offline: true });
+    await page.setContent('<main class="rx-root"></main>');
+    const js = execFileSync("bun", ["build", join(import.meta.dirname, "app.mjs"), "--target=browser"]);
+    await page.evaluate(
+        async url => {
+            const { mountApp } = await import(url);
+            const model = {
+                tasks: { value: Array.from({ length: 10000 }, (_, i) => ({ id: i + 1 })) },
+                selected: { value: null },
+            };
+            mountApp(
+                model,
+                (v, ui) => {
+                    ui.node("button", "Filter");
+                    ui.event("click", m => {
+                        m.tasks.value = m.tasks.value.slice(-2);
+                    });
+                    ui.node("list", "");
+                    ui.number("item-height", 20);
+                    ui.each(v.tasks, {
+                        key: item => item.id,
+                        steps: [
+                            { op: "label", value: "" },
+                            { op: "text", read: (_, item) => String(item.id) },
+                        ],
+                    });
+                    ui.select(v.selected);
+                },
+                { button: [""], scroll: ["display:block;height:100px;overflow:auto"], label: [""] },
+            );
+        },
+        "data:text/javascript;base64," + js.toString("base64"),
+    );
+    const rows = page.getByRole("listitem");
+    const list = page.getByRole("list");
+    assert.equal(await rows.first().getAttribute("aria-setsize"), "10000");
+    assert((await rows.count()) <= 7);
+    await rows.first().click();
+    for (let i = 0; i < 9; i++) await list.press("ArrowDown");
+    await page.locator('[aria-current=true][aria-posinset="10"]').waitFor();
+    assert((await rows.count()) <= 7);
+    await list.evaluate(el => {
+        el.scrollTop = el.scrollHeight;
+    });
+    await page.locator('[aria-posinset="10000"]').waitFor();
+    assert.equal(await rows.last().textContent(), "10000");
+    assert((await rows.count()) <= 7);
+    await page.getByRole("button").click();
+    assert.deepEqual(await rows.allTextContents(), ["9999", "10000"]);
+    assert.equal(await rows.first().getAttribute("aria-setsize"), "2");
+    assert.equal(await list.evaluate(el => el.scrollTop), 0);
 });

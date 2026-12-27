@@ -1,11 +1,8 @@
 # Rust views and models as JavaScript
 
-The [task board](../../crates/rxui/examples/board.rs) and
-[counter](../../crates/rxui/examples/counter.rs) compile directly from
-their RXUI views. The [guest list](../../crates/rxui/examples/guest_list.rs)
-and [sign-up form](../../crates/rxui/examples/sign_up.rs) use the earlier
-snapshot adapters. Each produces one offline HTML file. The examples keep
-data in memory and run with WebAssembly disabled.
+The same compiler builds six unchanged RXUI examples into standalone HTML.
+It compiles the Rust view and its callbacks. The finished pages keep their
+data in memory and work offline without WebAssembly.
 
 This experiment pins [Flux](https://github.com/hxyulin/flux-lang) at
 `fd043b23`. Building the separate Cargo workspace requires read access to that
@@ -17,85 +14,106 @@ Follow the [browser setup](../../docs/web.md#try-the-examples) and put Bun on
 PATH. From the RXUI root run
 
 ```sh
-node experiments/flux-js/compare.mjs
+npm run test:flux --prefix crates/rxui/tests/browser
 ```
 
-Open `board-view.html`, `view.html`, `guest_list-flux.html`, `sign_up-flux.html`
-or `flux.html` in `target/rxui-flux-js/` directly. The default command
-requires no Binaryen tools. Add `--optimize` to
-use `wasm-opt` and Bun for the WebDom comparison files. This does not change
-how Flux compiles the handlers.
+This runs the host tests and [browser comparison](compare.mjs). Add
+`-- --optimize` to use `wasm-opt` and Bun on the WebDom comparison files.
+Flux always minifies its output with Bun. For a focused comparison, run
+`node experiments/flux-js/compare.mjs tasks scratchpad`.
 
-| Page | Raw bytes | gzip bytes | Brotli bytes |
-| --- | ---: | ---: | ---: |
-| Counter, optimized WebDom | 107,288 | 46,277 | 39,933 |
-| Counter, compiled view | 18,735 | 6,238 | 5,510 |
-| Counter, snapshot | 7,254 | 2,208 | 1,807 |
-| Sign-up, optimized WebDom | 165,535 | 68,420 | 58,644 |
-| Sign-up, Flux | 17,792 | 5,046 | 4,377 |
-| Guest list, optimized WebDom | 239,963 | 100,019 | 84,479 |
-| Guest list, Flux | 27,392 | 7,661 | 6,693 |
-| Task board, optimized WebDom | 202,695 | 85,102 | 72,317 |
-| Task board, compiled view | 28,629 | 9,012 | 7,945 |
+Open any of these direct builds in `target/rxui-flux-js/`. The sizes are
+Brotli bytes for all files requested, compressed separately.
 
-The totals include all files requested, compressed separately. Measurements used
-Rust 1.100.1, wasm-bindgen 0.2.130, wasm-opt 133, Bun 1.5.0 and Node 26.15.1.
-The two counter builds show the cost of flexibility. Compiling the view
-ships a small DOM builder and reactive runtime. The specialized snapshot
-already contains the counter's markup and needs only the actions.
+| Example | Offline page | Flux | Optimized WebDom |
+| --- | --- | ---: | ---: |
+| [Counter](../../crates/rxui/examples/counter.rs) | `view.html` | 4,850 | 39,933 |
+| [Sign-up](../../crates/rxui/examples/sign_up.rs) | `sign_up-view.html` | 8,231 | 58,644 |
+| [Scratchpad](../../crates/rxui/examples/scratchpad.rs) | `scratchpad-view.html` | 8,933 | 58,853 |
+| [Board](../../crates/rxui/examples/board.rs) | `board-view.html` | 8,599 | 72,317 |
+| [Tasks](../../crates/rxui/examples/tasks.rs) | `tasks-view.html` | 9,144 | 70,562 |
+| [Guest List](../../crates/rxui/examples/guest_list.rs) | `guest_list-view.html` | 10,847 | 84,479 |
 
-[The browser test](compare.mjs) opens each generated file with networking
-and WebAssembly disabled. It compares screenshots, accessibility snapshots,
-focus, input values, selections and validation attributes with the live WebDom
-page. The eight counter states cover clicks, keyboard use and resizing. The
-17 form states include rejected edits, age boundaries, overflow, Unicode
-whitespace, composition, repeated submission, literal markup in the name,
-Escape and focus restoration.
+Measurements used Rust 1.100.1, wasm-bindgen 0.2.130, wasm-opt 133, Bun 1.5.0
+and Node 26.15.1. The specialized snapshots are smaller where the markup
+can be fixed at build time. Counter used 1,807 bytes, Sign-up 4,349
+and Guest List 6,710. These adapters remain separate from the direct builds.
+
+Compared with the two-view compiler at `0f407f63`, the direct Counter page
+shrank by 660 Brotli bytes and Board grew by 654. The row host now supports
+reusable controls and selection as well as nested collections. For large
+views, reusing a builder in a loop still makes a substantial difference.
+In a synthetic 1,024-button test, the loop took 5,454 Brotli bytes. Spelling
+out all the handlers separately took 47,787. These are transfer sizes.
+The comparison does not measure runtime speed.
+
+The comparison opens the generated files in Chromium with networking and
+WebAssembly disabled. Across 77 direct-build states it checks screenshots,
+accessibility trees, focus, input values, selections and validation attributes
+against WebDom. The same exercises cover another 50 snapshot states.
+The Tasks checks include dialog focus, IME composition, filtering and keyboard
+selection. Scratchpad exercises undo, redo, UTF-8 upload errors and downloaded
+file contents. A separate list test scrolls through 10,000 items with up to
+seven rows mounted at once.
 
 ## Compile a view
 
-Pass the source file, view type, zero-argument constructor and output path
-to [the builder](build-app.mjs). From the RXUI root run
+Pass a source path, view type, zero-argument constructor and output path.
+Use a trusted source tree. The [loader](src/source.rs) follows module paths,
+including explicit `#[path]` attributes.
 
 ```sh
-node experiments/flux-js/build-app.mjs crates/rxui/examples/board.rs Board new board.html
-node experiments/flux-js/build-app.mjs crates/rxui/examples/counter.rs Counter default counter.html
+cargo run -p rxui-cli -- web --flux crates/rxui/examples/tasks.rs Tasks new tasks.html
+cargo run -p rxui-cli -- web --flux crates/rxui/examples/counter.rs Counter default counter.html
+```
+
+An installed CLI can find the [builder](build-app.mjs) through `RXUI_SOURCE`,
+set to the checkout root. The builder can also run directly with Node.
+
+```sh
+node experiments/flux-js/build-app.mjs crates/rxui/examples/guest_list.rs GuestList new guests.html
 ```
 
 Flux's `--app` mode compiles the constructor, `View::build`, helpers and
-callbacks together. It skips the platform `main` functions, top-level
-`#[test]` functions and RXUI imports. It checks the rest against a small
-[RXUI API](ui.rs). Keep the view in one source file. Check it with ordinary
-RXUI too, since this adapter does not enforce the full set of element types.
+callbacks together. It selects the browser configuration with
+`target_arch = "wasm32"` and `feature = "dom"`, resolves local modules and
+expands local `macro_rules!` macros. It replaces platform entry points and
+RXUI imports, and skips tests. A type error in a module reports its source
+file, line and column. Check the application with ordinary RXUI too.
+The small [builder API](ui.rs) accepts fewer controls and enforces fewer
+element type constraints than the library.
 
 Chromium runs a [control catalogue](../../crates/rxui/tests/browser/flux_controls.rs)
-in WebDom to collect default styles. Only this build step needs WebAssembly.
-The application itself needs no WebDom capture, binding manifest or sample rows.
-The [browser host](app.mjs) builds its DOM from the compiled Rust module.
-It shares WebDom's element, text, layout, input and row helpers.
+in WebDom to collect default styles. Only the build step needs WebAssembly.
+The application needs no captured view or binding manifest. The [browser
+host](app.mjs) shares WebDom's element, layout, input, dialog, file and row
+helpers. The compiler shares identical function bodies, forwards single-use
+temporaries and tells the bundler which control families the view can reach.
 
-- Use rows, columns, stacks, scrolling, spacers, labels, buttons and text inputs.
-  Closures can capture values from helpers, branches and loops. Keep live
-  `Value` handles in the view model. Clones share a slot.
-- `build` runs once. Use `text`, `part` or `when` for changes after startup.
-  A part replaces its children when its reads change. Hiding a branch disposes
-  its readers. Changing the truth value of a condition mounts or removes it.
-- Use `each_by` with a `Value<Vec<T>>` and `rows.part` to nest collections.
-  Use stable string or integer keys that are unique within each list.
-  The row callback receives the item fields directly. Reordering moves the
-  existing row. Replacing an item under the same key refreshes its callbacks.
-  Moving between lists creates a new row in the destination.
-
-The ten board states cover empty lists, editing, Unicode, literal markup,
-moving tasks, reordering projects, removing siblings, clearing, repopulating
-and resizing. The comparison also checks surviving DOM nodes and detached
-buttons. Both counter builds run the same eight states.
-
-This is a subset of RXUI. It lacks the full `Cx` and `Row` APIs, virtual
-lists, custom painters, arbitrary controls and external crate loading.
-Use WebDom for applications that need those features.
+- Use `Value` and derived readers for state, validation and control properties.
+  Cloned values share a slot. `View::build` runs once. Changes update the
+  bindings that read the affected state. Removing a conditional group disposes
+  its bindings.
+- Implement `Control<V>::show` to build reusable controls with `ui.add`.
+  Use `ui.control` to give callbacks a local model. The sign-up form and
+  guest list show text input, validation and submission.
+- Use `each_by` with stable keys and `rows.part` to nest collections.
+  Reordering moves surviving rows. Replacing an item under the same key
+  refreshes its callbacks. The board exercises both operations.
+- Use `ListValue`, `derive_list`, `ui.list` and `Selection` for fixed-height
+  virtual lists. The [row host](rows.mjs) mounts the visible range plus
+  one spare row on either side. Deriving the filtered data can still visit
+  every item.
+- Scratchpad uses `Cx::pick_text_file` and `dom::download_text`. Other
+  platform services, general external crate loading, custom painters and the
+  full `Cx` and row APIs remain outside this target. Use WebDom for the
+  full browser application lifecycle. The optional Guest List `?capture`
+  entry point runs only in WebDom.
 
 ## Bind a reactive model
+
+The following sections describe the older snapshot adapters. Use them when
+a fixed page and a few exported actions are enough.
 
 The [guest list model](../../crates/rxui/examples/guest_list/model.rs) is
 ordinary Rust. The desktop and WebDom example uses `Value<Guests>` with
@@ -201,8 +219,8 @@ page substitutes the live value as text, so typed markup stays literal.
   the dialog. The runtime shares WebDom's composition, submit key, caret and
   dialog helpers.
 
-Use this adapter for the original sign-up pattern. Use the model bindings
-above for validation across fields or custom submit actions.
+Use this adapter for the original sign-up pattern. Both direct compilation and
+the model adapter support validation across fields and custom submit actions.
 
 ## Compile a Rust module
 
@@ -254,7 +272,7 @@ division by zero and signed division overflow throw a JavaScript
 `RangeError`. There is no Rust unwinder. Library calls with observable
 capacity, memory layout or pointer requirements are outside the adapter.
 The compiler rejects unsafe code, raw pointers, custom destructors, arbitrary
-trait objects, async functions, nested options, `RefCell`, atomics and unsupported
+trait objects, async functions, nested options, construction of `RefCell`, atomics and unsupported
 library calls. Mutable subslices use fixed-length views. Indexed writes
 reach the source array, including writes through a nested slice pattern.
 
@@ -283,11 +301,11 @@ cargo test --release --locked emitted_files_print_what_rustc_builds_print -- --i
 
 At `fd043b23`, the previous emitter handled 220 of 2,947 isolated functions
 and 2 of 1,367 complete files. The current emitter handles **593 isolated
-functions and 373 complete files**. The isolated count excludes `main`.
+functions and 380 complete files**. The isolated count excludes `main`.
 Extracting a function can remove required declarations. Flux reported
 diagnostics for 1,520 of the isolated inputs.
 
-Of the 373 complete files, 371 built with rustc. All 371 matched JavaScript
+Of the 380 complete files, 378 built with rustc. All 378 matched JavaScript
 on standard output and whether the process succeeded. The two other files,
 `str_ascii_owned.rs` and `unicode_properties.rs`, count only toward emission.
 The test does not compare stderr or require identical error messages.

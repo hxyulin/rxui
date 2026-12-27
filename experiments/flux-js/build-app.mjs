@@ -1,5 +1,5 @@
 // Build a standalone HTML file from a single RXUI view.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -37,11 +37,15 @@ export async function controls(browser, folder, origin) {
     }
 }
 
-async function main(source, type, constructor, output) {
-    if (!output) throw new Error("expected FILE.rs TYPE CONSTRUCTOR OUTPUT.html");
-    const folder = compile(["flux_controls"], "dom", "web-small", "rxui-flux-js");
+async function main(source, type, constructor, output, ...extra) {
+    if (!output || extra.length || !source.endsWith(".rs") || !output.endsWith(".html"))
+        throw new Error("expected FILE.rs TYPE CONSTRUCTOR OUTPUT.html");
+    const existing = lstatSync(output, { throwIfNoEntry: false });
+    if (existing && (!existing.isFile() || existing.nlink > 1))
+        throw new Error("expected a regular HTML output file");
     const dir = mkdtempSync(join(process.env.RAMTMP || tmpdir(), "flux-js-"));
     try {
+        const folder = compile(["flux_controls"], "dom", "web-small", join(dir, "controls"));
         const browser = await launch();
         try {
             const host = await serve(folder);
@@ -60,4 +64,7 @@ async function main(source, type, constructor, output) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
-    await main(...process.argv.slice(2));
+    await main(...process.argv.slice(2)).catch(error => {
+        if (error.status == null) console.error("flux-js: " + error.message);
+        process.exitCode = 1;
+    });

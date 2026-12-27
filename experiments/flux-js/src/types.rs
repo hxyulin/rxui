@@ -25,7 +25,7 @@ use flux_ty::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     fmt::Write,
 };
 
@@ -75,6 +75,8 @@ const LIBRARY: &[(&str, &str)] = &[
     ("alloc::boxed::Box", "Box"),
     ("alloc::rc::Rc", "Rc"),
     ("core::cell::Cell", "Cell"),
+    ("core::cell::RefCell", "RefCell"),
+    ("core::cell::RefMut", "RefMut"),
     ("core::ops::range::Range", "Range"),
     ("core::ops::range::RangeInclusive", "RangeInclusive"),
     ("core::ops::range::RangeFrom", "RangeFrom"),
@@ -142,7 +144,7 @@ const LIBRARY: &[(&str, &str)] = &[
 #[derive(Default)]
 struct State {
     names: HashMap<Instance, String>,
-    queue: Vec<(Instance, String)>,
+    queue: VecDeque<(Instance, String)>,
     helpers: BTreeSet<&'static str>,
     library: HashMap<StructId, Option<&'static str>>,
     supported: HashMap<Ty, bool>,
@@ -157,6 +159,7 @@ pub struct Program<'a> {
     probe: Body,
     /// Whether the function being compiled formats with options.
     pub options: Cell<bool>,
+    pub app: bool,
     state: RefCell<State>,
 }
 
@@ -271,6 +274,7 @@ impl<'a> Program<'a> {
             fn_spans: Default::default(),
         };
         Self {
+            app: false,
             hir,
             sigs,
             mir,
@@ -390,6 +394,7 @@ impl<'a> Program<'a> {
                     ("Box", [item, ..]) if global(1) => Kind::Same(*item),
                     ("Rc", [item, ..]) if global(1) => Kind::Rc(*item),
                     ("Cell", [item]) => Kind::Cell(*item),
+                    ("RefCell" | "RefMut", [_]) if self.app => Kind::Library(tag),
                     (
                         "Range" | "RangeInclusive" | "RangeFrom" | "RangeTo" | "RangeToInclusive"
                         | "RangeFull",
@@ -573,13 +578,16 @@ impl<'a> Program<'a> {
             format!("g{}", state.names.len())
         };
         state.names.insert(instance, name.clone());
-        state.queue.push((instance, name.clone()));
+        state.queue.push_back((instance, name.clone()));
         name
     }
 
     pub fn next_queued(&self) -> Option<(Instance, String)> {
-        let mut state = self.state.borrow_mut();
-        (!state.queue.is_empty()).then(|| state.queue.remove(0))
+        self.state.borrow_mut().queue.pop_front()
+    }
+
+    pub fn share(&self, instance: Instance, name: &str) {
+        self.state.borrow_mut().names.insert(instance, name.into());
     }
 
     /// The body of an instance with concrete types.
@@ -1313,9 +1321,22 @@ impl<'a> Program<'a> {
             return true;
         }
         match self.kind(ty) {
+            // A view can carry an empty optional capture handle. Construction
+            // of a RefCell still has no lowering and fails at compile time.
+            Kind::Option(t) if self.app && self.kind(t) == Kind::Library("RefCell") => true,
             Kind::Iter(..) | Kind::Library(_) | Kind::Unsupported => false,
             Kind::Function => !reactive && matches!(ty.kind(), TyKind::FnPtr(_)),
-            Kind::Cell(_) | Kind::Rc(_) if reactive => false,
+            Kind::Cell(_) if reactive => false,
+            Kind::Rc(_) if reactive && !self.app => false,
+            Kind::Record(id)
+                if self.app
+                    && self.hir.items.structs[id].name.as_str() == "Derived"
+                    && self.hir.items.modules[self.hir.items.structs[id].loc.module]
+                        .parent
+                        .is_none() =>
+            {
+                matches!(ty.kind(),TyKind::Adt(_, [t]) if self.boundary(*t, seen, reactive))
+            }
             Kind::Ref(m, t) if reactive => m == Mutability::Not && t == Ty::STR,
             Kind::Tuple(types) => types.iter().all(|&t| self.boundary(t, seen, reactive)),
             Kind::Record(id) | Kind::Enum(id) => self

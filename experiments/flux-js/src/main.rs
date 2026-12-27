@@ -1,6 +1,7 @@
 //! A small JavaScript target for Flux's typed, initialization-checked MIR.
 mod bindings;
 mod js;
+mod source;
 mod stdlib;
 mod types;
 
@@ -35,7 +36,9 @@ fn run() -> Result<String, String> {
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
     let source = match args.as_slice() {
         [flag, path, view, constructor] if flag == "--app" => {
-            return application(&read(path)?, view, constructor);
+            let path = std::path::Path::new(path);
+            let input = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            return app_in(&input, path, view, constructor);
         }
         [flag, path, spec] if flag == "--view" => {
             let bindings: Vec<[String; 2]> =
@@ -61,7 +64,17 @@ fn run() -> Result<String, String> {
 
 /// Compile the builder and callbacks together. Skip platform entry points,
 /// RXUI imports and native tests. Flux checks the remaining items.
+#[cfg(test)]
 fn application(source: &str, view: &str, constructor: &str) -> Result<String, String> {
+    app_in(source, std::path::Path::new("view.rs"), view, constructor)
+}
+
+fn app_in(
+    source: &str,
+    path: &std::path::Path,
+    view: &str,
+    constructor: &str,
+) -> Result<String, String> {
     let identifier = |s: &str| {
         s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
@@ -69,31 +82,8 @@ fn application(source: &str, view: &str, constructor: &str) -> Result<String, St
     if !identifier(view) || !identifier(constructor) {
         return Err("expected a view type and a zero-argument constructor name".into());
     }
-    let syntax = flux_syntax::parse_source_file(source);
-    if let Some(error) = syntax.errors().first() {
-        return Err(format!("{error:?}"));
-    }
-    // Keep the input's byte offsets intact for diagnostics. Append the UI
-    // definitions after the user's code, so errors in it point into the file.
-    let mut program = source.to_owned();
-    for item in syntax.source_file().items() {
-        let text = item.syntax().text();
-        match item {
-            Item::Fn(f)
-                if f.name().is_some_and(|name| name.text() == "main")
-                    || f.syntax()
-                        .children()
-                        .filter_map(Attr::cast)
-                        .any(|a| a.syntax().text() == "#[test]") => {}
-            Item::Use(_) if text.trim_start().starts_with("use rxui::") => {}
-            _ => continue,
-        }
-        let range = item.syntax().raw_range();
-        program.replace_range(
-            range.start() as usize..range.end() as usize,
-            &" ".repeat(text.len()),
-        );
-    }
+    let sources = source::Sources::prepare(source, path)?;
+    let mut program = sources.text.clone();
     writeln!(program, "\n{}", include_str!("../ui.rs")).unwrap();
     writeln!(
         program,
@@ -105,11 +95,28 @@ fn application(source: &str, view: &str, constructor: &str) -> Result<String, St
         "pub fn rx_build(v: &{view}, ui: &mut Ui<'_, {view}>) {{ v.build(ui) }}"
     )
     .unwrap();
-    emit_program(&program, &[["init".into(), "rx_init".into()]], true)
+    emit_program(
+        &program,
+        &[["init".into(), "rx_init".into()]],
+        Some(&sources),
+    )
+    .map_err(|error| {
+        format!(
+            "building {view}::{constructor}() from {}: {error}",
+            path.display()
+        )
+    })
 }
 
-fn check(errors: &[Diagnostic]) -> Result<(), String> {
+fn check(errors: &[Diagnostic], sources: Option<&source::Sources>) -> Result<(), String> {
     if let Some(d) = errors.first() {
+        if let Some(sources) = sources {
+            return Err(format!(
+                "{}: {}",
+                sources.location(d.range.start() as usize),
+                d.message
+            ));
+        }
         return Err(format!("at {:?}: {}", d.range, d.message));
     }
     Ok(())
@@ -120,25 +127,31 @@ fn compile(source: &str) -> Result<String, String> {
 }
 
 fn emit(source: &str, bindings: &[[String; 2]]) -> Result<String, String> {
-    emit_program(source, bindings, false)
+    emit_program(source, bindings, None)
 }
 
-fn emit_program(source: &str, bindings: &[[String; 2]], app: bool) -> Result<String, String> {
+fn emit_program(
+    source: &str,
+    bindings: &[[String; 2]],
+    sources: Option<&source::Sources>,
+) -> Result<String, String> {
+    let app = sources.is_some();
     let parsed = flux_syntax::parse_source_file(source);
     if let Some(error) = parsed.errors().first() {
         return Err(format!("{error:?}"));
     }
-    check_syntax(&parsed)?;
+    check_syntax(&parsed, app)?;
     let (db, _, hir) = flux_hir::lower_text("input.rs", source);
-    check(&db.syntax_errors())?;
-    check(&hir.diagnostics)?;
+    check(&db.syntax_errors(), sources)?;
+    check(&hir.diagnostics, sources)?;
     let typed = flux_mir::check_file(&hir);
-    check(&typed.diagnostics)?;
+    check(&typed.diagnostics, sources)?;
     let mir = flux_mir::build_file(&hir, &typed);
-    check(&mir.diagnostics)?;
+    check(&mir.diagnostics, sources)?;
     check_items(&hir)?;
 
-    let program = types::Program::new(&hir, &typed.sigs, &mir);
+    let mut program = types::Program::new(&hir, &typed.sigs, &mir);
+    program.app = app;
     let top = |id: FunctionId| {
         let module = &hir.items.modules[hir.items.functions[id].loc.module];
         hir.items.functions[id].owner.is_none()
@@ -183,6 +196,7 @@ fn emit_program(source: &str, bindings: &[[String; 2]], app: bool) -> Result<Str
     }
 
     let mut js = String::new();
+    let mut entries = Vec::new();
     // Generic functions are compiled where a call gives them types.
     for id in functions {
         let f = &hir.items.functions[id];
@@ -207,33 +221,78 @@ fn emit_program(source: &str, bindings: &[[String; 2]], app: bool) -> Result<Str
                 return Err(format!("in {name}: unsupported type {ty} in an export"));
             }
         }
-        writeln!(js, "export{{{} as {name}}};", program.name(instance(id))).unwrap();
-    }
-    while let Some((instance, symbol)) = program.next_queued() {
-        let f = &hir.items.functions[instance.function];
-        // Only the injected UI prelude has these host functions. Ordinary
-        // model code with the same names must keep its own implementations.
-        if app && top(instance.function) {
-            let body = match f.name.as_str() {
-                "rx_share" => Some("(slot){return slot}"),
-                "rx_same" => Some("(a,b){return a===b}"),
-                _ => None,
-            };
-            if let Some(body) = body {
-                writeln!(js, "function {symbol}{body}").unwrap();
-                continue;
-            }
+        let symbol = program.name(instance(id));
+        if app {
+            entries.push(format!("{name}:{symbol}"));
+        } else {
+            writeln!(js, "export{{{symbol} as {name}}};").unwrap();
         }
-        let exported =
-            instance.args.is_empty() && top(instance.function) && public(instance.function);
-        js::Emitter::new(&program, instance)
-            .and_then(|emitter| emitter.function(&mut js, &symbol, exported))
-            .map_err(|e| format!("in {}: {e}", hir.items.function_path(f)))?;
+    }
+    let render =
+        |instance: flux_ty::Instance, symbol: &str, out: &mut String| -> Result<(), String> {
+            let f = &hir.items.functions[instance.function];
+            if app && top(instance.function) {
+                let body = match f.name.as_str() {
+                    "rx_share" => Some("(slot){return observe(slot)}"),
+                    "rx_download" => Some("(name,text){download(name,text)}"),
+                    "rx_control" => Some("(ui,value){return ui.child(observe(value))}"),
+                    "rx_same" => Some("(a,b){return a===b}"),
+                    _ => None,
+                };
+                if let Some(body) = body {
+                    writeln!(out, "function {symbol}{body}").unwrap();
+                    return Ok(());
+                }
+            }
+            let exported =
+                instance.args.is_empty() && top(instance.function) && public(instance.function);
+            js::Emitter::new(&program, instance)
+                .and_then(|emitter| emitter.function(out, symbol, exported))
+                .map_err(|e| format!("in {}: {e}", hir.items.function_path(f)))
+        };
+    // Generic builders often specialize to identical JavaScript for many
+    // different closures. Compare exact bodies and re-emit against canonical
+    // symbols so literals and user properties are never rewritten.
+    let mut bodies = std::collections::HashMap::<String, String>::new();
+    let mut unique = Vec::new();
+    let mut shared = false;
+    let mut features = std::collections::BTreeSet::new();
+    while let Some((instance, symbol)) = program.next_queued() {
+        let start = js.len();
+        render(instance, &symbol, &mut js)?;
+        if app {
+            // The bundler can prune a control if its builder is unreachable.
+            // A same-named user function only retains an extra feature.
+            features.insert(hir.items.functions[instance.function].name.as_str());
+            if !top(instance.function) {
+                let body = &js[start + "function ".len() + symbol.len()..];
+                if let Some(other) = bodies.get(body) {
+                    program.share(instance, other);
+                    shared = true;
+                    continue;
+                }
+                bodies.insert(body.to_owned(), symbol.clone());
+            }
+            unique.push((instance, symbol));
+        }
     }
     if js.is_empty() {
         return Err("no functions in input".into());
     }
+    if shared {
+        js.clear();
+        for (instance, symbol) in unique {
+            render(instance, &symbol, &mut js)?;
+        }
+    }
     js.push_str(&stdlib::helpers(&program.helpers()));
+    if app {
+        let flags = serde_json::to_string(&features).map_err(|e| e.to_string())?;
+        return Ok(format!(
+            "// rxui {flags}\nexport function rx_create(observe=x=>x,download){{\n{js}return {{{}}}}}\nexport const {{rx_init,rx_build}}=rx_create();\n",
+            entries.join(",")
+        ));
+    }
     Ok(js)
 }
 
@@ -263,7 +322,7 @@ const ATTRIBUTES: &[&str] = &[
     "warn",
 ];
 
-fn check_syntax(parsed: &flux_syntax::Parse) -> Result<(), String> {
+fn check_syntax(parsed: &flux_syntax::Parse, app: bool) -> Result<(), String> {
     let root = parsed.root();
     if root.tokens().any(|t| t.kind() == SyntaxKind::UNSAFE_KW) {
         return Err("unsafe code".into());
@@ -280,14 +339,15 @@ fn check_syntax(parsed: &flux_syntax::Parse) -> Result<(), String> {
             let name = text
                 .split(|c: char| !c.is_alphanumeric() && c != '_')
                 .next();
-            if !name.is_some_and(|name| ATTRIBUTES.contains(&name)) {
+            if !name.is_some_and(|name| ATTRIBUTES.contains(&name) || app && name == "macro_use") {
                 return Err(format!("unsupported attribute {}", attr.syntax().text()));
             }
         }
         if matches!(
             Item::cast(node),
-            Some(Item::ExternBlock(_) | Item::ExternCrate(_) | Item::Module(_) | Item::Union(_))
-        ) {
+            Some(Item::ExternBlock(_) | Item::ExternCrate(_) | Item::Union(_))
+        ) || (!app && matches!(Item::cast(node), Some(Item::Module(_))))
+        {
             let text = node.text().lines().next().unwrap_or_default();
             return Err(format!("unsupported item {text}"));
         }

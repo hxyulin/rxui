@@ -8,6 +8,7 @@ import { chromium } from "playwright-core";
 import { inlineModule } from "../../web/standalone.mjs";
 import { compile, serve } from "./build.mjs";
 import { domPage, optimizeFiles, sizes } from "./bundle.mjs";
+import { scratchpad, tasks } from "./apps.mjs";
 import { parity } from "./parity.mjs";
 
 const picturesAt = process.argv.indexOf("--pictures");
@@ -298,93 +299,9 @@ async function check(name, page) {
         assert.equal(await page.locator("dialog[open]").count(), 1, "held submit leaves a new dialog open");
         await page.keyboard.press("Escape");
     } else if (name === "scratchpad") {
-        const body = field("Document");
-        const file = async (name, data) => {
-            const chooser = page.waitForEvent("filechooser");
-            await button("Open…").click();
-            const input = await chooser;
-            assert.equal(await input.element().getAttribute("accept"), "text/*,.txt,.md,.rs,.toml");
-            await input.setFiles(name ? { name, mimeType: "text/plain", buffer: Buffer.from(data) } : []);
-        };
-        const downloadIcon = await button("Save copy").evaluate(
-            el => getComputedStyle(el, "::before").maskImage,
-        );
-        assert.equal(decodeURIComponent(downloadIcon).split("<path ").length - 1, 3);
-        // Autofill and assistive input can arrive without a preceding beforeinput.
-        await body.evaluate(el => {
-            el.value = "initial";
-            el.dispatchEvent(new InputEvent("input", { bubbles: true }));
-        });
-        await text("1 line · 1 word").waitFor();
-        assert.equal(await body.evaluate(el => typeof el.before), "function");
-        await body.fill("One two");
-        await body.press("Enter");
-        await body.pressSequentially("Three");
-        await text("2 lines · 3 words").waitFor();
-        await body.press("Shift+ArrowLeft");
-        await body.press("Shift+ArrowLeft");
-        await body.press("x");
-        assert.equal(await body.inputValue(), "One two\nThrx");
-        await body.press("ControlOrMeta+z");
-        assert.equal(await body.inputValue(), "One two\nThree");
-        await body.press("ControlOrMeta+Shift+z");
-        assert.equal(await body.inputValue(), "One two\nThrx");
-        await file();
-        assert.equal(await body.inputValue(), "One two\nThrx");
-        assert.equal(await button("Discard and open").count(), 0);
-        await file("雪.txt", "猫 𠮷\r\n三\n");
-        await button("Cancel").click();
-        assert.equal(await body.inputValue(), "One two\nThrx");
-        await file("雪.txt", "\uFEFF猫 𠮷\r\n三\n");
-        await button("Discard and open").click();
-        await text("雪.txt").waitFor();
-        await text("3 lines · 3 words").waitFor();
-        assert.equal(await body.inputValue(), "猫 𠮷\n三\n");
-        await file("invalid.txt", [255, 255]);
-        await text("Could not read the file as UTF-8.").waitFor();
-        assert.equal(await body.inputValue(), "猫 𠮷\n三\n");
-        await body.fill("a\n\nHello 🌏\n");
-        const downloaded = page.waitForEvent("download");
-        await button("Save copy").click();
-        const copy = await downloaded;
-        assert.equal(copy.suggestedFilename(), "雪.txt");
-        assert.equal(readFileSync(await copy.path(), "utf8"), "a\n\nHello 🌏\n");
-        await copy.delete();
-        await incremental(page, body, button, file);
-        await page.setViewportSize({ width: 320, height: 420 });
-        assert(
-            await body.evaluate(
-                el => el.clientHeight > 270 && document.documentElement.scrollWidth === 320,
-            ),
-        );
+        await scratchpad(page, undefined, incremental);
     } else if (name === "tasks") {
-        const row = await text("Read").elementHandle();
-        await button("Done").click();
-        await text("0 open").waitFor();
-        assert(await row.evaluate(el => el.isConnected));
-        await button("Add…").click();
-        assert(await focused(page.getByPlaceholder("Name")));
-        assert.equal((await page.locator("dialog").boundingBox()).height, 96);
-        await page.keyboard.type("Buy milk");
-        await page.keyboard.press("Enter");
-        await text("Buy milk").waitFor();
-        await text("1 open").waitFor();
-        const search = page.getByPlaceholder("Search");
-        await search.evaluate(el => {
-            el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-            el.value = "Buy";
-            el.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
-        });
-        await text("Read").waitFor();
-        await search.evaluate(el =>
-            el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })),
-        );
-        await text("Read").waitFor({ state: "detached" });
-        await button("Done").click();
-        await text("0 open").waitFor();
-        await search.fill("");
-        await text("Read").waitFor();
-        assert.equal(await button("Reopen").count(), 3);
+        await tasks(page);
     } else {
         const grid = page.getByRole("checkbox", { name: "Grid" });
         assert.equal((await page.getByRole("switch").boundingBox()).width, 28);

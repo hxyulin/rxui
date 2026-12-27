@@ -1,0 +1,276 @@
+//! Prepare a browser application for Flux. Select the DOM items before
+//! resolving modules, so native-only dependencies need not be available.
+use flux_syntax::ast::{AstNode, Attr, Item, MacroExpr};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+use syn::{Expr, Lit, Meta, Token, punctuated::Punctuated};
+
+fn literal(value: &Meta) -> Result<String, String> {
+    if let Meta::NameValue(pair) = value
+        && let Expr::Lit(expr) = &pair.value
+        && let Lit::Str(s) = &expr.lit
+    {
+        return Ok(s.value());
+    }
+    Err("expected a string literal in a browser attribute".into())
+}
+fn enabled(meta: &Meta) -> Result<bool, String> {
+    let name = meta
+        .path()
+        .get_ident()
+        .ok_or("expected a cfg name")?
+        .to_string();
+    Ok(match meta {
+        Meta::List(list) => {
+            let entries = list
+                .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+                .map_err(|e| e.to_string())?;
+            let terms = entries.iter().map(enabled).collect::<Result<Vec<_>, _>>()?;
+            match name.as_str() {
+                "all" => terms.iter().all(|&v| v),
+                "any" => terms.iter().any(|&v| v),
+                "not" if terms.len() == 1 => !terms[0],
+                _ => return Err(format!("unsupported cfg predicate {name}")),
+            }
+        }
+        Meta::Path(_) => false,
+        Meta::NameValue(_) => {
+            let value = literal(meta)?;
+            matches!(
+                (name.as_str(), value.as_str()),
+                ("target_arch", "wasm32")
+                    | ("feature", "dom")
+                    | ("target_os" | "target_vendor", "unknown")
+                    | ("target_family", "wasm")
+                    | ("target_pointer_width", "32")
+                    | ("target_endian", "little")
+                    | ("panic", "abort")
+                    | ("target_env" | "target_abi", "")
+            )
+        }
+    })
+}
+
+fn attribute(a: Attr<'_>) -> Result<Option<Meta>, String> {
+    let raw = a
+        .syntax()
+        .text()
+        .trim_start_matches(['#', '[', ' '])
+        .trim_end_matches(']')
+        .trim();
+    let name = raw.split(|c: char| !c.is_alphanumeric() && c != '_').next();
+    if !matches!(name, Some("cfg" | "test" | "path")) {
+        return Ok(None);
+    }
+    syn::parse_str(raw)
+        .map(Some)
+        .map_err(|e| format!("invalid attribute {raw}: {e}"))
+}
+fn cfg(meta: &Meta) -> Result<bool, String> {
+    let Meta::List(list) = meta else {
+        return Err("expected cfg(predicate)".into());
+    };
+    enabled(&list.parse_args().map_err(|e| e.to_string())?)
+}
+
+struct File {
+    path: PathBuf,
+    input: String,
+}
+impl File {
+    fn location(&self, at: usize) -> String {
+        let before = &self.input[..self.input.floor_char_boundary(at)];
+        let line = before.bytes().filter(|b| *b == b'\n').count() + 1;
+        let column = before.rsplit('\n').next().unwrap().chars().count() + 1;
+        format!("{}:{line}:{column}", self.path.display())
+    }
+}
+
+// Keep byte offsets within each file. An origin is needed only where a
+// module or import changes length, even for very large generated views.
+#[derive(Default)]
+pub struct Sources {
+    pub text: String,
+    offsets: Vec<(usize, Rc<File>, usize)>,
+}
+impl Sources {
+    pub fn prepare(input: &str, path: &Path) -> Result<Self, String> {
+        let mut out = Self::default();
+        let file = Rc::new(File {
+            path: path.into(),
+            input: input.into(),
+        });
+        out.expand(
+            &file,
+            0,
+            input.len(),
+            path.parent().unwrap_or(Path::new(".")),
+            0,
+        )?;
+        Ok(out)
+    }
+    pub fn location(&self, at: usize) -> String {
+        if at >= self.text.len() {
+            return "RXUI view entry or builder API".into();
+        }
+        let (pos, file, offset) =
+            &self.offsets[self.offsets.partition_point(|(base, ..)| *base <= at) - 1];
+        file.location(at - pos + offset)
+    }
+
+    fn expand(
+        &mut self,
+        file: &Rc<File>,
+        offset: usize,
+        len: usize,
+        dir: &Path,
+        depth: usize,
+    ) -> Result<(), String> {
+        if depth > 32 {
+            return Err("nested or cyclic modules exceed 32 levels".into());
+        }
+        self.offsets.push((self.text.len(), file.clone(), offset));
+        let source = &file.input[offset..offset + len];
+        let parsed = flux_syntax::parse_source_file(source);
+        if let Some(error) = parsed.errors().first() {
+            return Err(format!(
+                "{}: {}",
+                file.location(offset + error.range.start() as usize),
+                error.message
+            ));
+        }
+        let mut cursor = 0;
+        for item in parsed.source_file().items() {
+            let node = item.syntax();
+            let r = node.raw_range();
+            let start = r.start() as usize;
+            let end = r.end() as usize;
+            self.text.push_str(&source[cursor..start]);
+            cursor = end;
+            let mut keep = true;
+            let mut path = None;
+            let mut text = node.text().to_owned();
+            for attr in node.children().filter_map(Attr::cast) {
+                let Some(meta) = attribute(attr)? else {
+                    continue;
+                };
+                if meta.path().is_ident("test") {
+                    keep = false;
+                } else if meta.path().is_ident("cfg") {
+                    keep &= cfg(&meta)?;
+                } else {
+                    path = Some(literal(&meta)?);
+                }
+                let a = attr.syntax();
+                let at = a.raw_range().start() as usize - start;
+                text.replace_range(at..at + a.text().len(), &" ".repeat(a.text().len()));
+            }
+            if let Item::Fn(f) = item
+                && depth == 0
+                && f.name().is_some_and(|name| name.text() == "main")
+            {
+                keep = false;
+            }
+            if !keep {
+                self.text.push_str(&" ".repeat(end - start));
+                continue;
+            }
+            if let Item::Use(_) = item
+                && text.trim_start().starts_with("use rxui::")
+            {
+                if depth > 0 {
+                    self.text.push_str("use crate::*;");
+                }
+            } else if let Item::Module(module) = item {
+                let name = module.name().ok_or("expected module name")?.text();
+                if let Some(items) = module.item_list() {
+                    let body = items.syntax();
+                    let at = body.raw_range().start() as usize - start;
+                    self.text.push_str(&text[..at + 1]);
+                    self.expand(
+                        file,
+                        offset + start + at + 1,
+                        body.text().len() - 2,
+                        &dir.join(name),
+                        depth + 1,
+                    )?;
+                    self.text.push_str(&text[at + body.text().len() - 1..]);
+                } else {
+                    let explicit = path.is_some();
+                    let path = if let Some(path) = path {
+                        dir.join(path)
+                    } else {
+                        let flat = dir.join(format!("{name}.rs"));
+                        let nested = dir.join(name).join("mod.rs");
+                        if flat.exists() && nested.exists() {
+                            return Err(format!("ambiguous module {name}"));
+                        }
+                        if nested.exists() { nested } else { flat }
+                    };
+                    let input = fs::read_to_string(&path)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                    let sub = if explicit || path.ends_with("mod.rs") {
+                        path.parent().unwrap().to_owned()
+                    } else {
+                        path.with_extension("")
+                    };
+                    let child = Rc::new(File { path, input });
+                    self.text
+                        .push_str(text.strip_suffix(';').ok_or("missing module semicolon")?);
+                    self.text.push_str("{\n");
+                    self.expand(&child, 0, child.input.len(), &sub, depth + 1)?;
+                    self.text.push_str("\n}");
+                }
+            } else {
+                // Fields, initializers, methods and statements may also be conditional.
+                for a in node.descendants().filter_map(Attr::cast) {
+                    let Some(meta) = attribute(a)? else { continue };
+                    if !meta.path().is_ident("cfg") {
+                        continue;
+                    }
+                    let yes = cfg(&meta)?;
+                    let a = a.syntax();
+                    let range = if yes {
+                        a.raw_range()
+                    } else {
+                        a.parent().ok_or("missing cfg target")?.raw_range()
+                    };
+                    let lo = range.start() as usize - start;
+                    let mut hi = range.end() as usize - start;
+                    if !yes && text[hi..].starts_with(',') {
+                        hi += 1;
+                    }
+                    text.replace_range(lo..hi, &" ".repeat(hi - lo));
+                }
+                for call in node.descendants().filter_map(MacroExpr::cast) {
+                    if call.path().is_none_or(|p| p.syntax().text() != "cfg") {
+                        continue;
+                    }
+                    let at = call.syntax().raw_range().start() as usize - start;
+                    let len = call.syntax().text().len();
+                    if text[at..at + len].trim().is_empty() {
+                        continue;
+                    }
+                    let args = call
+                        .token_tree()
+                        .ok_or("expected cfg!(predicate)")?
+                        .syntax()
+                        .text();
+                    let meta =
+                        syn::parse_str::<Meta>(&format!("cfg{args}")).map_err(|e| e.to_string())?;
+                    let value = cfg(&meta)?;
+                    text.replace_range(at..at + len, &format!("{value:len$}"));
+                }
+                self.text.push_str(&text);
+                continue;
+            }
+            self.offsets
+                .push((self.text.len(), file.clone(), offset + end));
+        }
+        self.text.push_str(&source[cursor..]);
+        Ok(())
+    }
+}

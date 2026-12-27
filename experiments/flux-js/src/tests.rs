@@ -571,7 +571,10 @@ fn view_rejects_unsupported_controls_and_invalid_entry_points() {
         }
     "#;
     let failure = super::application(source, "Panel", "default").unwrap_err();
-    assert!(failure.contains("unknown_widget"), "{failure}");
+    assert!(
+        failure.contains("unknown_widget") && failure.contains("view.rs:6:"),
+        "{failure}"
+    );
     assert!(super::application(source, "Panel", "new(); evil").is_err());
     assert!(super::application(source, "Panel{}", "new").is_err());
     assert_js(
@@ -644,6 +647,111 @@ fn mutable_subslices_write_back_through_nested_views() {
         assert.deepEqual(v.value, [4, 5, 9, 9, 3, 1]);
         m.pattern(v);
         assert.deepEqual(v.value, [4, 15, 9, 9, 3, 1]);
+    "#,
+    );
+}
+
+#[test]
+fn reusable_controls_and_browser_cfg_compile_from_rust() {
+    let source = r#"
+        use rxui::*;
+        #[cfg(not(target_arch = "wasm32"))]
+        mod missing;
+        #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+        mod parts {
+            use rxui::*;
+            pub struct Tally { pub count: Value<u32> }
+            impl<V: 'static> Control<V> for Tally {
+                fn show(self, ui: &mut Ui<'_, V>) {
+                    ui.control(self, |_, ui| {
+                        ui.button("Add").on_click(|this, _| this.count.update(|n| *n += 1));
+                        ui.text(|this, out| write!(out, "{}", this.count.get()));
+                    });
+                }
+            }
+        }
+        #[derive(Default)]
+        struct Panel { count: Value<u32> }
+        impl View for Panel {
+            fn build(&self, ui: &mut Ui<'_, Self>) {
+                if cfg!(feature = "dom") {
+                    ui.add(parts::Tally {count: self.count.clone()});
+                }
+            }
+        }
+    "#;
+    let module = super::application(source, "Panel", "default").unwrap();
+    assert_module(
+        &module,
+        r#"
+        let click,read,child;
+        const v=m.rx_init();
+        m.rx_build(v,{child(value){
+           child=value;
+           return {view:value,node(){},event(_,fn){click=fn},read(_,fn){read=fn}};
+        }});
+        assert.notEqual(child,v);
+        assert.equal(read(child),"0");
+        click(child);
+        assert.equal(v.count.value,1);
+        assert.equal(read(child),"1");
+    "#,
+    );
+}
+
+#[test]
+fn module_locations_survive_cfg_and_path_expansion() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/example.rs");
+    let src = "#[path = \"../navigation.rs\"] mod nav;\n#[cfg(test)] mod missing;\nfn last(){}";
+    let files = super::source::Sources::prepare(src, &path).unwrap();
+    let child = files.text.find("pub fn").unwrap();
+    assert!(files.location(child).contains("navigation.rs:"));
+    assert!(
+        files
+            .location(files.text.find("fn last").unwrap())
+            .ends_with("example.rs:3:1")
+    );
+}
+
+#[test]
+fn a_view_cannot_construct_a_refcell() {
+    for init in ["std::cell::RefCell::new(1u32)", "Default::default()"] {
+        let source = format!(
+            "struct Panel {{ data: Option<std::cell::RefCell<u32>> }}
+            impl Panel{{fn new()->Self{{Self{{data:Some({init})}}}}}}
+            impl View for Panel {{fn build(&self,_:&mut Ui<'_,Self>){{}}}}"
+        );
+        assert!(
+            super::application(&source, "Panel", "new").is_err(),
+            "{init}"
+        );
+    }
+}
+
+#[test]
+fn option_edits_and_result_observers_preserve_values() {
+    assert_js(
+        r#"
+        pub fn edit(mut n: Option<u32>) -> (Option<u32>, u32) {
+            let taken=n.take_if(|v|{*v+=1;*v>3});
+            *n.get_or_insert_default()+=2;
+            (taken,n.unwrap())
+        }
+        pub fn fields(pair:Option<(u32,bool)>)->(Option<u32>,Option<bool>){pair.unzip()}
+        pub fn inspect(result:Result<u32,u32>)->u32{
+            let mut seen=0;
+            let next=result.inspect(|v|seen=*v).inspect_err(|e|seen=*e+1);
+            next.and(Ok(10u32)).or(Ok::<u32,u32>(20)).unwrap()+seen
+        }
+    "#,
+        r#"
+        assert.deepEqual(m.edit(null),[null,2]);
+        assert.deepEqual(m.edit(2),[null,5]);
+        assert.deepEqual(m.edit(3),[4,2]);
+        assert.deepEqual(m.fields(null),[null,null]);
+        assert.deepEqual(m.fields([7,false]),[7,false]);
+        assert.equal(m.inspect([0,3]),13);
+        assert.equal(m.inspect([1,4]),25);
     "#,
     );
 }

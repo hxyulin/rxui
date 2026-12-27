@@ -16,7 +16,7 @@ export function counter(actions) {
 export function fieldError(input, error) {
     const slot = input.nextElementSibling;
     const border = input.style.getPropertyValue("--rx-line");
-    let previous = null;
+    let previous;
     return message => {
         if (message !== previous) {
             previous = message;

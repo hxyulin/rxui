@@ -551,6 +551,23 @@ fn option_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)], r
             format!("({v}===null?{0}:{0}===null?{v}:null)", raw(1))
         }
         ("zip", [_, _]) => format!("({v}===null||{0}===null?null:[{v},{0}])", raw(1)),
+        ("unzip", [_]) => format!("({v}??[null,null])"),
+        ("take_if", [_, f]) => {
+            let place = if p.identity(item) { v } else { raw(0) };
+            format!(
+                "({v}!==null&&{f}({place})?{}({},null):null)",
+                p.need("replace"),
+                raw(0)
+            )
+        }
+        ("get_or_insert_default", [_]) => {
+            let default = p.default(item)?;
+            if p.identity(item) {
+                format!("({v}??={default})")
+            } else {
+                format!("({v}??={default},{})", raw(0))
+            }
+        }
         ("take", [_]) => format!("{}({},null)", p.need("replace"), raw(0)),
         ("replace", [_, _]) => format!("{}({},{})", p.need("replace"), raw(0), raw(1)),
         ("insert", [_, _]) if !p.identity(item) => format!("({v}={},{})", raw(1), raw(0)),
@@ -609,6 +626,10 @@ fn result_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)], r
         ("map_or_else", [_, d, f]) => format!("({v}[0]?{d}({payload}):{f}({payload}))"),
         ("and_then", [_, f]) => format!("({v}[0]?{v}:{f}({payload}))"),
         ("or_else", [_, f]) => format!("({v}[0]?{f}({payload}):{v})"),
+        ("inspect", [_, f]) => format!("({v}[0]||{f}({payload}),{v})"),
+        ("inspect_err", [_, f]) => format!("({v}[0]&&{f}({payload}),{v})"),
+        ("and", [_, _]) => format!("({v}[0]?{v}:{})", raw(1)),
+        ("or", [_, _]) => format!("({v}[0]?{}:{v})", raw(1)),
         ("is_ok_and", [_, f]) => format!("({v}[0]===0&&{f}({payload}))"),
         ("is_err_and", [_, f]) => format!("({v}[0]===1&&{f}({payload}))"),
         _ => return Err(String::new()),
@@ -1102,6 +1123,7 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
         }
         ("DerefMut::deref_mut", [v]) => match p.kind(generics[0]) {
             Kind::List(_) => (*v).into(),
+            Kind::Library("RefMut") if p.app => raw(0).into(),
             Kind::Same(_) if p.tag(generics[0]) == Some("Box") => raw(0).into(),
             _ => return Err(String::new()),
         },
@@ -1136,6 +1158,11 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
         ("FromStr::from_str", [s]) => parse(p, s, generics[0], ret)?,
         ("Box::new" | "Rc::new" | "core::convert::identity" | "core::hint::black_box", [_]) => {
             raw(0).into()
+        }
+        // A disabled optional capture plan may contain a RefCell. No
+        // constructor is exposed to this target, so this path is unreachable.
+        ("RefCell::borrow_mut", [_]) if p.app => {
+            format!("{}(\"RefCell requires WebDom\")", p.need("fail"))
         }
         ("Cell::new", [_]) => format!("({{value:{}}})", raw(0)),
         ("Cell::get", [c]) => {

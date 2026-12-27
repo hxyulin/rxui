@@ -70,6 +70,7 @@ pub struct Emitter<'a, 'p> {
     used: RefCell<BTreeSet<usize>>,
     /// Single uses of a temporary in the block that sets it.
     moves: HashSet<Local>,
+    aliases: RefCell<HashMap<Local, String>>,
     /// The number of edges into each reachable block.
     edges: HashMap<BasicBlock, usize>,
     /// Blocks reached through the program counter.
@@ -91,6 +92,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
         let mut emitter = Self {
             p,
             moves: single_uses(&body),
+            aliases: RefCell::default(),
             body,
             used: RefCell::default(),
             edges: HashMap::new(),
@@ -141,6 +143,9 @@ impl<'a, 'p> Emitter<'a, 'p> {
     /// Admits a local the first time the code mentions it.
     fn local(&self, local: Local) -> Res<(Loc, Ty)> {
         let ty = self.p.normalize(self.body.locals[local].ty);
+        if let Some(name) = self.aliases.borrow().get(&local) {
+            return Ok((Loc::Value(name.clone()), ty));
+        }
         if self.used.borrow_mut().insert(local.index()) && !self.p.supported(ty) {
             return Err(format!("unsupported type {ty} for local {}", local.index()));
         }
@@ -393,7 +398,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
                 let copy = p.copy(&x, item)?;
                 Ok(format!("Array.from({{length:{count}}},()=>{copy})"))
             }
-            Rvalue::Discriminant(place) => {
+            Rvalue::Discriminant(place) | Rvalue::DiscriminantForDrop(place) => {
                 let (loc, enumeration, _) = self.place(place)?;
                 stdlib::discriminant(p, &loc.read(), enumeration)
             }
@@ -506,13 +511,37 @@ impl<'a, 'p> Emitter<'a, 'p> {
         }
     }
 
-    fn statement(&self, js: &mut String, statement: &Statement) -> Res<()> {
+    fn statement(
+        &self,
+        js: &mut String,
+        statement: &Statement,
+        writes: &HashSet<Local>,
+    ) -> Res<()> {
         if self.idle(statement) {
             return Ok(());
         }
         if let StatementKind::Assign(dest, rhs) = &statement.kind {
             let ty = self.p.normalize(self.body.place_ty(dest, self.p.sigs));
             let value = self.expression(rhs, ty)?;
+            // The destination has exactly one read in this block. Forward a
+            // plain variable only if the block cannot rebind it. Never delay
+            // a property read, clone, conversion or function call.
+            let source = match rhs {
+                Rvalue::Use(Operand::Copy(from) | Operand::Move(from))
+                | Rvalue::Ref { place: from, .. } => Some(from.local),
+                _ => None,
+            };
+            if self.p.app
+                && self.moves.contains(&dest.local)
+                && self.p.supported(ty)
+                && source.is_some_and(|from| !writes.contains(&from))
+                && value
+                    .strip_prefix('v')
+                    .is_some_and(|n| n.parse::<usize>().is_ok())
+            {
+                self.aliases.borrow_mut().insert(dest.local, value);
+                return Ok(());
+            }
             self.assign(js, dest, &value)?;
         }
         Ok(())
@@ -547,8 +576,18 @@ impl<'a, 'p> Emitter<'a, 'p> {
     fn block(&self, js: &mut String, mut block: BasicBlock, depth: usize) -> Res<()> {
         loop {
             let data = &self.body.blocks[block];
+            let mut writes = HashSet::new();
+            if self.p.app {
+                for stmt in &data.statements {
+                    if let StatementKind::Assign(place, _) = &stmt.kind
+                        && place.projection.is_empty()
+                    {
+                        writes.insert(place.local);
+                    }
+                }
+            }
             for statement in &data.statements {
-                self.statement(js, statement)?;
+                self.statement(js, statement, &writes)?;
             }
             let next = match &data.terminator.kind {
                 TerminatorKind::Return => {

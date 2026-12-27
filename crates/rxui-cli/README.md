@@ -20,6 +20,16 @@ The last command builds a local release for the current system. See the
 [guide](https://github.com/hxyulin/rxui/blob/develop/docs/guide.md#build-a-local-release)
 for the app ID, output paths and distribution steps.
 
+## Building a standalone web page
+
+The experimental Flux target takes a Rust view and the name of its zero-argument
+constructor. Follow the [setup guide](https://github.com/hxyulin/rxui/blob/develop/experiments/flux-js/README.md)
+in a local RXUI checkout. With an installed CLI, set `RXUI_SOURCE` to the checkout root.
+
+```sh
+rxui web --flux crates/rxui/examples/tasks.rs Tasks new tasks.html
+```
+
 ## Developing
 
 ```sh

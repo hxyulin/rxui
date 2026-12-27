@@ -8,7 +8,11 @@ use std::{
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 #[cfg(not(unix))]
-pub(crate) const HELP: &str = "rxui new <directory> [--path <rxui crate>]\nrxui bundle";
+pub(crate) const HELP: &str = "rxui new <directory> [--path <rxui crate>]\nrxui bundle\nrxui web --flux FILE.rs TYPE CTOR OUT.html";
+const WEB_HELP: &str = "Usage: rxui web --flux FILE.rs TYPE CONSTRUCTOR OUTPUT.html\n\
+    Build a standalone HTML page from an RXUI view and a zero-argument constructor.\n\
+    This experimental target needs a local RXUI checkout with the Flux build tools.\n\
+    Set RXUI_SOURCE to the checkout root when using an installed CLI.";
 const NEW_HELP: &str = "Usage: rxui new <directory> [--path <rxui crate>]\n\
     Create a desktop application in a new directory. For a development checkout,\n\
     pass --path with the path to its crates/rxui directory.";
@@ -24,6 +28,8 @@ pub(crate) fn run() -> Option<ExitCode> {
         NEW_HELP
     } else if command == "bundle" {
         BUNDLE_HELP
+    } else if command == "web" {
+        WEB_HELP
     } else {
         return None;
     };
@@ -42,6 +48,9 @@ pub(crate) fn run() -> Option<ExitCode> {
             new(dir.as_ref(), Some(path.as_ref()))
         }
         [] if command == "bundle" => bundle(),
+        [flag, source, view, constructor, output] if command == "web" && flag == "--flux" => {
+            flux(source.as_ref(), view, constructor, output.as_ref())
+        }
         _ => {
             eprintln!("{help}");
             return Some(ExitCode::from(2));
@@ -57,6 +66,39 @@ pub(crate) fn run() -> Option<ExitCode> {
             ExitCode::FAILURE
         }
     })
+}
+
+fn flux(
+    source: &Path,
+    view: &std::ffi::OsStr,
+    constructor: &std::ffi::OsStr,
+    output: &Path,
+) -> Result<PathBuf, Failure> {
+    if !source.is_file() {
+        return Err(format!("cannot find view source `{}`", source.display()).into());
+    }
+    let root = env::var_os("RXUI_SOURCE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    let script = root.join("experiments/flux-js/build-app.mjs");
+    if !script.is_file() {
+        return Err(
+            "set RXUI_SOURCE to an RXUI checkout containing experiments/flux-js/build-app.mjs"
+                .into(),
+        );
+    }
+    let result = Command::new("node")
+        .arg(script)
+        .arg(source)
+        .arg(view)
+        .arg(constructor)
+        .arg(output)
+        .status()
+        .map_err(|e| format!("cannot run the Flux builder with Node.js: {e}"))?;
+    if !result.success() {
+        return Err("Flux build failed".into());
+    }
+    Ok(output.to_owned())
 }
 
 fn name(path: &Path) -> Result<&str, Failure> {

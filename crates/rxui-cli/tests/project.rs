@@ -9,6 +9,27 @@ fn rxui() -> Command {
     Command::new(env!("CARGO_BIN_EXE_rxui"))
 }
 
+#[test]
+fn flux_explains_its_arguments_and_missing_build_tools() {
+    let help = rxui().args(["web", "--help"]).output().unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--flux FILE.rs TYPE CONSTRUCTOR"));
+    let missing = rxui().args(["web", "--flux", "input.rs"]).output().unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("input.rs");
+    fs::write(&source, "").unwrap();
+    let result = rxui()
+        .env("RXUI_SOURCE", tmp.path())
+        .args(["web", "--flux"])
+        .arg(source)
+        .args(["App", "new", "output.html"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("RXUI_SOURCE"));
+}
+
 fn create(dir: &Path) -> Output {
     rxui()
         .arg("new")

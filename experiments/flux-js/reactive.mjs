@@ -82,7 +82,7 @@ export function reactive(initial) {
         }
         return proxies.get(value);
     }
-    const model = observe(initial);
+    const model = observe(typeof initial === "function" ? initial(observe) : initial);
     function watch(render) {
         function unsubscribe() {
             for (const set of effect.sources) set.delete(effect);
@@ -127,7 +127,7 @@ export function reactive(initial) {
 
 // Each list owns its keys. Move surviving nodes without recreating their
 // bindings. Reject duplicate keys before changing the DOM.
-export function keyed(create) {
+export function keyed(create, place = position) {
     const rows = new Map();
     return (keys, update) => {
         const wanted = new Set(keys);
@@ -141,7 +141,7 @@ export function keyed(create) {
         keys.forEach((key, index) => {
             if (!rows.has(key)) rows.set(key, create(key));
             const entry = rows.get(key);
-            position(entry.row, index, index, 0, keys.length, false);
+            place(entry.row, index, index, 0, keys.length, false);
             update(entry, index);
         });
     };

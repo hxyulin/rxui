@@ -1,6 +1,7 @@
 // Use the same HTML, bundler and compression as the WebDom size tests.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { scratchpad, tasks } from "../../crates/rxui/tests/browser/apps.mjs";
 import { controls, launch } from "./build-app.mjs";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -355,12 +356,15 @@ async function board(page, capture) {
 }
 
 const examples = {
+    tasks: { viewport: { width: 480, height: 600 }, view: ["Tasks", "new"], exercise: tasks },
+    scratchpad: { viewport: { width: 720, height: 540 }, view: ["Scratchpad", "new"], exercise: scratchpad },
     board: {
         viewport: { width: 520, height: 600 },
         view: ["Board", "new"],
         exercise: board,
     },
     guest_list: {
+        view: ["GuestList", "new"],
         viewport: { width: 380, height: 448 },
         capture: "?capture",
         build: buildGuests,
@@ -373,6 +377,7 @@ const examples = {
         exercise: counter,
     },
     sign_up: {
+        view: ["SignUp", "new"],
         viewport: { width: 360, height: 420 },
         build: (page, dir) =>
             buildForm(
@@ -392,7 +397,10 @@ async function exercise(browser, url, example, offline) {
     page.setDefaultTimeout(5000);
     const errors = [];
     const files = new Set();
-    page.on("pageerror", e => errors.push(e.message));
+    page.on("pageerror", e => {
+        console.error(e.message);
+        errors.push(e.message);
+    });
     page.on("request", req => {
         const path = new URL(req.url()).pathname;
         files.add(offline ? path.split("/").pop() : path.slice(1));
@@ -417,7 +425,7 @@ async function exercise(browser, url, example, offline) {
                     ? (document.activeElement.getAttribute("aria-label") ??
                       document.activeElement.textContent)
                     : document.activeElement.getAttribute("aria-labelledby"),
-            fields: Array.from(document.querySelectorAll("input"), input => [
+            fields: Array.from(document.querySelectorAll("input,textarea"), input => [
                 input.value,
                 input.checked,
                 input.selectionStart,
@@ -441,16 +449,21 @@ async function exercise(browser, url, example, offline) {
 }
 
 const optimize = process.argv.includes("--optimize");
+for (const name of process.argv.slice(2))
+    if (name !== "--optimize" && !Object.hasOwn(examples, name))
+        throw new Error(`unknown example or flag ${name}`);
 const temp = mkdtempSync(join(process.env.RAMTMP || tmpdir(), "flux-js-"));
 try {
-    const names = Object.keys(examples);
+    const requested = process.argv.slice(2).filter(a => !a.startsWith("--"));
+    const names = requested.length ? requested : Object.keys(examples);
     const folder = compile([...names, "flux_controls"], "dom", "web-small", "rxui-flux-js");
     const browser = await launch();
     const host = await serve(folder);
     try {
         const results = {};
         const theme = await controls(browser, folder, host.origin);
-        for (const [name, recipe] of Object.entries(examples)) {
+        for (const name of names) {
+            const recipe = examples[name];
             const prefix = name === "counter" ? "" : name + "-";
             const script = optimize ? optimizeFiles(folder, name) : name + ".js";
             const wasm = prefix + "wasm.html";
@@ -488,6 +501,10 @@ try {
                     const where = file + " at " + (state.step ?? i);
                     assert.deepEqual(state.controls, reference.controls, where + " controls");
                     assert.equal(state.tree, reference.tree, where + " accessibility");
+                    if (!state.pixels.equals(reference.pixels) && process.env.RXUI_DIFF) {
+                        writeFileSync(join(process.env.RXUI_DIFF, file + ".expected.png"), reference.pixels);
+                        writeFileSync(join(process.env.RXUI_DIFF, file + ".actual.png"), state.pixels);
+                    }
                     assert(state.pixels.equals(reference.pixels), where + " pixels");
                 }
                 results[name + " " + kind] = sizes(folder, files);

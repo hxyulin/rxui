@@ -2,32 +2,56 @@
 // region and dialog subtree that don't exist until the user submits a form.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const runtime = JSON.stringify(join(import.meta.dirname, "runtime.mjs"));
 
-function bundle(dir, code) {
+function bundle(dir, code, flags = {}) {
     const input = join(dir, "entry.js");
     writeFileSync(input, code);
-    const js = execFileSync("bun", ["build", input, "--target=browser", "--minify"], {
-        encoding: "utf8",
-    }).trim();
+    const output = join(dir, "bundle.js");
+    execFileSync("bun", [
+        "build",
+        input,
+        "--target=browser",
+        "--minify",
+        "--outfile",
+        output,
+        ...Object.entries(flags).flatMap(([key, enabled]) => ["--define", `RX_${key}=${enabled}`]),
+    ]);
+    const js = readFileSync(output, "utf8").trim();
     assert(js.length > 0 && !/<\/script/i.test(js));
     return js;
 }
 
 function actions(dir, ...args) {
-    const code = execFileSync(process.env.RXUI_CARGO ?? "cargo", [
-        "run",
-        "--quiet",
-        "--locked",
-        "--manifest-path",
-        join(import.meta.dirname, "Cargo.toml"),
-        "--",
-        ...args,
-    ]);
-    writeFileSync(join(dir, "actions.mjs"), code);
+    const file = join(dir, "actions.mjs");
+    const fd = openSync(file, "w");
+    try {
+        execFileSync(
+            process.env.RXUI_CARGO ?? "cargo",
+            [
+                "run",
+                "--release",
+                "--quiet",
+                "--locked",
+                "--manifest-path",
+                join(import.meta.dirname, "Cargo.toml"),
+                "--",
+                ...args,
+            ],
+            { stdio: ["ignore", fd, "inherit"] },
+        );
+    } finally {
+        closeSync(fd);
+    }
+    const code = readFileSync(file);
+    if (args[0] === "--app") {
+        const header = code.toString("utf8", 0, code.indexOf(10));
+        assert(header.startsWith("// rxui "), "missing Flux app feature list");
+        return new Set(JSON.parse(header.slice(8)));
+    }
     // Key Node's module cache by content when building several forms in one run.
     return "data:text/javascript;base64," + code.toString("base64");
 }
@@ -278,29 +302,79 @@ export async function buildReactive(page, dir, source, showErrors) {
 // Only capture the theme and control defaults. No application or sample rows
 // need to run in Chromium to compile a new view.
 export async function palette(page) {
-    await page.locator("[data-rx=input]").waitFor({ state: "attached" });
+    await page.locator("[aria-live=polite]").first().waitFor({ state: "attached" });
+    const error = await errorTemplate(page);
     const styles = await page.evaluate(() => {
         const root = document.querySelector(".rx-root");
-        const entries = Array.from(root.querySelectorAll("[data-rx]"), el => [
-            ["label", "button"].includes(el.dataset.rx) ? el.textContent : el.dataset.rx,
-            [el.style.cssText, el.getAttribute("aria-level")],
-        ]);
+        const entries = {};
+        for (const el of root.querySelectorAll("[data-rx]")) {
+            let key = el.dataset.rx;
+            if (["button", "label"].includes(key)) key = el.textContent;
+            if (key === "column" && el.style.getPropertyValue("--rx-shadow")) key = "raised";
+            if (key === "error" || !key) continue;
+            if (el.hasAttribute("data-leading"))
+                entries[key] = [
+                    el.style.getPropertyValue("--leading"),
+                    el.style.getPropertyValue("--rx-size"),
+                ];
+            else entries[key] ??= [el.style.cssText, el.getAttribute("aria-level")];
+        }
         root.replaceChildren();
-        return Object.fromEntries(entries);
+        return entries;
     });
-    return { styles, html: await snapshot(page) };
+    return { styles, error, html: await snapshot(page) };
 }
 
-export function buildApp({ styles, html }, dir, source, type, constructor) {
-    actions(dir, "--app", source, type, constructor);
+export function buildApp({ styles, html, error }, dir, source, type, constructor) {
+    const features = actions(dir, "--app", source, type, constructor);
+    const has = name => features.has(name);
+    const flags = {
+        ROWS: has("each_by") || has("list"),
+        LIST: has("list"),
+        INPUT: has("text_input") || has("text_area"),
+        FILES: has("pick_text_file") || has("rx_download"),
+        CHECK: has("checkbox"),
+        DISABLE: has("disabled"),
+        FIELD: has("field"),
+        DIALOG: has("dialog"),
+        ICON: has("leading_icon"),
+        COLOR: has("color"),
+        MONO: has("monospace"),
+    };
+    const requires = {
+        stack: "stack",
+        spacer: "spacer",
+        scroll: has("list") ? "list" : "scroll",
+        input: "text_input",
+        textarea: "text_area",
+        field: "field",
+        checkbox: "checkbox",
+        dialog: "dialog",
+        primary: "primary",
+        danger: "danger",
+        raised: "raised",
+        folder: "leading_icon",
+        download: "leading_icon",
+        caption: "text_role",
+        subheading: "text_role",
+        heading: "text_role",
+        title: "text_role",
+        muted: "color",
+        focus: "color",
+        "danger-text": "color",
+    };
+    const used = Object.fromEntries(
+        Object.entries(styles).filter(([key]) => !requires[key] || has(requires[key])),
+    );
     const host = JSON.stringify(join(import.meta.dirname, "app.mjs"));
     const js = bundle(
         dir,
         `
         import { mountApp } from ${host};
-        import { rx_init, rx_build } from "./actions.mjs";
-        mountApp(rx_init(), rx_build, ${JSON.stringify(styles)});
+        import { rx_create } from "./actions.mjs";
+        mountApp(rx_create, null, ${JSON.stringify(used)});
     `,
+        flags,
     );
-    return inline(html.replace("RXUI · flux_controls", "RXUI · " + type), js);
+    return inline(html.replace("RXUI · flux_controls", "RXUI · " + type), js, flags.FIELD ? error : "");
 }

@@ -1,9 +1,14 @@
 //! Style samples for the experimental Flux host. No application data is captured.
-use rxui::*;
+use rxui::{
+    controls::{checkbox, field},
+    *,
+};
 
 #[derive(Default)]
 struct Controls {
     draft: Value<String>,
+    open: Value<Option<String>>,
+    checked: Value<bool>,
 }
 
 impl View for Controls {
@@ -22,7 +27,26 @@ impl View for Controls {
             ui.button("button").on_click(|_, _| {});
             ui.button("primary").primary().on_click(|_, _| {});
             ui.text_input(&self.draft).accessibility_label("Sample");
+            ui.text_area(&self.draft).accessibility_label("Area");
+            ui.column().raised().show(|_| {});
+            ui.button("danger").danger().on_click(|_, _| {});
+            ui.button("folder")
+                .leading_icon(Icon::FOLDER_OPEN)
+                .on_click(|_, _| {});
+            ui.button("download")
+                .leading_icon(Icon::DOWNLOAD)
+                .on_click(|_, _| {});
+            ui.label("muted").color(theme::TEXT_MUTED);
+            ui.label("focus").color(theme::FOCUS);
+            ui.label("danger-text").color(theme::DANGER);
+            ui.add(checkbox(&self.checked, "checked"));
+            field("field")
+                .error(Value::new(Some("error")))
+                .show(ui, |ui| {
+                    ui.text_input(&self.draft);
+                });
         });
+        ui.dialog(&self.open, |_, _, _| {}).backdrop(theme::SCRIM);
     }
 }
 
