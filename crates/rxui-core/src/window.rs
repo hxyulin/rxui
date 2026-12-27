@@ -726,7 +726,7 @@ impl Window {
                 continue;
             }
             self.home = f.window;
-            let run = trace::Run::start();
+            let run = trace::Run::start(&mut self.tree);
             let because = trace::Because::of(&f);
             match f.binding {
                 SCOPE if self.tree.each(f.element).is_some() => self.sync_list(f.element, false),
@@ -746,7 +746,7 @@ impl Window {
                 }
                 _ => self.sync_selection(f.element),
             }
-            run.end(&self.tree, &f);
+            run.end(&mut self.tree, &f);
             because.end();
         }
         // Only a part can take a movable away, so this is not needed for each binding.
@@ -762,13 +762,13 @@ impl Window {
             if let Some(birth) = bind_birth(&self.tree, *f) {
                 if birth == f.birth {
                     self.home = f.window;
-                    let _because = trace::Because::of(f);
+                    let _because = trace::Because::binding(&self.tree, f);
                     self.run_view_bind(f.element, f.binding);
                 }
             } else if let Some(record) = live_row(&self.tree, *f) {
                 self.home = f.window;
                 let list = self.tree.links[f.element as usize].parent;
-                let _because = trace::Because::of(f);
+                let _because = trace::Because::binding(&self.tree, f);
                 self.with_each(list, |window, each| {
                     window.run_row_bind(list, each, record, f.binding, false);
                 });
@@ -830,7 +830,7 @@ impl Window {
         result.ok()
     }
     fn put(&mut self, e: u32, setting: Setting) {
-        let run = trace::Run::start();
+        let run = trace::Run::start(&mut self.tree);
         if let Setting::Text = setting {
             match self.out.spans.is_empty() {
                 true => self.tree.set_text(e, self.out.as_str()),
@@ -843,7 +843,7 @@ impl Window {
             setting.apply(&mut style);
             self.tree.set_style(e, &style);
         }
-        run.set(&self.tree, e, &setting);
+        run.set(&mut self.tree, e, &setting);
     }
     fn run_view_bind(&mut self, e: u32, n: u16) {
         let Some(extra) = self.tree.extra(e) else {

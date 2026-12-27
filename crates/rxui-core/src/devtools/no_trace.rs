@@ -27,7 +27,7 @@ impl Info {
 #[derive(Clone, Copy)]
 pub(crate) struct Why;
 #[inline(always)]
-pub(crate) fn changed(_: u32, _: &Info, _: Site) -> Why {
+pub(crate) fn changed(_: &crate::follow::Changes, _: u32, _: &Info, _: Site) -> Why {
     Why
 }
 #[inline(always)]
@@ -50,6 +50,10 @@ pub(crate) fn built(_: &Tree, _: u32) {}
 pub(crate) fn left(_: u32) {}
 pub(crate) struct Because;
 impl Because {
+    #[inline(always)]
+    pub fn binding(_: &Tree, _: &Follower) -> Self {
+        Self
+    }
     #[inline]
     pub fn end(self) {}
     #[inline(always)]
@@ -57,10 +61,16 @@ impl Because {
         Self
     }
 }
-#[inline(always)]
-pub(crate) fn marks_layout() {}
-#[inline(always)]
-pub(crate) fn marks_paint() {}
+pub(crate) struct Marks;
+impl Marks {
+    pub fn new() -> Self {
+        Self
+    }
+    #[inline(always)]
+    pub fn layout(&mut self) {}
+    #[inline(always)]
+    pub fn paint(&mut self) {}
+}
 #[inline(always)]
 pub(crate) fn unless_quiet<R>(f: impl FnOnce() -> R) -> R {
     f()
@@ -71,13 +81,13 @@ pub(crate) fn forget(_: crate::WindowId) {}
 pub(crate) struct Run;
 impl Run {
     #[inline(always)]
-    pub fn start() -> Self {
+    pub fn start(_: &mut Tree) -> Self {
         Self
     }
     #[inline(always)]
-    pub fn set(self, _: &Tree, _: u32, _: &Setting) {}
+    pub fn set(self, _: &mut Tree, _: u32, _: &Setting) {}
     #[inline(always)]
-    pub fn end(self, _: &Tree, _: &Follower) {}
+    pub fn end(self, _: &mut Tree, _: &Follower) {}
 }
 #[derive(Clone, Copy)]
 pub(crate) enum Phase {
@@ -88,7 +98,7 @@ pub(crate) enum Phase {
 pub(crate) struct Clock;
 impl Clock {
     #[inline(always)]
-    pub fn start(_: &Window) -> Self {
+    pub fn start(_: &mut Window) -> Self {
         Self
     }
     #[inline(always)]

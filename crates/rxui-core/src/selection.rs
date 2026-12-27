@@ -1,6 +1,6 @@
 //! Which rows of a list are selected.
 use crate::{
-    follow::{Follow, Followed, count_set, request_sweep},
+    follow::{Follow, Followed, request_sweep},
     list::{Row, RowId},
     seal::identity,
     trace,
@@ -157,8 +157,7 @@ impl Choice {
     }
     #[cfg_attr(feature = "devtools", track_caller)]
     fn changed(&self) {
-        count_set(&self.0.follow);
-        self.0.follow.changed();
+        self.0.follow.written();
     }
     /// Selects this row or none, and nothing else.
     #[cfg_attr(feature = "devtools", track_caller)]

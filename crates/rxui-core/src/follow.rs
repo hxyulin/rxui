@@ -80,6 +80,16 @@ struct Current {
     builds: Cell<bool>,
 }
 
+// A write needs the queue epoch and the recording mode. Keep them in
+// one thread-local slot so a closed inspector costs no extra lookup.
+pub(crate) struct Changes {
+    /// A source queues its followers at most once between queue drains.
+    epoch: Cell<u32>,
+    values_set: Cell<u32>,
+    #[cfg(feature = "devtools")]
+    pub wanted: Cell<trace::Wanted>,
+}
+
 thread_local! {
     // Register the processor at first use so Wasm pages without this queue never link it.
     #[cfg(target_arch = "wasm32")]
@@ -95,9 +105,12 @@ thread_local! {
     static NEXT_ID: Cell<u32> = const { Cell::new(1) };
     static NEXT_BIRTH: Cell<u32> = const { Cell::new(1) };
     static NEXT_KEY: Cell<u64> = const { Cell::new(1) };
-    /// Increases when a queue is taken. A value that changed twice in between queues once.
-    static EPOCH: Cell<u32> = const { Cell::new(1) };
-    static VALUES_SET: Cell<u32> = const { Cell::new(0) };
+    pub(crate) static CHANGES: Changes = const { Changes {
+        epoch: Cell::new(1),
+        values_set: Cell::new(0),
+        #[cfg(feature = "devtools")]
+        wanted: Cell::new(trace::Wanted::Unknown),
+    } };
     /// Increases with each change of state, for the check in debug builds.
     #[cfg(debug_assertions)]
     static TOUCHED: Cell<u32> = const { Cell::new(0) };
@@ -163,7 +176,7 @@ pub(crate) fn changed_loosely() {
     LOOSE.set(LOOSE.get().wrapping_add(1));
 }
 pub(crate) fn take_values_set() -> u32 {
-    VALUES_SET.replace(0)
+    CHANGES.with(|c| c.values_set.replace(0))
 }
 
 /// What a run read.
@@ -446,7 +459,29 @@ impl Follow {
     }
     /// The same for a change that something at `site` made.
     pub fn changed_at(&self, site: Site) -> trace::Why {
-        let why = trace::changed(self.id, &self.info, site);
+        CHANGES.with(|changes| self.enqueue(changes, site))
+    }
+    /// A write to a source counts once, even if its followers already wait.
+    #[cfg_attr(feature = "devtools", track_caller)]
+    #[inline]
+    pub fn written(&self) {
+        self.written_at(Site::here());
+    }
+    pub fn written_at(&self, site: Site) {
+        CHANGES.with(|changes| {
+            if !self.info.is_hidden() {
+                changes.values_set.set(changes.values_set.get() + 1);
+                if cfg!(debug_assertions) && is_running() {
+                    log::warn!("a binding or a part set a value; it shows only in the next frame");
+                }
+            }
+            self.enqueue(changes, site);
+        });
+    }
+    #[inline]
+    fn enqueue(&self, changes: &Changes, site: Site) -> trace::Why {
+        let why = trace::changed(changes, self.id, &self.info, site);
+        let epoch = changes.epoch.get();
         touch();
         #[cfg(any(debug_assertions, all(target_arch = "wasm32", feature = "dom")))]
         self.changes.set(self.changes.get().wrapping_add(1));
@@ -456,25 +491,28 @@ impl Follow {
         }
         #[cfg(target_arch = "wasm32")]
         crate::value::wake();
-        let epoch = EPOCH.get();
-        if self.queued.replace(epoch) == epoch || self.first.get() == Follower::NOBODY {
+        let first = self.first.get();
+        if self.queued.replace(epoch) == epoch || first == Follower::NOBODY {
             return why;
         }
         let rest = self.rest.take();
         QUEUES.with_borrow_mut(|queues| {
-            let more = rest.iter().flat_map(|r| r.followers.iter().copied());
-            for f in std::iter::once(self.first.get()).chain(more) {
+            let mut push = |f: Follower| {
                 if let Some(Some(queue)) = queues.get_mut(f.window as usize) {
                     if queue.len() == queue.capacity() {
                         make_room(queue);
                     }
                     queue.push(f);
                 }
+            };
+            push(first);
+            if let Some(rest) = &rest {
+                rest.followers.iter().copied().for_each(push);
             }
         });
         trace::queued(&why, || {
             let more = rest.iter().flat_map(|r| r.followers.iter().copied());
-            std::iter::once(self.first.get()).chain(more)
+            std::iter::once(first).chain(more)
         });
         self.rest.set(rest);
         why
@@ -569,16 +607,6 @@ fn make_room(queue: &mut Vec<Follower>) {
     queue.sort_unstable();
     queue.dedup();
     queue.reserve(queue.len().max(64));
-}
-/// Counts a value that was set, and reports one that a binding set.
-pub(crate) fn count_set(follow: &Follow) {
-    if follow.info.is_hidden() {
-        return;
-    }
-    VALUES_SET.set(VALUES_SET.get() + 1);
-    if cfg!(debug_assertions) && is_running() {
-        log::warn!("a binding or a part set a value; it shows only in the next frame");
-    }
 }
 /// Asks the next frame to drop followers that are gone.
 #[cold]
@@ -729,8 +757,9 @@ pub(crate) fn take_queue(window: u16, out: &mut Vec<Follower>) {
             std::mem::swap(queue, out);
         }
     });
-    EPOCH.set(EPOCH.get().wrapping_add(1).max(1));
-    if out.len() > 1 {
+    CHANGES.with(|c| c.epoch.set(c.epoch.get().wrapping_add(1).max(1)));
+    // Updates in element order often produce a queue that is already unique.
+    if !out.is_sorted_by(|a, b| a < b) {
         out.sort_unstable();
         out.dedup();
     }

@@ -102,6 +102,7 @@ and passwords are never shown.
 
 - Without the `devtools` feature, no cause, name or place in the code is stored. Counts stay,
   because they are a few additions per frame.
-- With the feature but nothing connected, the goal is at most 1% more instructions per frame. Now it is 3 to 8%. See
-  [its cost](inspector.md#effect-on-the-application).
+- With the feature but nothing connected, the goal is at most 1% more instructions per frame.
+  The [400-label CPU frame](performance/frames-0.3.md#closed-inspector-on-axiom) meets it with
+  the feature alone and with `install_on_demand()` while closed. `install()` collects history continuously.
 - The tools show the application without their own work.

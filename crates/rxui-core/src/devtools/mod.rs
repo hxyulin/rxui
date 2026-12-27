@@ -1,7 +1,7 @@
 //! What the inspector and the `rxui` command know, and the connection for the command.
 //!
-//! Nothing here runs unless the process starts with `RXUI_DEVTOOLS=1`, or the application shows
-//! the inspector. Threads of their own talk to the clients of the connection. The thread of the
+//! The inspector can keep source locations without recording changes while closed.
+//! Starting with `RXUI_DEVTOOLS=1` always enables recording. Separate threads talk to clients. The thread of the
 //! windows only runs their short jobs, one per turn.
 //!
 //! This is for the tools of RXUI and not for applications, so it can change with each version.
@@ -27,7 +27,8 @@ mod server;
 mod session;
 
 pub use desk::{
-    Desk, FrameInfo, Listed, Pointed, Tool, inside, install, look_again, open, quietly, watch,
+    Desk, FrameInfo, Listed, Pointed, Tool, inside, install, install_on_demand, look_again, open,
+    quietly, watch,
 };
 pub use inspect::{
     Change, Details, Inspected, Inspection, Problem, Property, Rect, SourceInfo, kebab, round,

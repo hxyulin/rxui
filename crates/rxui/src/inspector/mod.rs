@@ -46,6 +46,15 @@ pub fn install() {
     devtools::install(devtools::quietly(|| Rc::new(Inspector::new())));
 }
 
+/// Installs the inspector but records changes only while its window is open.
+///
+/// Call this before creating values and windows. The inspector can still show
+/// their names and source locations when opened. Use [`install`] to include
+/// startup history. `RXUI_DEVTOOLS=1` always records, even with the window closed.
+pub fn install_on_demand() {
+    devtools::install_on_demand(devtools::quietly(|| Rc::new(Inspector::new())));
+}
+
 /// Replaces the rows of a list. An equal list stays, so that nothing runs for it.
 fn replace<T: PartialEq + 'static, K: Hash + Eq>(
     list: &ListValue<T>,

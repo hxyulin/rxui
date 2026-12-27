@@ -1,8 +1,8 @@
 //! Lists that record their changes.
 use crate::{
     follow::{
-        Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
-        request_sweep, run_derives,
+        Derive, DeriveSlot, Follow, Followed, attach_derive, prepare_queues, request_sweep,
+        run_derives,
     },
     hot,
     seal::{Core, Sealed, identity},
@@ -332,8 +332,7 @@ impl<T: 'static> ListValue<T> {
     #[cfg_attr(any(debug_assertions, feature = "devtools"), track_caller)]
     fn change<R>(&self, f: impl FnOnce(&mut Rows<T>) -> R) -> R {
         let result = f(&mut change_in(&self.0.rows));
-        count_set(&self.0.follow);
-        self.0.follow.changed();
+        self.0.follow.written();
         result
     }
     /// Number of rows.

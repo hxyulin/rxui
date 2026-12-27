@@ -1,6 +1,6 @@
 //! Rows that are not in memory: a list asks for the ones that it shows.
 use crate::{
-    follow::{Follow, Followed, count_set, request_sweep},
+    follow::{Follow, Followed, request_sweep},
     list::{DerivedList, ListValue, Row, RowId},
     trace,
     value::Source,
@@ -104,8 +104,7 @@ impl<S: RowSource> LazyList<S> {
     pub fn update<R>(&self, f: impl FnOnce(&mut S) -> R) -> R {
         let result = f(&mut self.0.source.borrow_mut());
         self.0.version.set(self.0.version.get() + 1);
-        count_set(&self.0.follow);
-        self.0.follow.changed();
+        self.0.follow.written();
         result
     }
     /// Reads the source in place. What runs now follows it.

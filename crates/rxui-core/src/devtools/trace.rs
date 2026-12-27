@@ -10,7 +10,7 @@
     allow(dead_code, reason = "only windows of the system tell when they drew")
 )]
 use crate::{
-    follow::{Followed, Follower},
+    follow::{CHANGES, Changes, Followed, Follower},
     key::KeyId,
     record::{Setting, Site, Target},
     tree::Tree,
@@ -239,14 +239,25 @@ struct Log {
     unasked: FxHashSet<u64>,
 }
 #[derive(Clone, Copy, PartialEq)]
-enum Wanted {
+pub(crate) enum Wanted {
     /// Nobody has looked at the environment yet.
     Unknown,
     No,
+    /// Remember names and locations while the inspector is closed.
+    Ready,
+    Watching,
+    /// The CLI and an inspector with startup history record continuously.
     Yes,
 }
+impl Wanted {
+    fn get() -> Self {
+        CHANGES.with(|c| c.wanted.get())
+    }
+    fn set(mode: Self) {
+        CHANGES.with(|c| c.wanted.set(mode));
+    }
+}
 thread_local! {
-    static WANTED: Cell<Wanted> = const { Cell::new(Wanted::Unknown) };
     /// How many calls of [`quietly`] run.
     static QUIET: Cell<u32> = const { Cell::new(0) };
     /// Counts the frames that [`Info::frames`] can tell apart.
@@ -256,31 +267,72 @@ thread_local! {
     /// The place of a change that another thread asked for.
     static SENT: Cell<Option<Site>> = const { Cell::new(None) };
     static BUILT: Cell<Option<&'static str>> = const { Cell::new(None) };
-    /// The most that something marked in the run that goes on.
-    static OUTCOME: Cell<Outcome> = const { Cell::new(Outcome::Same) };
     static LOG: RefCell<Log> = RefCell::default();
 }
 /// The variable that lets the `rxui` command connect.
 pub(crate) const VARIABLE: &str = "RXUI_DEVTOOLS";
 
-/// Whether changes are recorded: with `RXUI_DEVTOOLS=1`, or after [`turn_on`].
+/// Whether to record changes in addition to the static inspection metadata.
 #[inline]
 pub(crate) fn is_on() -> bool {
-    match WANTED.get() {
-        Wanted::Yes => QUIET.get() == 0,
-        Wanted::No => false,
+    recording(Wanted::get())
+}
+#[inline]
+fn recording(mode: Wanted) -> bool {
+    match mode {
+        Wanted::Yes | Wanted::Watching => QUIET.get() == 0,
+        Wanted::No | Wanted::Ready => false,
         Wanted::Unknown => look(),
     }
 }
 #[cold]
 fn look() -> bool {
     let is_wanted = std::env::var_os(VARIABLE).is_some_and(|v| v == "1");
-    WANTED.set(if is_wanted { Wanted::Yes } else { Wanted::No });
+    Wanted::set(if is_wanted { Wanted::Yes } else { Wanted::No });
     is_wanted && QUIET.get() == 0
 }
 /// Records from now on. A source that exists already is missing in the list of all.
 pub(crate) fn turn_on() {
-    WANTED.set(Wanted::Yes);
+    Wanted::set(Wanted::Yes);
+}
+
+fn metadata() -> bool {
+    is_on() || (Wanted::get() == Wanted::Ready && !is_quiet())
+}
+
+pub(crate) fn on_demand() {
+    if Wanted::get() == Wanted::Unknown {
+        look();
+    }
+    // In particular, never interrupt a recording requested by the CLI.
+    if Wanted::get() == Wanted::No {
+        Wanted::set(Wanted::Ready);
+    }
+}
+
+pub(crate) fn watching(open: bool) {
+    match (Wanted::get(), open) {
+        (Wanted::Ready, true) => Wanted::set(Wanted::Watching),
+        (Wanted::Watching, false) => {
+            Wanted::set(Wanted::Ready);
+            // Pending links must not attribute a later change to a pre-close edit.
+            LOG.with_borrow_mut(|log| {
+                log.links.clear();
+                log.entities.clear();
+                log.unasked.clear();
+                log.causes.clear();
+                log.effects.clear();
+                log.more_causes = 0;
+                log.more_effects = 0;
+                for frames in log.frames.values_mut() {
+                    if let Some(last) = frames.back_mut() {
+                        last.continues = false;
+                    }
+                }
+            });
+        }
+        _ => {}
+    }
 }
 pub(crate) fn is_quiet() -> bool {
     QUIET.get() > 0
@@ -310,7 +362,7 @@ impl Drop for Quiet {
 
 /// Notes a source for the list of all.
 pub(crate) fn note_source<S>(source: &Rc<impl Followed + 'static>) {
-    if !is_on() {
+    if !metadata() {
         return;
     }
     let source: Weak<dyn Followed> = Rc::downgrade(&(source.clone() as Rc<dyn Followed>));
@@ -336,7 +388,7 @@ pub(crate) fn sources() -> Vec<(Rc<dyn Followed>, &'static str)> {
 /// Notes the text of a key, of which an element keeps only a hash.
 #[inline]
 pub(crate) fn note_key(id: KeyId, key: &impl Hash) {
-    if is_on() && LOG.with_borrow(|log| log.keys.len() < KEYS && !log.keys.contains_key(&id)) {
+    if metadata() && LOG.with_borrow(|log| log.keys.len() < KEYS && !log.keys.contains_key(&id)) {
         // This runs code of the application.
         let mut text = Spell(String::new());
         key.hash(&mut text);
@@ -411,8 +463,8 @@ pub(crate) fn sent_at(site: Option<Site>) -> Sent {
 }
 /// Notes a change of a source. Returns what its followers get.
 #[inline]
-pub(crate) fn changed(source: u32, info: &Info, set: Site) -> Why {
-    if !is_on() || info.is_hidden {
+pub(crate) fn changed(changes: &Changes, source: u32, info: &Info, set: Site) -> Why {
+    if !recording(changes.wanted.get()) || info.is_hidden {
         return None;
     }
     changed_now(source, info, set)
@@ -485,7 +537,7 @@ pub(crate) fn notifies(entity: u32, why: Why) {
 /// An element appeared, or a node named it again.
 #[inline]
 pub(crate) fn entered(tree: &Tree, e: u32, site: Site) {
-    if is_on() {
+    if metadata() {
         let element = tree.heads[e as usize].birth;
         LOG.with_borrow_mut(|log| log.lives.entry(element).or_default().place = Some(site));
     }
@@ -493,7 +545,10 @@ pub(crate) fn entered(tree: &Tree, e: u32, site: Site) {
 /// The place is free.
 #[inline]
 pub(crate) fn left(element: u32) {
-    if WANTED.get() == Wanted::Yes {
+    if matches!(
+        Wanted::get(),
+        Wanted::Ready | Wanted::Watching | Wanted::Yes
+    ) {
         // The log is gone while the thread ends.
         let _ = LOG.try_with(|log| log.borrow_mut().lives.remove(&element));
     }
@@ -504,7 +559,7 @@ pub(crate) fn life(element: u32) -> Life {
 }
 /// The view whose `build` ran last.
 pub(crate) fn builds<V>() {
-    if is_on() {
+    if metadata() {
         BUILT.set(Some(type_name::<V>()));
     }
 }
@@ -531,6 +586,14 @@ pub(crate) fn take(f: &Follower) -> Why {
 /// Until this is dropped, what changes has the cause of a follower, which runs now.
 pub(crate) struct Because(Option<Why>);
 impl Because {
+    #[inline]
+    pub fn binding(tree: &Tree, f: &Follower) -> Self {
+        if tree.marks.recording {
+            Self::of(f)
+        } else {
+            Self(None)
+        }
+    }
     /// Ends it before its scope does.
     #[inline]
     pub fn end(self) {}
@@ -547,50 +610,68 @@ impl Drop for Because {
         }
     }
 }
-#[inline]
-pub(crate) fn marks_layout() {
-    OUTCOME.set(Outcome::LaidOut);
+/// Keep the result beside the tree being marked. Otherwise each paint
+/// and layout mark needs a thread-local lookup even with tracing off.
+pub(crate) struct Marks {
+    recording: bool,
+    outcome: Outcome,
 }
-#[inline]
-pub(crate) fn marks_paint() {
-    OUTCOME.set(OUTCOME.get().max(Outcome::Painted));
+impl Marks {
+    pub fn new() -> Self {
+        Self {
+            recording: is_on(),
+            outcome: Outcome::Same,
+        }
+    }
+    #[inline]
+    pub fn layout(&mut self) {
+        self.outcome = Outcome::LaidOut;
+    }
+    #[inline]
+    pub fn paint(&mut self) {
+        self.outcome = self.outcome.max(Outcome::Painted);
+    }
 }
 /// One run for an element. It has to end before another one of the same element starts.
 pub(crate) struct Run(Outcome);
 impl Run {
     #[inline]
-    pub fn start() -> Self {
-        Self(OUTCOME.replace(Outcome::Same))
+    pub fn start(tree: &mut Tree) -> Self {
+        Self(std::mem::replace(&mut tree.marks.outcome, Outcome::Same))
     }
     /// It gave a property to an element.
     #[inline]
-    pub fn set(self, tree: &Tree, e: u32, setting: &Setting) {
-        if is_on() {
+    pub fn set(self, tree: &mut Tree, e: u32, setting: &Setting) {
+        if tree.marks.recording {
             let element = tree.heads[e as usize].birth;
-            self.ran(element, Property::Set(setting.target()));
+            self.ran(&mut tree.marks, element, Property::Set(setting.target()));
         }
     }
     /// The part, list or canvas `f` ran.
     #[inline]
-    pub fn end(self, tree: &Tree, f: &Follower) {
-        if !is_on() {
+    pub fn end(self, tree: &mut Tree, f: &Follower) {
+        if !tree.marks.recording {
             return;
         }
         let property = if tree.each(f.element).is_some() {
             Property::Rows
         } else if tree.drawing(f.element).is_some() {
             // It draws later in the frame.
-            marks_paint();
+            tree.marks.paint();
             Property::Drawing
         } else {
             Property::Content
         };
-        self.ran(tree.heads[f.element as usize].birth, property);
+        self.ran(
+            &mut tree.marks,
+            tree.heads[f.element as usize].birth,
+            property,
+        );
     }
-    fn ran(self, element: u32, property: Property) {
-        let outcome = OUTCOME.get();
+    fn ran(self, marks: &mut Marks, element: u32, property: Property) {
+        let outcome = marks.outcome;
         // What contains this run gets it too.
-        OUTCOME.set(outcome.max(self.0));
+        marks.outcome = outcome.max(self.0);
         let effect = Effect {
             element,
             property,
@@ -650,8 +731,9 @@ struct Running {
     reasons: Vec<&'static str>,
 }
 impl Clock {
-    pub fn start(window: &Window) -> Self {
-        Self(is_on().then(|| {
+    pub fn start(window: &mut Window) -> Self {
+        window.tree.marks.recording = is_on();
+        Self(window.tree.marks.recording.then(|| {
             let now = Instant::now();
             FRAME.set(FRAME.get().wrapping_add(1));
             Running {
@@ -730,7 +812,7 @@ pub(crate) fn drawn(window: WindowId, interval: f64) {
         true => Duration::from_secs_f64(interval),
         false => crate::devtools::USUAL_INTERVAL,
     };
-    if WANTED.get() != Wanted::Yes {
+    if !matches!(Wanted::get(), Wanted::Watching | Wanted::Yes) {
         return;
     }
     LOG.with_borrow_mut(|log| {
@@ -783,6 +865,43 @@ pub(crate) fn forget(window: WindowId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn on_demand_keeps_metadata_and_respects_continuous_tracing() {
+        Wanted::set(Wanted::No);
+        on_demand();
+        assert!(metadata());
+        assert!(!is_on());
+        let info = Info::new(Site::here());
+        assert!(
+            CHANGES
+                .with(|c| changed(c, 1, &info, Site::here()))
+                .is_none()
+        );
+        watching(true);
+        assert!(
+            CHANGES
+                .with(|c| changed(c, 1, &info, Site::here()))
+                .is_some()
+        );
+        quietly(|| {
+            assert!(!metadata());
+            assert!(!is_on());
+        });
+        watching(false);
+        assert!(metadata());
+        assert!(!is_on());
+        assert!(
+            CHANGES
+                .with(|c| changed(c, 1, &info, Site::here()))
+                .is_none()
+        );
+        assert_eq!(info.sets.get(), 1);
+        turn_on();
+        on_demand();
+        watching(false);
+        assert!(is_on());
+    }
 
     #[test]
     fn lost_refreshes_are_counted_but_not_pauses() {

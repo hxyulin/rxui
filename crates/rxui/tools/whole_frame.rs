@@ -10,6 +10,7 @@
 //! for macOS.
 //!
 //! `RXUI_FRAMES` is the number of frames, for example to get a longer run for a profiler.
+//! With the `devtools` feature, `RXUI_INSPECTOR=on-demand` measures a closed inspector.
 //! `whole_frame start` measures the time until the first frame has ended. `shared/gpu.rs` and
 //! `shared/usage.rs` have variables that choose the GPU, the backends and the font.
 
@@ -634,6 +635,10 @@ mod measure {
     pub fn main() {
         let begin = Instant::now();
         usage::start();
+        #[cfg(feature = "devtools")]
+        if std::env::var_os("RXUI_INSPECTOR").is_some_and(|v| v == "on-demand") {
+            rxui::inspector::install_on_demand();
+        }
         let args: Vec<String> = std::env::args().skip(1).collect();
         if let [start, backend] = &*args
             && start == "start"

@@ -2,8 +2,7 @@
 use crate::{
     animation,
     follow::{
-        self, Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
-        request_sweep,
+        self, Derive, DeriveSlot, Follow, Followed, attach_derive, prepare_queues, request_sweep,
     },
     hot,
     list::{DerivedList, ListValue, Row, RowId, derive_rows},
@@ -30,8 +29,7 @@ use std::{
 struct Edit<'a>(&'a Follow, Site);
 impl Drop for Edit<'_> {
     fn drop(&mut self) {
-        count_set(self.0);
-        self.0.changed_at(self.1);
+        self.0.written_at(self.1);
     }
 }
 
@@ -123,8 +121,7 @@ impl<T: 'static> Value<T> {
         if *old != value {
             let retired = std::mem::replace(&mut *old, value);
             drop(old);
-            count_set(&self.0.follow);
-            self.0.follow.changed();
+            self.0.follow.written();
             // Dropping it may run code of the application, which may read this value.
             drop(retired);
         }
@@ -160,8 +157,7 @@ impl<T: 'static> Value<T> {
         let taken = std::mem::replace(&mut *now, default);
         drop(now);
         if is_changed {
-            count_set(&self.0.follow);
-            self.0.follow.changed();
+            self.0.follow.written();
         }
         taken
     }

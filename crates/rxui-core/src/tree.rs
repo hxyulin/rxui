@@ -325,6 +325,7 @@ impl Extra {
 ///
 /// The fields of [`Store`] can belong to several windows. They are here while one of them works.
 pub(crate) struct Tree {
+    pub marks: trace::Marks,
     /// Number of the window.
     pub window: u16,
     /// The element that contains everything.
@@ -429,6 +430,7 @@ impl Tree {
     /// Makes the roots of a window in `store`.
     pub fn new(window: u16, store: &mut Store) -> Self {
         let mut tree = Self {
+            marks: trace::Marks::new(),
             window,
             root: NONE,
             layer: NONE,
@@ -906,7 +908,7 @@ impl Tree {
 
     /// Lays out this element in the next pass. Its parent follows if the size changes.
     pub fn mark_layout(&mut self, e: u32) {
-        trace::marks_layout();
+        self.marks.layout();
         let e = match self.heads[e as usize].kind {
             Kind::Group => self.parent(e),
             _ => e,
@@ -936,7 +938,7 @@ impl Tree {
         }
     }
     pub fn mark_paint(&mut self, e: u32) {
-        trace::marks_paint();
+        self.marks.paint();
         let flags = &mut self.heads[e as usize].flags;
         if *flags & flag::WRITTEN != 0 {
             if *flags & (flag::PAINT | flag::MOVED) == 0 {
@@ -955,7 +957,7 @@ impl Tree {
         }
     }
     pub fn mark_moved(&mut self, e: u32) {
-        trace::marks_paint();
+        self.marks.paint();
         let flags = &mut self.heads[e as usize].flags;
         if *flags & flag::FRESH == 0 {
             if *flags & (flag::PAINT | flag::MOVED) == 0 {

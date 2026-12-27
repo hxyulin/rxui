@@ -47,6 +47,12 @@ pub fn install(tool: Rc<dyn Tool>) {
     trace::turn_on();
     TOOL.set(Some(tool));
 }
+/// Keeps the tree and sources discoverable while the inspector is closed.
+pub fn install_on_demand(tool: Rc<dyn Tool>) {
+    trace::on_demand();
+    trace::watching(IS_WATCHED.get());
+    TOOL.set(Some(tool));
+}
 /// Opens a window for the inspector.
 pub fn open<V: View>(options: WindowOptions, view: &Entity<V>) -> WindowHandle {
     let mut opening = Opening::new(options, view);
@@ -67,6 +73,7 @@ pub fn quietly<R>(f: impl FnOnce() -> R) -> R {
 /// Whether [`Tool::refresh`] runs.
 pub fn watch(is_watched: bool) {
     IS_WATCHED.set(is_watched);
+    trace::watching(is_watched);
     look_again();
 }
 /// Runs [`Tool::refresh`] soon, also if the application draws nothing.

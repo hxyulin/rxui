@@ -358,6 +358,19 @@ impl View for Long {
 }
 
 fn main() {
+    // Compare identical frames with the tools absent, compiled in, installed,
+    // and recording (RXUI_DEVTOOLS=1). Each invocation starts a new process.
+    if std::env::args().any(|arg| arg == "--grid") {
+        #[cfg(feature = "devtools")]
+        if std::env::args().any(|arg| arg == "--install") {
+            rxui::inspector::install();
+        } else if std::env::args().any(|arg| arg == "--on-demand") {
+            rxui::inspector::install_on_demand();
+        }
+        println!("Thousands of instructions, medians");
+        grid(400, false, [1100., 520.]);
+        return;
+    }
     println!("Thousands of instructions, medians\n");
     let mut idle = Vec::new();
     for _ in 0..401 {

@@ -17,7 +17,7 @@ the [design](design-0.3-tools.md) are missing:
 | Changing a value from the inspector or with `rxui set` | A value has no way to read its type from text yet |
 | A button that opens the editor | The inspector does not know the editor |
 | Parts that ran often without a difference, and rows made again because their keys change, as problems | The details of an element count such runs already |
-| Less cost of the feature while nothing is connected | The goal is 1% per frame. It is 3 to 8% |
+| Check the 1% idle cost goal across more workloads | The [400-label CPU frame](performance/frames-0.3.md#closed-inspector-on-axiom) meets it. Single-label frames need finer measurements |
 
 ## Systems
 

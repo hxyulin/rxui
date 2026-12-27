@@ -305,7 +305,7 @@ impl Tree {
     /// The next update computes the entries of an element, or those inside it.
     #[inline(never)]
     pub fn queue_spaces(&mut self, e: u32) {
-        crate::trace::marks_paint();
+        self.marks.paint();
         self.scene.table.is_stale = true;
         let flags = &mut self.heads[e as usize].spaces;
         if *flags & space_flag::QUEUED == 0 {

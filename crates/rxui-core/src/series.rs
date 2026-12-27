@@ -1,6 +1,6 @@
 //! Samples that a canvas draws as a line.
 use crate::{
-    follow::{Follow, Followed, count_set, request_sweep},
+    follow::{Follow, Followed, request_sweep},
     scene::{GAP, Instance},
     seal::identity,
     trace,
@@ -150,8 +150,7 @@ impl Series {
     }
     #[cfg_attr(feature = "devtools", track_caller)]
     fn changed(&self) {
-        count_set(&self.0.follow);
-        self.0.follow.changed();
+        self.0.follow.written();
     }
     /// How many samples it keeps at most.
     pub fn capacity(&self) -> usize {

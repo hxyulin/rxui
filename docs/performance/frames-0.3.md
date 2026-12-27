@@ -1,6 +1,6 @@
 # What a frame costs in 0.3
 
-The [latest desktop measurements](#changing-400-labels-on-axiom) cover the cost of changing 400 labels.
+The [latest desktop measurements](#closed-inspector-on-axiom) cover the cost of changing 400 labels.
 The first table records the trial of 0.3 at `dfe152e` on 2026-12-26. All numbers are millions of CPU
 instructions of the whole process per frame, as medians. They come from the tools `whole_frame` and
 `core_cost` with one codegen unit. Small differences of up to 0.005 are noise. With wgpu on macOS they
@@ -122,6 +122,51 @@ words with known glyph pairs. The CPU backend groups adjacent writes to the same
 Where earlier draws have left the background untouched it copies cached glyph pixels directly.
 Changing one label among 25,600 costs 0.005 million more. Scrolling by 8 pixels costs 0.013 million more.
 The budget on row 2 applies to fixed widths. Resizing all labels also requires layout.
+
+## Closed inspector on Axiom
+
+On 2026-12-27, updating all 400 fixed-width labels on the Apple M5 Max took
+**2.960 million instructions** with the CPU renderer. With `devtools` and a closed
+on-demand inspector it took **2.988 million**, an increase of 0.95%. Both fit the
+three-million budget. The feature alone added 0.91%.
+
+| Configuration | Whole CPU frame | Core with fixed text metrics |
+| --- | ---: | ---: |
+| No devtools | 2.960 | 0.6756 |
+| Feature enabled, inspector absent | 2.987 | 0.7009 |
+| On demand, closed | 2.988 | 0.7009 |
+| Continuous history, closed | — | 1.3399 |
+
+Each number is the median of three process medians in millions of instructions.
+`whole_frame` uses real text and offscreen CPU buffers. `core_cost` uses fixed
+metrics and stops at the scene. The columns are separate experiments. In the
+core alone the on-demand overhead was 3.7%. A single changed label took 0.046
+million instructions for a whole frame without devtools and 0.047 with the
+on-demand inspector. The printed precision is too coarse to decide a 1% target
+on that case.
+
+Before these changes the core took 0.7088 without devtools, 0.7621 with the
+feature alone and about 1.395 with continuous history. Writes now share one
+thread-local lookup for the queue epoch, value count and tracing mode. An
+already ordered queue with distinct entries skips sorting and deduplication.
+The tree holds the result of paint and layout marks. The inspector can retain
+names and locations without collecting causal links while closed.
+
+To reproduce the comparison on macOS, start each case in a new process.
+Use cases 0 and 1 in place of 2 for no changes and one change.
+
+```sh
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 RXUI_DEVTOOLS=0
+cargo build -p rxui --locked --release --example core_cost --example whole_frame
+target/release/examples/core_cost --grid
+target/release/examples/whole_frame 2 CPU
+cargo build -p rxui --locked --release --example core_cost --example whole_frame --features devtools
+target/release/examples/core_cost --grid
+target/release/examples/core_cost --grid --on-demand
+target/release/examples/core_cost --grid --install
+target/release/examples/whole_frame 2 CPU
+RXUI_INSPECTOR=on-demand target/release/examples/whole_frame 2 CPU
+```
 
 ## Where 400 changed labels go
 

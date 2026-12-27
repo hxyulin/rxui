@@ -112,7 +112,7 @@ impl View for Gallery {
 fn main() -> Result<(), AppError> {
     // Command+Shift+I or Ctrl+Shift+I opens it.
     #[cfg(feature = "devtools")]
-    inspector::install();
+    inspector::install_on_demand();
     App::new("org.example.gallery").run(|cx| {
         let options = WindowOptions::new("Gallery")
             .size([1120., 760.])

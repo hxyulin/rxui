@@ -18,7 +18,7 @@ Then install the inspector at the start of `main`:
 ```rust,ignore
 fn main() -> Result<(), AppError> {
     #[cfg(feature = "devtools")]
-    rxui::inspector::install();
+    rxui::inspector::install_on_demand();
     App::new("org.example.app").run(|cx| {
         // ...
     })
@@ -26,6 +26,11 @@ fn main() -> Result<(), AppError> {
 ```
 
 Call it before the first value and window exist, because it knows only what was made later.
+
+`install_on_demand()` keeps names, keys and source locations while the window is closed.
+Open the inspector before reproducing a change to see what caused it. Closing it stops
+recording. To investigate startup or a change that happened before opening the window,
+use `rxui::inspector::install()` instead. Starting with `RXUI_DEVTOOLS=1` always records.
 
 Command+Shift+I on macOS and Ctrl+Shift+I on Linux open it for the window with the keyboard, and
 close it. The application does not get these keys. Try it in the gallery:
@@ -106,9 +111,14 @@ follow a value each. They were counted with `core_cost` on an Apple M5 Max.
 
 | | One value changes | All 400 change |
 | --- | ---: | ---: |
-| Without the feature | 9,900 | 699,000 |
-| With the feature, not installed | 10,300 | 752,000 |
-| Installed and closed, or `RXUI_DEVTOOLS=1` | 14,100 | 1,386,000 |
+| Without the feature | 10,000 | 675,600 |
+| Feature enabled, inspector absent | 10,200 | 700,900 |
+| `install_on_demand()`, closed | 10,100 | 700,900 |
+| `install()`, closed | 14,700 | 1,339,900 |
+
+Including CPU drawing and presentation to an offscreen buffer, the closed on-demand
+inspector added 0.95% to the frame with 400 changes. See the
+[measurement and commands](performance/frames-0.3.md#closed-inspector-on-axiom).
 
 An open inspector looks at the application after its frames, at most 10 times in a second. A look visits every
 element. It took 0.6 ms with 1,000 elements and 14 ms with 25,000, on the same computer.

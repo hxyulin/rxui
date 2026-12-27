@@ -37,9 +37,12 @@ struct Test {
 }
 impl Test {
     fn new(rows: u32) -> Self {
+        Self::with_install(rows, devtools::install)
+    }
+    fn with_install(rows: u32, install: fn(Rc<dyn devtools::Tool>)) -> Self {
         let inspector = devtools::quietly(|| Rc::new(Inspector::new()));
         let panel = inspector.view.clone();
-        devtools::install(inspector);
+        install(inspector);
         let app = App {
             speed: Value::new(0),
             stop: Command::new("Stop"),
@@ -69,6 +72,35 @@ impl Test {
     fn inspection(&self) -> Inspection {
         self.panel.read(|panel| panel.inspection.borrow().clone())
     }
+}
+
+#[test]
+fn an_on_demand_inspector_knows_existing_elements_and_records_new_changes() {
+    let mut test = Test::with_install(3, devtools::install_on_demand);
+    test.t.click((Role::TreeItem, "label #speed"));
+    assert!(test.has_part("from speed at"), "{:?}", test.t.texts());
+    if std::env::var_os("RXUI_DEVTOOLS").is_none_or(|value| value != "1") {
+        assert!(!test.has_part("speed.set at"));
+    }
+    test.t.switch_to(test.app);
+    test.t.click("Faster");
+    test.t.switch_to(test.tool);
+    assert!(test.has_part("\"2 km/h\""));
+    assert!(test.has_part("speed.set at"));
+    test.t.switch_to(test.app);
+    test.t.key(Key::Char('i').with_command().with_shift());
+    assert_eq!(test.t.windows(), [test.app]);
+    test.t.click("Faster");
+    test.t.key(Key::Char('i').with_command().with_shift());
+    let reopened = test
+        .t
+        .windows()
+        .into_iter()
+        .find(|id| *id != test.app)
+        .unwrap();
+    test.t.switch_to(reopened);
+    test.t.click((Role::TreeItem, "label #speed"));
+    assert!(test.has_part("\"3 km/h\""));
 }
 
 #[test]
