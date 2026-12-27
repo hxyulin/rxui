@@ -4,6 +4,7 @@
 mod css;
 mod editor;
 mod files;
+pub(crate) mod items;
 pub(crate) use editor::{Editor, string_editor};
 pub use editor::{TextArea, TextEdit};
 pub use files::{ReadTextError, TextFile, download_text};
@@ -426,6 +427,12 @@ impl Page {
         let event = EventState::new(Data::None);
         let mut handled = false;
         match action {
+            "parts" => item.props(),
+            "press" => {
+                if let Some(press) = item.node.access.as_ref().and_then(|a| a.press.as_ref()) {
+                    press(end);
+                }
+            }
             "scroll" => item.content().unwrap_throw(),
             "select" | "arrow" => {
                 if let Some(NodeContent::Each(_, rows)) = &item.node.content {
@@ -582,9 +589,15 @@ impl Item {
             }
         }
         if let Some(access) = self.node.access.as_deref() {
-            if access.role == Some(Role::Heading) {
-                set(el, "role", "heading");
-                set(el, "aria-level", "2");
+            match access.role {
+                _ if access.items.is_some() => set(el, "role", "group"),
+                Some(Role::Image) => set(el, "role", "img"),
+                Some(Role::Canvas | Role::Group) => set(el, "role", "group"),
+                Some(Role::Heading) => {
+                    set(el, "role", "heading");
+                    set(el, "aria-level", "2");
+                }
+                _ => {}
             }
             if access.role == Some(Role::Slider)
                 && let Some([min, max, step]) = access.range
@@ -666,8 +679,14 @@ impl Item {
                         }
                         Fact::Description => set(&self.el, "aria-description", out.as_str()),
                         Fact::Label => set(&self.el, "aria-label", out.as_str()),
+                        Fact::Hidden(v) => {
+                            set(&self.el, "aria-hidden", if v { "true" } else { "false" })
+                        }
                         _ => {}
                     }
+                }
+                if let Some(update) = access.dom_items {
+                    update(&self.el, access);
                 }
             }
         });

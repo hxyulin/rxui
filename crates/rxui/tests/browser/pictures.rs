@@ -1,7 +1,10 @@
 //! Reference pictures of the same views using RXUI's CPU renderer.
 #![allow(dead_code, reason = "each example also has a main function")]
 use super::Signals;
-use rxui::{Canvas, Color, Entity, Stroke, TestUi, View, render::engine::Engine};
+use rxui::{
+    Canvas, Checked, Color, Entity, Key, Role, Stroke, TestUi, View, render::engine::Engine,
+};
+use serde_json::{Value, json};
 use std::{fs::File, io::BufWriter, path::Path, time::Duration};
 
 #[path = "../../examples/counter.rs"]
@@ -59,23 +62,117 @@ fn save<V: View>(folder: &Path, name: &str, ui: &mut TestUi<V, Engine>) {
         .expect("write PNG");
 }
 
+// Record the inputs alongside the CPU results. Chromium replays these same
+// steps and compares its own text, control state, layout and pixels.
+enum Step {
+    Click(&'static str),
+    Type(&'static str, &'static str),
+    Enter,
+    Grid,
+    Waveform,
+    EditDocument,
+}
+
+fn controls<V: View>(ui: &TestUi<V, Engine>) -> Vec<Value> {
+    let mut controls = Vec::new();
+    for (role, kind) in [
+        (Role::Button, "button"),
+        (Role::TextInput, "input"),
+        (Role::TextArea, "textarea"),
+        (Role::CheckBox, "checkbox"),
+        (Role::Switch, "switch"),
+        (Role::Slider, "range"),
+    ] {
+        for el in ui.find_all(role) {
+            controls.push(json!({
+                "kind": kind, "name": el.name, "rect": el.rect, "invalid": el.is_invalid,
+                "checked": el.checked.map(|c| c == Checked::Yes), "number": el.number,
+                "disabled": el.is_disabled, "placeholder": el.placeholder,
+            }));
+        }
+    }
+    controls
+}
+
+fn record<V: View>(
+    folder: &Path,
+    mut ui: TestUi<V, Engine>,
+    steps: &[(&str, &[Step])],
+) -> Vec<Value> {
+    let mut trace = Vec::new();
+    for &(name, inputs) in steps {
+        let mut actions = Vec::new();
+        for input in inputs {
+            actions.push(match *input {
+                Step::Click(button) => {
+                    ui.click((Role::Button, button));
+                    json!(["click", "button", button])
+                }
+                Step::Type(field, text) => {
+                    ui.click((Role::TextInput, field));
+                    ui.write(text);
+                    json!(["type", field, text])
+                }
+                Step::Enter => {
+                    ui.key(Key::Enter);
+                    json!(["enter"])
+                }
+                Step::Grid => {
+                    ui.click((Role::CheckBox, "Grid"));
+                    json!(["click", "checkbox", "Grid"])
+                }
+                Step::Waveform => {
+                    ui.click((Role::Canvas, "Waveform"));
+                    json!(["waveform"])
+                }
+                Step::EditDocument => {
+                    let sample = include_str!("sample.txt").trim_end();
+                    ui.click(Role::TextArea);
+                    ui.write(sample);
+                    ui.click_at([20., 441.]);
+                    json!(["edit", sample])
+                }
+            });
+        }
+        save(folder, name, &mut ui);
+        let drawings: Vec<_> = ui.find_all(Role::Canvas).iter().map(|el| el.rect).collect();
+        let focus = ui.focused().map(|el| {
+            if el.role == Role::Dialog {
+                "inside dialog".to_owned()
+            } else {
+                el.name
+            }
+        });
+        trace.push(json!({
+            "name": name, "actions": actions, "texts": ui.texts(), "controls": controls(&ui),
+            "dialog": ui.has(Role::Dialog), "focus": focus, "drawings": drawings,
+        }));
+    }
+    trace
+}
+
 pub(super) fn capture(folder: &Path) {
-    save(folder, "counter", &mut start(counter::Counter::default()));
-    let mut pad = start(scratchpad::Scratchpad::new());
-    pad.click_at([50., 84.]);
-    pad.write(include_str!("sample.txt").trim_end());
-    pad.click_at([20., 441.]);
-    save(folder, "scratchpad", &mut pad);
-    let mut form = start(sign_up::SignUp::new());
-    save(folder, "sign_up", &mut form);
-    form.click("Sign up");
-    save(folder, "errors", &mut form);
-    let mut list = start(tasks::Tasks::new());
-    save(folder, "tasks", &mut list);
-    list.click("Add…");
-    save(folder, "dialog", &mut list);
-    let mut monitor = start(Signals::new(rxui::ElementRef::new()));
-    save(folder, "dom_check", &mut monitor);
-    monitor.window().set_theme(rxui::Theme::dark());
-    save(folder, "dark", &mut monitor);
+    use Step::{Click, EditDocument, Enter, Grid, Type, Waveform};
+    let mut dark = start(Signals::new(rxui::ElementRef::new()));
+    dark.window().set_theme(rxui::Theme::dark());
+    let scenes = json!({
+        "counter": record(folder, start(counter::Counter::default()), &[
+            ("counter", &[]), ("counted", &[Click("More"), Click("More"), Click("Less")]),
+        ]),
+        "sign_up": record(folder, start(sign_up::SignUp::new()), &[
+            ("sign_up", &[]), ("errors", &[Click("Sign up")]),
+            ("rejected", &[Type("Name", "Ada"), Type("Email", "ada@example.org"), Type("Age", "x")]),
+            ("welcome", &[Type("Age", "36"), Enter]), ("closed", &[Click("Close")]),
+        ]),
+        "tasks": record(folder, start(tasks::Tasks::new()), &[
+            ("tasks", &[]), ("dialog", &[Click("Add…")]), ("done", &[Click("Cancel"), Click("Done")]),
+        ]),
+        "scratchpad": record(folder, start(scratchpad::Scratchpad::new()), &[("scratchpad", &[EditDocument])]),
+        "dom_check": record(folder, start(Signals::new(rxui::ElementRef::new())), &[
+            ("dom_check", &[]), ("no-grid", &[Grid]), ("inverted", &[Waveform]),
+        ]),
+        "dark": record(folder, dark, &[("dark", &[])]),
+    });
+    let trace = File::create(folder.join("native.json")).expect("create native trace");
+    serde_json::to_writer_pretty(trace, &scenes).expect("write native trace");
 }

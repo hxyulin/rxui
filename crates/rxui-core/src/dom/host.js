@@ -62,7 +62,7 @@ const css = `
 .rx-root [data-rx=list]:focus-within > [data-selected] { background:var(--rx-selected) }
 .rx-root [data-record] > [data-rx=row] { height:100% }
 .rx-root [data-rx=label] { display:block; white-space:pre; overflow:hidden; text-overflow:ellipsis }
-.rx-root [data-rx=button] { cursor:pointer; white-space:nowrap }
+.rx-root [data-rx=button] { cursor:pointer; white-space:nowrap; width:fit-content }
 .rx-root [data-leading]::before, .rx-root [data-trailing]::after {
   content:""; display:inline-block; vertical-align:middle; width:var(--rx-size); height:var(--rx-size); background:currentColor
 }
@@ -253,7 +253,8 @@ export function create(parent, id, kind) {
 }
 export function clear(el) {
     const page = el.closest(".rx-root")?.page;
-    for (const area of el.querySelectorAll("[data-rx=list],.rx-editor")) page?.resize.unobserve(area);
+    for (const area of el.querySelectorAll("[data-rx=list],.rx-editor,[data-rx-parts]"))
+        page?.resize.unobserve(area);
     el.replaceChildren();
 }
 export function set(el, name, value) {

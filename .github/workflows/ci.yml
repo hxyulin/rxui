@@ -147,7 +147,14 @@ jobs:
           npm ci --ignore-scripts
           npx --no-install playwright-core install-deps chromium
       - run: npm test --prefix crates/rxui/tests/browser
-      - run: node crates/rxui/tests/browser/dom.mjs
+      - name: Compare WebDom behavior and rendering with native RXUI
+        run: node crates/rxui/tests/browser/dom.mjs --pictures "$RUNNER_TEMP/rxui-parity"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: webdom-parity
+          path: ${{ runner.temp }}/rxui-parity
+          if-no-files-found: ignore
 
   features:
     timeout-minutes: 30

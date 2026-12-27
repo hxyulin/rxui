@@ -27,13 +27,21 @@ fn main() {
     rxui::dom::WebDom::new("app").spawn(Entity::new(Counter::default()));
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "dom")))]
+fn main() {
+    rxui::web::WebCanvas::new("app")
+        .rendering(Rendering::Gpu)
+        .font(include_bytes!("../tests/fonts/SourceSans3-Regular.otf"))
+        .spawn(|| Entity::new(Counter::default()));
+}
+
 #[cfg(not(any(
-    all(target_arch = "wasm32", feature = "dom"),
+    all(target_arch = "wasm32", any(feature = "dom", feature = "web")),
     all(not(target_arch = "wasm32"), feature = "native")
 )))]
 fn main() {
     let _ = Counter::default();
-    eprintln!("Enable native for desktop or dom for wasm32.");
+    eprintln!("Enable native for desktop. For wasm32, enable dom or web.");
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]

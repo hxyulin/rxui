@@ -1,4 +1,4 @@
-// Run with node dom.mjs [--optimize] [--serve | --pictures DIR]. Count exactly the assets each page requested.
+// Run with node dom.mjs [--optimize] [--canvas-sizes] [--serve | --pictures DIR]. Count exactly the assets each page requested.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { brotliCompressSync, gzipSync } from "node:zlib";
 import { chromium } from "playwright-core";
 import { inlineModule } from "../../web/standalone.mjs";
 import { compile, serve } from "./build.mjs";
+import { parity } from "./parity.mjs";
 
 const picturesAt = process.argv.indexOf("--pictures");
 if (picturesAt >= 0 && (!process.argv[picturesAt + 1] || process.argv.includes("--serve"))) {
@@ -22,35 +23,92 @@ if (pictures) {
         { cwd: new URL("../../../../", import.meta.url), stdio: "inherit" },
     );
 }
-const optimize = process.argv.includes("--optimize");
+const canvasSizes = process.argv.includes("--canvas-sizes");
+const optimize = canvasSizes || process.argv.includes("--optimize");
 const examples = ["counter", "sign_up", "tasks", "dom_check", "scratchpad"];
 const folder = compile(examples, "dom", "web-small", optimize ? "rxui-dom-small" : "rxui-dom");
 const standalone = join(folder, "../Scratchpad.html");
-for (const name of examples) {
-    let script = name + ".js";
-    if (optimize) {
-        const wasm = join(folder, name + "_bg.wasm");
-        execFileSync("wasm-opt", [
-            wasm,
-            "-Oz",
-            "--gufa",
-            "-Oz",
-            "--converge",
-            "--strip-debug",
-            "--strip-producers",
-            "-o",
-            wasm,
-        ]);
-        script = name + ".min.js";
-        execFileSync("bun", [
-            "build",
-            join(folder, name + ".js"),
-            "--minify",
-            "--target=browser",
-            "--outfile",
-            join(folder, script),
-        ]);
+function optimizeFiles(folder, name) {
+    const wasm = join(folder, name + "_bg.wasm");
+    execFileSync("wasm-opt", [
+        wasm,
+        "-Oz",
+        "--gufa",
+        "-Oz",
+        "--converge",
+        "--strip-debug",
+        "--strip-producers",
+        "-o",
+        wasm,
+    ]);
+    const script = name + ".min.js";
+    execFileSync("bun", [
+        "build",
+        join(folder, name + ".js"),
+        "--minify",
+        "--target=browser",
+        "--outfile",
+        join(folder, script),
+    ]);
+    return script;
+}
+
+function sizes(folder, files) {
+    const size = { raw: 0, gzip: 0, brotli: 0, wasmBrotli: 0 };
+    for (const file of files) {
+        const bytes = readFileSync(join(folder, file));
+        const brotli = brotliCompressSync(bytes).length;
+        size.raw += bytes.length;
+        size.gzip += gzipSync(bytes, { level: 9 }).length;
+        size.brotli += brotli;
+        if (file.endsWith(".wasm")) size.wasmBrotli += brotli;
     }
+    return size;
+}
+
+// Same views, profile, minifier, compression and target. WebCanvas embeds Source Sans.
+async function measureCanvas(browser, results, features, backend) {
+    const views = ["counter", "sign_up"];
+    const dir = compile(views, features, "web-small", "rxui-canvas-" + backend);
+    const host = await serve(dir);
+    try {
+        for (const name of views) {
+            const script = optimizeFiles(dir, name);
+            const html = `<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>RXUI · ${name}</title>
+<style>body{margin:0}canvas{display:block;width:100%;height:100dvh}</style>
+<canvas id="app"></canvas>
+<script type="module">
+import init from "./${script}";
+await init();
+</script>`;
+            writeFileSync(join(dir, name + ".html"), html);
+            const page = await browser.newPage();
+            const files = new Set();
+            const errors = [];
+            page.on("pageerror", error => errors.push(error));
+            page.on("response", response => {
+                const url = new URL(response.url());
+                if (url.origin === host.origin) files.add(url.pathname.slice(1));
+            });
+            await page.goto(host.origin + "/" + name + ".html");
+            const label = name === "counter" ? "More" : "Sign up";
+            await page.getByRole("button", { name: label }).waitFor({ state: "attached", timeout: 12000 });
+            assert.deepEqual(errors, []);
+            assert(files.has(name + "_bg.wasm"));
+            results[name + " canvas " + backend] = sizes(dir, files);
+            await page.close();
+        }
+    } finally {
+        host.close();
+    }
+}
+
+for (const name of examples) {
+    const script = optimize ? optimizeFiles(folder, name) : name + ".js";
     const check = name === "dom_check";
     const page = entry => `<!doctype html>
 <meta charset="utf-8">
@@ -143,15 +201,6 @@ async function incremental(page, body, button, file) {
     await download.delete();
 }
 
-async function capture(name, page) {
-    if (!pictures) return;
-    await page.screenshot({
-        path: join(pictures, name + "-html.png"),
-        caret: "hide",
-        clip: { x: 0, y: 0, width: 420, height: 460 },
-    });
-}
-
 async function check(name, page) {
     const button = name => page.getByRole("button", { name, exact: true });
     const field = name => page.getByRole("textbox", { name });
@@ -171,7 +220,6 @@ async function check(name, page) {
         await button("Sign up").click();
         await text("Enter your name").waitFor();
         assert.equal(await field("Name").getAttribute("aria-invalid"), "true");
-        await capture("errors", page);
         assert.equal(
             await text("Enter your name").evaluate(el => getComputedStyle(el, "::before").width),
             "12px",
@@ -287,7 +335,42 @@ async function check(name, page) {
         assert.equal((await page.locator("canvas").boundingBox()).height, 80);
         const pixels = () => page.locator("canvas").evaluate(el => el.toDataURL());
         const initial = await pixels();
+        const waveform = page.getByRole("group", { name: "Waveform" });
+        const flip = waveform.getByRole("button", { name: "Invert waveform" });
+        assert.equal(await flip.getAttribute("aria-description"), "Gain 50%");
+        assert.equal(await flip.getAttribute("aria-pressed"), "false");
+        const ax = await page.context().newCDPSession(page);
+        const accessible = async () => {
+            const { nodes } = await ax.send("Accessibility.getFullAXTree");
+            return nodes.filter(node => !node.ignored);
+        };
+        const buttons = nodes =>
+            nodes.filter(node => node.role.value === "button" && node.name.value === "Invert waveform");
+        const before = await accessible();
+        assert.equal(buttons(before).length, 1);
+        assert.equal(buttons(before)[0].description.value, "Gain 50%");
+        assert(!before.some(node => node.role.value === "Canvas"));
+        assert(before.some(node => node.name.value === "Grid visible"));
+        const original = await flip.elementHandle();
+        await flip.press("Space");
+        assert.equal(await flip.getAttribute("aria-pressed"), "true");
+        assert.equal(
+            buttons(await accessible())[0].properties.find(p => p.name === "pressed").value.value,
+            "true",
+        );
+        assert(await original.evaluate(el => el === document.activeElement));
+        assert.notEqual(await pixels(), initial);
+        await flip.press("Enter");
+        assert.equal(await pixels(), initial);
+        await page.locator("canvas").click();
+        assert.equal(await flip.getAttribute("aria-pressed"), "true");
+        await flip.press("Space");
+        assert.equal(await pixels(), initial);
+        await text("Grid visible").waitFor({ state: "attached" });
         await grid.press("Space");
+        await text("Grid visible").waitFor({ state: "detached" });
+        assert(!(await accessible()).some(node => node.name.value === "Grid visible"));
+        await ax.detach();
         assert.equal(await grid.isChecked(), false);
         assert.notEqual(await pixels(), initial);
         const noGrid = await pixels();
@@ -297,6 +380,7 @@ async function check(name, page) {
         const high = await text("High gain").elementHandle();
         await page.getByRole("slider", { name: "Gain" }).press("ArrowRight");
         await text("Gain 51%").waitFor();
+        assert.equal(await flip.getAttribute("aria-description"), "Gain 51%");
         assert(await high.evaluate(el => el.isConnected));
         assert.equal(await page.evaluate(() => demo.commits()), 1);
         await page.evaluate(() => demo.reset());
@@ -324,6 +408,12 @@ async function check(name, page) {
             count,
         );
         await text("Sample 100000").waitFor();
+        await page.setViewportSize({ width: 540, height: 820 });
+        await page.waitForFunction(() => {
+            const el = document.querySelector("[data-rx-parts] button");
+            return el.offsetWidth === 508;
+        });
+        assert.deepEqual(await flip.boundingBox(), await page.locator("canvas").boundingBox());
         await text("Sample 100000").click();
         await list.press("ArrowUp");
         assert.equal(await page.locator('[aria-current="true"]').textContent(), "Sample 99999");
@@ -362,30 +452,10 @@ async function check(name, page) {
     }
 }
 
-// Use a separate page for pictures so tests still exercise the same viewport.
-async function compare(browser, name, origin) {
-    const page = await browser.newPage({
-        viewport: { width: 420, height: 460 },
-        colorScheme: name === "dark" ? "dark" : "light",
-    });
-    await page.goto(origin + "/" + (name === "dark" ? "dom_check" : name) + ".html");
-    await page.locator(".rx-root").waitFor();
-    if (name === "dark") {
-        assert.equal(
-            await page.locator(".rx-root").evaluate(el => getComputedStyle(el).colorScheme),
-            "dark",
-        );
-    }
-    if (name === "scratchpad") {
-        const sample = readFileSync(new URL("./sample.txt", import.meta.url), "utf8").trimEnd();
-        await page.locator("textarea").fill(sample);
-        await page.locator("textarea").blur();
-    }
-    await capture(name, page);
-    if (name === "tasks") {
-        await page.getByText("Add…").click();
-        await capture("dialog", page);
-    }
+async function checkDark(browser, origin) {
+    const page = await browser.newPage({ colorScheme: "dark" });
+    await page.goto(origin + "/dom_check.html");
+    assert.equal(await page.locator(".rx-root").evaluate(el => getComputedStyle(el).colorScheme), "dark");
     await page.close();
 }
 
@@ -414,16 +484,10 @@ if (process.argv.includes("--serve")) {
             await check(name, page);
             assert.deepEqual(errors, []);
             assert(files.has(name + "_bg.wasm"));
-            const bytes = Array.from(files, file => readFileSync(join(folder, file)));
-            const sum = f => bytes.reduce((n, data) => n + f(data).length, 0);
-            results[name] = {
-                raw: sum(x => x),
-                gzip: sum(x => gzipSync(x, { level: 9 })),
-                brotli: sum(brotliCompressSync),
-            };
+            results[name] = sizes(folder, files);
             await page.close();
         }
-        await compare(browser, "dark", server.origin);
+        await checkDark(browser, server.origin);
         if (optimize) {
             const offline = await browser.newPage({ offline: true });
             await offline.goto(pathToFileURL(standalone).href);
@@ -432,7 +496,11 @@ if (process.argv.includes("--serve")) {
             await offline.getByText("1 line · 2 words", { exact: true }).waitFor();
             await offline.close();
         }
-        if (pictures) for (const name of examples) await compare(browser, name, server.origin);
+        if (pictures) await parity(browser, server.origin, pictures);
+        if (canvasSizes) {
+            await measureCanvas(browser, results, "web", "cpu");
+            await measureCanvas(browser, results, "web,wgpu", "webgpu");
+        }
         console.table(results);
     } finally {
         await browser.close();

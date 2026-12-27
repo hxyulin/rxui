@@ -166,6 +166,9 @@ pub(crate) struct Access {
     pub has_tooltip: bool,
     pub facts: Vec<(FactRun, Site)>,
     pub items: Option<ItemsRun>,
+    // Only link the DOM bridge into applications that describe a drawing.
+    #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+    pub dom_items: Option<fn(&wasm_bindgen::JsValue, &Access)>,
     pub change: Option<Rc<dyn Fn(f64)>>,
     #[cfg(all(target_arch = "wasm32", feature = "dom"))]
     pub dom_commit: Option<Rc<dyn Fn()>>,
@@ -538,12 +541,19 @@ impl<U: AnyUi, K: Placed> Element<'_, U, K> {
 impl<V: 'static, K: Placed> Element<'_, Ui<'_, V>, K> {
     /// Describes the parts of an element that draws itself. `f` runs again when a value that it
     /// reads changes.
+    /// In WebDom, use this on a block containing the visual. The host exposes its parts
+    /// to assistive technology and gives pressable parts native keyboard controls.
+    /// Pointer input goes to the drawing itself.
     pub fn accessibility_items(
         mut self,
         f: impl Fn(&V, &mut AccessibilityItems) + 'static,
     ) -> Self {
         let entity = self.ui().entity().clone();
         self.access().items = Some(Rc::new(move |items| entity.read(|view| f(view, items))));
+        #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+        {
+            self.access().dom_items = Some(crate::dom::items::update);
+        }
         self
     }
     /// Assistive technology pressed an item of [`Self::accessibility_items`] with this key.

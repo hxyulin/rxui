@@ -55,13 +55,37 @@ impl View for Signals {
                 ui.text(|this, out| write!(out, "Gain {}%", this.gain.get()));
             });
             #[cfg(target_arch = "wasm32")]
-            ui.block().height(80.).fill_width().reference(&self.surface);
+            let surface = ui.block();
             #[cfg(not(target_arch = "wasm32"))]
-            ui.canvas(pictures::waveform)
+            let surface = ui
+                .canvas(pictures::waveform)
+                .radius(6.)
+                .background(Color::hex(0x132335));
+            surface
                 .height(80.)
                 .fill_width()
-                .radius(6.)
-                .background(Color::hex(0x132335))
+                .on_click(|this, _| this.inverted.update(|v| *v = !*v))
+                .accessibility_role(Role::Canvas)
+                .accessibility_label("Waveform")
+                .accessibility_items(|this, items| {
+                    let [w, h] = items.size();
+                    items
+                        .add(1, Role::Button, [0., 0., w, h])
+                        .label("Invert waveform")
+                        .value(format!("Gain {}%", this.gain.get()))
+                        .selected(this.inverted.get())
+                        .pressable();
+                    if this.grid.get() {
+                        items
+                            .add(2, Role::Label, [0., 0., w, h])
+                            .label("Grid visible");
+                    }
+                })
+                .on_accessibility_press(|this, key, _| {
+                    if key == 1 {
+                        this.inverted.update(|v| *v = !*v);
+                    }
+                })
                 .reference(&self.surface);
             ui.when(
                 |this| this.gain.get() >= 50,
@@ -147,7 +171,7 @@ mod page {
         canvas.set_width(680);
         canvas.set_height(160);
         canvas.set_attribute("style", "width:100%;height:100%;border-radius:6px")?;
-        canvas.set_attribute("aria-label", "Waveform")?;
+        canvas.set_attribute("aria-hidden", "true")?;
         let context = canvas
             .get_context("2d")?
             .unwrap()

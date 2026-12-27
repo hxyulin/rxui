@@ -41,10 +41,57 @@ Keep its `snippets` directory beside it when serving the unbundled files.
 
 `spawn` keeps the view until the page closes. To remove a view, keep the `DomApp` returned by
 `WebDom::new("app").mount(view)?` and drop it when done. Each mount needs an empty element.
-Use `app.element(&reference)` to get a real HTML element marked with `.reference(&reference)`.
-The [signal monitor](../crates/rxui/tests/browser/dom.rs) puts its own 2D canvas inside a block.
-It draws the waveform from the same values as the HTML controls. Look up the element again if
-a dynamic part replaces it.
+
+### Custom content and accessibility
+
+Build a reusable control from supported RXUI elements to keep HTML buttons,
+inputs and labels. WebDom updates real elements in place. It uses no virtual DOM
+diff and needs no canvas for those controls.
+
+For a browser-specific visual, mark a `ui.block()` with `.reference(&reference)`.
+After mounting, `app.element(&reference)` gives you the HTML element. Append an
+SVG, HTML widget or canvas there. Look it up again if a dynamic part replaces it.
+The rest of the view stays in HTML. A browser canvas here is independent of
+the full-page [WebCanvas renderer](#canvas).
+
+- Keep the native semantics of embedded HTML controls. Avoid duplicating them
+  in an accessibility layer.
+- For one static graphic, use `.accessibility_role(Role::Image)` and
+  `.accessibility_label(...)` on the block.
+- For a drawing with interactive parts, supply their meaning in Rust. Mark a
+  purely visual canvas or SVG inside the block with `aria-hidden="true"` to
+  avoid a second announcement. Keep the block itself accessible.
+
+The [signal monitor](../crates/rxui/tests/browser/dom.rs) uses the same
+accessibility declaration for a desktop `ui.canvas` and an HTML block.
+
+```rust,ignore
+surface
+    .accessibility_label("Waveform")
+    .accessibility_items(|view, items| {
+        let [w, h] = items.size();
+        items.add(1, Role::Button, [0., 0., w, h])
+            .label("Invert waveform")
+            .selected(view.inverted.get())
+            .pressable();
+    })
+    .on_accessibility_press(|view, key, _| {
+        if key == 1 {
+            view.inverted.update(|v| *v = !*v);
+        }
+    });
+```
+
+Use stable keys and local coordinates in logical pixels. WebDom maintains
+the accessible children as the drawing resizes or its values change. It
+keeps keyboard focus on a retained button when its state changes. Handle
+pointer input on the visual or its block. Pressable items receive keyboard
+and assistive activation through `on_accessibility_press`.
+
+This covers named graphics, labels and simple actions. Other pressable roles
+can fall back to buttons. A drawing cannot tell RXUI how a custom editor
+handles text selection or how a complex widget should navigate. Use semantic
+HTML for those interactions or provide the widget's own accessibility support.
 
 ### Edit a text file
 
@@ -176,9 +223,19 @@ To compare the same views at 420 × 460 logical pixels, run the following from t
 node crates/rxui/tests/browser/dom.mjs --pictures target/dom-pictures
 ```
 
-Each pair has a `-cpu.png` from RXUI's offscreen CPU renderer and an `-html.png` from Chromium.
-The pictures include form errors, a focused dialog, edited text and both themes of the signal monitor.
-System fonts and antialiasing can differ. The browser tests check geometry and interaction directly.
+The [native test](../crates/rxui/tests/browser/pictures.rs) records inputs, text,
+control state and bounds in `native.json`. The [browser replay](../crates/rxui/tests/browser/parity.mjs)
+applies the same inputs in Chromium. It checks 15 states across five views,
+including validation, focus, dialogs, editing, custom drawing and both themes.
+Each state writes `-cpu.png`, `-html.png`, an amplified `-diff.png` and
+`-html.json`. The browser CI job keeps the files on failure.
+
+The replay compares state exactly. For a dialog that initially takes focus
+itself, browser focus on a control inside the dialog also counts. To allow
+for different system fonts, control bounds can differ by 10 logical pixels.
+On a 0–255 scale, the mean absolute RGB difference may reach 6 over the
+page, 65 in a 40 × 40 tile and 4 over a custom drawing. Chromium's accessibility
+tree and keyboard actions are checked separately.
 
 ### Ship a single HTML file
 
@@ -212,15 +269,34 @@ This lets the linker leave out unused code. A page that uses no icon setters can
 
 | Page | Standard Brotli | Optimized raw | Optimized gzip | Optimized Brotli |
 | --- | ---: | ---: | ---: | ---: |
-| Counter | 42.5 | 103.7 | 44.8 | 38.6 |
-| Sign-up form | 61.0 | 160.5 | 66.5 | 57.0 |
-| Scratchpad editor | 61.6 | 154.8 | 66.3 | 57.1 |
-| Task list | 72.6 | 184.2 | 80.1 | 68.6 |
-| Signal monitor with 100,000 rows | 100.6 | 266.6 | 114.6 | 96.1 |
+| Counter | 42.6 | 104.0 | 44.9 | 38.8 |
+| Sign-up form | 61.1 | 160.9 | 66.6 | 57.1 |
+| Scratchpad editor | 61.7 | 155.2 | 66.5 | 57.3 |
+| Task list | 72.7 | 184.6 | 80.3 | 68.6 |
+| Signal monitor with 100,000 rows | 103.0 | 272.2 | 116.8 | 98.0 |
 
 Measured with Rust 1.100.1, wasm-bindgen 0.2.130, Binaryen 133, Bun 1.5.0 and Node 26.15.1.
 Use the same commands without and with `--optimize` to compare builds.
-The separate offline Scratchpad file was 88.9 KiB on disk.
+The separate offline Scratchpad file was 89.1 KiB on disk.
+
+### Compare hosts
+
+Both hosts run Rust compiled to Wasm. With Binaryen and Bun installed, run
+`node crates/rxui/tests/browser/dom.mjs --canvas-sizes` to build the same
+counter and sign-up views for both hosts. The command checks that Chromium
+exposes a button on each canvas page. It prints total bytes per page and
+the Brotli-compressed Wasm portion in `wasmBrotli`.
+
+| Optimized page, KiB with Brotli | WebDom | WebCanvas CPU | WebCanvas with WebGPU |
+| --- | ---: | ---: | ---: |
+| Counter | 38.8 | 883.4 | 934.1 |
+| Sign-up form | 57.1 | 891.5 | 941.9 |
+
+The WebCanvas builds include RXUI layout, text and drawing plus a 327 KiB
+uncompressed Source Sans font. The WebGPU build retains the CPU fallback.
+The sizes cover a first visit with an empty cache. The renderer is shared
+across controls, so the ratios for these two small views do not predict the
+size of a larger application.
 
 ### What works in HTML
 
