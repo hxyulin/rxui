@@ -20,7 +20,7 @@
 //!
 //! Every type without a row here is rejected.
 use crate::stdlib;
-use flux_hir::{FunctionId, Hir, Owner, StructId};
+use flux_hir::{Derive, FunctionId, Hir, Owner, StructId};
 use flux_mir::{Body, FileMir, PlaceTy, ProjectionElem, eval::Value};
 use flux_ty::{
     ClosureArgs, ClosureKind, FloatTy, GenericArgs, Instance, IntTy, Mutability, Signatures, Ty,
@@ -119,6 +119,7 @@ const LIBRARY: &[(&str, &str)] = &[
     ("core::ops::range::RangeFrom", "RangeFrom"),
     ("core::ops::range::RangeTo", "RangeTo"),
     ("core::ops::range::RangeToInclusive", "RangeToInclusive"),
+    ("core::ops::range::Bound", "Bound"),
     ("core::ops::range::RangeFull", "RangeFull"),
     ("core::slice::Iter", "slice::Iter"),
     ("core::slice::IterMut", "slice::IterMut"),
@@ -442,6 +443,7 @@ impl<'a> Program<'a> {
                     ("String", _) => Kind::Text,
                     ("Vec", [item, ..]) if global(1) => Kind::List(*item),
                     ("Option", [item]) => Kind::Option(*item),
+                    ("Bound", [_]) => Kind::Enum(id.strukt),
                     ("Result", [ok, err]) => Kind::Result(*ok, *err),
                     ("Ordering", _) => Kind::Ordering,
                     ("Reverse", [item]) => Kind::Same(*item),
@@ -945,12 +947,35 @@ impl<'a> Program<'a> {
     // The JS runtime cannot ask the GC whether an object is unique. Eager
     // detachment is sound only when cloning has no user-visible effects.
     pub fn detachable(&self, ty: Ty) -> bool {
+        self.clone_is_pure(ty, &mut HashSet::new())
+    }
+
+    fn clone_is_pure(&self, ty: Ty, seen: &mut HashSet<Ty>) -> bool {
+        if !seen.insert(ty) {
+            return true;
+        }
         match self.kind(ty) {
             Kind::List(t) | Kind::Map(_, t) | Kind::Cell(t) | Kind::Option(t) | Kind::Same(t) => {
-                self.detachable(t)
+                self.clone_is_pure(t, seen)
             }
             Kind::Set(_) => true,
-            Kind::Tuple(ts) => ts.iter().all(|&t| self.detachable(t)),
+            Kind::Tuple(ts) => ts.iter().all(|&t| self.clone_is_pure(t, seen)),
+            Kind::Result(a, b) => self.clone_is_pure(a, seen) && self.clone_is_pure(b, seen),
+            Kind::Record(id) | Kind::Enum(id) => {
+                let Ok(method) = self.method("core::clone::Clone", "clone") else {
+                    return false;
+                };
+                let instance = self.resolve(method, Ty::list(&[ty]));
+                match self.hir.items.functions[instance.function].derived {
+                    Some((_, Derive::Copy)) => true,
+                    Some((_, Derive::Clone)) => self
+                        .variants(ty, id)
+                        .iter()
+                        .flatten()
+                        .all(|&field| self.clone_is_pure(field, seen)),
+                    _ => false,
+                }
+            }
             _ => self.shares_clone(ty),
         }
     }
@@ -997,14 +1022,18 @@ impl<'a> Program<'a> {
                 }
                 Ok(value + "})")
             }
-            Kind::Enum(id)
-                if self
-                    .variants(ty, id)
-                    .iter()
-                    .flatten()
-                    .all(|&t| self.immutable(t)) =>
-            {
-                Ok(format!("{expr}.slice()"))
+            Kind::Enum(id) => {
+                // The discriminant occupies slot zero. Copy only the active
+                // variant and detach any mutable field storage inside it.
+                let mut copy = format!("{expr}.slice()");
+                for (tag, types) in self.variants(ty, id).iter().enumerate() {
+                    if types.iter().all(|&t| self.immutable(t)) {
+                        continue;
+                    }
+                    let values = fields(types, 1)?.join(",");
+                    copy = format!("({expr}[0]==={tag}?[{tag},{values}]:{copy})");
+                }
+                Ok(copy)
             }
             Kind::Function if self.shareable(ty) => Ok(expr.into()),
             _ => Err(format!("unsupported copy of {ty}")),

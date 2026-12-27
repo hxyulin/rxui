@@ -1533,6 +1533,20 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
         },
 
         // Iterator sources.
+        ("RangeBounds::start_bound" | "RangeBounds::end_bound", [r]) => {
+            let Some(Kind::Range(range, _)) = kind else {
+                return Err(String::new());
+            };
+            match (method, range) {
+                ("start_bound", "Range" | "RangeFrom" | "RangeInclusive") => {
+                    format!("[0,{r}.start]")
+                }
+                ("end_bound", "RangeInclusive") => format!("[{r}.exhausted?1:0,{r}.end]"),
+                ("end_bound", "RangeToInclusive") => format!("[0,{r}.end]"),
+                ("end_bound", "Range" | "RangeTo") => format!("[1,{r}.end]"),
+                _ => "[2]".into(),
+            }
+        }
         ("RangeInclusive::new", [a, b]) => {
             format!("({{start:{a},end:{b},exhausted:false}})")
         }

@@ -18,7 +18,7 @@ fn literal(value: &Meta) -> Result<String, String> {
     }
     Err("expected a string literal in a browser attribute".into())
 }
-fn enabled(meta: &Meta) -> Result<bool, String> {
+fn enabled(meta: &Meta, features: Option<&[String]>) -> Result<bool, String> {
     let name = meta
         .path()
         .get_ident()
@@ -29,7 +29,10 @@ fn enabled(meta: &Meta) -> Result<bool, String> {
             let entries = list
                 .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
                 .map_err(|e| e.to_string())?;
-            let terms = entries.iter().map(enabled).collect::<Result<Vec<_>, _>>()?;
+            let terms = entries
+                .iter()
+                .map(|x| enabled(x, features))
+                .collect::<Result<Vec<_>, _>>()?;
             match name.as_str() {
                 "all" => terms.iter().all(|&v| v),
                 "any" => terms.iter().any(|&v| v),
@@ -40,6 +43,11 @@ fn enabled(meta: &Meta) -> Result<bool, String> {
         Meta::Path(_) => name == "rxui_flux",
         Meta::NameValue(_) => {
             let value = literal(meta)?;
+            if name == "feature"
+                && let Some(features) = features
+            {
+                return Ok(features.contains(&value));
+            }
             matches!(
                 (name.as_str(), value.as_str()),
                 ("target_arch", "wasm32")
@@ -73,7 +81,7 @@ fn attribute(a: Attr<'_>) -> Result<Option<Meta>, String> {
         .map(Some)
         .map_err(|e| format!("invalid attribute {raw}: {e}"))
 }
-fn cfg(meta: &Meta, strict: bool) -> Result<bool, String> {
+fn cfg(meta: &Meta, strict: bool, features: Option<&[String]>) -> Result<bool, String> {
     let Meta::List(list) = meta else {
         return Err("expected cfg(predicate)".into());
     };
@@ -81,19 +89,20 @@ fn cfg(meta: &Meta, strict: bool) -> Result<bool, String> {
     if strict && !matches!(&predicate,Meta::Path(name) if name.is_ident("test")) {
         return Err("conditional compilation needs explicit configuration".into());
     }
-    enabled(&predicate)
+    enabled(&predicate, features)
 }
 
 pub(crate) fn enabled_item<'a>(
     attrs: impl Iterator<Item = Attr<'a>>,
     strict: bool,
+    features: Option<&[String]>,
 ) -> Result<bool, String> {
     for attr in attrs {
         if let Some(meta) = attribute(attr)? {
             if meta.path().is_ident("path") {
                 return Err("cannot follow a redirected Cargo import".into());
             }
-            if meta.path().is_ident("test") || !cfg(&meta, strict)? {
+            if meta.path().is_ident("test") || !cfg(&meta, strict, features)? {
                 return Ok(false);
             }
         }
@@ -102,6 +111,7 @@ pub(crate) fn enabled_item<'a>(
 }
 
 struct File {
+    sidecar: Option<PathBuf>,
     path: PathBuf,
     input: String,
 }
@@ -110,7 +120,14 @@ impl File {
         let before = &self.input[..self.input.floor_char_boundary(at)];
         let line = before.bytes().filter(|b| *b == b'\n').count() + 1;
         let column = before.rsplit('\n').next().unwrap().chars().count() + 1;
-        format!("{}:{line}:{column}", self.path.display())
+        match &self.sidecar {
+            Some(adapter) => format!(
+                "{} (expanded with {}):{line}:{column}",
+                self.path.display(),
+                adapter.display()
+            ),
+            None => format!("{}:{line}:{column}", self.path.display()),
+        }
     }
 }
 
@@ -162,6 +179,7 @@ impl Sources {
         };
         let file = Rc::new(File {
             path: path.into(),
+            sidecar: None,
             input: input.into(),
         });
         out.expand(&file, 0, input.len(), &out.linker.module_dir(path), 0)?;
@@ -169,10 +187,18 @@ impl Sources {
         // One module per source path preserves type and function identity.
         let mut i = 0;
         while let Some(path) = out.linker.files.get(i).cloned() {
-            let input =
-                fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let sidecar = out.linker.graph.sidecars.get(&path).cloned();
+            let input = if let Some(adapter) = &sidecar {
+                crate::sidecar::expand(&path, adapter)?
+            } else {
+                fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
+            };
             let dir = out.linker.module_dir(&path);
-            let file = Rc::new(File { path, input });
+            let file = Rc::new(File {
+                path,
+                input,
+                sidecar,
+            });
             out.text.push_str(&format!("\nmod __flux_dep{i}{{\n"));
             out.expand(&file, 0, file.input.len(), &dir, 1)?;
             out.text.push_str("\n}\n");
@@ -233,7 +259,7 @@ impl Sources {
                 if meta.path().is_ident("test") {
                     keep = false;
                 } else if meta.path().is_ident("cfg") {
-                    keep &= cfg(&meta, self.linker.strict)?;
+                    keep &= cfg(&meta, self.linker.strict, self.linker.features(&file.path))?;
                 } else {
                     if self.linker.strict {
                         return Err("explicit path in automatic partition".into());
@@ -302,7 +328,11 @@ impl Sources {
                     } else {
                         path.with_extension("")
                     };
-                    let child = Rc::new(File { path, input });
+                    let child = Rc::new(File {
+                        path,
+                        input,
+                        sidecar: None,
+                    });
                     self.text
                         .push_str(text.strip_suffix(';').ok_or("missing module semicolon")?);
                     self.text.push_str("{\n");
@@ -316,7 +346,7 @@ impl Sources {
                     if !meta.path().is_ident("cfg") {
                         continue;
                     }
-                    let yes = cfg(&meta, self.linker.strict)?;
+                    let yes = cfg(&meta, self.linker.strict, self.linker.features(&file.path))?;
                     let a = a.syntax();
                     let range = if yes {
                         a.raw_range()
@@ -346,7 +376,7 @@ impl Sources {
                         .text();
                     let meta =
                         syn::parse_str::<Meta>(&format!("cfg{args}")).map_err(|e| e.to_string())?;
-                    let value = cfg(&meta, self.linker.strict)?;
+                    let value = cfg(&meta, self.linker.strict, self.linker.features(&file.path))?;
                     text.replace_range(at..at + len, &format!("{value:len$}"));
                 }
                 self.text.push_str(&text);

@@ -1,0 +1,421 @@
+//! Assemble a safe Rust module from reviewed upstream items and local
+//! replacements. The ordinary Flux syntax and type checks run afterwards.
+use crate::types::Res;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+use syn::visit_mut::{self, VisitMut};
+use syn::{
+    FnArg, Ident, ImplItem, Item, ItemImpl, LitStr, Signature, Token, Type,
+    parse::{Parse, ParseStream},
+    punctuated::Punctuated,
+};
+
+struct Selection {
+    path: String,
+    names: Vec<syn::Path>,
+}
+
+impl Parse for Selection {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let path = input.parse::<LitStr>()?.value();
+        let names = if input.is_empty() {
+            Vec::new()
+        } else {
+            input.parse::<Token![,]>()?;
+            Punctuated::<syn::Path, Token![,]>::parse_terminated(input)?
+                .into_iter()
+                .collect()
+        };
+        Ok(Self { path, names })
+    }
+}
+
+fn read(path: &Path) -> Res<syn::File> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    syn::parse_file(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[derive(Default)]
+struct Sources {
+    files: BTreeMap<PathBuf, syn::File>,
+}
+
+impl Sources {
+    fn items(&mut self, root: &Path, selection: &Selection) -> Res<&[Item]> {
+        let path = root.join(&selection.path);
+        let file = match self.files.entry(path) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let source = read(entry.key())?;
+                entry.insert(source)
+            }
+        };
+        Ok(&file.items)
+    }
+}
+
+fn unique<T>(mut items: impl Iterator<Item = T>, name: &Ident) -> Res<T> {
+    let first = items
+        .next()
+        .ok_or_else(|| format!("missing upstream item {name}"))?;
+    if items.next().is_some() {
+        return Err(format!("ambiguous upstream item {name}"));
+    }
+    Ok(first)
+}
+
+fn implementations<'a>(items: &'a [Item], name: &Ident) -> impl Iterator<Item = &'a ItemImpl> {
+    items.iter().filter_map(move |item| {
+        let Item::Impl(block) = item else {
+            return None;
+        };
+        let Type::Path(ty) = block.self_ty.as_ref() else {
+            return None;
+        };
+        (ty.path.segments.len() == 1 && ty.path.segments[0].ident == *name).then_some(block)
+    })
+}
+
+fn method<'a>(
+    items: &'a [Item],
+    ty: &Ident,
+    name: &Ident,
+) -> Res<(&'a ItemImpl, &'a syn::ImplItemFn)> {
+    unique(
+        implementations(items, ty)
+            .filter(|b| b.trait_.is_none())
+            .flat_map(|block| {
+                block.items.iter().filter_map(move |m| match m {
+                    ImplItem::Fn(f) if f.sig.ident == *name => Some((block, f)),
+                    _ => None,
+                })
+            }),
+        name,
+    )
+}
+
+// Ignore parameter bindings but keep receivers, mutability, generic bounds,
+// ABI, argument types and return types. An unsafe function never matches a
+// safe replacement.
+fn signature(mut sig: Signature) -> Signature {
+    for arg in &mut sig.inputs {
+        if let FnArg::Typed(t) = arg {
+            *t.pat = syn::parse_quote!(_);
+        }
+    }
+    sig
+}
+
+fn check_replacements(mut items: &[Item], modules: &[syn::Path], block: &ItemImpl) -> Res<()> {
+    for path in modules {
+        let name = simple(path)?;
+        items = unique(
+            items.iter().filter_map(|i| match i {
+                Item::Mod(m) if m.ident == *name => {
+                    m.content.as_ref().map(|(_, items)| items.as_slice())
+                }
+                _ => None,
+            }),
+            name,
+        )?;
+    }
+    let Type::Path(ty) = block.self_ty.as_ref() else {
+        return Err("expected a named type".into());
+    };
+    let ty = ty
+        .path
+        .get_ident()
+        .ok_or("expected a simple replacement type")?;
+    if block.trait_.is_some() {
+        return Err("expected an inherent implementation".into());
+    }
+    for member in &block.items {
+        let ImplItem::Fn(f) = member else {
+            return Err("expected a replacement method".into());
+        };
+        let (owner, existing) = method(items, ty, &f.sig.ident)?;
+        if owner.self_ty != block.self_ty
+            || owner.generics != block.generics
+            || signature(existing.sig.clone()) != signature(f.sig.clone())
+        {
+            return Err(format!("upstream signature changed for {}", f.sig.ident));
+        }
+    }
+    Ok(())
+}
+
+fn adapt_struct(item: &mut syn::ItemStruct, attrs: &[syn::Attribute]) -> Res<()> {
+    for attr in attrs {
+        if !attr.path().is_ident("flux_field") {
+            item.attrs.push(attr.clone());
+            continue;
+        }
+        let (name, original, replacement) = attr
+            .parse_args_with(|args: ParseStream| {
+                let field = args.parse::<Ident>()?;
+                args.parse::<Token![,]>()?;
+                let src = args.parse::<Type>()?;
+                args.parse::<Token![=>]>()?;
+                Ok((field, src, args.parse::<Type>()?))
+            })
+            .map_err(|e| e.to_string())?;
+        let field = unique(
+            item.fields
+                .iter_mut()
+                .filter(|f| f.ident.as_ref() == Some(&name)),
+            &name,
+        )?;
+        if field.ty != original {
+            return Err(format!(
+                "upstream field type changed for {}.{name}",
+                item.ident
+            ));
+        }
+        field.ty = replacement;
+    }
+    Ok(())
+}
+
+// Rust 2024 match ergonomics can require removing a redundant binding
+// modifier. Restrict a requested rewrite to one exact pattern per method.
+struct Pattern {
+    original: syn::Pat,
+    replacement: syn::Pat,
+    matches: usize,
+}
+impl VisitMut for Pattern {
+    fn visit_pat_mut(&mut self, pat: &mut syn::Pat) {
+        if *pat == self.original {
+            self.matches += 1;
+            *pat = self.replacement.clone();
+        } else {
+            visit_mut::visit_pat_mut(self, pat);
+        }
+    }
+}
+
+fn adapt_method(method: &mut syn::ImplItemFn, attrs: &[syn::Attribute]) -> Res<()> {
+    for attr in attrs {
+        // Flattened items may already be in scope. Only remove an exact,
+        // explicitly listed import at the top level of this method.
+        if attr.path().is_ident("flux_omit_import") {
+            let path = attr
+                .parse_args::<syn::UseTree>()
+                .map_err(|e| e.to_string())?;
+            let len = method.block.stmts.len();
+            method.block.stmts.retain(|s|!matches!(s,syn::Stmt::Item(Item::Use(u)) if u.tree==path && u.attrs.is_empty() && u.leading_colon.is_none()));
+            if method.block.stmts.len() + 1 != len {
+                return Err(format!(
+                    "expected exactly one matching import in {}",
+                    method.sig.ident
+                ));
+            }
+            continue;
+        }
+        if !attr.path().is_ident("flux_pattern") {
+            return Err("unknown attribute on method selection".into());
+        }
+        let mut change = attr
+            .parse_args_with(|args: ParseStream| {
+                let original = syn::Pat::parse_single(args)?;
+                args.parse::<Token![=>]>()?;
+                Ok(Pattern {
+                    original,
+                    replacement: syn::Pat::parse_single(args)?,
+                    matches: 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        change.visit_block_mut(&mut method.block);
+        if change.matches != 1 {
+            return Err(format!(
+                "expected exactly one matching pattern in {}",
+                method.sig.ident
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn simple(path: &syn::Path) -> Res<&Ident> {
+    path.get_ident()
+        .ok_or_else(|| "expected an unqualified item name".into())
+}
+
+fn select(items: &[Item], directive: &syn::ItemMacro, selection: &Selection) -> Res<Vec<Item>> {
+    if selection.names.is_empty() {
+        return Err("expected at least one selected item".into());
+    }
+    let mut out = Vec::new();
+    if directive.mac.path.is_ident("flux_items") {
+        for path in &selection.names {
+            let name = simple(path)?;
+            let mut item = unique(
+                items.iter().filter(|i| match i {
+                    Item::Fn(x) => x.sig.ident == *name,
+                    Item::Struct(x) => x.ident == *name,
+                    Item::Enum(x) => x.ident == *name,
+                    Item::Type(x) => x.ident == *name,
+                    Item::Const(x) => x.ident == *name,
+                    _ => false,
+                }),
+                name,
+            )?
+            .clone();
+            if !matches!(item, Item::Struct(_))
+                && directive
+                    .attrs
+                    .iter()
+                    .any(|a| a.path().is_ident("flux_field"))
+            {
+                return Err(format!("expected a struct for flux_field on {name}"));
+            }
+            match &mut item {
+                Item::Struct(t) => adapt_struct(t, &directive.attrs)?,
+                Item::Enum(t) => t.attrs.extend_from_slice(&directive.attrs),
+                _ if !directive.attrs.is_empty() => {
+                    return Err(format!("unexpected attributes on {name}"));
+                }
+                _ => {}
+            }
+            out.push(item);
+        }
+        return Ok(out);
+    }
+    let Some((name, members)) = selection.names.split_first() else {
+        return Err("expected a type".into());
+    };
+    let name = simple(name)?;
+    if members.is_empty() {
+        return Err(format!("empty selection for {name}"));
+    }
+    if directive.mac.path.is_ident("flux_methods") {
+        // Retain the impl's own generic parameters and where clause.
+        let mut groups: Vec<(&ItemImpl, ItemImpl)> = Vec::new();
+        for path in members {
+            let member = simple(path)?;
+            let (owner, f) = method(items, name, member)?;
+            let idx = if let Some(i) = groups.iter().position(|(b, _)| std::ptr::eq(*b, owner)) {
+                i
+            } else {
+                let mut selected = owner.clone();
+                selected.items.clear();
+                groups.push((owner, selected));
+                groups.len() - 1
+            };
+            let mut selected = f.clone();
+            adapt_method(&mut selected, &directive.attrs)?;
+            groups[idx].1.items.push(ImplItem::Fn(selected));
+        }
+        out.extend(groups.into_iter().map(|(_, block)| Item::Impl(block)));
+    } else if directive.mac.path.is_ident("flux_traits") {
+        if !directive.attrs.is_empty() {
+            return Err("unexpected attribute on trait selection".into());
+        }
+        for member in members {
+            let item = unique(
+                implementations(items, name)
+                    .filter(|b| b.trait_.as_ref().is_some_and(|(_, p, _)| p == member)),
+                &member.segments.last().unwrap().ident,
+            )?;
+            out.push(Item::Impl(item.clone()));
+        }
+    } else {
+        return Err("unknown sidecar directive".into());
+    }
+    Ok(out)
+}
+
+pub fn expand(lib: &Path, adapter: &Path) -> Res {
+    let root = lib.parent().ok_or("missing package source directory")?;
+    let mut output = read(adapter)?;
+    let mut sources = Sources::default();
+    for mut item in std::mem::take(&mut output.items) {
+        if let Item::Macro(m) = &item
+            && m.mac
+                .path
+                .get_ident()
+                .is_some_and(|n| n.to_string().starts_with("flux_"))
+        {
+            let selection = m.mac.parse_body::<Selection>().map_err(|e| e.to_string())?;
+            let items = sources.items(root, &selection)?;
+            output.items.extend(
+                select(items, m, &selection).map_err(|e| format!("{}: {e}", selection.path))?,
+            );
+            continue;
+        }
+        if let Item::Impl(block) = &mut item
+            && let Some(index) = block
+                .attrs
+                .iter()
+                .position(|a| a.path().is_ident("flux_replace"))
+        {
+            let selection = block
+                .attrs
+                .remove(index)
+                .parse_args::<Selection>()
+                .map_err(|e| e.to_string())?;
+            let items = sources.items(root, &selection)?;
+            check_replacements(items, &selection.names, block)
+                .map_err(|e| format!("{}: {e}", selection.path))?;
+        }
+        output.items.push(item);
+    }
+    Ok(prettyplease::unparse(&output))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidecar_matches_only_the_reviewed_storage_and_methods() {
+        let root = std::env::temp_dir().join(format!("flux-adapters-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let lib = root.join("lib.rs");
+        let adapter = root.join("bindings.rs");
+        let src = r#"
+            struct Buffer { slots: [u32; 8] }
+            impl Buffer {
+                fn first(&self) -> u32 { unsafe { *self.slots.get_unchecked(0) } }
+                fn push(&mut self, item:u32){use crate::helpers::Value;let mut pair=(0,item);let (x, ref mut y)=&mut pair;*y+=*x;self.slots[0]=*y;}
+            }
+        "#;
+        fs::write(
+            &adapter,
+            r#"
+            #[flux_field(slots, [u32; 8] => Vec<u32>)]
+            flux_items!("lib.rs", Buffer);
+            #[flux_replace("lib.rs")]
+            impl Buffer {fn first(&self)->u32 {self.slots[0]}}
+            #[flux_omit_import(crate::helpers::Value)]
+            #[flux_pattern((x, ref mut y) => (x, y))]
+            flux_methods!("lib.rs",Buffer,push);
+        "#,
+        )
+        .unwrap();
+        fs::write(&lib, src).unwrap();
+        let generated = expand(&lib, &adapter).unwrap();
+        assert!(generated.contains("slots: Vec<u32>"));
+        assert!(!generated.contains("unsafe"));
+        assert!(generated.contains("let (x, y)"));
+        for (old, new, reason) in [
+            ("[u32; 8]", "[u32; 9]", "field type"),
+            ("fn first", "unsafe fn first", "signature"),
+            ("&self", "&mut self", "signature"),
+            ("-> u32", "-> u64", "signature"),
+            ("helpers", "internal", "matching import"),
+            ("ref mut y", "ref y", "matching pattern"),
+            ("fn push", "fn append", "missing upstream"),
+            ("fn push", "fn push(){} fn push", "ambiguous"),
+        ] {
+            fs::write(&lib, src.replace(old, new)).unwrap();
+            let error = expand(&lib, &adapter).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}

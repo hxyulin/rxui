@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dependencies, importGraph } from "./partition.mjs";
+import { dependencies, importGraph, sidecarImports } from "./partition.mjs";
 
 function graph() {
     const packages = [],
@@ -57,4 +57,19 @@ test("imports use Cargo extern names and exclude registry, build, dev and proc-m
     assert.deepEqual({ ...links["/app/editor/src/lib.rs"] }, { alias: "/app/facade/src/lib.rs" });
     assert.deepEqual({ ...links["/app/facade/src/lib.rs"] }, { alias: "/app/model@1/src/lib.rs" });
     assert(!("/app/derive/src/lib.rs" in links));
+});
+
+test("a sidecar is scoped to a locked registry package and exact features", () => {
+    const input = graph();
+    const pkg = input.packages.find(p => p.id === "model@1");
+    pkg.source = "registry+https://github.com/rust-lang/crates.io-index";
+    for (const node of input.resolve.nodes) node.features = node.id === pkg.id ? ["simd"] : [];
+    const spec = { name: "model", version: "1", features: ["simd"], path: "/adapters/model.rs" };
+    const [, edges, , paths] = sidecarImports(input, [spec]);
+    assert.equal(JSON.parse(edges)["/app/facade/src/lib.rs"].alias, "/app/model@1/src/lib.rs");
+    assert.deepEqual(JSON.parse(paths), { "/app/model@1/src/lib.rs": spec.path });
+    assert.throws(() => sidecarImports(input, [spec, spec]), /Duplicate/);
+    assert.throws(() => sidecarImports(input, [{ ...spec, features: [] }]), /features/);
+    assert.throws(() => sidecarImports(input, [{ ...spec, version: "2" }]), /Missing locked/);
+    assert.equal(importGraph(input)["/app/facade/src/lib.rs"].alias, undefined);
 });

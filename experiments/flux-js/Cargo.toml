@@ -12,8 +12,9 @@ flux-hir = { git = "https://github.com/hxyulin/flux-lang.git", rev = "fd043b2373
 flux-mir = { git = "https://github.com/hxyulin/flux-lang.git", rev = "fd043b2373e521dddee46c97910256b46e7026fd" }
 flux-syntax = { git = "https://github.com/hxyulin/flux-lang.git", rev = "fd043b2373e521dddee46c97910256b46e7026fd" }
 flux-ty = { git = "https://github.com/hxyulin/flux-lang.git", rev = "fd043b2373e521dddee46c97910256b46e7026fd" }
+prettyplease = "0.2"
 serde_json = "1"
-syn = "2"
+syn = { version = "2", features = ["full", "extra-traits", "visit-mut"] }
 
 [profile.dev]
 debug = false

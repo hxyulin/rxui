@@ -1421,3 +1421,76 @@ fn native_words_roundtrip_tags_signed_values_slices_and_wide_bits() {
     "#,
     );
 }
+
+#[test]
+fn derived_arc_copy_on_write_is_structural() {
+    assert_js(
+        r#"
+        use std::sync::Arc;
+        #[derive(Clone)]
+        enum Tree { Leaf(String), Branch(Vec<Arc<Tree>>) }
+        pub fn edit()->bool{
+            let mut root=Arc::new(Tree::Branch(vec![Arc::new(Tree::Leaf("a".to_string()))]));
+            let snapshot=root.clone();
+            if let Tree::Branch(children)=Arc::make_mut(&mut root){
+                if let Tree::Leaf(s)=Arc::make_mut(&mut children[0]){s.push_str("b");}
+            }
+            let check=|node:&Tree,word:&str|match node {
+                Tree::Branch(x)=>match &*x[0] {Tree::Leaf(s)=>s==word,_=>false},
+                _=>false,
+            };
+            check(&root,"ab") && check(&snapshot,"a")
+        }
+    "#,
+        "assert(m.edit());",
+    );
+    let custom = r#"
+        use std::sync::Arc;
+        struct Effect(u32);
+        impl Clone for Effect{fn clone(&self)->Self{panic!()}}
+        #[derive(Clone)]
+        struct Envelope { effects: Vec<Effect> }
+        pub fn edit(value:&mut Arc<Envelope>){Arc::make_mut(value).effects.clear();}
+    "#;
+    assert!(compile(custom).unwrap_err().contains("effect-free Clone"));
+}
+
+#[test]
+fn range_bounds_keep_inclusive_exclusive_and_missing_ends() {
+    assert_js(
+        r#"
+        use std::ops::{Bound,RangeBounds};
+        fn limits<R:RangeBounds<usize>>(r:R)->(usize,usize){
+            let decode=|b:Bound<&usize>|match b {
+                Bound::Included(n)=>*n, Bound::Excluded(n)=>*n+100, Bound::Unbounded=>999,
+            };
+            (decode(r.start_bound()),decode(r.end_bound()))
+        }
+        pub fn cases()->Vec<(usize,usize)>{
+            let mut done=1..=1;done.next();
+            vec![limits(done),limits(..),limits(2..),limits(..3),limits(..=4),limits(5..6),limits(7..=8)]
+        }
+    "#,
+        "assert.deepEqual(m.cases(),[[1,101],[999,999],[2,999],[999,103],[999,4],[5,106],[7,8]]);",
+    );
+}
+
+#[test]
+fn copied_enums_detach_only_the_active_payload() {
+    assert_js(
+        r#"
+        #[derive(Clone,Copy)] struct Count{n:u32}
+        #[derive(Clone,Copy)] enum Choice{Empty,One(Count),Two{a:Count,b:Count}}
+        fn check(x:Choice)->u32{
+            let mut y=x;
+            match &mut y{Choice::One(v)=>v.n=19,Choice::Two{b,..}=>b.n=21,_=>{}}
+            match x{Choice::Empty=>0,Choice::One(v)=>v.n,Choice::Two{a,b}=>a.n+b.n}
+        }
+        pub fn cases()->Vec<u32>{
+            let c=Count{n:4};
+            vec![check(Choice::Empty),check(Choice::One(c)),check(Choice::Two{a:c,b:c})]
+        }
+    "#,
+        "assert.deepEqual(m.cases(),[0,4,8]);",
+    );
+}

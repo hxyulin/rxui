@@ -50,12 +50,12 @@ function emit(file, args) {
     }
 }
 
-export function compileNativeModule(source, output, manifest, args) {
-    emit(output, [...cargoImports(manifest, args), "--native", resolve(source)]);
+export function compileNativeModule(source, output, manifest, args, sidecars) {
+    emit(output, [...cargoImports(manifest, args, sidecars), "--native", resolve(source)]);
 }
 
-export function compileModule(source, output, manifest, args) {
-    emit(output, [...cargoImports(manifest, args), "--module", resolve(source)]);
+export function compileModule(source, output, manifest, args, sidecars) {
+    emit(output, [...cargoImports(manifest, args, sidecars), "--module", resolve(source)]);
 }
 
 function actions(dir, ...args) {

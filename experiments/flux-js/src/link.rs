@@ -10,7 +10,12 @@ use std::{
 };
 
 /// Cargo library root -> local extern name -> dependency library root.
-pub type Graph = BTreeMap<String, BTreeMap<String, String>>;
+#[derive(Clone, Default)]
+pub struct Graph {
+    pub edges: BTreeMap<String, BTreeMap<String, String>>,
+    pub sidecars: BTreeMap<PathBuf, PathBuf>,
+    pub features: BTreeMap<String, Vec<String>>,
+}
 
 #[derive(Default)]
 pub struct Linker {
@@ -64,9 +69,11 @@ pub fn child(dir: &Path, name: &str) -> Res<PathBuf> {
 
 impl Linker {
     pub fn module_dir(&self, path: &Path) -> PathBuf {
-        if self.graph.is_empty()
+        if self.graph.edges.is_empty()
             || path.ends_with("mod.rs")
-            || path.to_str().is_some_and(|p| self.graph.contains_key(p))
+            || path
+                .to_str()
+                .is_some_and(|p| self.graph.edges.contains_key(p))
         {
             path.parent().unwrap_or(Path::new(".")).to_owned()
         } else {
@@ -74,12 +81,26 @@ impl Linker {
         }
     }
 
+    pub fn features(&self, file: &Path) -> Option<&[String]> {
+        self.graph
+            .features
+            .iter()
+            .filter(|(p, _)| {
+                Path::new(p)
+                    .parent()
+                    .is_some_and(|dir| file.starts_with(dir))
+            })
+            .max_by_key(|(p, _)| Path::new(p).components().count())
+            .map(|(_, f)| f.as_slice())
+    }
+
     pub fn rewrite(&mut self, file: &Path, item: Use<'_>) -> Res<Option<String>> {
-        if item.visibility().is_some() || self.graph.is_empty() {
+        if item.visibility().is_some() || self.graph.edges.is_empty() {
             return Ok(None);
         }
         let Some((root, deps)) = self
             .graph
+            .edges
             .iter()
             .filter(|(p, _)| {
                 Path::new(p)
@@ -140,6 +161,15 @@ impl Linker {
         let Some((name, rest)) = parts.split_first() else {
             return Ok((file.into(), None));
         };
+        if self.graph.sidecars.contains_key(file) {
+            if !rest.is_empty() {
+                return Err(format!(
+                    "sidecar requires a root item: {}",
+                    parts.join("::")
+                ));
+            }
+            return Ok((file.into(), Some(name.clone())));
+        }
         let src = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
         let parsed = flux_syntax::parse_source_file(&src);
         let mut globs = Vec::new();
@@ -148,7 +178,7 @@ impl Linker {
                 Item::Module(m)
                     if m.name().is_some_and(|n| n.text() == name) && m.item_list().is_none() =>
                 {
-                    if !enabled_item(m.attrs(), self.strict)? {
+                    if !enabled_item(m.attrs(), self.strict, self.features(file))? {
                         continue;
                     }
                     let dir = self.module_dir(file);
@@ -170,7 +200,7 @@ impl Linker {
                         if !glob && reexport.alias.as_ref().unwrap_or(last) != name {
                             continue;
                         }
-                        if !enabled_item(u.attrs(), self.strict)? {
+                        if !enabled_item(u.attrs(), self.strict, self.features(file))? {
                             continue;
                         }
                         if glob {
@@ -184,6 +214,7 @@ impl Linker {
                         if let Some((first, tail)) = path.split_first() {
                             if let Some(dep) = self
                                 .graph
+                                .edges
                                 .get(lib.to_str().unwrap())
                                 .and_then(|d| d.get(first))
                             {
@@ -237,14 +268,17 @@ mod tests {
         fs::create_dir_all(leaf.parent().unwrap()).unwrap();
         fs::create_dir_all(facade.parent().unwrap()).unwrap();
         let key = |p: &Path| p.to_str().unwrap().to_owned();
-        let graph = Graph::from([
-            (key(&app), BTreeMap::from([("alias".into(), key(&facade))])),
-            (
-                key(&facade),
-                BTreeMap::from([("model".into(), key(&model))]),
-            ),
-            (key(&model), BTreeMap::new()),
-        ]);
+        let graph = Graph {
+            edges: BTreeMap::from([
+                (key(&app), BTreeMap::from([("alias".into(), key(&facade))])),
+                (
+                    key(&facade),
+                    BTreeMap::from([("model".into(), key(&model))]),
+                ),
+                (key(&model), BTreeMap::new()),
+            ]),
+            ..Graph::default()
+        };
         fs::write(&facade, "pub use model::*;").unwrap();
         fs::write(
             &model,

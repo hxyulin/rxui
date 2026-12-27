@@ -5,6 +5,7 @@ mod fusion;
 mod js;
 mod link;
 mod native;
+mod sidecar;
 mod source;
 mod stdlib;
 mod types;
@@ -37,21 +38,37 @@ fn main() -> ExitCode {
 
 fn run() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let (graph, args) = match args.as_slice() {
-        [flag, json, rest @ ..] if flag == "--imports" => (
-            serde_json::from_str::<link::Graph>(json).map_err(|e| e.to_string())?,
-            rest,
-        ),
-        args => (link::Graph::default(), args),
-    };
+    let mut graph = link::Graph::default();
+    let mut args = args.as_slice();
+    if let [flag, json, rest @ ..] = args
+        && flag == "--imports"
+    {
+        graph.edges = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        args = rest;
+    }
+    if let [flag, json, rest @ ..] = args
+        && flag == "--sidecars"
+    {
+        graph.sidecars = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        args = rest;
+    }
+    if let [flag, json, rest @ ..] = args
+        && flag == "--features"
+    {
+        graph.features = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        args = rest;
+    }
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
     let source = match args {
+        [flag, lib, adapter] if flag == "--expand-sidecar" => {
+            return sidecar::expand(lib.as_ref(), adapter.as_ref());
+        }
         [flag, paths @ ..] if flag == "--partition" => return native::partition(paths, &graph),
         [flag, path] if flag == "--native" => return native::compile(path.as_ref(), &graph),
         [flag, root] if flag == "--candidates" => return native::candidates(root.as_ref(), &graph),
         [flag, path] if flag == "--module" => {
             let input = read(path)?;
-            if graph.is_empty() {
+            if graph.edges.is_empty() {
                 return module(&input, path.as_ref());
             }
             let sources = source::Sources::linked(&input, path.as_ref(), &graph, false)?;
@@ -77,7 +94,7 @@ fn run() -> Result<String, String> {
         [path] => read(path)?,
         _ => {
             return Err(
-                "expected FILE.rs, --module FILE.rs, --native FILE.rs, --candidates DIR, --partition LIB.rs..., --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
+                "expected FILE.rs, --expand-sidecar LIB.rs ADAPTER.rs, --module FILE.rs, --native FILE.rs, --candidates DIR, --partition LIB.rs..., --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
             );
         }
     };

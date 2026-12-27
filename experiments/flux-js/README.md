@@ -609,6 +609,56 @@ early exit, collecting into strings, options and results, and formatting with
 width, precision, radix, derived `Debug` and custom `Display`. They run the same
 inputs through Rust and JavaScript.
 
+## Compile selected dependency code with a sidecar
+
+A [sidecar](src/sidecar.rs) is a reviewed Rust file supplied by the build.
+It selects Rust syntax from a Cargo package and supplies safe implementations
+for operations that depend on the native storage layout. Flux type checks
+the resulting module and emits the code reachable from the application.
+The registry checkout and Cargo lockfile stay unchanged.
+
+For [Ropey](sidecars/ropey.rs), pin `ropey = { version = "=1.6.1", default-features = false, features = ["simd"] }`
+and import root items such as `use ropey::{Rope, RopeBuilder};` in the module.
+Pass the sidecar explicitly as the fifth argument.
+
+```js
+import { compileModule } from "./snapshot.mjs";
+import { ropey } from "./partition.mjs";
+
+compileModule("src/document.rs", "/tmp/document.mjs", "Cargo.toml", [], [ropey]);
+```
+
+The [Cargo resolver](partition.mjs) checks the crates.io source, version
+and exact resolved features. It follows renamed dependencies. Sidecars
+use each package's resolved features for conditional compilation.
+Ordinary imports and automatic partitioning never enable them implicitly.
+
+| Directive | What it checks |
+| --- | --- |
+| `flux_items!`, `flux_methods!`, `flux_traits!` | Each requested item, inherent method or trait implementation must resolve uniquely in the named source file. |
+| `#[flux_field(...)]` | The named field must have the expected Rust type before it can change. |
+| `#[flux_replace(...)]` | Each replacement must match the original inherent method signature, including the receiver, safety and bounds. Parameter bindings can differ. |
+| `#[flux_pattern(...)]`, `#[flux_omit_import(...)]` | Each selected method must contain exactly one occurrence of the specified pattern or top-level import. |
+
+The Ropey sidecar selects 191 inherent methods and 12 trait implementations.
+It keeps upstream tree balancing, edits, range removal, slices and chunk
+traversal. It replaces 21 methods, including the private uninitialized
+child arrays and inline text buffer operations, character insertion and
+bulk construction. A vector holds the builder stack. Scalar Rust helpers
+implement the LF-only index calculations. The supported surface excludes
+I/O, line iterators and the alternate newline features.
+
+Signature checks detect source drift. They cannot establish semantic
+equivalence. Run [the differential test](ropey.mjs) from this directory
+with Ropey 1.6.1 and serde_json available in the Cargo cache. It exercises
+one Rust caller with stock Ropey and again in Node with WebAssembly disabled.
+Check the expanded source to locate diagnostics or review a version change.
+
+```sh
+node ropey.mjs
+cargo run --release --locked -- --expand-sidecar /path/to/ropey/src/lib.rs sidecars/ropey.rs
+```
+
 ## Standard library boundary
 
 [The library adapter](src/stdlib.rs) matches Flux-resolved library paths
@@ -628,7 +678,8 @@ own MIR even if their names match a library function.
 | `HashSet`, `BTreeSet` | JS Set. Supports membership, insertion, removal and iteration. |
 | `Rc<T>`, `Arc<T>` | Object with a `value` field. A clone aliases the object. `ptr_eq` compares its identity. |
 | `Option<T>`, `Result<T, E>` | Option uses a payload or `null`. Result uses `[0, value]` or `[1, error]`. |
-| Enum | A variant number or a tagged array with its fields. |
+| Enum | A variant number or a tagged array with its fields. Copies detach mutable storage in the active variant. |
+| Standard index ranges | `RangeBounds` yields included, excluded and unbounded endpoints. |
 | Closures and function pointers | JavaScript functions. Captured writes reach the original binding. |
 | Named record | Object with named properties. Pass the same object to actions. Mutable scalar, string and vector arguments use a cell such as `{ value: 0 }`. |
 
@@ -640,7 +691,9 @@ Cloning a collection clones its elements, preserving shared handles.
 Both shared types use JavaScript garbage collection on one thread.
 `make_mut` and `unwrap_or_clone` eagerly copy the payload because the JS
 runtime cannot report unique ownership. They require a supported clone
-without observable effects. Reference counts, weak references, custom
+without observable effects. Derived clones of records and enums qualify
+when the fields they clone also pass this check. Nested shared handles
+preserve identity. Reference counts, weak references, custom
 destructors and synchronization across threads are unsupported.
 
 JavaScript manages allocations. The generated code has no simulated Rust
@@ -692,11 +745,11 @@ cargo test --release --locked emitted_files_print_what_rustc_builds_print -- --i
 
 At `fd043b23`, the previous emitter handled 220 of 2,947 isolated functions
 and 2 of 1,367 complete files. The current emitter handles **593 isolated
-functions and 387 complete files**. The isolated count excludes `main`.
+functions and 389 complete files**. The isolated count excludes `main`.
 Extracting a function can remove required declarations. Flux reported
 diagnostics for 1,520 of the isolated inputs.
 
-Of the 387 complete files, 385 built with rustc. All 385 matched JavaScript
+Of the 389 complete files, 387 built with rustc. All 387 matched JavaScript
 on standard output and whether the process succeeded. The two other files,
 `str_ascii_owned.rs` and `unicode_properties.rs`, count only toward emission.
 The test does not compare stderr or require identical error messages.

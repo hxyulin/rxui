@@ -41,12 +41,12 @@ function metadata(root, manifest, args, locked) {
     return JSON.parse(result);
 }
 
-// Pass only local library edges to Flux. Cargo has already selected the
+// Pass local libraries and explicitly selected sidecars to Flux. Cargo has already selected the
 // target, feature set and extern name for each renamed dependency.
-export function importGraph({ packages, resolve }) {
+export function importGraph({ packages, resolve }, approved = new Set()) {
     const roots = new Map();
     for (const pkg of packages) {
-        if (pkg.source) continue;
+        if (pkg.source && !approved.has(pkg.id)) continue;
         const lib = pkg.targets.find(t => t.kind.includes("lib") || t.kind.includes("rlib"));
         if (lib) roots.set(pkg.id, lib.src_path);
     }
@@ -63,9 +63,60 @@ export function importGraph({ packages, resolve }) {
     return graph;
 }
 
-export function cargoImports(manifest, args = []) {
-    if (!manifest) return [];
+export const ropey = {
+    name: "ropey",
+    version: "1.6.1",
+    features: ["simd"],
+    path: join(import.meta.dirname, "sidecars/ropey.rs"),
+};
+
+// Only a locked crates.io package with the expected build configuration can
+// opt in. Resolve aliases through the same Cargo edges as local libraries.
+export function sidecarImports(graph, adapters) {
+    const approved = new Set();
+    const files = Object.create(null),
+        features = Object.create(null);
+    const nodes = new Map(graph.resolve.nodes.map(n => [n.id, n]));
+    for (const adapter of adapters) {
+        const pkg = graph.packages.find(
+            p =>
+                p.name === adapter.name &&
+                p.version === adapter.version &&
+                p.source === "registry+https://github.com/rust-lang/crates.io-index" &&
+                nodes.has(p.id),
+        );
+        if (!pkg) throw new Error("Missing locked crates.io package " + adapter.name + "@" + adapter.version);
+        const flags = nodes.get(pkg.id).features.toSorted();
+        if (JSON.stringify(flags) !== JSON.stringify(adapter.features.toSorted()))
+            throw new Error("Unexpected features for " + pkg.name + ": " + flags.join(", "));
+        if (approved.has(pkg.id)) throw new Error("Duplicate sidecar for " + pkg.name);
+        approved.add(pkg.id);
+        const root = pkg.targets.find(t => t.kind.includes("lib") || t.kind.includes("rlib"))?.src_path;
+        if (!root) throw new Error("Missing library for " + pkg.name);
+        files[root] = resolve(adapter.path);
+    }
+    const edges = importGraph(graph, approved);
+    for (const pkg of graph.packages) {
+        const src = pkg.targets.find(t => t.kind.includes("lib") || t.kind.includes("rlib"))?.src_path;
+        if (src && edges[src]) features[src] = nodes.get(pkg.id).features;
+    }
+    return [
+        "--imports",
+        JSON.stringify(edges),
+        "--sidecars",
+        JSON.stringify(files),
+        "--features",
+        JSON.stringify(features),
+    ];
+}
+
+export function cargoImports(manifest, args = [], adapters = []) {
+    if (!manifest) {
+        if (adapters.length) throw new Error("Sidecars require a package manifest");
+        return [];
+    }
     const graph = metadata(dirname(manifest), resolve(manifest), args, true);
+    if (adapters.length) return sidecarImports(graph, adapters);
     return ["--imports", JSON.stringify(importGraph(graph))];
 }
 

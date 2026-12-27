@@ -181,6 +181,7 @@ function byteRun(s, test, back, left) {
     return n;
 }
 function byteLength(s) {
+    if (s.length >= 64 && !/[^\x00-\x7f]/.test(s)) return s.length;
     let n = 0;
     for (let i = 0; i < s.length;) {
         const c = s.codePointAt(i);
@@ -238,6 +239,7 @@ function utf16(s) {
     return { n: () => i < s.length ? s.charCodeAt(i++) : undefined, l: () => s.length - i };
 }
 function units(s, bytes) {
+    if (bytes >= 64 && bytes <= s.length && !/[^\x00-\x7f]/.test(s.slice(0, bytes))) return bytes;
     let i = 0, n = 0;
     while (n < bytes && i < s.length) {
         const c = s.codePointAt(i);
