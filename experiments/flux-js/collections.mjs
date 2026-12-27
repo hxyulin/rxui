@@ -17,16 +17,17 @@ function build(root, native) {
     mkdirSync(stage);
     const target = "wasm32-unknown-unknown";
     const args = ["build", "--release", "--target-dir", "target", "--target", target];
-    if (native) args.push("--features", "native");
-    compileCargoJs({
+    if (native) args.push("--locked");
+    const report = compileCargoJs({
         root,
         stage,
         args,
         input: join(root, "target", target, "release/history.wasm"),
         name: "history",
         scalarize: true,
-        nativeModules: native ? { LOG: "log.rs" } : {},
+        partition: native ? "Cargo.toml" : undefined,
     });
+    if (native) assert.deepEqual(report.selected, ["revisions/lib.rs"]);
     const file = join(stage, "bundle.mjs");
     execFileSync("bun", [
         "build",
@@ -117,7 +118,24 @@ function bench(Scalar, Native, scalar, native) {
 
 const root = mkdtempSync(join(process.env.RAMTMP || tmpdir(), "rxui-collections-"));
 try {
-    copyFileSync(join(import.meta.dirname, "collections.rs"), join(root, "log.rs"));
+    const log = join(root, "revisions/lib.rs");
+    for (const name of ["revisions", "facade"]) {
+        const dir = join(root, name);
+        mkdirSync(dir);
+        writeFileSync(
+            join(dir, "Cargo.toml"),
+            `[package]
+name = "${name}"
+version = "0.1.0"
+edition = "2024"
+[lib]
+path = "lib.rs"
+${name === "facade" ? '[dependencies]\nstore = { package = "revisions", path = "../revisions" }' : ""}
+`,
+        );
+    }
+    copyFileSync(join(import.meta.dirname, "collections.rs"), log);
+    writeFileSync(join(root, "facade/lib.rs"), "pub use store::*;\n");
     writeFileSync(
         join(root, "Cargo.toml"),
         `[package]
@@ -129,8 +147,9 @@ path = "lib.rs"
 crate-type = ["cdylib"]
 [dependencies]
 wasm-bindgen = "=0.2.130"
-[features]
-native = []
+log = { package = "facade", path = "facade" }
+[workspace]
+members = ["facade","revisions"]
 [profile.release]
 opt-level = "z"
 lto = "fat"
@@ -141,10 +160,6 @@ codegen-units = 1
     writeFileSync(
         join(root, "lib.rs"),
         `use wasm_bindgen::prelude::*;
-#[cfg(feature = "native")]
-mod log { include!(env!("RXUI_NATIVE_LOG")); }
-#[cfg(not(feature = "native"))]
-mod log;
 
 #[wasm_bindgen]
 pub struct History(log::Log);
@@ -159,10 +174,14 @@ impl History {
 }
 `,
     );
-    const scalar = build(root, false),
-        native = build(root, true);
+    const scalar = build(root, false);
+    const files = ["Cargo.lock", "revisions/Cargo.toml", "revisions/lib.rs"];
+    const originals = () => files.map(file => readFileSync(join(root, file)));
+    const before = originals();
+    const native = build(root, true);
+    assert.deepEqual(originals(), before);
     const direct = join(root, "direct.mjs");
-    compileModule(join(root, "log.rs"), direct);
+    compileModule(log, direct);
     globalThis.WebAssembly = undefined;
     const { History: Scalar } = await import(scalar.url);
     const { History: Native } = await import(native.url);

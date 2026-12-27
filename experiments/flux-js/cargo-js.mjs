@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { buildPartition } from "./partition.mjs";
 import { compileNativeModule } from "./snapshot.mjs";
 import { features, scalarizeModule } from "./scalar.mjs";
 
@@ -15,6 +16,7 @@ export function compileCargoJs({
     initialize,
     scalarize = false,
     nativeModules = {},
+    partition,
 }) {
     // wasm2js needs a single function table and scalar returns. Disable externref
     // in the Rust bindings as well as in the CLI. Prebuilt std can advertise
@@ -31,7 +33,16 @@ export function compileCargoJs({
         env["RXUI_NATIVE_" + key] = file;
     }
     const run = (tool, ...args) => execFileSync(tool, args, { cwd: root, env, stdio: "inherit" });
-    run(process.env.RXUI_CARGO ?? "cargo", ...args);
+    const report = partition && buildPartition({ root, args, stage, input, env, manifest: partition });
+    if (report) {
+        console.log("Cargo partitions", report.selected);
+        writeFileSync(
+            join(stage, "partition.json"),
+            JSON.stringify({ selected: report.selected, rejected: report.rejected }, null, 2),
+        );
+    }
+    if (report?.wasm) input = report.wasm;
+    else run(process.env.RXUI_CARGO ?? "cargo", ...args);
     const stripped = join(stage, "stripped.wasm");
     const scalar = join(stage, "scalar.wasm");
     const debug = scalarize ? ["-g"] : [];
@@ -109,6 +120,7 @@ export function compileCargoJs({
         );
     }
     writeFileSync(entry, js);
+    return report;
 }
 
 // The original and initialized engines must have identical linear memory

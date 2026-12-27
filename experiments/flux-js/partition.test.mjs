@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { dependencies } from "./partition.mjs";
+
+function graph() {
+    const packages = [],
+        nodes = [];
+    function pkg(id, deps = [], kind = "lib") {
+        packages.push({
+            id,
+            name: id.split("@")[0],
+            version: id.split("@")[1],
+            manifest_path: `/app/${id}/Cargo.toml`,
+            dependencies: [],
+            targets: [{ kind: [kind], src_path: `/app/${id}/src/lib.rs` }],
+        });
+        nodes.push({
+            id,
+            deps: deps.map(([pkg, kind = null]) => ({ pkg, name: "alias", dep_kinds: [{ kind }] })),
+        });
+    }
+    pkg("editor", [["facade"], ["wasm-bindgen@1"], ["test", "dev"], ["builder", "build"], ["derive"]]);
+    pkg("wasm-bindgen@1");
+    packages.at(-1).source = "registry";
+    pkg("facade", [["model@1"], ["model@1"]]);
+    pkg("model@1");
+    pkg("model@2");
+    pkg("builder");
+    pkg("test");
+    pkg("derive", [["macro-helper"]], "proc-macro");
+    pkg("macro-helper");
+    return { packages, resolve: { root: "editor", nodes }, workspace_root: "/app" };
+}
+
+test("partitioning follows renamed target dependencies by package ID exactly once", () => {
+    const plan = dependencies(graph());
+    assert.deepEqual(
+        plan.libraries.map(l => l.pkg.id),
+        ["facade", "model@1"],
+    );
+    assert.equal(plan.version, "1");
+});
+
+test("custom build scripts and sources outside the workspace stay in Cargo", () => {
+    const input = graph();
+    input.packages.find(p => p.id === "facade").targets.push({ kind: ["custom-build"] });
+    input.packages.find(p => p.id === "model@1").targets[0].src_path = "/app-sibling/src/lib.rs";
+    assert.deepEqual(dependencies(input).libraries, []);
+    input.resolve.root = null;
+    assert.throws(() => dependencies(input), /package manifest/);
+});

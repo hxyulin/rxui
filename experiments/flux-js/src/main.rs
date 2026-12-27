@@ -1,5 +1,6 @@
 //! A small JavaScript target for Flux's typed, initialization-checked MIR.
 mod bindings;
+mod flow;
 mod fusion;
 mod js;
 mod native;
@@ -37,6 +38,7 @@ fn run() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
     let source = match args.as_slice() {
+        [flag, paths @ ..] if flag == "--partition" => return native::partition(paths),
         [flag, path] if flag == "--native" => return native::compile(path.as_ref()),
         [flag, root] if flag == "--candidates" => return native::candidates(root.as_ref()),
         [flag, path] if flag == "--module" => {
@@ -62,7 +64,7 @@ fn run() -> Result<String, String> {
         [path] => read(path)?,
         _ => {
             return Err(
-                "expected FILE.rs, --module FILE.rs, --native FILE.rs, --candidates DIR, --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
+                "expected FILE.rs, --module FILE.rs, --native FILE.rs, --candidates DIR, --partition LIB.rs..., --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
             );
         }
     };
@@ -236,12 +238,12 @@ fn emit_program(
                 return Err(format!("in {name}: unsupported type {ty} in an export"));
             }
         }
+        let mut symbol = program.name(instance(id));
         if let Some(bridge) = &mut bridge {
-            bridge
-                .function(&program, name, &sig.params, sig.ret)
+            symbol = bridge
+                .function(&program, name, &sig.params, sig.ret, symbol)
                 .map_err(|e| format!("in {name}: {e}"))?;
         }
-        let symbol = program.name(instance(id));
         if app {
             entries.push(format!("{name}:{symbol}"));
         } else {

@@ -1272,3 +1272,115 @@ fn candidate_scan_checks_the_actual_public_boundary() {
             .contains("boundary")
     );
 }
+
+#[test]
+fn structured_branches_follow_the_original_edges() {
+    use crate::flow::{Chunk, Jump, emit};
+    use std::collections::BTreeMap;
+
+    // Exercise both directions of every branch, including a jump from a
+    // nested switch to an outer loop and an exit at the bottom of a loop.
+    let cases: &[(&[[usize; 2]], bool)] = &[
+        (&[[0, 0]], true),
+        (&[[1, 2], [3, 3], [3, 3], [3, 3]], true),
+        (&[[3, 1], [0, 2], [1, 0], [3, 3]], true),
+        (&[[1, 2], [2, 2], [1, 1]], false), // Two entries into a cycle.
+    ];
+    for &(edges, structured) in cases {
+        let mut graph = BTreeMap::new();
+        for (i, &[left, right]) in edges.iter().enumerate() {
+            let mut code =
+                format!("if(!n--)return trace;trace.push({i});switch(bits&1){{case 0:bits>>>=1;");
+            let first = Jump {
+                at: code.len(),
+                target: left,
+            };
+            code.push_str("}bits>>>=1;");
+            let second = Jump {
+                at: code.len(),
+                target: right,
+            };
+            graph.insert(
+                i,
+                Chunk {
+                    code,
+                    jumps: vec![first, second],
+                },
+            );
+        }
+        let mut module = String::from("export function trace(bits){let n=8,trace=[];");
+        emit(&mut module, &graph, 0);
+        module.push('}');
+        assert_eq!(!module.contains("switch(pc)"), structured, "{module}");
+        let mut checks = String::new();
+        for bits in 0..256 {
+            let mut id = 0;
+            let mut expected = vec![];
+            for step in 0..8 {
+                expected.push(id);
+                id = edges[id][(bits >> step) & 1];
+            }
+            writeln!(checks, "assert.deepEqual(m.trace({bits}),{expected:?});").unwrap();
+        }
+        assert_module(&module, &checks);
+    }
+}
+
+#[test]
+fn partition_preserves_optional_small_arrays() {
+    let bridge = super::emit_program(
+        r#"
+        pub fn color(x: u32) -> Option<[u8; 3]> {
+            match x { 0 => None, 1 => Some([0,0,0]), _ => Some([1,128,255]) }
+        }
+        pub fn pair() -> Option<[u8; 2]> { Some([18,52]) }
+        pub fn byte() -> Option<[u8; 1]> { Some([0]) }
+        "#,
+        &[],
+        None,
+        true,
+    )
+    .unwrap();
+    let inline = bridge
+        .split_once("inline_js = ")
+        .unwrap()
+        .1
+        .split_once(")]\nextern")
+        .unwrap()
+        .0;
+    let js: String = serde_json::from_str(inline).unwrap();
+    assert_module(
+        &js,
+        r#"
+        assert.equal(m.color(0),0);
+        assert.equal(m.color(1),0x01000000);
+        assert.equal(m.color(2),0x01ff8001);
+        assert.equal(m.pair(),0x01003412);
+        assert.equal(m.byte(),0x01000000);
+    "#,
+    );
+    assert!(bridge.contains("then_some([b[0],b[1],b[2]])"));
+}
+
+#[test]
+fn forwarding_preserves_temporaries_across_assignments() {
+    assert_js(
+        r#"
+        pub fn pair(mut n:u32) -> (u32,u32) {
+            let before=n;
+            n+=2;
+            (before,n)
+        }
+        pub fn rotate(mut a:u32,mut b:u32) -> (u32,u32) {
+            let x = a;
+            a = b;
+            b = x;
+            (a,b)
+        }
+    "#,
+        r#"
+        assert.deepEqual(m.pair(4),[4,6]);
+        assert.deepEqual(m.rotate(12,34),[34,12]);
+    "#,
+    );
+}

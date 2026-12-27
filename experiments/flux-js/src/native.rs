@@ -10,6 +10,7 @@ use std::{
 #[derive(Default)]
 pub struct Bindings {
     records: BTreeSet<String>,
+    adapters: String,
     imports: String,
     wrappers: String,
 }
@@ -31,7 +32,14 @@ impl Bindings {
         Ok(Some(name))
     }
 
-    pub fn function(&mut self, p: &Program, name: &str, params: &[Ty], result: Ty) -> Res<()> {
+    pub fn function(
+        &mut self,
+        p: &Program,
+        name: &str,
+        params: &[Ty],
+        result: Ty,
+        mut symbol: String,
+    ) -> Res {
         let mut host = Vec::new();
         let mut args = Vec::new();
         let mut signature = Vec::new();
@@ -68,6 +76,24 @@ impl Bindings {
         let (rust, js) = if let Some(record) = self.record(p, result)? {
             call = format!("{record}({call})");
             (record, "JsValue".to_owned())
+        } else if let Kind::Option(inner) = p.kind(result)
+            && let TyKind::Array(item, len) = inner.kind()
+            && item.as_int() == Some(flux_ty::IntTy::U8)
+            && let Some(n @ 1..=3) = len.as_usize()
+        {
+            // A presence byte and up to three data bytes fit in one word.
+            // Preserve Some([0; N]) without a vector allocation at either end.
+            let packed = (0..n)
+                .map(|i| format!("|(v[{i}]<<{})", 8 * i))
+                .collect::<String>();
+            let bytes = (0..n)
+                .map(|i| format!("b[{i}]"))
+                .collect::<Vec<_>>()
+                .join(",");
+            writeln!(self.adapters,"function {symbol}_pack(...args){{const v={symbol}(...args);return v===null?0:1<<24{packed}}}").unwrap();
+            symbol.push_str("_pack");
+            call = format!("let b={call}.to_le_bytes(); (b[3]!=0).then_some([{bytes}])");
+            (format!("Option<[u8;{n}]>"), "u32".into())
         } else {
             let out = match p.kind(result) {
                 Kind::Unit => "()".to_owned(),
@@ -101,13 +127,14 @@ impl Bindings {
             output(&rust)
         )
         .unwrap();
-        Ok(())
+        Ok(symbol)
     }
 
     pub fn finish(self, js: &str) -> Res {
         if self.imports.is_empty() {
             return Err("no public functions at module scope".into());
         }
+        let js = format!("{js}{}", self.adapters);
         let mut out = String::from("use ::wasm_bindgen::prelude::wasm_bindgen;\n");
         if !self.records.is_empty() {
             out.push_str("use ::wasm_bindgen::JsValue;\n");
@@ -178,4 +205,97 @@ pub fn candidates(root: &std::path::Path) -> Res {
         }
     }
     Ok(serde_json::json!({"candidates":candidates,"rejected":rejected}).to_string())
+}
+
+/// Automatic replacement cannot depend on a hand-written cfg shim. Only
+/// consider self-contained files with a complete, private representation.
+fn standalone(input: &str) -> Res {
+    use flux_syntax::ast::{AstNode, Item};
+    let parsed = flux_syntax::parse_source_file(input);
+    let mut exported = false;
+    for item in parsed.source_file().items() {
+        match item {
+            Item::Use(u) if u.visibility().is_none() => {}
+            Item::Fn(f) if f.const_token().is_none() => {
+                if let Some(vis) = f.visibility() {
+                    if vis.syntax().text() != "pub" {
+                        return Err("restricted visibility".into());
+                    }
+                    exported = true;
+                }
+            }
+            Item::Struct(s)
+                if s.attrs().next().is_none()
+                    && s.record_field_list().is_some_and(|fields| {
+                        fields.fields().all(|f| f.visibility().is_none())
+                    }) => {}
+            _ => return Err("requires more than free functions and opaque records".into()),
+        }
+    }
+    if !exported {
+        return Err("no public functions".into());
+    }
+    // Compile the exact source. This also rejects cfg, external modules,
+    // custom attributes and dependencies on the surrounding crate.
+    crate::emit_program(input, &[], None, true)
+}
+
+/// Probe a library and its unconditional file modules. Only the first level
+/// is considered, so an accepted boundary can never overlap another one.
+pub fn partition(paths: &[String]) -> Res {
+    use flux_syntax::ast::Item;
+    use std::{fs, path::Path};
+    let mut report = BTreeMap::new();
+    let mut record = |path: &Path, result: Res| {
+        let value = match result {
+            Ok(code) => serde_json::json!({"bindings":code}),
+            Err(reason) => serde_json::json!({"reason":reason.lines().next()}),
+        };
+        report.insert(path.display().to_string(), value);
+    };
+    for path in paths {
+        let path = Path::new(path);
+        let input = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let root = standalone(&input);
+        if root.is_err() {
+            let dir = path.parent().unwrap();
+            let parsed = flux_syntax::parse_source_file(&input);
+            for item in parsed.source_file().items() {
+                if let Item::Module(m) = item
+                    && m.item_list().is_none()
+                    && m.attrs().next().is_none()
+                    && let Some(name) = m.name()
+                {
+                    let file = dir.join(format!("{}.rs", name.text()));
+                    if file.is_file() && !file.is_symlink() {
+                        let result = fs::read_to_string(&file)
+                            .map_err(|e| e.to_string())
+                            .and_then(|source| standalone(&source));
+                        record(&file, result);
+                    }
+                }
+            }
+        }
+        record(path, root);
+    }
+    serde_json::to_string(&report).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn automatic_partitions_require_an_unconditional_opaque_api() {
+        for src in [
+            "pub fn f(s:&[u32])->usize{s.len()}",
+            "pub struct R { pub field:u32 } pub fn new()->R{R{field:3}}",
+            "#[cfg(feature=\"dom\")] pub fn n()->u32{1}",
+            "pub const fn n()->u32{1}",
+            "pub use super::*; pub fn n()->u32{1}",
+            "pub(crate) fn helper(){} pub fn exposed(){}",
+            "pub fn color()->Option<[u8;4]>{None}",
+        ] {
+            assert!(super::standalone(src).is_err(), "{src}");
+        }
+        assert!(super::standalone(include_str!("../collections.rs")).is_ok());
+    }
 }

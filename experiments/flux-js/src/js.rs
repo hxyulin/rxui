@@ -1,5 +1,6 @@
 //! Emit the JavaScript for one function from its MIR.
 use crate::{
+    flow::{self, Chunk, Jump},
     stdlib,
     types::{Kind, Program, Res, convert, integer, property, wide},
 };
@@ -75,12 +76,11 @@ pub struct Emitter<'a, 'p> {
     aliases: RefCell<HashMap<Local, String>>,
     /// The number of edges into each reachable block.
     edges: HashMap<BasicBlock, usize>,
-    /// Blocks reached through the program counter.
-    cases: RefCell<BTreeMap<usize, Option<String>>>,
+    pending: RefCell<BTreeSet<usize>>,
+    jumps: RefCell<Vec<Jump>>,
 }
 
-/// Nested blocks deeper than this go through the program counter, since
-/// JavaScript engines limit the nesting they parse.
+/// Split deep branches into separate chunks to bound parser recursion.
 const DEPTH: usize = 40;
 
 impl<'a, 'p> Emitter<'a, 'p> {
@@ -123,7 +123,8 @@ impl<'a, 'p> Emitter<'a, 'p> {
             body,
             used: RefCell::default(),
             edges: HashMap::new(),
-            cases: RefCell::default(),
+            pending: RefCell::default(),
+            jumps: RefCell::default(),
         };
         let mut stack = vec![Body::entry()];
         emitter.edges.insert(Body::entry(), 2);
@@ -548,7 +549,8 @@ impl<'a, 'p> Emitter<'a, 'p> {
         &self,
         js: &mut String,
         statement: &Statement,
-        writes: &HashSet<Local>,
+        last_write: &HashMap<Local, usize>,
+        at: usize,
     ) -> Res<()> {
         if self.idle(statement) {
             return Ok(());
@@ -557,7 +559,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
             let ty = self.p.normalize(self.body.place_ty(dest, self.p.sigs));
             let value = self.expression(rhs, ty)?;
             // The destination has exactly one read in this block. Forward a
-            // plain variable only if the block cannot rebind it. Never delay
+            // plain variable only after its final assignment here. Never delay
             // a property read, clone, conversion or function call.
             let source = match rhs {
                 Rvalue::Use(Operand::Copy(from) | Operand::Move(from))
@@ -566,7 +568,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
             };
             if self.moves.contains(&dest.local)
                 && self.p.supported(ty)
-                && source.is_some_and(|from| !writes.contains(&from))
+                && source.is_some_and(|from| last_write.get(&from).is_none_or(|&last| last < at))
                 && value
                     .strip_prefix('v')
                     .is_some_and(|n| n.parse::<usize>().is_ok())
@@ -597,27 +599,35 @@ impl<'a, 'p> Emitter<'a, 'p> {
     /// Continues at `target`, in place if nothing else reaches it.
     fn goto(&self, js: &mut String, target: BasicBlock, depth: usize) -> Res<()> {
         let target = self.thread(target);
-        if self.edges[&target] == 1 && depth < DEPTH {
+        let data = &self.body.blocks[target];
+        // A shared return needs no join label or extra jump.
+        if (self.edges[&target] == 1 && depth < DEPTH)
+            || (matches!(data.terminator.kind, TerminatorKind::Return)
+                && data.statements.iter().all(|s| self.idle(s)))
+        {
             return self.block(js, target, depth);
         }
-        self.cases.borrow_mut().entry(target.index()).or_default();
-        writeln!(js, "pc={};continue;", target.index()).unwrap();
+        self.pending.borrow_mut().insert(target.index());
+        self.jumps.borrow_mut().push(Jump {
+            at: js.len(),
+            target: target.index(),
+        });
         Ok(())
     }
 
     fn block(&self, js: &mut String, mut block: BasicBlock, depth: usize) -> Res<()> {
         loop {
             let data = &self.body.blocks[block];
-            let mut writes = HashSet::new();
-            for stmt in &data.statements {
+            let mut last_write = HashMap::new();
+            for (at, stmt) in data.statements.iter().enumerate() {
                 if let StatementKind::Assign(place, _) = &stmt.kind
                     && place.projection.is_empty()
                 {
-                    writes.insert(place.local);
+                    last_write.insert(place.local, at);
                 }
             }
-            for statement in &data.statements {
-                self.statement(js, statement, &writes)?;
+            for (at, statement) in data.statements.iter().enumerate() {
+                self.statement(js, statement, &last_write, at)?;
             }
             let next = match &data.terminator.kind {
                 TerminatorKind::Return => {
@@ -747,19 +757,25 @@ impl<'a, 'p> Emitter<'a, 'p> {
     /// The whole function. `exported` functions convert scalar arguments
     /// that JavaScript code may pass out of range.
     pub fn function(&self, js: &mut String, name: &str, exported: bool) -> Res<()> {
-        let mut entry = String::new();
-        self.block(&mut entry, Body::entry(), 0)?;
+        let start = Body::entry().index();
+        let mut chunks = BTreeMap::new();
+        self.pending.borrow_mut().insert(start);
         loop {
-            let next = self
-                .cases
-                .borrow()
-                .iter()
-                .find(|(_, b)| b.is_none())
-                .map(|(i, _)| *i);
-            let Some(index) = next else { break };
-            let mut text = String::new();
-            self.block(&mut text, BasicBlock::from_raw(index as u32), 0)?;
-            self.cases.borrow_mut().insert(index, Some(text));
+            let Some(index) = self.pending.borrow_mut().pop_first() else {
+                break;
+            };
+            if chunks.contains_key(&index) {
+                continue;
+            }
+            let mut code = String::new();
+            self.block(&mut code, BasicBlock::from_raw(index as u32), 0)?;
+            chunks.insert(
+                index,
+                Chunk {
+                    code,
+                    jumps: self.jumps.take(),
+                },
+            );
         }
         let mut params: Vec<_> = self
             .body
@@ -804,20 +820,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
         if !locals.is_empty() {
             writeln!(js, "let {};", locals.join(",")).unwrap();
         }
-        let cases = self.cases.borrow();
-        if cases.is_empty() {
-            js.push_str(&entry);
-        } else {
-            let start = Body::entry().index();
-            writeln!(js, "let pc={start};for(;;)switch(pc){{").unwrap();
-            if !cases.contains_key(&start) {
-                write!(js, "case {start}:{entry}").unwrap();
-            }
-            for (index, text) in cases.iter() {
-                write!(js, "case {index}:{}", text.as_deref().unwrap_or_default()).unwrap();
-            }
-            js.push_str("}\n");
-        }
+        flow::emit(js, &chunks, start);
         js.push_str("}\n");
         Ok(())
     }

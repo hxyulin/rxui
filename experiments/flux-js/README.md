@@ -37,17 +37,17 @@ Brotli bytes for all files requested, compressed separately.
 
 | Example | Offline page | Flux | Optimized WebDom |
 | --- | --- | ---: | ---: |
-| [Counter](../../crates/rxui/examples/counter.rs) | `view.html` | 4,980 | 39,975 |
-| [Sign-up](../../crates/rxui/examples/sign_up.rs) | `sign_up-view.html` | 8,408 | 58,762 |
-| [Scratchpad](../../crates/rxui/examples/scratchpad.rs) | `scratchpad-view.html` | 9,329 | 58,922 |
-| [Board](../../crates/rxui/examples/board.rs) | `board-view.html` | 8,861 | 72,467 |
-| [Tasks](../../crates/rxui/examples/tasks.rs) | `tasks-view.html` | 9,314 | 70,592 |
-| [Guest List](../../crates/rxui/examples/guest_list.rs) | `guest_list-view.html` | 11,044 | 84,499 |
+| [Counter](../../crates/rxui/examples/counter.rs) | `view.html` | 5,141 | 39,975 |
+| [Sign-up](../../crates/rxui/examples/sign_up.rs) | `sign_up-view.html` | 8,443 | 58,745 |
+| [Scratchpad](../../crates/rxui/examples/scratchpad.rs) | `scratchpad-view.html` | 9,685 | 59,203 |
+| [Board](../../crates/rxui/examples/board.rs) | `board-view.html` | 8,876 | 72,481 |
+| [Tasks](../../crates/rxui/examples/tasks.rs) | `tasks-view.html` | 9,364 | 70,584 |
+| [Guest List](../../crates/rxui/examples/guest_list.rs) | `guest_list-view.html` | 11,043 | 84,499 |
 
 Measurements used Rust 1.100.1, wasm-bindgen 0.2.130, wasm-opt 133, Bun 1.5.0
 and Node 26.15.1. The specialized snapshots are smaller where the markup
-can be fixed at build time. Counter used 1,807 bytes, Sign-up 4,348
-and Guest List 6,738. These adapters remain separate from the direct builds.
+can be fixed at build time. Counter used 1,807 bytes, Sign-up 4,271
+and Guest List 6,698. These adapters remain separate from the direct builds.
 
 In an earlier 1,024-button test, a loop took 5,454 Brotli bytes. Spelling
 out all the handlers separately took 47,787. These are transfer sizes.
@@ -216,6 +216,39 @@ This experiment targets single-threaded components with the tested
 still accepts only its supported Rust subset. Native system APIs, threads
 and unsupported Wasm operations require a different target.
 
+#### Select dependencies automatically
+
+Pass the component's package manifest relative to the Cargo working directory.
+Use an existing lockfile and the same wasm32 build arguments as the baseline.
+
+```js
+const { selected, rejected } = compileCargoJs({
+    ...options,
+    partition: "crates/web/Cargo.toml",
+});
+```
+
+The [partitioner](partition.mjs) follows normal dependencies by Cargo package
+ID, including renamed and transitive dependencies. It tries each local library
+under the workspace root. If a whole library cannot cross the boundary, it
+tries its unconditional top-level `mod name;` files. The report in
+`stage/partition.json` lists selected source paths and diagnostics for failed
+probes. An empty selection runs the ordinary build.
+
+The first version admits self-contained files with free functions and opaque
+records. Registry crates, Git dependencies, sibling workspaces, build scripts
+and libraries that already depend on wasm-bindgen stay in Cargo. A module
+with conditional compilation or dependencies on its parent needs a manual
+binding site. Build scripts and procedural macros must be trusted.
+
+The builder creates a temporary workspace with links to unchanged sources,
+a private lockfile and generated Rust bindings in place of the selected files.
+It reuses the resolved wasm-bindgen version and builds offline. It removes
+the temporary workspace after copying out the linked module. A failed Cargo
+build is an error. The caller can run the baseline without `partition`.
+Compare results before enabling a split. A successful build only establishes
+that the interface links.
+
 #### Keep a Rust module's data in JavaScript
 
 Choose a self-contained Rust module whose public functions operate on a
@@ -253,7 +286,9 @@ An owned record becomes an opaque handle. Calls can take the record by
 value, by reference or by mutable reference. Records must be concrete
 types declared at module scope. Other arguments and results can be
 booleans, integers up to 32 bits on wasm32, floats and `String`. Arguments
-also accept `&str`. Functions can return `()` or `Vec<u32>`.
+also accept `&str`. Functions can return `()` or `Vec<u32>`. Optional byte
+arrays of length one through three fit in a single return word. The high
+byte distinguishes a missing value from an array of zeros.
 
 Keep repeated work in one module. Crossing the boundary copies strings
 and result vectors. Wizer cannot call imported JS during initialization.
@@ -263,15 +298,17 @@ bundle before choosing this split.
 [The revision log](collections.rs) keeps a queue, two kinds of map, a
 set and shared snapshots in one record. Run `node collections.mjs --bench`
 with the Cargo translation tools installed. The [test](collections.mjs)
-builds a temporary wasm-bindgen crate, disables WebAssembly and compares
-both Cargo paths with direct Flux after each of 16,384 operations.
+builds a temporary workspace with a renamed transitive dependency. It checks
+that the automatic build selected the entire log library and preserved the
+original source, manifest and lockfile. With WebAssembly disabled it compares
+both Cargo builds with direct Flux after each of 16,384 operations.
 
 On an Apple M5 Max with Rust 1.100.1, Binaryen 133 and Node 26.15.1,
-the scalar build took 17,892 Brotli bytes. Moving the log to JS took
-9,795. These are minified modules without an application shell. Across
+the scalar build took 18,162 Brotli bytes. Moving the log to JS took
+9,797. These are minified modules without an application shell. Across
 20 alternating rounds after four warmups, 4,096 edits and restores took
-2.11 ms at the median and 2.42 ms at p95 in the scalar build. The JS
-log took 1.96 ms and 4.33 ms respectively. Checksums and snapshot copies
+2.09 ms at the median and 2.41 ms at p95 in the scalar build. The JS
+log took 2.01 ms and 3.94 ms respectively. Checksums and snapshot copies
 run outside the timer. The smaller bundle had a slower tail.
 
 #### Find and compare native modules
@@ -285,7 +322,8 @@ cargo run --release --locked -- --candidates /path/to/crate/src
 The JSON report lists each Rust file that compiles as a standalone module
 and gives the first diagnostic for each rejection. This uses the native
 binding generator. A file that needs its parent module or Cargo dependencies
-can fail in isolation. A successful probe still needs a Cargo binding site.
+can fail in isolation. Use automatic partitioning for eligible workspace
+dependencies or supply a binding site for an explicit module.
 
 For several binding sites, pass the same key-to-path object to
 [`nativeVariants`](native.mjs). Build the original component, each module
@@ -579,6 +617,19 @@ The tests compare 748 caret moves with native Rust. They also cover wide
 integers, UTF-8 and Unicode scalars, collection operations, traps, binding
 signatures, invalid programs and changing reactive dependencies.
 
+## Generated control flow
+
+The [emitter](src/js.rs) inlines straight-line blocks, short branches and
+shared returns. It forwards single-use variables after their last assignment
+in a block. It records jump positions separately from the emitted source so
+string literals cannot be interpreted as jumps.
+
+The [layout pass](src/flow.rs) orders the remaining blocks in reverse
+postorder. A forward jump exits a labeled block. A back edge continues a
+loop. A jump at the end of a block disappears when control already flows
+to the destination. Loops with entries into the middle of the body and
+graphs with over 256 remaining blocks use the program-counter switch.
+
 ## Measure compiler coverage
 
 Run the optional [survey](src/survey.rs) from this directory against the
@@ -595,11 +646,11 @@ cargo test --release --locked emitted_files_print_what_rustc_builds_print -- --i
 
 At `fd043b23`, the previous emitter handled 220 of 2,947 isolated functions
 and 2 of 1,367 complete files. The current emitter handles **593 isolated
-functions and 380 complete files**. The isolated count excludes `main`.
+functions and 387 complete files**. The isolated count excludes `main`.
 Extracting a function can remove required declarations. Flux reported
 diagnostics for 1,520 of the isolated inputs.
 
-Of the 380 complete files, 378 built with rustc. All 378 matched JavaScript
+Of the 387 complete files, 385 built with rustc. All 385 matched JavaScript
 on standard output and whether the process succeeded. The two other files,
 `str_ascii_owned.rs` and `unicode_properties.rs`, count only toward emission.
 The test does not compare stderr or require identical error messages.
