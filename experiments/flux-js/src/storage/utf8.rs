@@ -336,7 +336,7 @@ pub(super) fn lower(items: &[Item], record: &ItemStruct) -> Res<Vec<Item>> {
 #[cfg(test)]
 mod tests {
     use super::super::lower;
-    use crate::tests::assert_js;
+    use crate::tests::assert_module;
 
     const BUFFER: &str = r#"
         use std::str;
@@ -363,12 +363,14 @@ mod tests {
 
     #[test]
     fn utf8_is_inferred_from_reads_and_checked_writes() {
-        let mut code = translate(BUFFER).unwrap();
-        assert!(!code.contains("unsafe"));
+        let public = BUFFER
+            .replace("struct Word", "pub struct Word")
+            .replace("fn ", "pub fn ");
+        let mut code = format!("mod words {{ {public} }}");
         code.push_str(
             r#"
             pub fn edit(n:usize)->(String,usize){
-                let mut w=Word::blank();
+                let mut w=words::Word::blank();
                 w.add("a𠮷");
                 w.add("é");
                 w.cut(n);
@@ -376,8 +378,9 @@ mod tests {
             }
         "#,
         );
-        assert_js(
-            &code,
+        let js = crate::module(&code, "words.rs".as_ref()).unwrap();
+        assert_module(
+            &js,
             r#"
             assert.deepEqual(m.edit(5),["a𠮷",5]);
             assert.deepEqual(m.edit(7),["a𠮷é",7]);

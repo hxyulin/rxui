@@ -108,6 +108,7 @@ pub fn call(
     generics: GenericArgs,
     args: &[(String, Ty)],
     ret: Ty,
+    pass_cache: bool,
 ) -> Res {
     if ret != Ty::NEVER && !p.supported(ret) {
         return Err(format!("unsupported type {ret}"));
@@ -137,7 +138,11 @@ pub fn call(
         return Ok(format!("({}==={})", a.0, b.0));
     }
     if p.hir.is_program(found.function) {
-        return Ok(format!("{}({})", p.name(found), values().join(",")));
+        let mut args = values();
+        if pass_cache {
+            args.push("textCache".into());
+        }
+        return Ok(format!("{}({})", p.name(found), args.join(",")));
     }
     library(p, &path(p, function), generics, args, ret).map_err(|e| {
         if e.is_empty() {
@@ -328,6 +333,7 @@ fn char_method(p: &Program, method: &str, x: &[&str]) -> Res {
             format!("({}==={})", fold(a), fold(b))
         }
         ("len_utf16", [c]) => format!("({c}<65536?1:2)"),
+        ("encode_utf8", [c, dst]) => format!("{}({c},{dst})", p.need("writeChar")),
         ("len_utf8", [c]) => format!("({c}<128?1:{c}<2048?2:{c}<65536?3:4)"),
         ("to_digit", [c, radix]) => format!("{}({c},{radix})", p.need("digit")),
         ("is_digit", [c, radix]) => format!("({}({c},{radix})!==null)", p.need("digit")),
@@ -1120,6 +1126,9 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
                 _ if kind != Some(Kind::Text) => return Err(String::new()),
                 _ => return text_method(p, method, &x, args, generics, ret),
             };
+        }
+        "Chars" if method == "as_str" && matches!(kind, Some(Kind::Iter("Chars", _))) => {
+            return Ok(format!("{}.asString()", x[0]));
         }
         "char" => return char_method(p, method, &x),
         "f32" | "f64" => {

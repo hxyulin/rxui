@@ -754,7 +754,7 @@ impl<'a> Program<'a> {
         let names: Vec<_> = (0..types.len()).map(|i| format!("a{i}")).collect();
         let params = names.join(",");
         let values: Vec<_> = names.into_iter().zip(types).collect();
-        let call = stdlib::call(self, function, args, &values, ret)?;
+        let call = stdlib::call(self, function, args, &values, ret, false)?;
         Ok(match self.kind(ret) {
             Kind::Unit => format!("(({params})=>{{{call}}})"),
             _ if call.starts_with('{') => format!("(({params})=>({call}))"),
@@ -922,6 +922,7 @@ impl<'a> Program<'a> {
     /// `Clone::clone` of the value a reference points to.
     pub fn clone(&self, expr: &str, ty: Ty) -> Res {
         match self.kind(ty) {
+            Kind::Iter("Chars", _) => Ok(format!("{expr}.copy()")),
             Kind::Record(_) | Kind::Enum(_) => {
                 let name = self.implementation("core::clone::Clone", "clone", &[ty])?;
                 Ok(format!("{name}({expr})"))

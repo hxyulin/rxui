@@ -292,6 +292,8 @@ compileCargoJs({
 
 The builder runs `--native` to generate Rust bindings with inline JS.
 Use `#[cfg(rxui_flux)]` for code that only the Flux compiler should see.
+Flux also enables `cfg(debug_assertions)` to match its handling of
+`debug_assert!`, including when the resulting JavaScript is minified.
 An owned record becomes an opaque handle. Calls can take the record by
 value, by reference or by mutable reference. Records must be concrete
 types declared at module scope.
@@ -609,6 +611,28 @@ early exit, collecting into strings, options and results, and formatting with
 width, precision, radix, derived `Debug` and custom `Display`. They run the same
 inputs through Rust and JavaScript.
 
+## Infer storage without a sidecar
+
+When compiling an ordinary module, Flux examines complete child modules
+before lowering them. This works for an inline `mod` and a separate source
+file. The [examples](src/tests.rs) need no package adapter or annotation.
+
+- [Initialized arrays](src/storage.rs) can become vectors when every column
+  has the same initialized prefix. An immutable local alias of a pointer
+  can participate in a checked shift within a column.
+- A [private byte buffer](src/storage/utf8.rs) can become a string when its
+  constructor, boundary checks and edits preserve UTF-8.
+- A [linear table](src/storage/table.rs) backed by `Vec<(K, V)>` can become
+  a JavaScript `Map`. The only writes must update a matching key or append
+  a missing one. Keys and values must be primitive, with no float keys.
+  A method that exposes order, duplicates or capacity rules out the rewrite.
+
+Each recognizer checks the entire storage module and the bodies of its
+methods. A miss leaves the source for the normal compiler checks. Unsupported
+unsafe operations still produce diagnostics. Strict partition builds skip
+this pass. The pass does not recover arbitrary pointer aliases or hash
+table implementations.
+
 ## Compile selected dependency code with a sidecar
 
 A [sidecar](src/sidecar.rs) is a reviewed Rust file supplied by the build.
@@ -636,6 +660,7 @@ Ordinary imports and automatic partitioning never enable them implicitly.
 | Directive | What it checks |
 | --- | --- |
 | `flux_items!`, `flux_methods!`, `flux_traits!` | Each requested item, inherent method or trait implementation must resolve uniquely in the named source file. |
+| `flux_impl!("file.rs", Type, skip, ...)` | Copy all inherent implementations with their bounds. Each optional exclusion must name a unique method. |
 | `#[flux_field(...)]` | The named field must have the expected Rust type before it can change. |
 | `#[flux_replace(...)]` | Each replacement must match the original inherent method signature, including the receiver, safety and bounds. Parameter bindings can differ. |
 | `#[flux_pattern(...)]`, `#[flux_omit_import(...)]` | Each selected method must contain exactly one occurrence of the specified pattern or top-level import. |
@@ -644,33 +669,33 @@ Ordinary imports and automatic partitioning never enable them implicitly.
 
 ### Inferring private storage
 
-The Ropey sidecar selects 191 inherent methods and 12 trait implementations.
-It keeps upstream tree balancing, edits, range removal, slices and chunk
-traversal. Two declarations replace 19 hand-written method bodies.
+The Ropey adapter selects whole implementations, including `RopeSlice`,
+line iterators, `capacity` and `shrink_to_fit`. Both `Rope::try_insert_char`
+and `RopeBuilder::build_at_once` use their original bodies. No method
+replacements are needed.
 
 ```rust
+flux_impl!("slice.rs", RopeSlice);
 flux_storage!("tree/node_children.rs", inner, NodeChildrenInternal);
 flux_storage!("tree/node_text.rs", inner, NodeSmallString);
 ```
 
-[Storage inference](src/storage.rs) recognizes fixed arrays of
-`MaybeUninit<T>` that share a count of initialized entries. It checks how
-each column is initialized, exposed, shifted, cloned and dropped. The
-result uses one vector per column. [UTF-8 inference](src/storage/utf8.rs)
-recognizes a byte buffer that starts empty, takes bytes from strings and
-checks character boundaries before editing. It can then use a Rust
-`String`. Both paths emit ordinary safe Rust for Flux to check and compile.
+Ropey's private modules depend on names from their parents. These two
+declarations provide that context for the same storage checks. An unknown
+operation in an explicitly selected module fails the build. The adapter
+also supplies the 64-bit tree constants, a vector for the builder stack,
+LF-only index helpers and a few import and pattern adjustments. I/O,
+debug integrity checks and alternate newline features remain out of scope.
 
-Recognition is deliberately narrow. It matches the syntax of operations
-in an explicitly selected module. Different field and method names work.
-An unknown access, escaping byte buffer or missing guard fails the build.
-This does not infer arbitrary pointer aliases, hash tables or allocation
-layouts. Standard collections still use the library adapter below.
-
-Ropey still needs the source selection, a vector for the builder stack,
-LF-only index helpers and two explicit method replacements. Those handle
-character insertion and bounded slices for bulk construction. I/O, line
-iterators and the alternate newline features are outside this selection.
+The [text pass](src/fusion.rs) shares UTF-8 measurements across direct
+calls that take and return borrowed strings. As the builder consumes the
+input, a suffix can reuse the remaining bytes of a large encoded string.
+For windows that need both the bytes and the length, the encoder supplies
+both in one pass. Equal UTF-8 and UTF-16 lengths prove that every scalar
+is ASCII, so prefix and suffix slices can use checked offsets directly.
+Each use checks the actual string. The cache lives for one call chain.
+`char::encode_utf8` writes into the caller's buffer and returns a view of
+the initialized bytes.
 
 ### Compiling the Rust lexer
 
@@ -681,7 +706,10 @@ The build checks the lexer's resolved edges to `unicode-ident` 1.0.27
 and `unicode-properties` 0.1.5 with the emoji feature. It generates Unicode
 tables at build time so the browser's Unicode version cannot change token
 boundaries. The upstream token rules run on a borrowed string window.
-Seven cursor methods adapt iteration and UTF-8 position tracking.
+All seven previously adapted cursor methods now come from the package.
+Flux clones `Chars` at its current position and tracks the UTF-8 length
+of its remaining slice as it advances from either end. The adapter still
+selects source items and supplies Unicode predicates and a scalar `memchr`.
 
 ### Checking dependency updates
 

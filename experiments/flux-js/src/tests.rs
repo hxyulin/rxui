@@ -14,7 +14,7 @@ pub(crate) fn assert_js(source: &str, assertions: &str) {
     assert_module(&compile(source).unwrap(), assertions);
 }
 
-fn assert_module(module: &str, assertions: &str) {
+pub(crate) fn assert_module(module: &str, assertions: &str) {
     let script = format!(
         r#"import assert from "node:assert/strict";
         const m = await import("data:text/javascript," + encodeURIComponent(process.argv[1]));
@@ -1541,6 +1541,138 @@ fn repeated_string_measurements_keep_checked_byte_offsets() {
         assert.throws(()=>m.parts("abc",1,4),RangeError);
         assert.throws(()=>m.parts("abc",1,0),RangeError);
         assert.deepEqual(m.sizes(["a","中","𠮷","x","é",""]),[2,6,8,2,4,0]);
+    "#,
+    );
+}
+
+#[test]
+fn closed_linear_table_becomes_a_map_without_an_adapter() {
+    let source = r#"mod small {
+    #[derive(Default)]
+    pub struct Places { rows: Vec<(u32, i32)> }
+    impl Places {
+        pub fn set(&mut self, id:u32, score:i32){
+            for (index,old) in &mut self.rows {
+                if *index==id { *old=score; return; }
+            }
+            self.rows.push((id,score));
+        }
+        pub fn read(&self, id:u32)->Option<i32>{
+            for (index,v) in &self.rows {
+                if *index==id { return Some(*v); }
+            }
+            None
+        }
+        pub fn count(&self)->usize{self.rows.len()}
+    }
+}
+pub fn check()->(Option<i32>,Option<i32>,usize) {
+    let mut p=small::Places::default();
+    p.set(14,3);
+    p.set(14,5);
+    p.set(7,-2);
+    (p.read(7),p.read(10),p.count())
+}
+"#;
+    let js = crate::module(source, "example.rs".as_ref()).unwrap();
+    assert!(js.contains("new Map("));
+    assert_module(&js, "assert.deepEqual(m.check(),[-2,null,2])");
+    for change in [
+        "self.rows.push((id,score)); self.rows.push((id,score));",
+        "self.rows.insert(0,(id,score));",
+        "self.rows.push((id,score)); self.rows.reverse();",
+    ] {
+        let changed = source.replace("self.rows.push((id,score));", change);
+        let module = changed
+            .split_once('{')
+            .unwrap()
+            .1
+            .split_once("}\npub fn check")
+            .unwrap()
+            .0;
+        assert!(crate::storage::infer_module(module).is_none());
+    }
+    let ordered = source.replace(
+        "pub fn count",
+        "pub fn first(&self)->u32{self.rows[0].0} pub fn count",
+    );
+    let module = ordered
+        .split_once('{')
+        .unwrap()
+        .1
+        .split_once("}\npub fn check")
+        .unwrap()
+        .0;
+    assert!(crate::storage::infer_module(module).is_none());
+}
+
+#[test]
+fn utf8_buffers_and_cursor_lengths_follow_the_consumed_range() {
+    let source = r#"
+        pub fn encoded(c:char)->(String,[u8;5]){
+            let mut buf=[7u8;5]; let part=c.encode_utf8(&mut buf[1..]).to_string();(part,buf)
+        }
+        pub fn short(c:char){let mut buf=[0u8;2];c.encode_utf8(&mut buf);}
+        pub fn cursor(s:&str)->(usize,usize,usize,String) {
+            let mut it=s.chars();
+            let full=it.as_str().len();
+            it.next();
+            let mut other=it.clone();
+            let left=it.as_str().len();
+            it.next_back();
+            let right=it.as_str().len();
+            other.next();
+            (full,left,right,other.as_str().to_owned())
+        }
+        fn step(s:&str,take:usize)->(u8,&str){
+            let byte=s.as_bytes()[s.len()-1];
+            (byte,&s[take..])
+        }
+        pub fn split(s:&str, at:usize)->(usize,u8,&str,&str){
+            (s.len(),s.as_bytes()[0],&s[..at],&s[at..])
+        }
+        pub fn separate(s:&str, take:usize)->usize{
+            let mut it=s.chars();
+            it.next();
+            let (_,tail)=step(s,take);
+            it.as_str().len()+tail.len()
+        }
+        pub fn visit(mut s:&str, take:usize)->usize{
+            let mut result=0;
+            while !s.is_empty() {
+                let (byte,next)=step(s,take);
+                s=next;
+                result+=s.len()+byte as usize;
+            }
+            result
+        }
+    "#;
+    let js = compile(source).unwrap();
+    assert!(js.contains(".remainingBytes()"));
+    assert!(js.contains("function cachedSuffix("));
+    assert_module(
+        &js,
+        r#"
+        for (const c of ["x","é","中","𠮷","\0"]) {
+            const bytes = Array.from(new TextEncoder().encode(c));
+            assert.deepEqual(m.encoded(c.codePointAt(0)),[c,[7,...bytes,...Array(4-bytes.length).fill(7)]]);
+        }
+        assert.throws(()=>m.short(0x20bb7),RangeError);
+        assert.deepEqual(m.cursor("中a𠮷"),[8,5,1,"𠮷"]);
+        assert.deepEqual(m.cursor(""),[0,0,0,""]);
+        assert.equal(m.separate("éあab",2),10);
+        const ascii = "x".repeat(4096);
+        assert.deepEqual(m.split(ascii,4095),[4096,120,ascii.slice(1),"x"]);
+        assert.deepEqual(m.split("𠮷"+ascii,4),[4100,240,"𠮷",ascii]);
+        assert.throws(()=>m.split(ascii,4097),RangeError);
+        assert.throws(()=>m.split("𠮷"+ascii,3),RangeError);
+        const original = TextEncoder.prototype.encode;
+        let encoded = 0;
+        TextEncoder.prototype.encode = function(s) { encoded += s.length; return original.call(this,s); };
+        assert.equal(m.visit("𠮷".repeat(5000),4),4*4999*2500+5000*0xb7);
+        TextEncoder.prototype.encode = original;
+        assert.equal(encoded,10000);
+        assert.throws(()=>m.visit("𠮷".repeat(5000),1),RangeError);
     "#,
     );
 }

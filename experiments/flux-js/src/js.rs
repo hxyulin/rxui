@@ -667,10 +667,12 @@ impl<'a, 'p> Emitter<'a, 'p> {
                 } => {
                     let args = self.operands(args)?;
                     let ret = self.p.normalize(self.body.place_ty(dest, self.p.sigs));
-                    let call = if let Some(step) = self.fused.get(&block) {
-                        step.emit(self.p, &args)
-                    } else {
-                        stdlib::call(self.p, *func, generic_args, &args, ret)?
+                    let call = match self.fused.get(&block) {
+                        Some(crate::fusion::Step::PassCache) => {
+                            stdlib::call(self.p, *func, generic_args, &args, ret, true)?
+                        }
+                        Some(step) => step.emit(self.p, &args),
+                        None => stdlib::call(self.p, *func, generic_args, &args, ret, false)?,
                     };
                     self.call(js, call, dest, target.is_none())?;
                     let Some(target) = target else { return Ok(()) };
@@ -792,6 +794,15 @@ impl<'a, 'p> Emitter<'a, 'p> {
                 params.remove(0);
             }
         }
+        let shared_cache = !exported
+            && self.body.upvars.is_none()
+            && self
+                .fused
+                .values()
+                .any(|s| matches!(s, crate::fusion::Step::CachedBytes));
+        if shared_cache {
+            params.push("textCache={}".into());
+        }
         writeln!(js, "function {name}({}){{", params.join(",")).unwrap();
         for param in self.body.params() {
             let (loc, ty) = self.local(param)?;
@@ -820,10 +831,11 @@ impl<'a, 'p> Emitter<'a, 'p> {
         if !locals.is_empty() {
             writeln!(js, "let {};", locals.join(",")).unwrap();
         }
-        if self
-            .fused
-            .values()
-            .any(|s| matches!(s, crate::fusion::Step::CachedLength))
+        if !shared_cache
+            && self
+                .fused
+                .values()
+                .any(|s| matches!(s, crate::fusion::Step::CachedLength { .. }))
         {
             js.push_str("const textCache={};\n");
         }

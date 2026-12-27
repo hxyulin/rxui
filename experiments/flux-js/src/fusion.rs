@@ -8,10 +8,14 @@ use std::collections::{HashMap, HashSet};
 pub enum Step {
     Forward,
     FirstChar,
+    RemainingBytes,
     FirstByte,
     SplitCount(char),
-    CachedLength,
+    CachedLength { with_bytes: bool },
     CachedSlice,
+    CachedBytes,
+    CachedSuffix,
+    PassCache,
     TestBytes(bool),
     Bytes,
     Chars,
@@ -23,11 +27,26 @@ impl Step {
     pub fn emit(self, p: &Program, args: &[(String, flux_ty::Ty)]) -> String {
         let s = &args[0].0;
         match self {
+            Self::PassCache => unreachable!("handled by direct call emission"),
+            Self::CachedBytes => format!("{}({s},textCache)", p.need("cachedBytes")),
+            Self::CachedSuffix => format!(
+                "{}({s},{}.start,textCache)",
+                p.need("cachedSuffix"),
+                args[1].0
+            ),
+            Self::RemainingBytes => format!("{s}.remainingBytes()"),
             Self::Forward => s.clone(),
             Self::FirstChar => format!("({s}.codePointAt(0)??null)"),
             Self::FirstByte => format!("{}({s})", p.need("firstByte")),
             Self::TestBytes(until) => format!("{}({s},{},{until})", p.need("testBytes"), args[1].0),
-            Self::CachedLength => format!("{}({s},textCache)", p.need("cachedLength")),
+            Self::CachedLength { with_bytes } => {
+                let helper = if with_bytes {
+                    "windowLength"
+                } else {
+                    "cachedLength"
+                };
+                format!("{}({s},textCache)", p.need(helper))
+            }
             Self::CachedSlice => format!("{}({s},{},textCache)", p.need("cachedSlice"), args[1].0),
             Self::SplitCount(c) => format!(
                 "{}({s},String.fromCodePoint({}))",
@@ -78,6 +97,9 @@ fn consumer(
         return None;
     }
     let method = stdlib::path(p, *func);
+    if method == "str::len" && first == dest && data.statements.is_empty() {
+        return Some((*next, method));
+    }
     let mut forwarded = false;
     for statement in &data.statements {
         let StatementKind::Assign(to, rhs) = &statement.kind else {
@@ -86,7 +108,7 @@ fn consumer(
         if to != first {
             // Running a predicate during take_while is only valid if count
             // follows immediately, with no intervening effects.
-            if method == "Iterator::count" {
+            if matches!(method.as_str(), "Iterator::count" | "str::len") {
                 return None;
             }
             continue;
@@ -97,14 +119,21 @@ fn consumer(
                 place, raw: false, ..
             } if matches!(
                 method.as_str(),
-                "Iterator::next" | "Iterator::any" | "Iterator::all" | "ExactSizeIterator::len"
+                "Iterator::next"
+                    | "Iterator::any"
+                    | "Iterator::all"
+                    | "ExactSizeIterator::len"
+                    | "str::len"
             ) =>
             {
                 place
             }
             _ => return None,
         };
-        if from != dest {
+        let reborrow = method == "str::len"
+            && from.local == dest.local
+            && matches!(&*from.projection, [flux_mir::ProjectionElem::Deref]);
+        if from != dest && !reborrow {
             return None;
         }
         forwarded = true;
@@ -120,30 +149,57 @@ pub fn text(
 ) -> HashMap<BasicBlock, Step> {
     let mut steps = HashMap::new();
     let mut measurements = HashMap::<Local, Vec<(BasicBlock, Step)>>::new();
+    let mut forward = Vec::new();
     let next = |b| consumer(p, body, once, edges, b);
     for (block, data) in body.blocks.iter() {
-        let TerminatorKind::Call { func, .. } = data.terminator.kind else {
+        let TerminatorKind::Call {
+            func,
+            ref args,
+            ref dest,
+            ..
+        } = data.terminator.kind
+        else {
             continue;
         };
         if p.hir.is_program(func) {
+            // A borrowed string returned alongside a result can be the
+            // unconsumed suffix. Share the caller's last-value cache on
+            // direct calls only. The runtime checks the actual value.
+            let ret = p.normalize(body.place_ty(dest, p.sigs));
+            if (stdlib::string(ret)
+                || matches!(p.kind(ret), crate::types::Kind::Tuple(ts) if ts.iter().any(|&t| stdlib::string(t))))
+                && args.iter().any(|a| matches!(a, Operand::Copy(r) | Operand::Move(r) if stdlib::string(p.normalize(body.place_ty(r, p.sigs)))))
+                && p.hir.items.functions[func].ctor.is_none()
+            {
+                forward.push(block);
+            }
             continue;
         }
         let method = p.hir.items.functions[func].name.as_str();
         // Group byte counts and bounded slices of the same borrowed
         // string. Check the actual string at runtime too, since a local
         // may be assigned again in a loop or reached along another edge.
-        if matches!(method, "len" | "index")
+        if matches!(method, "len" | "index" | "as_bytes")
             && let TerminatorKind::Call { args, .. } = &data.terminator.kind
             && let Some(Operand::Copy(first) | Operand::Move(first)) = args.first()
             && first.projection.is_empty()
             && stdlib::string(p.normalize(body.locals[first.local].ty))
         {
             let step = match (stdlib::path(p, func).as_str(), args.as_slice()) {
-                ("str::len", [_]) => Step::CachedLength,
+                ("str::len", [_]) => Step::CachedLength { with_bytes: false },
+                ("str::as_bytes", [_]) => Step::CachedBytes,
                 ("Index::index", [_, Operand::Copy(r) | Operand::Move(r)])
                     if matches!(
                         p.kind(p.normalize(body.place_ty(r, p.sigs))),
-                        crate::types::Kind::Range("Range", _)
+                        crate::types::Kind::Range("RangeFrom", _)
+                    ) =>
+                {
+                    Step::CachedSuffix
+                }
+                ("Index::index", [_, Operand::Copy(r) | Operand::Move(r)])
+                    if matches!(
+                        p.kind(p.normalize(body.place_ty(r, p.sigs))),
+                        crate::types::Kind::Range("Range" | "RangeTo", _)
                     ) =>
                 {
                     Step::CachedSlice
@@ -173,6 +229,15 @@ pub fn text(
                 .entry(receiver)
                 .or_default()
                 .push((block, step));
+            continue;
+        }
+        if method == "as_str"
+            && stdlib::path(p, func) == "Chars::as_str"
+            && let Some((end, op)) = next(block)
+            && op == "str::len"
+        {
+            steps.insert(block, Step::Forward);
+            steps.insert(end, Step::RemainingBytes);
             continue;
         }
         if !matches!(method, "bytes" | "chars" | "encode_utf16" | "split")
@@ -246,10 +311,34 @@ pub fn text(
         steps.insert(block, Step::Forward);
         steps.insert(end, step);
     }
-    for uses in measurements.into_values() {
-        if uses.len() > 1 && uses.iter().any(|(_, s)| matches!(s, Step::CachedLength)) {
+    for mut uses in measurements.into_values() {
+        // A fused Chars::as_str().len() consumes the cursor itself. Do
+        // not give that call the string cache used by a different slice.
+        uses.retain(|(block, _)| !steps.contains_key(block));
+        let window = uses.iter().any(|(_, s)| matches!(s, Step::CachedSuffix))
+            && uses.iter().any(|(_, s)| matches!(s, Step::CachedBytes));
+        if window {
+            for (_, step) in &mut uses {
+                if let Step::CachedLength { with_bytes } = step {
+                    *with_bytes = true;
+                }
+            }
+        } else {
+            uses.retain(|(_, s)| !matches!(s, Step::CachedSuffix | Step::CachedBytes));
+        }
+        if (uses.len() > 1 || !forward.is_empty())
+            && uses
+                .iter()
+                .any(|(_, s)| matches!(s, Step::CachedLength { .. }))
+        {
             steps.extend(uses);
         }
+    }
+    if steps
+        .values()
+        .any(|s| matches!(s, Step::CachedLength { .. }))
+    {
+        steps.extend(forward.into_iter().map(|b| (b, Step::PassCache)));
     }
     steps
 }

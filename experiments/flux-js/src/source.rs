@@ -40,7 +40,8 @@ fn enabled(meta: &Meta, features: Option<&[String]>) -> Result<bool, String> {
                 _ => return Err(format!("unsupported cfg predicate {name}")),
             }
         }
-        Meta::Path(_) => name == "rxui_flux",
+        // Flux's default frontend enables debug_assert! in emitted MIR.
+        Meta::Path(_) => matches!(name.as_str(), "rxui_flux" | "debug_assertions"),
         Meta::NameValue(_) => {
             let value = literal(meta)?;
             if name == "feature"
@@ -233,6 +234,14 @@ impl Sources {
         }
         self.offsets.push((self.text.len(), file.clone(), offset));
         let source = &file.input[offset..offset + len];
+        if depth > 0
+            && !self.linker.strict
+            && file.sidecar.is_none()
+            && let Some(rewritten) = crate::storage::infer_module(source)
+        {
+            self.text.push_str(&rewritten);
+            return Ok(());
+        }
         let parsed = flux_syntax::parse_source_file(source);
         if let Some(error) = parsed.errors().first() {
             return Err(format!(

@@ -4,6 +4,7 @@
 //! written before the length grows, read once on shrink, shifted by the same
 //! range, and exposed only up to the shared length. Reject unrecognized code
 //! before emitting any replacement. The ordinary Flux checks still apply.
+mod table;
 mod utf8;
 
 use crate::types::Res;
@@ -354,27 +355,90 @@ impl<'a> Layout<'a> {
         };
         for (stmt, column) in moves.iter().zip(&self.columns) {
             let field = column.name;
-            let expected: Stmt = if column.shared {
-                let Stmt::Expr(Expr::Unsafe(u), None) = stmt else {
-                    return None;
-                };
-                let ptr = local(u.block.stmts.first()?)?;
-                if ptr == index || ptr == len {
-                    return None;
-                }
-                parse_quote!(unsafe{
-                    let #ptr=self.#field.as_mut_ptr();
-                    ptr::copy(#ptr.add(#from),#ptr.add(#to),#amount);
-                })
-            } else {
-                parse_quote!(self.#field.copy_within(#from..#len,#to);)
-            };
-            if expected != *stmt {
+            if column.shared {
+                column_shift(stmt, field, index, len, &from, &to, &amount)?;
+            } else if *stmt != parse_quote!(self.#field.copy_within(#from..#len,#to);) {
                 return None;
             }
         }
         Some(())
     }
+}
+
+// Resolve single-assignment pointer aliases only inside one shift. Each
+// derived address must originate in this column and be one of the two
+// endpoints. Even unused offsets could be out of bounds, so reject them.
+fn column_shift(
+    stmt: &Stmt,
+    field: &Ident,
+    index: &Ident,
+    len: &Ident,
+    from: &Expr,
+    to: &Expr,
+    amount: &Expr,
+) -> Option<()> {
+    let Stmt::Expr(Expr::Unsafe(u), None) = stmt else {
+        return None;
+    };
+    if !u.attrs.is_empty() {
+        return None;
+    }
+    let [root, aliases @ .., copy] = u.block.stmts.as_slice() else {
+        return None;
+    };
+    let base = local(root)?;
+    if base == index || base == len || *root != parse_quote!(let #base=self.#field.as_mut_ptr();) {
+        return None;
+    }
+    let mut pointers = std::collections::BTreeMap::new();
+    pointers.insert(base.clone(), parse_quote!(#base));
+    let resolve = |expr: &Expr, known: &std::collections::BTreeMap<Ident, Expr>| -> Option<Expr> {
+        let get = |e: &Expr| match e {
+            Expr::Path(path) if path.attrs.is_empty() && path.qself.is_none() => {
+                known.get(path.path.get_ident()?).cloned()
+            }
+            _ => None,
+        };
+        if let Some(x) = get(expr) {
+            return Some(x);
+        }
+        let Expr::MethodCall(call) = expr else {
+            return None;
+        };
+        if get(&call.receiver)? != parse_quote!(#base) {
+            return None;
+        }
+        let mut normalized = call.clone();
+        normalized.receiver = Box::new(parse_quote!(#base));
+        let address = Expr::MethodCall(normalized);
+        (address == parse_quote!(#base.add(#from)) || address == parse_quote!(#base.add(#to)))
+            .then_some(address)
+    };
+    for alias in aliases {
+        let id = local(alias)?;
+        if id == index || id == len || pointers.contains_key(id) {
+            return None;
+        }
+        let Stmt::Local(decl) = alias else {
+            return None;
+        };
+        let value = &decl.init.as_ref()?.expr;
+        if *alias != parse_quote!(let #id=#value;) {
+            return None;
+        }
+        pointers.insert(id.clone(), resolve(value, &pointers)?);
+    }
+    let Stmt::Expr(Expr::Call(call), Some(_)) = copy else {
+        return None;
+    };
+    let (src, dst) = (call.args.first()?, call.args.iter().nth(1)?);
+    if *copy != parse_quote!(ptr::copy(#src,#dst,#amount);)
+        || resolve(src, &pointers)? != parse_quote!(#base.add(#from))
+        || resolve(dst, &pointers)? != parse_quote!(#base.add(#to))
+    {
+        return None;
+    }
+    Some(())
 }
 
 impl Layout<'_> {
@@ -709,6 +773,52 @@ fn storage_module(items: &[Item], record: &ItemStruct, context: &[Item]) -> bool
     })
 }
 
+/// Try an entire child module. Only a single private representation with
+/// a closed set of operations qualifies. Otherwise use ordinary compilation.
+pub(crate) fn infer_module(source: &str) -> Option<String> {
+    if !source.contains("MaybeUninit") && !source.contains("Vec") {
+        return None;
+    }
+    let mut file = syn::parse_file(source).ok()?;
+    if !file.attrs.is_empty() {
+        return None;
+    }
+    file.items = match file.items.as_slice() {
+        [Item::Struct(s), Item::Impl(b)] => table::lower(s, b)?,
+        items => {
+            let mut structs = items.iter().filter_map(|i| match i {
+                Item::Struct(s) => Some(s),
+                _ => None,
+            });
+            let s = structs.next()?;
+            if structs.next().is_some()
+                || !items
+                    .iter()
+                    .all(|i| matches!(i, Item::Use(_) | Item::Struct(_) | Item::Impl(_)))
+            {
+                return None;
+            }
+            let mut out = lower(items, &s.ident, &[]).ok()?;
+            let Item::Struct(record) = out.first_mut()? else {
+                return None;
+            };
+            record.vis = s.vis.clone();
+            if items.contains(&parse_quote!(
+                use std::sync::Arc;
+            )) {
+                out.insert(
+                    0,
+                    parse_quote!(
+                        use std::sync::Arc;
+                    ),
+                );
+            }
+            out
+        }
+    };
+    Some(prettyplease::unparse(&file))
+}
+
 pub(crate) fn lower(items: &[Item], name: &Ident, context: &[Item]) -> Res<Vec<Item>> {
     let mut records = items.iter().filter_map(|i| match i {
         Item::Struct(s) if s.ident == *name => Some(s),
@@ -891,6 +1001,29 @@ mod tests {
             &src,
             "assert.deepEqual(m.run(),[2,4,7,2]);assert.throws(()=>m.overflow());",
         );
+    }
+
+    #[test]
+    fn follows_local_pointer_aliases_in_a_closed_module() {
+        let src=STASH.replace("struct Stash","pub struct Stash")
+            .replace("fn empty", "pub fn empty").replace("fn splice", "pub fn splice")
+            .replace("fn take", "pub fn take")
+            .replace("ptr::copy(base.add(at),base.add(at+1),n-at);",
+                     "let alias=base; let first=alias.add(at); let to=base.add(at+1); let src=first; ptr::copy(src,to,n-at);");
+        let program = format!(
+            "mod queue {{{src}}} pub fn run()->u32{{let mut q=queue::Stash::empty();q.splice(0,std::sync::Arc::new(42));*q.take(0)}}"
+        );
+        let js = crate::module(&program, "buffer.rs".as_ref()).unwrap();
+        crate::tests::assert_module(&js, "assert.equal(m.run(),42)");
+        for replacement in [
+            "let alias=other;",
+            "let alias=base.add(at+3);",
+            "let alias=base; escape(alias);",
+            "let alias=base; let at=n;",
+        ] {
+            assert!(infer_module(&src.replace("let alias=base;", replacement)).is_none());
+        }
+        assert!(infer_module(&src.replace("copy(src,to", "copy(to,src")).is_none());
     }
 
     #[test]

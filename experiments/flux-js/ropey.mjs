@@ -77,6 +77,30 @@ pub fn sample(r:&Rope,seed:usize)->(String, String, usize, usize){
     assert!(bytes.len_bytes()==part.len() && bytes.len_chars()==end-at);
     (part,line,slice.len_utf16_cu(),slice.len_lines())
 }
+pub fn compact(r:&Rope)->(usize,usize){
+    let mut compacted=r.clone();
+    let before=compacted.capacity();
+    compacted.shrink_to_fit();
+    assert!(compacted.to_string()==r.to_string());
+    (before,compacted.capacity())
+}
+pub fn line_info(r:&Rope,seed:usize)->(String,String,Vec<usize>){
+    let i=seed%r.len_lines();
+    let first=r.line_to_char(i);
+    let last=r.line_to_char((i+2).min(r.len_lines()));
+    let s=r.slice(first..last);
+    let n=s.len_lines();
+    let p=seed%(s.len_chars()+1);
+    let mut sizes=Vec::new();
+    for l in s.lines(){sizes.push(l.len_bytes());}
+    sizes.push(s.char_to_byte(p));
+    sizes.push(s.char_to_line(p));
+    sizes.push(s.char_to_utf16_cu(p));
+    sizes.push(s.line_to_char(n-1));
+    let start=r.lines_at(i).next().unwrap().to_string();
+    let end=s.lines_at(n).prev().unwrap().to_string();
+    (start,end,sizes)
+}
 pub fn read(r:&Rope)->String{
     let mut s=String::new();
     for chunk in r.chunks(){s.push_str(chunk);}
@@ -99,7 +123,7 @@ fn main(){
         let saved=snapshot(&r);
         apply(&mut r,start,end,&text,mode);
         assert_eq!(read(&r),r.to_string());
-        println!("{}",serde_json::to_string(&(inspect(&r,seed),inspect(&saved,seed),r.to_string(),sample(&r,seed))).unwrap());
+        println!("{}",serde_json::to_string(&(inspect(&r,seed),inspect(&saved,seed),r.to_string(),sample(&r,seed),line_info(&r,seed),if mode==8 {Some(compact(&r))}else{None})).unwrap());
     }
 }`,
     );
@@ -162,10 +186,12 @@ fn main(){
     for (const [i, [start, end, mode, text, at]] of cases.entries()) {
         const saved = js.snapshot(r);
         js.apply(r, start, end, text, mode);
-        const [state, old, contents, slice] = JSON.parse(output[i]);
+        const [state, old, contents, slice, lines, sizes] = JSON.parse(output[i]);
         assert.deepEqual(js.inspect(r, at), state, "coordinates at " + i);
         assert.deepEqual(js.inspect(saved, at), old, "snapshot coordinates at " + i);
         assert.deepEqual(js.sample(r, at), slice, "slice at " + i);
+        assert.deepEqual(js.line_info(r, at), lines, "lines at " + i);
+        if (sizes) assert.deepEqual(js.compact(r), sizes, "capacity at " + i);
         assert.equal(js.read(r), contents, "edited text at " + i);
         assert.equal(js.read(saved), previous, "snapshot at " + i);
         previous = contents;

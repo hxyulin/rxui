@@ -151,6 +151,22 @@ const encoder = new TextEncoder();
 function encode(s) {
     return encoder.encode(s);
 }
+// The returned &mut str aliases the initialized prefix of the destination.
+function writeChar(c, dst) {
+    let s = String.fromCodePoint(c);
+    const bytes = encode(s);
+    if (dst.length < bytes.length) bounds("encode_utf8 destination too short");
+    for (let i = 0; i < bytes.length; i++) dst[i] = bytes[i];
+    return {
+        get value() { return s; },
+        set value(text) {
+            const next = encode(text);
+            if (next.length !== bytes.length) bounds("cannot resize a str");
+            for (let i = 0; i < next.length; i++) dst[i] = next[i];
+            s = text;
+        },
+    };
+}
 function firstByte(s) {
     const c = s.codePointAt(0);
     return c === undefined ? null : c < 128 ? c : c < 2048 ? 192 | c >> 6 : c < 65536 ? 224 | c >> 12 : 240 | c >> 18;
@@ -209,11 +225,39 @@ function cachedLength(s, cache) {
     if (cache.text !== s) {
         cache.text = s;
         cache.bytes = byteLength(s);
+        cache.encoded = undefined;
     }
     return cache.bytes;
 }
+// If the same window also needs its bytes, count them while encoding.
+function windowLength(s, cache) {
+    if (cache.text === s) return cache.bytes;
+    return s.length >= 4096 ? cachedBytes(s, cache).length : cachedLength(s, cache);
+}
+// Consecutive consumers of an immutable byte slice can keep a subarray
+// when advancing through a large input. Never store the window globally.
+function cachedBytes(s, cache) {
+    if (cache.text === s && cache.encoded) return cache.encoded;
+    const encoded = encode(s);
+    if (s.length >= 4096) {
+        cache.text = s;
+        cache.bytes = encoded.length;
+        cache.encoded = encoded;
+    }
+    return encoded;
+}
+function cachedSuffix(s, from, cache) {
+    const rest = cache.text === s && cache.bytes === s.length && from <= s.length
+        ? s.slice(from) : sliceText(s, from);
+    if (cache.text === s) {
+        cache.text = rest;
+        cache.bytes -= from;
+        if (cache.encoded) cache.encoded = cache.encoded.subarray(from);
+    }
+    return rest;
+}
 function cachedSlice(s, range, cache) {
-    const {start, end} = range;
+    const {start = 0, end} = range;
     if (cache.text === s && cache.bytes === s.length && start <= end && end <= s.length)
         return s.slice(start, end);
     return sliceText(s, start, end);
@@ -530,20 +574,25 @@ function iter(v, get) {
         l: () => j - i,
     };
 }
-function chars(s) {
-    let i = 0, j = s.length;
+function chars(s, i = 0, j = s.length, remaining) {
     return {
+        copy: () => chars(s, i, j, remaining),
+        remainingBytes: () => remaining ??= byteLength(s.slice(i, j)),
+        asString: () => s.slice(i, j),
         n() {
             if (i >= j) return;
             const c = s.codePointAt(i);
             i += c > 65535 ? 2 : 1;
+            if (remaining !== undefined) remaining -= c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4;
             return c;
         },
         b() {
             if (i >= j) return;
             const c = s.codePointAt(j - 2);
             j -= j - i > 1 && c > 65535 ? 2 : 1;
-            return s.codePointAt(j);
+            const last = s.codePointAt(j);
+            if (remaining !== undefined) remaining -= last < 128 ? 1 : last < 2048 ? 2 : last < 65536 ? 3 : 4;
+            return last;
         },
     };
 }

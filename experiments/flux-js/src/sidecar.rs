@@ -296,6 +296,30 @@ fn select(items: &[Item], directive: &syn::ItemMacro, selection: &Selection) -> 
         return Err("expected a type".into());
     };
     let name = simple(name)?;
+    if directive.mac.path.is_ident("flux_impl") {
+        if !directive.attrs.is_empty() {
+            return Err("unexpected attribute on implementation selection".into());
+        }
+        // Every exception must still exist and be unambiguous in the
+        // locked source. Preserve all other members and impl attributes.
+        for member in members {
+            method(items, name, simple(member)?)?;
+        }
+        for block in implementations(items, name).filter(|b| b.trait_.is_none()) {
+            let mut selected = block.clone();
+            selected.items.retain(|item| {
+                !matches!(item, ImplItem::Fn(f)
+                if members.iter().any(|path| path.is_ident(&f.sig.ident)))
+            });
+            if !selected.items.is_empty() {
+                out.push(Item::Impl(selected));
+            }
+        }
+        if out.is_empty() {
+            return Err(format!("empty implementation for {name}"));
+        }
+        return Ok(out);
+    }
     if members.is_empty() {
         return Err(format!("empty selection for {name}"));
     }
@@ -399,6 +423,40 @@ pub fn expand(lib: &Path, adapter: &Path) -> Res {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selecting_inherent_methods_preserves_bounds_and_checks_each_exclusion() {
+        let items = [
+            syn::parse_quote!(
+                impl<T: Copy> Data<T> {
+                    fn head(&self) -> T {
+                        self.0
+                    }
+                    fn skip() {}
+                }
+            ),
+            syn::parse_quote!(
+                impl<T> Clone for Data<T> {
+                    fn clone(&self) -> Self {
+                        unreachable!()
+                    }
+                }
+            ),
+        ];
+        let directive = syn::parse_quote!(flux_impl!("input.rs", Data, skip););
+        let mut selection = syn::parse_str::<Selection>(r#""input.rs", Data, skip"#).unwrap();
+        let out = select(&items, &directive, &selection).unwrap();
+        let expected: Item = syn::parse_quote!(
+            impl<T: Copy> Data<T> {
+                fn head(&self) -> T {
+                    self.0
+                }
+            }
+        );
+        assert!(out == [expected]);
+        selection.names[1] = syn::parse_quote!(missing);
+        assert!(select(&items, &directive, &selection).is_err());
+    }
 
     #[test]
     fn replacement_checks_the_type_arguments_and_impl_bounds() {

@@ -10,195 +10,55 @@ flux_items!("lib.rs", Result, start_bound_to_num, end_bound_to_num);
 flux_traits!("lib.rs", Error, std::fmt::Display);
 flux_items!("rope.rs", Rope);
 flux_traits!("rope.rs", Rope, std::fmt::Display, std::default::Default);
-flux_traits!("slice.rs", RopeSlice, std::fmt::Display);
-flux_methods!(
+flux_traits!("slice.rs", RopeSlice, std::fmt::Display, From<&'a str>);
+flux_impl!(
     "rope.rs",
     Rope,
-    new,
-    from_str,
-    len_bytes,
-    len_chars,
-    len_lines,
-    len_utf16_cu,
-    is_instance,
-    char_to_byte,
-    char_to_line,
-    char_to_utf16_cu,
-    byte_to_line,
-    byte_to_char,
-    utf16_cu_to_char,
-    line_to_byte,
-    line_to_char,
-    try_byte_to_line,
-    try_byte_to_char,
-    try_char_to_byte,
-    try_char_to_line,
-    try_char_to_utf16_cu,
-    try_utf16_cu_to_char,
-    try_line_to_char,
-    try_line_to_byte,
-    chunk_at_byte,
-    chunk_at_char,
-    chunk_at_line_break,
-    get_chunk_at_byte,
-    get_chunk_at_char,
-    get_chunk_at_line_break,
-    byte,
-    get_byte,
-    char,
-    get_char,
-    pull_up_singular_nodes,
-    try_insert,
-    insert,
-    insert_internal,
-    try_split_off,
-    split_off,
-    append,
-    chars,
-    chars_at,
-    get_chars_at,
-    bytes,
-    bytes_at,
-    get_bytes_at,
-    byte_slice,
-    slice,
-    get_slice,
-    line,
-    get_byte_slice,
-    get_byte_slice_impl,
-    insert_char,
-    try_remove,
-    remove,
-    chunks,
-    chunks_at_char,
-    get_chunks_at_char,
-    chunks_at_byte,
-    get_chunks_at_byte,
-    chunks_at_line_break,
-    get_chunks_at_line_break,
+    from_reader,
+    write_to,
+    assert_integrity,
+    assert_invariants,
+    assert_crlf_seams,
+    get_line
 );
 #[flux_omit_import(crate::slice::RSEnum)]
 #[flux_omit_import(crate::str_utils::{count_chars, count_utf16_surrogates})]
 flux_methods!("rope.rs", Rope, get_line);
 
-// A char already has a native string representation. Avoid a stack
-// buffer whose only purpose is to encode it back into a string.
-#[flux_replace("rope.rs")]
-impl Rope {
-    pub fn try_insert_char(&mut self, char_idx: usize, ch: char) -> Result<()> {
-        self.try_insert(char_idx, &ch.to_string())
-    }
-}
 flux_items!("slice.rs", RopeSlice, RSEnum);
-flux_methods!(
-    "slice.rs",
-    RopeSlice,
-    new_with_range,
-    new_with_byte_range,
-    len_bytes,
-    len_chars,
-    len_lines,
-    len_utf16_cu,
-    as_str,
-    chunks,
-    slice,
-    get_slice,
-    chars,
-    chars_at,
-    get_chars_at,
-    bytes,
-    bytes_at,
-    get_bytes_at
-);
+flux_impl!("slice.rs", RopeSlice);
 flux_items!("iter.rs", Bytes, Chars);
-flux_methods!(
-    "iter.rs",
-    Bytes,
-    new,
-    new_with_range,
-    new_with_range_at,
-    from_str,
-    from_str_at,
-    prev,
-    reverse,
-    reversed,
-    next_impl,
-    prev_impl
-);
-flux_methods!(
-    "iter.rs",
-    Chars,
-    new,
-    new_with_range,
-    new_with_range_at,
-    from_str,
-    from_str_at,
-    prev,
-    reverse,
-    reversed,
-    next_impl,
-    prev_impl
-);
+flux_impl!("iter.rs", Bytes);
+flux_impl!("iter.rs", Chars);
 flux_traits!("iter.rs", Bytes, Iterator);
 flux_traits!("iter.rs", Chars, Iterator);
-flux_items!("iter.rs", Chunks, ChunksEnum);
-flux_methods!(
-    "iter.rs",
-    Chunks,
-    new,
-    from_str,
-    new_with_range,
-    new_with_range_at_byte,
-    new_with_range_at_char,
-    new_with_range_at_line_break,
-    prev,
-    reverse,
-    reversed
+flux_items!("iter.rs", Lines, LinesEnum);
+flux_impl!("iter.rs", Lines, from_str_pt);
+flux_traits!("iter.rs", Lines, Iterator);
+flux_items!(
+    "str_utils.rs",
+    last_line_start_byte_idx,
+    trim_line_break,
+    ends_with_line_break
 );
+flux_items!("iter.rs", Chunks, ChunksEnum);
+flux_impl!("iter.rs", Chunks, next_impl, prev_impl);
 #[flux_pattern((node, ref mut child_i) => (node, child_i))]
 flux_methods!("iter.rs", Chunks, next_impl, prev_impl);
 flux_traits!("iter.rs", Chunks, Iterator);
 flux_items!("rope_builder.rs", NextText);
 #[flux_field(stack, SmallVec<[Arc<Node>; 4]> => Vec<Arc<Node>>)]
 flux_items!("rope_builder.rs", RopeBuilder);
-flux_methods!(
+flux_impl!(
     "rope_builder.rs",
     RopeBuilder,
-    new,
-    append,
-    finish,
-    append_internal,
-    finish_internal,
-    get_next_leaf_text,
-    append_leaf_node
+    _append_chunk,
+    _finish_no_fix
 );
-
-// UTF-8 length and byte access scan a JS string. Feed bounded slices to
-// Ropey's incremental builder so a long suffix is never scanned per leaf.
-#[flux_replace("rope_builder.rs")]
-impl RopeBuilder {
-    pub(crate) fn build_at_once(mut self, chunk: &str) -> Rope {
-        let mut rest = chunk;
-        while rest.encode_utf16().count() > MAX_BYTES {
-            let mut i = MAX_BYTES;
-            while !rest.is_char_boundary(i) {
-                i -= 1;
-            }
-            let (mut block, mut tail) = rest.split_at(i);
-            if block.ends_with('\r') && tail.starts_with('\n') {
-                (block, tail) = rest.split_at(i - 1);
-            }
-            self.append_leaf_node(Arc::new(Node::Leaf(NodeText::from_str(block))));
-            rest = tail;
-        }
-        self.append_internal(rest, true);
-        self.finish_internal(true)
-    }
-}
 
 flux_items!("tree/mod.rs", Count);
 flux_items!("tree/text_info.rs", TextInfo);
-flux_methods!("tree/text_info.rs", TextInfo, new, from_str);
+flux_impl!("tree/text_info.rs", TextInfo);
 flux_traits!(
     "tree/text_info.rs",
     TextInfo,
@@ -208,96 +68,22 @@ flux_traits!(
     SubAssign
 );
 flux_items!("tree/node.rs", Node);
-flux_methods!(
+flux_impl!(
     "tree/node.rs",
     Node,
-    new,
-    byte_count,
-    char_count,
-    line_break_count,
-    utf16_surrogate_count,
-    edit_chunk_at_char,
-    remove_char_range,
-    append_at_depth,
-    prepend_at_depth,
-    split,
-    get_chunk_at_byte,
-    get_chunk_at_char,
-    get_chunk_at_utf16_code_unit,
-    get_chunk_at_line_break,
-    char_to_text_info,
-    byte_to_text_info,
-    text_info,
-    is_char_boundary,
-    child_count,
-    children,
-    children_mut,
-    leaf_text,
-    leaf_text_mut,
-    is_leaf,
-    is_undersized,
-    depth,
-    fix_crlf_seam,
-    get_chunk_at_byte_mut,
-    fix_info_left,
-    fix_info_right,
-    zip_fix_left,
-    zip_fix_right,
-    fix_tree_seam,
+    is_crlf_split,
+    assert_integrity,
+    assert_balance,
+    assert_node_size
 );
 #[derive(Debug)]
 flux_items!("tree/node_children.rs", NodeChildren);
 flux_items!("tree/node_children.rs", MAX_LEN);
-flux_methods!(
-    "tree/node_children.rs",
-    NodeChildren,
-    new,
-    len,
-    is_full,
-    nodes,
-    nodes_mut,
-    info,
-    info_mut,
-    data_mut,
-    update_child_info,
-    push,
-    push_split,
-    merge_distribute,
-    distribute_with,
-    compact_leaves,
-    pop,
-    insert,
-    insert_split,
-    remove,
-    split_off,
-    get_two_mut,
-    combined_info,
-    search_by,
-    search_byte_idx,
-    search_char_idx,
-    search_utf16_code_unit_idx,
-    search_char_idx_only,
-    search_line_break_idx,
-    search_char_idx_range,
-    is_info_accurate,
-);
+flux_impl!("tree/node_children.rs", NodeChildren, iter);
 #[derive(Debug)]
 flux_items!("tree/node_text.rs", NodeText);
 flux_items!("tree/node_text.rs", fix_segment_seam);
-flux_methods!(
-    "tree/node_text.rs",
-    NodeText,
-    new,
-    from_str,
-    insert_str,
-    insert_str_split,
-    push_str,
-    push_str_split,
-    truncate,
-    truncate_front,
-    remove_range,
-    split_off
-);
+flux_impl!("tree/node_text.rs", NodeText);
 flux_traits!("tree/node_text.rs", NodeText, Deref);
 flux_items!(
     "crlf.rs",
