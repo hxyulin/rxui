@@ -167,3 +167,61 @@ test("a virtual list keeps one window of rows through scrolling, selection and f
     assert.equal(await rows.first().getAttribute("aria-setsize"), "2");
     assert.equal(await list.evaluate(el => el.scrollTop), 0);
 });
+
+test("a conditional host releases its listeners, drops late signals and may remount", async t => {
+    const browser = await chromium.launch({ channel: "chromium", args: ["--disable-gpu"] });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ offline: true });
+    await page.setContent('<main class="rx-root"></main>');
+    const js = execFileSync("bun", ["build", join(import.meta.dirname, "app.mjs"), "--target=browser"]);
+    const events = await page.evaluate(
+        async url => {
+            const { mountApp } = await import(url);
+            const log = [];
+            let late;
+            const destroy = mountApp(
+                { show: true, slot: {} },
+                (_, ui) => {
+                    ui.node("button", "Toggle");
+                    ui.event("click", m => {
+                        m.show = !m.show;
+                    });
+                    ui.node("group", "");
+                    ui.region(
+                        m => m.show,
+                        (m, child) => {
+                            child.node("stack", "");
+                            child.attach(m.slot, "tile", (_, key, value) => log.push(key + value));
+                        },
+                    );
+                },
+                { button: [""], group: [""], stack: [""] },
+                {
+                    tile(el, emit, signal) {
+                        late = emit;
+                        return {
+                            start() {
+                                emit("start", el.isConnected);
+                            },
+                            destroy() {
+                                log.push("destroy" + signal.aborted);
+                            },
+                        };
+                    },
+                },
+            );
+            await Promise.resolve();
+            const button = document.querySelector("button");
+            button.click();
+            late("after removal");
+            button.click();
+            await Promise.resolve();
+            destroy();
+            destroy();
+            late("after unmount");
+            return [...log, document.querySelector("main").childElementCount];
+        },
+        "data:text/javascript;base64," + js.toString("base64"),
+    );
+    assert.deepEqual(events, ["starttrue", "destroytrue", "starttrue", "destroytrue", 0]);
+});

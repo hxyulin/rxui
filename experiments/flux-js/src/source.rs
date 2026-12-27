@@ -194,14 +194,22 @@ impl Sources {
                         file,
                         offset + start + at + 1,
                         body.text().len() - 2,
-                        &dir.join(name),
+                        &dir.join(path.as_deref().unwrap_or(name)),
                         depth + 1,
                     )?;
                     self.text.push_str(&text[at + body.text().len() - 1..]);
                 } else {
                     let explicit = path.is_some();
                     let path = if let Some(path) = path {
-                        dir.join(path)
+                        // In foo.rs, #[path] is relative to foo.rs itself. Only
+                        // implicit children look under foo/. Inline modules add
+                        // their own directory to both searches.
+                        let base = if offset == 0 {
+                            file.path.parent().unwrap_or(dir)
+                        } else {
+                            dir
+                        };
+                        base.join(path)
                     } else {
                         let flat = dir.join(format!("{name}.rs"));
                         let nested = dir.join(name).join("mod.rs");

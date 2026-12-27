@@ -4,8 +4,9 @@ use rxui::{
     *,
 };
 
+/// Samples the Flux control styles in the caller's theme.
 #[derive(Default)]
-struct Controls {
+pub struct Controls {
     draft: Value<String>,
     open: Value<Option<String>>,
     checked: Value<bool>,
@@ -25,6 +26,23 @@ impl View for Controls {
             ui.label("heading").text_role(TextRole::Heading);
             ui.label("title").text_role(TextRole::Title);
             ui.button("button").on_click(|_, _| {});
+            ui.button("quiet").quiet().on_click(|_, _| {});
+            ui.icon_button(Icon::FOLDER_OPEN, "icon-button")
+                .on_click(|_, _| {});
+            ui.icon_button(Icon::DOWNLOAD, "icon-primary")
+                .primary()
+                .on_click(|_, _| {});
+            ui.icon_button(Icon::SEARCH, "search").on_click(|_, _| {});
+            ui.icon_button(Icon::FILE_TEXT, "file-text")
+                .on_click(|_, _| {});
+            ui.icon_button(Icon::CHEVRON_UP, "chevron-up")
+                .on_click(|_, _| {});
+            ui.icon_button(Icon::CHEVRON_DOWN, "chevron-down")
+                .on_click(|_, _| {});
+            ui.icon_button(Icon::X, "x").on_click(|_, _| {});
+            ui.label("background").background(theme::BACKGROUND);
+            ui.label("surface").background(theme::SURFACE);
+            ui.label("accent").color(theme::ACCENT);
             ui.button("primary").primary().on_click(|_, _| {});
             ui.text_input(&self.draft).accessibility_label("Sample");
             ui.text_area(&self.draft).accessibility_label("Area");

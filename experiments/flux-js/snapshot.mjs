@@ -5,6 +5,8 @@ import { execFileSync } from "node:child_process";
 import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { inlineModule } from "../../crates/rxui/web/standalone.mjs";
+
 const runtime = JSON.stringify(join(import.meta.dirname, "runtime.mjs"));
 
 function bundle(dir, code, flags = {}) {
@@ -309,7 +311,21 @@ export async function palette(page) {
         const entries = {};
         for (const el of root.querySelectorAll("[data-rx]")) {
             let key = el.dataset.rx;
-            if (["button", "label"].includes(key)) key = el.textContent;
+            if (["button", "label"].includes(key)) key = el.textContent || el.getAttribute("aria-label");
+            // Keep only the theme token, so the same color works for ink and paper.
+            if (["background", "surface", "accent", "danger-text", "focus", "muted"].includes(key)) {
+                const palette = (entries.palette ??= {});
+                palette[key === "danger-text" ? "danger" : key] = ["background", "surface"].includes(key)
+                    ? el.style.getPropertyValue("--rx-bg")
+                    : el.style.color;
+                continue;
+            }
+            if (key === "icon-button" || key === "icon-primary") {
+                const style = el.style;
+                style.removeProperty("--leading");
+                entries[key] = [style.cssText, null];
+                continue;
+            }
             if (key === "column" && el.style.getPropertyValue("--rx-shadow")) key = "raised";
             if (key === "error" || !key) continue;
             if (el.hasAttribute("data-leading"))
@@ -325,10 +341,34 @@ export async function palette(page) {
     return { styles, error, html: await snapshot(page) };
 }
 
-export function buildApp({ styles, html, error }, dir, source, type, constructor) {
+export function buildApp(theme, dir, source, type, constructor, { components, wasm } = {}) {
+    if (wasm && !components) throw new Error("An embedded engine needs a host module.");
+    const { html, js } = compileApp(theme, dir, source, type, constructor, components, !wasm);
+    return inline(html, wasm ? inlineModule(Buffer.from(js), wasm) : js);
+}
+
+// An optional component module exports one mount function per name plus a
+// default initializer. The caller can pass Wasm bytes to the initializer.
+export function compileApp(
+    { styles, html, error },
+    dir,
+    source,
+    type,
+    constructor,
+    components,
+    autoStart = false,
+) {
     const features = actions(dir, "--app", source, type, constructor);
     const has = name => features.has(name);
     const flags = {
+        ATTACH: has("attach"),
+        REFS: has("reference") || has("blur") || has("focus") || has("reveal"),
+        CANVAS: has("canvas"),
+        HOOK: has("on_mount") || has("on_unmount"),
+        ICONS: has("icon_button"),
+        WEIGHT: has("font_weight"),
+        PADDING_Y: has("padding_y"),
+        BACKGROUND: has("background"),
         ROWS: has("each_by") || has("list"),
         LIST: has("list"),
         INPUT: has("text_input") || has("text_area"),
@@ -346,7 +386,16 @@ export function buildApp({ styles, html, error }, dir, source, type, constructor
         spacer: "spacer",
         scroll: has("list") ? "list" : "scroll",
         input: "text_input",
-        textarea: "text_area",
+        textarea: has("document") ? "document" : "text_area",
+        "icon-button": "icon_button",
+        "icon-primary": "icon_button",
+        "file-text": "leading_icon",
+        search: "leading_icon",
+        x: "leading_icon",
+        "chevron-down": "leading_icon",
+        "chevron-up": "leading_icon",
+        palette: has("color") ? "color" : "background",
+        quiet: "quiet",
         field: "field",
         checkbox: "checkbox",
         dialog: "dialog",
@@ -359,22 +408,35 @@ export function buildApp({ styles, html, error }, dir, source, type, constructor
         subheading: "text_role",
         heading: "text_role",
         title: "text_role",
-        muted: "color",
-        focus: "color",
-        "danger-text": "color",
     };
     const used = Object.fromEntries(
         Object.entries(styles).filter(([key]) => !requires[key] || has(requires[key])),
     );
+    if (flags.ATTACH && !components)
+        throw new Error("ui.attach needs a component module. Pass --host MODULE.mjs.");
     const host = JSON.stringify(join(import.meta.dirname, "app.mjs"));
+    const mount = `mountApp(rx_create,null,${JSON.stringify(used)}${components ? ",components" : ""});`;
+    let start = mount;
+    if (components) {
+        const imports = `import * as components from ${JSON.stringify(components)};`;
+        start = autoStart
+            ? imports + mount
+            : `${imports}
+            export default async function start(options) {
+                await components.default(options);
+                return ${mount}
+            }`;
+    }
     const js = bundle(
         dir,
         `
         import { mountApp } from ${host};
         import { rx_create } from "./actions.mjs";
-        mountApp(rx_create, null, ${JSON.stringify(used)});
+        ${start}
     `,
         flags,
     );
-    return inline(html.replace("RXUI · flux_controls", "RXUI · " + type), js, flags.FIELD ? error : "");
+    html = html.replace("RXUI · flux_controls", "RXUI · " + type);
+    if (flags.FIELD) html = html.replace("</body>", () => error + "</body>");
+    return { html, js };
 }

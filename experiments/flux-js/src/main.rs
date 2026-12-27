@@ -236,6 +236,7 @@ fn emit_program(
                     "rx_share" => Some("(slot){return observe(slot)}"),
                     "rx_download" => Some("(name,text){download(name,text)}"),
                     "rx_control" => Some("(ui,value){return ui.child(observe(value))}"),
+                    "rx_send" => Some("(slot,action,args){send(slot,action,args)}"),
                     "rx_same" => Some("(a,b){return a===b}"),
                     _ => None,
                 };
@@ -289,7 +290,7 @@ fn emit_program(
     if app {
         let flags = serde_json::to_string(&features).map_err(|e| e.to_string())?;
         return Ok(format!(
-            "// rxui {flags}\nexport function rx_create(observe=x=>x,download){{\n{js}return {{{}}}}}\nexport const {{rx_init,rx_build}}=rx_create();\n",
+            "// rxui {flags}\nexport function rx_create(observe=x=>x,download,send){{\n{js}return {{{}}}}}\nexport const {{rx_init,rx_build}}=rx_create();\n",
             entries.join(",")
         ));
     }

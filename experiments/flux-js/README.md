@@ -22,32 +22,38 @@ This runs the host tests and [browser comparison](compare.mjs). Add
 Flux always minifies its output with Bun. For a focused comparison, run
 `node experiments/flux-js/compare.mjs tasks scratchpad`.
 
+To repeat the direct-build comparisons in Firefox and WebKit, install their
+Playwright builds and set `RXUI_BROWSER`. The control catalogue is still
+sampled in Chromium. The older snapshot adapters run only in Chromium.
+
+```sh
+(cd crates/rxui/tests/browser && npx --no-install playwright-core install firefox webkit)
+RXUI_BROWSER=firefox node experiments/flux-js/compare.mjs
+RXUI_BROWSER=webkit node experiments/flux-js/compare.mjs
+```
+
 Open any of these direct builds in `target/rxui-flux-js/`. The sizes are
 Brotli bytes for all files requested, compressed separately.
 
 | Example | Offline page | Flux | Optimized WebDom |
 | --- | --- | ---: | ---: |
-| [Counter](../../crates/rxui/examples/counter.rs) | `view.html` | 4,850 | 39,933 |
-| [Sign-up](../../crates/rxui/examples/sign_up.rs) | `sign_up-view.html` | 8,231 | 58,644 |
-| [Scratchpad](../../crates/rxui/examples/scratchpad.rs) | `scratchpad-view.html` | 8,933 | 58,853 |
-| [Board](../../crates/rxui/examples/board.rs) | `board-view.html` | 8,599 | 72,317 |
-| [Tasks](../../crates/rxui/examples/tasks.rs) | `tasks-view.html` | 9,144 | 70,562 |
-| [Guest List](../../crates/rxui/examples/guest_list.rs) | `guest_list-view.html` | 10,847 | 84,479 |
+| [Counter](../../crates/rxui/examples/counter.rs) | `view.html` | 4,980 | 39,975 |
+| [Sign-up](../../crates/rxui/examples/sign_up.rs) | `sign_up-view.html` | 8,408 | 58,762 |
+| [Scratchpad](../../crates/rxui/examples/scratchpad.rs) | `scratchpad-view.html` | 9,329 | 58,922 |
+| [Board](../../crates/rxui/examples/board.rs) | `board-view.html` | 8,861 | 72,467 |
+| [Tasks](../../crates/rxui/examples/tasks.rs) | `tasks-view.html` | 9,314 | 70,592 |
+| [Guest List](../../crates/rxui/examples/guest_list.rs) | `guest_list-view.html` | 11,044 | 84,499 |
 
 Measurements used Rust 1.100.1, wasm-bindgen 0.2.130, wasm-opt 133, Bun 1.5.0
 and Node 26.15.1. The specialized snapshots are smaller where the markup
-can be fixed at build time. Counter used 1,807 bytes, Sign-up 4,349
-and Guest List 6,710. These adapters remain separate from the direct builds.
+can be fixed at build time. Counter used 1,807 bytes, Sign-up 4,348
+and Guest List 6,738. These adapters remain separate from the direct builds.
 
-Compared with the two-view compiler at `0f407f63`, the direct Counter page
-shrank by 660 Brotli bytes and Board grew by 654. The row host now supports
-reusable controls and selection as well as nested collections. For large
-views, reusing a builder in a loop still makes a substantial difference.
-In a synthetic 1,024-button test, the loop took 5,454 Brotli bytes. Spelling
+In an earlier 1,024-button test, a loop took 5,454 Brotli bytes. Spelling
 out all the handlers separately took 47,787. These are transfer sizes.
 The comparison does not measure runtime speed.
 
-The comparison opens the generated files in Chromium with networking and
+The comparison opens the generated files with networking and
 WebAssembly disabled. Across 77 direct-build states it checks screenshots,
 accessibility trees, focus, input values, selections and validation attributes
 against WebDom. The same exercises cover another 50 snapshot states.
@@ -84,7 +90,7 @@ The small [builder API](ui.rs) accepts fewer controls and enforces fewer
 element type constraints than the library.
 
 Chromium runs a [control catalogue](../../crates/rxui/tests/browser/flux_controls.rs)
-in WebDom to collect default styles. Only the build step needs WebAssembly.
+in WebDom to collect default styles. By default only the build step needs WebAssembly.
 The application needs no captured view or binding manifest. The [browser
 host](app.mjs) shares WebDom's element, layout, input, dialog, file and row
 helpers. The compiler shares identical function bodies, forwards single-use
@@ -104,11 +110,57 @@ temporaries and tells the bundler which control families the view can reach.
   virtual lists. The [row host](rows.mjs) mounts the visible range plus
   one spare row on either side. Deriving the filtered data can still visit
   every item.
-- Scratchpad uses `Cx::pick_text_file` and `dom::download_text`. Other
-  platform services, general external crate loading, custom painters and the
-  full `Cx` and row APIs remain outside this target. Use WebDom for the
-  full browser application lifecycle. The optional Guest List `?capture`
-  entry point runs only in WebDom.
+- Scratchpad uses `Cx::pick_text_file` and `dom::download_text`.
+  Use `.reference(&field)` with an `ElementRef` to focus or reveal an element.
+  A click can call `cx.focus(&field)` even if the same action creates the field.
+  The host also supports `cx.blur()`, `ui.on_mount` and `ui.on_unmount`.
+- [Drawing](drawing.rs) uses `ui.canvas` to draw lines, rectangles and circles.
+  Use `Color::rgb`, `rgba` or `hex` for these primitives. The canvas redraws on
+  resize and when a value read by the painter changes. The host scales the
+  backing store to device pixels. Give the surface an accessibility label.
+  Put interactive controls in the DOM so they retain focus and semantics.
+
+## Attach a browser component
+
+Use a component when the browser already has a useful control or when a
+library needs a separate build. The [meter view](meter.rs) and its [host](meter.mjs)
+run offline with JavaScript alone.
+
+```sh
+cargo run -p rxui-cli -- web --flux experiments/flux-js/meter.rs Meter default meter.html --host experiments/flux-js/meter.mjs
+```
+
+1. Keep a `dom::Host` in the Flux model. Chain `.attach(&self.tile, "meter", receive)`
+   onto an empty element. A handle belongs to one mounted instance at a time.
+2. Export `meter(element, emit, signal)` from the module. Append the control
+   to the supplied element. Give it its own accessible name and keyboard
+   behavior. The host aborts `signal` on removal. Pass it to global listeners.
+3. Return an object with `command(action, ...args)`. Rust calls it with
+   `self.tile.send("step", &["5"])`. Call `emit(key, value)` to send strings
+   to `receive` in a view update. Optional `start()` and `destroy()` methods
+   initialize and release resources. Late events from removed instances are ignored.
+
+For a Rust library, build a Wasm module separately with Cargo and
+`wasm-bindgen --target web`. Re-export its default initializer from the host
+module and import its types there. Add `--wasm path/to/engine_bg.wasm` after
+`--host path/to/components.mjs`. The standalone page embeds the engine and
+calls the initializer with `{ module_or_path: bytes }` before mounting.
+It requires WebAssembly and gzip `DecompressionStream`. For a hosted build,
+[compileApp](snapshot.mjs) returns the page shell and the bundled module.
+Call the module's default export to mount and keep the disposer it returns.
+
+A document component can attach to `ui.document()` and implement
+`edit(start, end, inserted)`. The host converts input and IME commits to
+UTF-16 replacement ranges. A Wasm engine can use `dom::TextArea::from_element`
+to update the mounted text area. Initialize it with `reset` and reset it
+again when rejecting a delta. Keep the authoritative document in the engine.
+
+These component hooks are specific to the experimental compiler. Share a
+`View::build` with WebDom by putting the mount call behind a model method.
+Only the supported Rust subset compiles directly to JavaScript. General Cargo
+dependency loading, the complete `Cx` and row APIs, GPU drawing, paths and
+text painting still need another host or a component. The optional Guest List
+`?capture` entry point runs only in WebDom.
 
 ## Bind a reactive model
 

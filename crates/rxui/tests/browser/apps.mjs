@@ -29,6 +29,13 @@ export async function scratchpad(page, capture = () => {}, incremental) {
     await body.pressSequentially("Three");
     await text("2 lines · 3 words").waitFor();
     await capture("edit");
+    // WebKit coalesces even a selection replacement with the preceding typing.
+    // Let the browser close its undo group before starting the replacement.
+    if (page.context().browser().browserType().name() === "webkit") {
+        await body.press("ControlOrMeta+z");
+        await body.press("ControlOrMeta+Shift+z");
+        assert.equal(await body.inputValue(), "One two\nThree");
+    }
     await body.press("Shift+ArrowLeft");
     await body.press("Shift+ArrowLeft");
     await body.press("x");

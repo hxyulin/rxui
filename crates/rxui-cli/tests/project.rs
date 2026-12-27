@@ -14,6 +14,19 @@ fn flux_explains_its_arguments_and_missing_build_tools() {
     let help = rxui().args(["web", "--help"]).output().unwrap();
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("--flux FILE.rs TYPE CONSTRUCTOR"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--host"));
+    for args in [
+        &["--wasm", "engine.wasm"][..],
+        &["--host"],
+        &["--host", "host.mjs", "--wasm"],
+    ] {
+        let result = rxui()
+            .args(["web", "--flux", "input.rs", "App", "new", "out.html"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+    }
     let missing = rxui().args(["web", "--flux", "input.rs"]).output().unwrap();
     assert_eq!(missing.status.code(), Some(2));
     let tmp = tempfile::tempdir().unwrap();

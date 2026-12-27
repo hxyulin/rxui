@@ -714,6 +714,19 @@ fn module_locations_survive_cfg_and_path_expansion() {
 }
 
 #[test]
+fn path_in_a_file_module_is_relative_to_its_source_file() {
+    let dir = std::env::temp_dir().join(format!("flux-modules-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("view.rs"), r#"#[path = "shared.rs"] mod data;"#).unwrap();
+    std::fs::write(dir.join("shared.rs"), "pub struct Marker;").unwrap();
+    let files = super::source::Sources::prepare("mod view;", &dir.join("app.rs"));
+    std::fs::remove_dir_all(dir).unwrap();
+    let files = files.unwrap();
+    let at = files.text.find("pub struct Marker").unwrap();
+    assert!(files.location(at).ends_with("shared.rs:1:1"));
+}
+
+#[test]
 fn a_view_cannot_construct_a_refcell() {
     for init in ["std::cell::RefCell::new(1u32)", "Default::default()"] {
         let source = format!(

@@ -304,10 +304,14 @@ and output path.
 cargo run -p rxui-cli -- web --flux crates/rxui/examples/tasks.rs Tasks new tasks.html
 ```
 
-Flux supports a subset of the RXUI API. For example, Tasks uses a filtered
-virtual list and Scratchpad opens local text files. Keep using WebDom for
-views that need other browser APIs or external crates. Use WebCanvas for
-custom GPU content.
+Flux supports a subset of the RXUI API. Tasks uses a filtered virtual list.
+Scratchpad opens local text files. The [drawing example](../experiments/flux-js/drawing.rs)
+paints shapes into a 2D canvas while the buttons and fields stay in the DOM.
+
+For a custom element, pass [a component module](../experiments/flux-js/README.md#attach-a-browser-component)
+with `--host`. It can own a browser control or call a separately compiled Rust
+engine. With `--wasm`, the page embeds that engine and requires WebAssembly.
+Use WebDom for the complete Rust browser lifecycle and WebCanvas for custom GPU content.
 
 ### Compare hosts
 

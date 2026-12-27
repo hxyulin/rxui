@@ -9,7 +9,7 @@ use std::{
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 #[cfg(not(unix))]
 pub(crate) const HELP: &str = "rxui new <directory> [--path <rxui crate>]\nrxui bundle\nrxui web --flux FILE.rs TYPE CTOR OUT.html";
-const WEB_HELP: &str = "Usage: rxui web --flux FILE.rs TYPE CONSTRUCTOR OUTPUT.html\n\
+const WEB_HELP: &str = "Usage: rxui web --flux FILE.rs TYPE CONSTRUCTOR OUTPUT.html [--host MODULE.mjs [--wasm ENGINE.wasm]]\n\
     Build a standalone HTML page from an RXUI view and a zero-argument constructor.\n\
     This experimental target needs a local RXUI checkout with the Flux build tools.\n\
     Set RXUI_SOURCE to the checkout root when using an installed CLI.";
@@ -48,8 +48,19 @@ pub(crate) fn run() -> Option<ExitCode> {
             new(dir.as_ref(), Some(path.as_ref()))
         }
         [] if command == "bundle" => bundle(),
-        [flag, source, view, constructor, output] if command == "web" && flag == "--flux" => {
-            flux(source.as_ref(), view, constructor, output.as_ref())
+        [flag, source, view, constructor, output, extra @ ..]
+            if command == "web" && flag == "--flux" =>
+        {
+            match extra {
+                [] => {}
+                [host, _] if host == "--host" => {}
+                [host, _, wasm, _] if host == "--host" && wasm == "--wasm" => {}
+                _ => {
+                    eprintln!("{help}");
+                    return Some(ExitCode::from(2));
+                }
+            }
+            flux(source.as_ref(), view, constructor, output.as_ref(), extra)
         }
         _ => {
             eprintln!("{help}");
@@ -73,6 +84,7 @@ fn flux(
     view: &std::ffi::OsStr,
     constructor: &std::ffi::OsStr,
     output: &Path,
+    extra: &[std::ffi::OsString],
 ) -> Result<PathBuf, Failure> {
     if !source.is_file() {
         return Err(format!("cannot find view source `{}`", source.display()).into());
@@ -93,6 +105,7 @@ fn flux(
         .arg(view)
         .arg(constructor)
         .arg(output)
+        .args(extra)
         .status()
         .map_err(|e| format!("cannot run the Flux builder with Node.js: {e}"))?;
     if !result.success() {

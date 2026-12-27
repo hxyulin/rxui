@@ -12,6 +12,73 @@ import { domPage, optimizeFiles, sizes } from "../../crates/rxui/tests/browser/b
 
 const root = resolve(import.meta.dirname, "../..");
 
+// Canvas is an application surface, so test the rendered pixels directly.
+async function drawing(browser, theme, dir) {
+    const file = join(dir, "drawing.html");
+    const source = join(import.meta.dirname, "drawing.rs");
+    writeFileSync(file, buildApp(theme, dir, source, "Chart", "default"));
+    const page = await browser.newPage({
+        offline: true,
+        deviceScaleFactor: 2,
+        viewport: { width: 480, height: 360 },
+    });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    await page.addInitScript(() => {
+        globalThis.WebAssembly = undefined;
+    });
+    await page.goto(pathToFileURL(file).href);
+    await page.getByText("Mounted", { exact: true }).waitFor();
+    const surface = page.getByRole("img", { name: "Traffic" }).locator("canvas");
+    async function check(width, center) {
+        await page.waitForFunction(w => {
+            const el = document.querySelector("canvas");
+            return el?.width === w && el.height === 2 * el.clientHeight;
+        }, 2 * width);
+        const result = await surface.evaluate(el => {
+            const ctx = el.getContext("2d");
+            const at = (x, y) => [...ctx.getImageData(x, y, 1, 1).data];
+            return [at(2, 2), at(8, 24), at(10, 80), at(el.width / 2, el.height / 2)];
+        });
+        assert.deepEqual(result, [[34, 68, 102, 255], [0, 255, 0, 255], [0, 0, 255, 255], center]);
+    }
+    await check(480, [255, 255, 0, 255]);
+    await page.getByText("Change").click();
+    await page.locator('input[aria-label="Caption"]:focus').waitFor();
+    await page.getByText("Blur").click();
+    assert(await page.evaluate(() => document.activeElement === document.body));
+    await check(480, [255, 0, 0, 255]);
+    await page.setViewportSize({ width: 332, height: 460 });
+    await check(332, [255, 0, 0, 255]);
+    await page.getByText("Hide").click();
+    await page.getByText("Gone", { exact: true }).waitFor();
+    assert.equal(await page.locator("canvas").count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log("Canvas pixels, resize, focus and lifecycle passed");
+}
+
+async function meter(browser, theme, dir) {
+    const file = join(dir, "meter.html");
+    const components = join(import.meta.dirname, "meter.mjs");
+    writeFileSync(
+        file,
+        buildApp(theme, dir, join(import.meta.dirname, "meter.rs"), "Meter", "default", { components }),
+    );
+    const page = await browser.newPage({ offline: true });
+    page.setDefaultTimeout(5000);
+    await page.addInitScript(() => {
+        globalThis.WebAssembly = undefined;
+    });
+    await page.goto(pathToFileURL(file).href);
+    await page.getByRole("button", { name: "Advance" }).click();
+    await page.getByText("5%", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("progressbar", { name: "Progress" }).evaluate(el => el.value), 5);
+    await page.close();
+    console.log("Native component command and status passed");
+}
+
 async function counter(page, capture) {
     const less = page.getByRole("button", { name: "Less" });
     const more = page.getByRole("button", { name: "More" });
@@ -396,7 +463,8 @@ async function exercise(browser, url, example, offline) {
     const page = await browser.newPage({ viewport, offline });
     page.setDefaultTimeout(5000);
     const errors = [];
-    const files = new Set();
+    // Firefox may omit the main file: navigation from its request events.
+    const files = new Set(offline ? [url.split("/").pop()] : []);
     page.on("pageerror", e => {
         console.error(e.message);
         errors.push(e.message);
@@ -410,11 +478,15 @@ async function exercise(browser, url, example, offline) {
             globalThis.WebAssembly = undefined;
         });
     await page.goto(url);
+    if (offline) assert.equal(page.url(), url);
     await page.locator("[data-rx=button]").first().waitFor();
     await page.evaluate(() => document.fonts.ready);
     const states = [];
     await exercise(page, async step => {
-        // Removing a focused row changes focus and layout together. Let Chromium
+        // Validation, dialogs and row edits can move controls under the pointer.
+        // Counter exercises hover explicitly.
+        if (example !== "counter") await page.mouse.move(1, 1);
+        // Removing a focused row changes focus and layout together. Let the browser
         // paint the new layout before comparing pixels, including hover styles.
         await page.evaluate(
             () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
@@ -438,7 +510,7 @@ async function exercise(browser, url, example, offline) {
             step,
             controls,
             tree: await page.locator("main").ariaSnapshot(),
-            pixels: await page.screenshot(),
+            pixels: await page.screenshot({ animations: "disabled" }),
         });
     });
     assert.deepEqual(errors, []);
@@ -448,6 +520,7 @@ async function exercise(browser, url, example, offline) {
     return { states, files };
 }
 
+const engine = process.env.RXUI_BROWSER ?? "chromium";
 const optimize = process.argv.includes("--optimize");
 for (const name of process.argv.slice(2))
     if (name !== "--optimize" && !Object.hasOwn(examples, name))
@@ -457,11 +530,18 @@ try {
     const requested = process.argv.slice(2).filter(a => !a.startsWith("--"));
     const names = requested.length ? requested : Object.keys(examples);
     const folder = compile([...names, "flux_controls"], "dom", "web-small", "rxui-flux-js");
-    const browser = await launch();
+    const browser = await launch(engine);
     const host = await serve(folder);
     try {
         const results = {};
-        const theme = await controls(browser, folder, host.origin);
+        // Ship the same styles as the CLI regardless of which engine exercises the page.
+        const sampler = engine === "chromium" ? browser : await launch();
+        let theme;
+        try {
+            theme = await controls(sampler, folder, host.origin);
+        } finally {
+            if (sampler !== browser) await sampler.close();
+        }
         for (const name of names) {
             const recipe = examples[name];
             const prefix = name === "counter" ? "" : name + "-";
@@ -479,7 +559,7 @@ try {
                 const source = join(root, "crates/rxui/examples", name + ".rs");
                 variants.push(["View", prefix + "view.html", buildApp(theme, temp, source, ...recipe.view)]);
             }
-            if (recipe.build) {
+            if (recipe.build && engine === "chromium") {
                 const page = await browser.newPage({ viewport: recipe.viewport });
                 page.setDefaultTimeout(5000);
                 await page.goto(url + (recipe.capture ?? ""));
@@ -508,8 +588,12 @@ try {
                     assert(state.pixels.equals(reference.pixels), where + " pixels");
                 }
                 results[name + " " + kind] = sizes(folder, files);
-                console.log(states.length + " matching states in " + join(folder, file));
+                console.log(engine + " " + states.length + " matching states in " + join(folder, file));
             }
+        }
+        if (!requested.length) {
+            await drawing(browser, theme, temp);
+            await meter(browser, theme, temp);
         }
         console.table(results);
     } finally {

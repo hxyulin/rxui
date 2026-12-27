@@ -30,6 +30,10 @@ in a local RXUI checkout. With an installed CLI, set `RXUI_SOURCE` to the checko
 rxui web --flux crates/rxui/examples/tasks.rs Tasks new tasks.html
 ```
 
+For a browser component, append `--host components.mjs`. Add
+`--wasm engine_bg.wasm` to embed a Rust engine initialized by that module.
+See the [component example](https://github.com/hxyulin/rxui/blob/develop/experiments/flux-js/README.md#attach-a-browser-component).
+
 ## Developing
 
 ```sh

@@ -1,5 +1,5 @@
 // Build a standalone HTML file from a single RXUI view.
-import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, statSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,10 +8,13 @@ import { compile, serve } from "../../crates/rxui/tests/browser/build.mjs";
 import { domPage } from "../../crates/rxui/tests/browser/bundle.mjs";
 import { buildApp, palette } from "./snapshot.mjs";
 
-export function launch() {
-    const { chromium } = createRequire(
+export function launch(engine = "chromium") {
+    const { chromium, firefox, webkit } = createRequire(
         resolve(import.meta.dirname, "../../crates/rxui/tests/browser/package.json"),
     )("playwright-core");
+    if (engine === "webkit") return webkit.launch();
+    if (engine === "firefox") return firefox.launch();
+    if (engine !== "chromium") throw new Error("Expected chromium, firefox or webkit");
     return chromium.launch({
         channel: "chromium",
         args: [
@@ -38,8 +41,24 @@ export async function controls(browser, folder, origin) {
 }
 
 async function main(source, type, constructor, output, ...extra) {
-    if (!output || extra.length || !source.endsWith(".rs") || !output.endsWith(".html"))
-        throw new Error("expected FILE.rs TYPE CONSTRUCTOR OUTPUT.html");
+    const [host, module, wasm, engine] = extra;
+    if (
+        !output ||
+        !source.endsWith(".rs") ||
+        !output.endsWith(".html") ||
+        (extra.length &&
+            (host !== "--host" ||
+                !module ||
+                (extra.length !== 2 && (extra.length !== 4 || wasm !== "--wasm"))))
+    )
+        throw new Error(
+            "expected FILE.rs TYPE CONSTRUCTOR OUTPUT.html [--host MODULE.mjs [--wasm ENGINE.wasm]]",
+        );
+    if (module && (!/\.[cm]?js$/.test(module) || !statSync(module).isFile()))
+        throw new Error("expected a JavaScript component module");
+    if (engine && (!engine.endsWith(".wasm") || !statSync(engine).isFile()))
+        throw new Error("expected a Wasm file");
+    const options = { components: module && resolve(module), wasm: engine && readFileSync(engine) };
     const existing = lstatSync(output, { throwIfNoEntry: false });
     if (existing && (!existing.isFile() || existing.nlink > 1))
         throw new Error("expected a regular HTML output file");
@@ -51,7 +70,7 @@ async function main(source, type, constructor, output, ...extra) {
             const host = await serve(folder);
             try {
                 const theme = await controls(browser, folder, host.origin);
-                writeFileSync(output, buildApp(theme, dir, resolve(source), type, constructor));
+                writeFileSync(output, buildApp(theme, dir, resolve(source), type, constructor, options));
             } finally {
                 host.close();
             }

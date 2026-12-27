@@ -25,9 +25,23 @@ pub struct TextEdit {
 /// A handle to one WebDom text area backed by an application document, such as a rope.
 /// Keep one per mounted editor. For ordinary strings use [`Ui::text_area`].
 #[derive(Clone, Default, Debug)]
-pub struct TextArea(Rc<RefCell<Weak<Item>>>);
+pub struct TextArea(Rc<RefCell<Mount>>);
+
+#[derive(Debug, Default)]
+enum Mount {
+    #[default]
+    Empty,
+    View(Weak<Item>),
+    External(web_sys::HtmlTextAreaElement),
+}
 
 impl TextArea {
+    /// Attach to a text area mounted by a JavaScript host. The host owns input
+    /// dispatch and the viewport observer. Release this handle on unmount.
+    pub fn from_element(element: web_sys::HtmlTextAreaElement) -> Self {
+        Self(Rc::new(RefCell::new(Mount::External(element))))
+    }
+
     /// Mount an editor. `read` supplies the LF-normalized document on mount and after a rejected
     /// edit. Return true from `apply` if the document accepted the exact change. Report changes
     /// initiated by the application through [`Self::replace`] or [`Self::reset`].
@@ -55,16 +69,17 @@ impl TextArea {
 
     /// The mounted HTML text area, for browser-specific shortcuts and selection.
     pub fn element(&self) -> Option<web_sys::Element> {
-        self.0
-            .borrow()
-            .upgrade()
-            .map(|item| item.el.clone().unchecked_into())
+        match &*self.0.borrow() {
+            Mount::Empty => None,
+            Mount::View(item) => item.upgrade().map(|item| item.el.clone().unchecked_into()),
+            Mount::External(el) => Some(el.clone().into()),
+        }
     }
 
     /// Show a new LF-normalized document.
     pub fn reset(&self, value: &str) {
-        if let Some(item) = self.0.borrow().upgrade() {
-            text(&item.el, value);
+        if let Some(el) = self.element() {
+            text(&el, value);
         }
     }
 
@@ -72,10 +87,8 @@ impl TextArea {
     /// in the previous document. If the browser is composing or out of sync, returns false
     /// so the application can [reset](Self::reset) it from the current document.
     pub fn replace(&self, range: Range<usize>, inserted: &str) -> bool {
-        self.0
-            .borrow()
-            .upgrade()
-            .is_some_and(|item| replace(&item.el, range.start, range.end, inserted))
+        self.element()
+            .is_some_and(|el| replace(&el, range.start, range.end, inserted))
     }
 }
 
@@ -94,7 +107,7 @@ pub(crate) trait Editor {
 
 impl Editor for Document {
     fn mount(&self, item: &Rc<Item>) {
-        *self.area.0.borrow_mut() = Rc::downgrade(item);
+        *self.area.0.borrow_mut() = Mount::View(Rc::downgrade(item));
         text(&item.el, &(self.read)());
     }
     fn edit(&self, el: &JsValue, edit: TextEdit) {

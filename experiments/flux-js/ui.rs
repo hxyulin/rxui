@@ -111,6 +111,10 @@ struct Ui<'a, V> {
     region: fn(Box<dyn Fn(&V) -> bool>, Box<dyn Fn(&V, &mut Ui<'a, V>)>),
     each: fn(&dyn Any, &dyn Any),
     select: fn(&Value<Option<u32>>),
+    paint: fn(Box<dyn Fn(&V, &mut Canvas<'_>)>),
+    reference: fn(&ElementRef),
+    hook: fn(bool, Box<dyn Fn(&mut V, &mut Cx<'_, V>)>),
+    attach: fn(&dom::Host, &str, Box<dyn Fn(&mut V, &str, &str, &mut Cx<'_, V>)>),
 }
 
 // A row template is recorded once. Every callback receives the current item.
@@ -362,8 +366,9 @@ impl<'a, V: 'static> Ui<'a, V> {
     fn spacer(&mut self) -> &mut Self {
         self.add_node("spacer", "")
     }
-    fn label(&mut self, title: impl Into<String>) -> &mut Self {
-        self.add_node("label", &title.into())
+    fn label(&mut self, title: impl Label) -> &mut Self {
+        title.add_label(self);
+        self
     }
     fn button(&mut self, title: impl Into<String>) -> &mut Self {
         self.add_node("button", &title.into())
@@ -543,6 +548,9 @@ enum Justify {
     End,
 }
 mod theme {
+    pub const BACKGROUND: &str = "background";
+    pub const SURFACE: &str = "surface";
+    pub const ACCENT: &str = "accent";
     pub const SCRIM: &str = "scrim";
     pub const DANGER: &str = "danger";
     pub const FOCUS: &str = "focus";
@@ -649,17 +657,28 @@ impl<'a, V: 'static> Ui<'a, V> {
     }
 }
 
-// The browser supplies the two file operations. A callback receives a fresh
-// context and runs in the same write transaction as a click.
+// A browser callback receives a fresh context and runs in the same write
+// transaction as a click.
+#[derive(Clone, PartialEq)]
 struct TextFile {
     name: String,
     text: String,
 }
 struct Cx<'a, V> {
     view: &'a V,
+    request: fn(&str, Option<&ElementRef>),
     pick: fn(&str, Box<dyn Fn(&mut V, Result<Option<TextFile>, String>, &mut Cx<'_, V>)>),
 }
 impl<V> Cx<'_, V> {
+    fn focus(&mut self, element: &ElementRef) {
+        (self.request)("focus", Some(element));
+    }
+    fn reveal(&mut self, element: &ElementRef) {
+        (self.request)("reveal", Some(element));
+    }
+    fn blur(&mut self) {
+        (self.request)("blur", None);
+    }
     fn pick_text_file(
         &mut self,
         accept: &str,
@@ -671,7 +690,18 @@ impl<V> Cx<'_, V> {
 fn rx_download(name: &str, text: &str) {
     unreachable!()
 }
+fn rx_send(host: &dom::Host, action: &str, args: &[&str]) {
+    unreachable!()
+}
 mod dom {
+    pub type TextFile = super::TextFile;
+    #[derive(Default)]
+    pub struct Host {}
+    impl Host {
+        pub fn send(&self, action: &str, args: &[&str]) {
+            super::rx_send(self, action, args);
+        }
+    }
     pub fn download_text(name: &str, text: &str) {
         super::rx_download(name, text)
     }
@@ -680,6 +710,11 @@ struct Icon;
 impl Icon {
     const FOLDER_OPEN: &'static str = "folder";
     const DOWNLOAD: &'static str = "download";
+    const SEARCH: &'static str = "search";
+    const FILE_TEXT: &'static str = "file-text";
+    const CHEVRON_DOWN: &'static str = "chevron-down";
+    const CHEVRON_UP: &'static str = "chevron-up";
+    const X: &'static str = "x";
 }
 impl<'a, V: 'static> Ui<'a, V> {
     fn when_some<T: 'static>(
@@ -812,6 +847,10 @@ impl<'a, V: 'static> Ui<'a, V> {
         (self.disable)(Box::new(move || source.get()));
         self
     }
+    fn reference(&mut self, target: &ElementRef) -> &mut Self {
+        (self.reference)(target);
+        self
+    }
     fn bound(&mut self, target: Option<ElementRef>) -> &mut Self {
         if target.is_some() {
             panic!("element reference capture requires WebDom");
@@ -827,13 +866,17 @@ impl<V, T> RowUi<'_, V, T> {
         self
     }
 }
-// Element references describe a WebDom capture. An ordinary mount has no
-// capture targets. Keep these types available to type-check optional tooling.
-#[derive(Clone)]
-struct ElementRef;
+// A cloned reference must resolve to the same node across partial rebuilds.
+#[derive(Default)]
+struct ElementRef {}
 impl ElementRef {
     fn new() -> Self {
-        Self
+        Self::default()
+    }
+}
+impl Clone for ElementRef {
+    fn clone(&self) -> Self {
+        rx_share(self)
     }
 }
 trait AnyUi {}
@@ -862,6 +905,156 @@ mod rxui {
             pub fn set_attribute(&self, _: &str, _: &str) -> Result<(), String> {
                 unreachable!()
             }
+        }
+    }
+}
+
+trait Label {
+    fn add_label<V: 'static>(self, ui: &mut Ui<'_, V>);
+}
+impl Label for &str {
+    fn add_label<V: 'static>(self, ui: &mut Ui<'_, V>) {
+        ui.add_node("label", self);
+    }
+}
+impl Label for String {
+    fn add_label<V: 'static>(self, ui: &mut Ui<'_, V>) {
+        ui.add_node("label", &self);
+    }
+}
+impl Label for &String {
+    fn add_label<V: 'static>(self, ui: &mut Ui<'_, V>) {
+        ui.add_node("label", self);
+    }
+}
+impl Label for &Value<String> {
+    fn add_label<V: 'static>(self, ui: &mut Ui<'_, V>) {
+        let value = self.clone();
+        ui.add_node("label", "");
+        (ui.read)("text", Box::new(move |_| value.get()));
+    }
+}
+impl<V: 'static> Ui<'_, V> {
+    fn attach(
+        &mut self,
+        host: &dom::Host,
+        name: &str,
+        receive: impl Fn(&mut V, &str, &str, &mut Cx<'_, V>) + 'static,
+    ) -> &mut Self {
+        (self.attach)(host, name, Box::new(receive));
+        self
+    }
+    fn document(&mut self) -> &mut Self {
+        self.add_node("textarea", "")
+    }
+    fn icon_button(&mut self, icon: &str, name: &str) -> &mut Self {
+        self.add_node("button", "");
+        (self.prop)("style", "icon-button");
+        self.leading_icon(icon).accessibility_label(name)
+    }
+    fn quiet(&mut self) -> &mut Self {
+        (self.prop)("style", "quiet");
+        self
+    }
+    fn font_weight(&mut self, n: u16) -> &mut Self {
+        (self.number)("weight", n as f32);
+        self
+    }
+    fn padding_y(&mut self, n: f32) -> &mut Self {
+        (self.number)("padding_y", n);
+        self
+    }
+    fn background(&mut self, color: &str) -> &mut Self {
+        (self.prop)("background", color);
+        self
+    }
+}
+
+impl<V: 'static> Ui<'_, V> {
+    fn canvas(&mut self, draw: impl Fn(&V, &mut Canvas<'_>) + 'static) -> &mut Self {
+        self.stack().fill();
+        (self.paint)(Box::new(draw));
+        self
+    }
+    fn on_mount(&mut self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) {
+        (self.hook)(false, Box::new(f));
+    }
+    fn on_unmount(&mut self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) {
+        (self.hook)(true, Box::new(f));
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Color {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+}
+impl Color {
+    const NONE: Self = Self::rgba(0, 0, 0, 0);
+    const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+    const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self::rgba(r, g, b, 255)
+    }
+    const fn hex(color: u32) -> Self {
+        Self::rgb((color >> 16) as u8, (color >> 8) as u8, color as u8)
+    }
+}
+#[derive(Clone, Copy)]
+struct Stroke {
+    width: f32,
+    color: Color,
+    flat: bool,
+}
+impl Stroke {
+    const fn new(width: f32, color: Color) -> Self {
+        Self {
+            width,
+            color,
+            flat: false,
+        }
+    }
+    const fn flat(mut self) -> Self {
+        self.flat = true;
+        self
+    }
+}
+struct Canvas<'a> {
+    scale: f32,
+    size: &'a [f32; 2],
+    rectangle: fn([f32; 4], f32, Color, f32),
+    round: fn([f32; 2], f32, Color, f32),
+    segment: fn([f32; 2], [f32; 2], Stroke),
+}
+impl Canvas<'_> {
+    fn scale_factor(&self) -> f32 {
+        self.scale
+    }
+    fn size(&self) -> [f32; 2] {
+        *self.size
+    }
+    fn fill_rect(&mut self, bounds: [f32; 4], radius: f32, color: Color) {
+        (self.rectangle)(bounds, radius, color, 0.)
+    }
+    fn rect(&mut self, bounds: [f32; 4], radius: f32, stroke: Stroke) {
+        if stroke.width > 0. {
+            (self.rectangle)(bounds, radius, stroke.color, stroke.width)
+        }
+    }
+    fn fill_circle(&mut self, center: [f32; 2], radius: f32, color: Color) {
+        (self.round)(center, radius, color, 0.)
+    }
+    fn circle(&mut self, center: [f32; 2], radius: f32, stroke: Stroke) {
+        if stroke.width > 0. {
+            (self.round)(center, radius, stroke.color, stroke.width)
+        }
+    }
+    fn line(&mut self, from: [f32; 2], to: [f32; 2], stroke: Stroke) {
+        if stroke.width > 0. {
+            (self.segment)(from, to, stroke)
         }
     }
 }

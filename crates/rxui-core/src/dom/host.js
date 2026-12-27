@@ -147,36 +147,40 @@ export function mount(id, dispatch) {
         }
         submitKey(e, submit);
     });
-    const remember = el => {
-        el.rxSelection = el.value === el.model ? [el.selectionStart, el.selectionEnd] : null;
-    };
     const commit = (el, event) => {
         if (!el.rxId || el.model === undefined) return;
-        const selected = el.rxSelection;
-        el.rxSelection = null;
-        const value = el.value;
-        if (value === el.model) return;
-        if (el.disabled || el.readOnly || el.closest("[inert]")) {
-            text(el, el.model);
-            return;
-        }
-        if (!el.hasAttribute("data-edit")) return send(el, "input", value);
-        const [start, end] = changedRange(el.model, value, selected, el.selectionStart, event);
-        const inserted = value.slice(start, end + value.length - el.model.length);
-        // Scripted selections can split a pair. Keep the DOM and Rust on the same scalars.
-        if (inserted.isWellFormed && !inserted.isWellFormed()) {
-            text(el, el.model);
-            return;
-        }
-        // A rejected edit or a synchronous application write can immediately overwrite this.
-        el.model = value;
-        page.dispatch(el.rxId, "edit", inserted, start, end);
+        if (el.hasAttribute("data-edit")) return commitEdit(el, event, page.dispatch);
+        if (el.value === el.model) return;
+        if (el.disabled || el.readOnly || el.closest("[inert]")) return text(el, el.model);
+        send(el, "input", el.value);
     };
     listen("change", e => {
         if (e.target.dataset.rx === "range") send(e.target, "change");
     });
-    editEvents(listen, commit, remember, el => dispatch(el.rxId, "range", "", el.valueAsNumber, 0));
+    editEvents(listen, commit, rememberEdit, el => dispatch(el.rxId, "range", "", el.valueAsNumber, 0));
     return root;
+}
+
+// Share the same UTF-16 delta and IME rules with standalone document hosts.
+export function rememberEdit(el) {
+    el.rxSelection = el.value === el.model ? [el.selectionStart, el.selectionEnd] : null;
+}
+export function commitEdit(el, event, dispatch) {
+    const selected = el.rxSelection;
+    el.rxSelection = null;
+    const value = el.value;
+    if (value === el.model || el.model === undefined) return;
+    if (el.disabled || el.readOnly || el.closest("[inert]")) return text(el, el.model);
+    const [start, end] = changedRange(el.model, value, selected, el.selectionStart, event);
+    const inserted = value.slice(start, end + value.length - el.model.length);
+    // Scripted selections can split a pair. Keep the DOM and Rust on the same scalars.
+    if (inserted.isWellFormed && !inserted.isWellFormed()) {
+        text(el, el.model);
+        return;
+    }
+    // A rejected edit or a synchronous application write can immediately overwrite this.
+    el.model = value;
+    dispatch(el.rxId, "edit", inserted, start, end);
 }
 
 // Static pages use the same Enter, IME and caret behavior as a mounted view.
@@ -508,7 +512,12 @@ export function position(el, pulled, index, size, total, selected) {
     const next = parent.children[at] ?? null;
     if (next !== el) {
         if (parent.moveBefore) parent.moveBefore(el, next);
-        else parent.insertBefore(el, next);
+        else {
+            // insertBefore detaches the subtree, including any focused control.
+            const focus = document.activeElement;
+            parent.insertBefore(el, next);
+            if (el.contains(focus) && document.activeElement !== focus) focus.focus({ preventScroll: true });
+        }
     }
 }
 export function discard(el) {

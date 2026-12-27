@@ -13,6 +13,8 @@ import {
     submitKey,
     text,
 } from "../../crates/rxui-core/src/dom/host.js";
+import { paint } from "./canvas.mjs";
+import { hosts } from "./hosts.mjs";
 import { rows } from "./rows.mjs";
 import { fieldError } from "./runtime.mjs";
 import { pick, download } from "../../crates/rxui-core/src/dom/files.js";
@@ -20,8 +22,16 @@ import { reactive } from "./reactive.mjs";
 
 // Bun defines RX_* from the reachable builder calls. When the host is
 // imported directly (for example by the component tests), enable all controls.
-export function mountApp(initial, build, styles) {
+export function mountApp(initial, build, styles, components) {
     const root = document.querySelector(".rx-root");
+    if (typeof RX_LIST === "undefined" || RX_LIST || RX_ATTACH)
+        root.page = {
+            resize: new ResizeObserver(entries => {
+                for (const { target } of entries) if (target.isConnected) target.rxViewport?.();
+            }),
+        };
+    const adapters =
+        (typeof RX_ATTACH === "undefined" || RX_ATTACH) && components ? hosts(root, components) : null;
     const { watch: track, run: mutate } = reactive(
         build
             ? initial
@@ -29,18 +39,17 @@ export function mountApp(initial, build, styles) {
                   const { rx_init, rx_build } = initial(
                       observe,
                       typeof RX_FILES === "undefined" || RX_FILES ? download : null,
+                      adapters?.send,
                   );
                   build = rx_build;
                   return rx_init();
               },
     );
-    if (typeof RX_LIST === "undefined" || RX_LIST)
-        root.page = {
-            resize: new ResizeObserver(entries => {
-                for (const { target } of entries) target.rxViewport?.();
-            }),
-        };
+    const targets = typeof RX_REFS === "undefined" || RX_REFS ? new WeakMap() : null;
     let nextId = 0;
+    const lifetime = [];
+    const controller = new AbortController();
+    const { signal } = controller;
 
     // A control uses a separate model for its events and readers, while its
     // root element is still the target of modifiers chained after ui.add().
@@ -57,7 +66,7 @@ export function mountApp(initial, build, styles) {
                 ? {
                       pick(accept, done) {
                           pick(accept, (name, text, failed) => {
-                              if (root.isConnected)
+                              if (root.isConnected && !signal.aborted)
                                   run(
                                       done,
                                       failed
@@ -70,10 +79,33 @@ export function mountApp(initial, build, styles) {
                   }
                 : {};
 
+        if (typeof RX_REFS === "undefined" || RX_REFS)
+            cx.request = (action, target) => {
+                // An action can focus an element its own writes create.
+                queueMicrotask(() => {
+                    if (signal.aborted) return;
+                    if (action === "blur") {
+                        if (root.contains(document.activeElement)) document.activeElement.blur();
+                        return;
+                    }
+                    const node = targets.get(target);
+                    if (!node?.isConnected) return;
+                    if (action === "focus") (node.box ?? node).focus();
+                    else node.scrollIntoView({ block: "nearest", inline: "nearest" });
+                });
+            };
         let el;
         function style(name) {
+            if (
+                (typeof RX_ICONS === "undefined" || RX_ICONS) &&
+                name === "primary" &&
+                el.dataset.icon !== undefined
+            )
+                name = "icon-primary";
             const [css, level] = styles[name];
-            el.style.cssText += ";" + css;
+            if ((typeof RX_ICONS === "undefined" || RX_ICONS) && name === "icon-button")
+                el.style.cssText = css;
+            else el.style.cssText += ";" + css;
             if (level) {
                 set(el, "role", "heading");
                 set(el, "aria-level", level);
@@ -81,6 +113,43 @@ export function mountApp(initial, build, styles) {
         }
         const ui = {
             view: model,
+            reference(target) {
+                if (typeof RX_REFS === "undefined" || RX_REFS) {
+                    const node = el;
+                    targets.set(target, node);
+                    scope.push(() => {
+                        if (targets.get(target) === node) targets.delete(target);
+                    });
+                }
+            },
+            paint(draw) {
+                if (typeof RX_CANVAS === "undefined" || RX_CANVAS) scope.push(paint(el, watch, draw));
+            },
+            hook(leaving, action) {
+                if (typeof RX_HOOK === "undefined" || RX_HOOK) {
+                    // Effects must finish mounting or disposing the subtree before
+                    // a lifecycle callback can safely change its model.
+                    let mounted = false,
+                        disposed = false;
+                    queueMicrotask(() => {
+                        if (disposed) return;
+                        mounted = true;
+                        // Let the host components finish attaching first.
+                        if (!leaving)
+                            queueMicrotask(() => {
+                                if (!disposed) run(action, cx);
+                            });
+                    });
+                    scope.push(() => {
+                        disposed = true;
+                        if (leaving && mounted) queueMicrotask(() => run(action, cx));
+                    });
+                }
+            },
+            attach(slot, name, action) {
+                if (typeof RX_ATTACH === "undefined" || RX_ATTACH)
+                    adapters.attach(el, slot, name, (key, value) => run(action, key, value, cx), scope);
+            },
             child(value) {
                 return render(parent, null, value, scope, selected);
             },
@@ -115,13 +184,17 @@ export function mountApp(initial, build, styles) {
                 }
             },
             prop(name, value) {
-                if (name === "style") style(value);
-                else if (name === "align") el.style.alignItems = value;
+                if (name === "style") {
+                    if ((typeof RX_ICONS === "undefined" || RX_ICONS) && value === "icon-button")
+                        el.dataset.icon = "";
+                    if (value === "quiet") el.dataset.quiet = "";
+                    style(value);
+                } else if ((typeof RX_BACKGROUND === "undefined" || RX_BACKGROUND) && name === "background") {
+                    el.style.setProperty("--rx-bg", styles.palette[value]);
+                } else if (name === "align") el.style.alignItems = value;
                 else if (name === "justify") el.style.justifyContent = value;
                 else if ((typeof RX_COLOR === "undefined" || RX_COLOR) && name === "color") {
-                    const palette = document.createElement("span");
-                    palette.style.cssText = styles[value === "danger" ? "danger-text" : value][0];
-                    el.style.color = palette.style.color;
+                    el.style.color = styles.palette[value];
                 } else if ((typeof RX_ICON === "undefined" || RX_ICON) && name === "icon") {
                     el.dataset.leading = "";
                     el.style.setProperty("--leading", styles[value][0]);
@@ -137,8 +210,14 @@ export function mountApp(initial, build, styles) {
                 if (name === "item-height") el.itemHeight = value;
                 else if (name === "padding_x") el.style.paddingInline = value + "px";
                 else if (name === "margin_bottom") el.style.marginBottom = value + "px";
-                else if (name === "font_size") el.style.fontSize = value + "px";
-                else if (name === "line_height")
+                else if ((typeof RX_WEIGHT === "undefined" || RX_WEIGHT) && name === "weight")
+                    el.style.fontWeight = value;
+                else if ((typeof RX_PADDING_Y === "undefined" || RX_PADDING_Y) && name === "padding_y")
+                    el.style.paddingBlock = value + "px";
+                else if (name === "font_size") {
+                    el.style.fontSize = value + "px";
+                    el.style.lineHeight = Math.round(value * 1.4) + "px";
+                } else if (name === "line_height")
                     el.style.lineHeight = Math.round(parseFloat(el.style.fontSize) * value) + "px";
                 else if (name === "radius") el.style.borderRadius = value + "px";
                 else if (name === "border")
@@ -201,7 +280,12 @@ export function mountApp(initial, build, styles) {
                     scope.push(
                         watch(() => {
                             const off = read();
-                            state(target, off, false, off ? 0.72 : 1);
+                            state(
+                                target,
+                                off,
+                                false,
+                                off ? (target.dataset.quiet !== undefined ? 0.4 : 0.72) : 1,
+                            );
                         }),
                     );
                 }
@@ -284,16 +368,21 @@ export function mountApp(initial, build, styles) {
     }
 
     // As in RXUI, build runs once. Only registered bindings read again.
-    const once = track(model => render(root, build, model, []));
+    const once = track(model => render(root, build, model, lifetime));
     once();
-    if (typeof RX_INPUT === "undefined" || RX_INPUT) {
-        const listen = (type, handler) => root.addEventListener(type, handler);
-        editEvents(listen, input => {
-            if (input.rxEdit && input.value !== input.model) {
-                input.rxEdit();
-                if (input.value !== input.model) text(input, input.model);
-            }
-        });
+    if (typeof RX_INPUT === "undefined" || RX_INPUT || RX_ATTACH) {
+        const listen = (type, handler) => root.addEventListener(type, handler, { signal });
+        editEvents(
+            listen,
+            (input, event) => {
+                if (adapters?.commit(input, event)) return;
+                if (input.rxEdit && input.value !== input.model) {
+                    input.rxEdit();
+                    if (input.value !== input.model) text(input, input.model);
+                }
+            },
+            adapters?.remember,
+        );
         listen("keydown", event =>
             submitKey(event, input => {
                 if (!input.rxSubmit) return false;
@@ -302,4 +391,12 @@ export function mountApp(initial, build, styles) {
             }),
         );
     }
+    return () => {
+        if (signal.aborted) return;
+        controller.abort();
+        for (const dispose of lifetime) dispose();
+        root.page?.resize.disconnect();
+        delete root.page;
+        root.replaceChildren();
+    };
 }
