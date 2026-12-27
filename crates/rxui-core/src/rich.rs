@@ -19,6 +19,8 @@ pub struct Span {
     color: Color,
     /// The lowest byte has the flags, and the others the number of a link.
     look: u32,
+    weight: u16,
+    scale_bits: u32,
 }
 impl Span {
     const BOLD: u32 = 1;
@@ -56,17 +58,33 @@ impl Span {
         (self.look & Self::LINK != 0).then_some(self.look >> 8)
     }
     /// The flags that change glyphs.
-    pub(crate) fn font(&self) -> u32 {
-        self.look & (Self::BOLD | Self::ITALIC | Self::MONOSPACE)
+    pub(crate) fn font(&self) -> u64 {
+        let flags = self.look & (Self::BOLD | Self::ITALIC | Self::MONOSPACE);
+        u64::from(flags) | (u64::from(self.weight) << 8) | (u64::from(self.scale_bits) << 32)
+    }
+    /// Size relative to the surrounding text.
+    pub fn font_scale(&self) -> f32 {
+        if self.scale_bits == 0 {
+            1.
+        } else {
+            f32::from_bits(self.scale_bits)
+        }
+    }
+    /// The requested numeric weight, before applying bold.
+    pub fn font_weight(&self) -> Option<u16> {
+        (self.weight != 0).then_some(self.weight)
     }
     /// The style of the letters in a text with this style.
     pub(crate) fn style_in(&self, style: &FontStyle) -> FontStyle {
         /// The weight of bold letters in a text that is lighter.
         const BOLD: u16 = 700;
+        let weight = self.font_weight().unwrap_or(style.weight);
         FontStyle {
-            weight: match self.is_bold() {
-                true => style.weight.max(BOLD),
-                false => style.weight,
+            size: style.size * self.font_scale(),
+            weight: if self.is_bold() {
+                weight.max(BOLD)
+            } else {
+                weight
             },
             family: match self.is_monospace() {
                 true => FontFamily::MONOSPACE,
@@ -83,7 +101,7 @@ impl Span {
         }
     }
 }
-const _: () = assert!(size_of::<Span>() == 12);
+const _: () = assert!(size_of::<Span>() == 20);
 
 /// Writes a part of a text with a style of its own; see [`Out::bold`].
 ///
@@ -109,6 +127,14 @@ macro_rules! styles {
             pub fn $name(&mut self) -> Styled<'_> {
                 Styled { out: self, span: Span::default() }.$name()
             })*
+            /// Writes at a multiple of the surrounding font size. See [`Styled::font_scale`].
+            pub fn font_scale(&mut self, scale: f32) -> Styled<'_> {
+                Styled { out: self, span: Span::default() }.font_scale(scale)
+            }
+            /// Writes with a numeric weight. See [`Styled::font_weight`].
+            pub fn font_weight(&mut self, weight: u16) -> Styled<'_> {
+                Styled { out: self, span: Span::default() }.font_weight(weight)
+            }
             /// Writes in a color. The styles can be combined, as in `out.bold().color(..)`.
             pub fn color(&mut self, color: Color) -> Styled<'_> {
                 Styled { out: self, span: Span::default() }.color(color)
@@ -147,6 +173,21 @@ styles! {
     strikethrough STRIKETHROUGH;
 }
 impl Styled<'_> {
+    /// Scales the letters relative to the surrounding font. A canvas text line
+    /// grows to fit its largest run. Paragraphs keep their specified line height.
+    /// Nonpositive or nonfinite factors are ignored.
+    pub fn font_scale(mut self, scale: f32) -> Self {
+        if scale.is_finite() && scale > 0. {
+            self.span.scale_bits = if scale == 1. { 0 } else { scale.to_bits() };
+        }
+        self
+    }
+    /// Requests weight 1 through 1000. Zero inherits the surrounding weight.
+    /// Bold raises the result to at least 700. Static fonts use an available face.
+    pub fn font_weight(mut self, weight: u16) -> Self {
+        self.span.weight = weight.min(1000);
+        self
+    }
     /// Writes in a color.
     pub fn color(mut self, color: Color) -> Self {
         self.span.color = color;
@@ -337,6 +378,7 @@ impl Tree {
                 let [left, top] = [0, 1].map(|a| at[a] - spot.at[a]);
                 places.push((link, [left + x, top + y, width, height]));
             }
+            let size = size * span.font_scale();
             let thick = (size * raster / 14.).round().max(1.) / raster;
             let line = |y: f32| {
                 let [left, right] = [x, x + width].map(|x| snap(at[0] + x));

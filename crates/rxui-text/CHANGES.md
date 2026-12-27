@@ -12,7 +12,8 @@ change.
 - The editor: `edit`, `buffer`, `buffer_line`, `cursor`, `bidi_para` and `cached`.
 - Drawing: `render`, `swash` and `glyph_cache`. RXUI draws glyphs itself.
 - Shaping without fallback (`Shaping::Basic`), and the cache for shaped runs.
-- Colors, underlines, letter spacing, and a size or a line height for each span.
+- Colors, underlines, letter spacing, and a line height for each span.
+  Relative font sizes scale advances before tab stops and line breaking.
 - Wrapping inside of words (`Wrap::Glyph`, `Wrap::WordOrGlyph`), alignment, justified lines, glyphs on whole
   pixels, and glyphs that are made as wide as those of a monospace font.
 - The search for a monospace font that has a character, which was off by default.

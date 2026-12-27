@@ -43,6 +43,7 @@ impl ShapeLine {
             let (glyphs, faces) = (&mut self.glyphs, &mut self.faces);
             shape_word(font_system, text, &attrs_list, range, level, glyphs, faces);
         }
+        self.scale_advances(start);
         if self.rtl {
             self.glyphs[start..].reverse();
         }

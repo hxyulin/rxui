@@ -1100,3 +1100,51 @@ fn a_baseline_is_where_the_letters_stand() {
         }
     }
 }
+
+#[test]
+fn mixed_sizes_and_weights_reach_shaping_paint_and_caret_positions() {
+    use crate::{Out, TextLine, TextStyle, theme};
+    let mut engine = engine();
+    let style = TextStyle::new(16., theme::TEXT);
+    let single = TextLine::lay_out(&mut engine, style, |o| o.push("M")).width();
+    for (scale, weight) in [(2., 575), (0.5, 575), (0.5, 825), (2., 575)] {
+        let write = |o: &mut Out| {
+            o.push("M")?;
+            o.font_scale(scale).font_weight(weight).push("M")?;
+            o.push("M")
+        };
+        let line = TextLine::lay_out(&mut engine, style, write);
+        assert_eq!(line.height(), 20. * scale.max(1.));
+        assert!((line.x(1) - single).abs() < 0.01);
+        assert!((line.width() - single * (2. + scale)).abs() < 0.01);
+        assert_eq!(line.position(line.x(2)), 2);
+        let mut out = Out::default();
+        write(&mut out).unwrap();
+        let words = out.words();
+        let spans = words.spans();
+        assert_eq!(spans[1].font_weight(), Some(weight));
+        assert_eq!(spans[1].style_in(&style.font(1.)).weight, weight);
+        let (size, glyphs, _) = rich_glyphs(&mut engine, &words, style.font(1.), Fit::Line);
+        assert_eq!(size[0], line.width());
+        assert_eq!(glyphs.len(), 3);
+        assert_eq!(glyphs[0].rect[3], glyphs[2].rect[3]);
+        assert_eq!(glyphs[1].rect[3] > glyphs[0].rect[3], scale > 1.);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn intermediate_weights_keep_the_system_monospace_family() {
+    let mut engine = with_system(None);
+    for weight in [350, 575, 750] {
+        let font = FontStyle {
+            family: FontFamily::MONOSPACE,
+            weight,
+            ..style(16.)
+        };
+        let wide = engine.measure("WWWW", &font, Fit::Line)[0];
+        let narrow = engine.measure("iiii", &font, Fit::Line)[0];
+        assert!(wide > 0.);
+        assert_eq!(wide, narrow);
+    }
+}

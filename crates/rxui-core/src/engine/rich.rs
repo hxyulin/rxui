@@ -18,7 +18,7 @@ const MAX_TEXTS: usize = 512;
 pub(super) struct Shaped {
     text: Box<str>,
     /// Where each part ends, and what changes its glyphs.
-    spans: Box<[(usize, u32)]>,
+    spans: Box<[(usize, u64)]>,
     request: super::Request,
     /// The last paragraph can be cut.
     is_cut: bool,
@@ -154,7 +154,7 @@ impl Engine {
             // A part in another font can look different in each size.
             request.4 = request.4.max(self.fonts.request(&span.style_in(style)).4);
         }
-        let fonts: Box<[(usize, u32)]> = spans.iter().map(|s| (s.end(), s.font())).collect();
+        let fonts: Box<[(usize, u64)]> = spans.iter().map(|s| (s.end(), s.font())).collect();
         let key = FxBuildHasher.hash_one((text, &fonts, request, is_cut));
         if let Some(known) = self.rich.get(&key)
             && *known.text == *text
@@ -189,7 +189,11 @@ impl Engine {
                     false => self.fonts.face(&style),
                 });
                 if !range.is_empty() {
-                    let attrs = self.fonts.attrs(&style).metadata(n);
+                    let attrs = self
+                        .fonts
+                        .attrs(&style)
+                        .font_scale(span.font_scale())
+                        .metadata(n);
                     list.add_span(range.start - first..range.end - first, &attrs);
                 }
             }
@@ -447,9 +451,13 @@ impl Engine {
         if glyphs.iter().map(|g| g.1).sum::<f32>() <= width {
             return None;
         }
-        let bold = spans.iter().find(|span| span.is_bold());
-        let weight = bold.map_or(style.weight, |span| span.style_in(style).weight);
-        let room = width - self.natural_width("…", &FontStyle { weight, ..*style });
+        let mut ellipsis = self.natural_width("…", style);
+        for span in spans {
+            if span.font() != 0 {
+                ellipsis = ellipsis.max(self.natural_width("…", &span.style_in(style)));
+            }
+        }
+        let room = width - ellipsis;
         if room < 0. {
             return Some(Default::default());
         }

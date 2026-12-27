@@ -17,7 +17,7 @@ mod common;
 fn variable_font_all_weights_match() {
     let mut font_system = common::font_system(&["NotoSans-Regular.ttf", "InterVariable.ttf"]);
     let mut advances = Vec::new();
-    for w in [100, 200, 300, 400, 500, 600, 700, 800, 900] {
+    for w in [100, 200, 300, 400, 500, 575, 600, 700, 800, 900] {
         let attrs = Attrs::new()
             .family(Family::Name("Inter Variable"))
             .weight(Weight(w));
@@ -32,6 +32,7 @@ fn variable_font_all_weights_match() {
                 .families[0]
                 .0;
             assert_eq!(family, "Inter Variable", "Weight {w}");
+            assert_eq!(line.faces()[glyph.face as usize].instance.weight, Weight(w));
         }
         advances.push(glyphs[0].x_advance);
     }

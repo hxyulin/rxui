@@ -29,8 +29,13 @@ pub(super) struct Fonts {
     /// Whether text can use the installed fonts.
     has_system: bool,
     families: Families,
-    /// The face in `few` that has exactly the style of a request, if there is one.
-    faces: Vec<(Request, Option<ID>)>,
+    faces: Vec<(Request, Option<Match>)>,
+}
+#[derive(Clone, Copy, Debug)]
+struct Match {
+    id: ID,
+    weight: u16,
+    same_style: bool,
 }
 /// Which fonts shape a text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,25 +218,28 @@ impl Fonts {
     }
     /// Which fonts shape text of a style, if they have its characters, and the face that they use.
     pub fn face(&mut self, style: &FontStyle) -> (Set, Option<ID>) {
-        let request = request(style);
-        let known = self.faces.iter().find(|(known, _)| *known == request);
-        let face = match known {
-            Some((_, face)) => *face,
-            None => {
-                self.find(style.family);
-                let face = self.exact_face(style);
-                self.faces.push((request, face));
-                face
-            }
-        };
+        let face = self
+            .matched(style)
+            .filter(|face| face.same_style)
+            .map(|face| face.id);
         match self.has_system && face.is_none() {
             true => (Set::All, None),
             false => (Set::Few, face),
         }
     }
-    /// The face in `few` that has the family, the weight and the slope of a style. No other font
-    /// can be better.
-    fn exact_face(&self, style: &FontStyle) -> Option<ID> {
+    fn matched(&mut self, style: &FontStyle) -> Option<Match> {
+        let key = request(style);
+        if let Some((_, face)) = self.faces.iter().find(|(known, _)| *known == key) {
+            return *face;
+        }
+        self.find(style.family);
+        let face = self.match_face(style);
+        self.faces.push((key, face));
+        face
+    }
+    // Keep a static font in its requested family when an intermediate weight
+    // is unavailable. Variable faces receive the original numeric weight.
+    fn match_face(&self, style: &FontStyle) -> Option<Match> {
         let attrs = attrs(self.families.of(style.family), style);
         let db = self.few.db();
         let id = db.query(&Query {
@@ -249,15 +257,24 @@ impl Fonts {
                 Some(axis.min_value() <= weight && weight <= axis.max_value())
             }) == Some(Some(true))
         };
-        let is_exact = face.style == attrs.style
-            && face.stretch == attrs.stretch
-            && (face.weight == attrs.weight || has_weight());
-        is_exact.then_some(id)
+        let weight = if face.weight == attrs.weight || has_weight() {
+            style.weight
+        } else {
+            face.weight.0
+        };
+        Some(Match {
+            id,
+            weight,
+            same_style: face.style == attrs.style && face.stretch == attrs.stretch,
+        })
     }
     /// How `rxui-text` finds the font of a style.
     pub fn attrs(&mut self, style: &FontStyle) -> rxui_text::Attrs<'_> {
         let size = self.request(style).4;
-        attrs(self.families.of(style.family), style).optical_size(size)
+        let weight = self.matched(style).map_or(style.weight, |face| face.weight);
+        attrs(self.families.of(style.family), style)
+            .weight(rxui_text::fontdb::Weight(weight))
+            .optical_size(size)
     }
     /// Shapes a paragraph. `faces` has the results of [`Self::face`] for the numbers in the
     /// metadata of `attrs`. With `has_ellipsis`, the paragraph can be cut.

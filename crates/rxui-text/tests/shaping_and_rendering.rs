@@ -131,3 +131,25 @@ fn a_number_at_the_start_of_a_line_from_right_to_left_stays() {
         }
     }
 }
+
+#[test]
+fn run_scales_apply_to_cached_words_tabs_and_line_breaks() {
+    let mut fonts = common::font_system(&["FiraMono-Medium.ttf"]);
+    let attrs = Attrs::new().family(Family::Name("Fira Mono"));
+    let single = ShapeLine::new(&mut fonts, "W", &AttrsList::new(&attrs), 4);
+    let cell = single.glyphs()[0].width(16.);
+    let large = attrs.clone().font_scale(2.);
+    let word = ShapeLine::new(&mut fonts, "WWW", &AttrsList::new(&large), 4);
+    let laid = common::lay_out(&word, 16., None, Ellipsize::None);
+    assert!((laid[0].w - cell * 6.).abs() < 0.01);
+    assert_eq!(laid[0].glyphs[0].font_size, 32.);
+    let mut spans = AttrsList::new(&attrs);
+    spans.add_span(0..1, &large);
+    let line = ShapeLine::new(&mut fonts, "W\tW", &spans, 4);
+    let laid = common::lay_out(&line, 16., None, Ellipsize::None);
+    assert!((laid[0].glyphs[2].x - cell * 4.).abs() < 0.01);
+    let line = ShapeLine::new(&mut fonts, "W W", &spans, 4);
+    let laid = common::lay_out(&line, 16., Some(cell * 3.5), Ellipsize::None);
+    assert_eq!(laid.len(), 2);
+    assert_eq!(laid[1].glyphs[0].font_size, 16.);
+}

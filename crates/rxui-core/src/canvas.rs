@@ -701,6 +701,11 @@ impl<'a> Canvas<'a> {
     ) -> TextLine {
         TextLine::lay_out(self.engine, style, text)
     }
+    /// Distance from the top of a laid-out line to its baseline. Use this
+    /// to align fragments of one row even when their largest letters differ.
+    pub fn line_baseline(&mut self, line: &TextLine) -> f32 {
+        line.baseline(self.engine)
+    }
     /// Draws a line of [`Self::lay_out`] next to a point, as [`Self::text`] does.
     pub fn text_line(&mut self, at: Point, line: &TextLine) {
         let (at, scale) = (self.transform.apply(at), self.transform.size());

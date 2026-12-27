@@ -36,7 +36,10 @@ impl View for Report {
 }
 ```
 
-`out` has `bold`, `italic`, `monospace`, `underline`, `strikethrough`, `color` and `link`. They can be combined.
+Combine `bold`, `italic`, `monospace`, `underline`, `strikethrough`, `color`, `link`, `font_weight` and `font_scale`.
+For example, `out.font_scale(1.5).font_weight(575).push("Heading")` uses 24 px letters in a 16 px text.
+Variable fonts can supply intermediate weights. Static fonts use the closest available face in the family.
+Canvas lines grow to fit larger letters. For paragraphs, set a line height that fits the largest span.
 All parts of a text have the same size.
 
 ## Properties

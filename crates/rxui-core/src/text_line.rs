@@ -74,7 +74,7 @@ impl TextLine {
         let rich = RichText {
             text,
             spans,
-            style: style.font(1.),
+            style: style.line_font(1., spans),
             fit: Fit::Line,
             share: None,
         };
@@ -153,7 +153,7 @@ impl TextLine {
     pub fn width(&self) -> f32 {
         self.0.size[0]
     }
-    /// The distance to the next line, which is 1.25 times the size of the letters, rounded up.
+    /// The line height uses the largest of the base and span sizes, times 1.25, rounded up.
     pub fn height(&self) -> f32 {
         self.0.size[1]
     }
@@ -190,6 +190,16 @@ impl TextLine {
     pub(crate) fn carets(&self) -> &[crate::text::Caret] {
         &self.0.carets.carets
     }
+    pub(crate) fn baseline(&self, engine: &mut dyn TextEngine) -> f32 {
+        let line = &self.0;
+        engine.baseline(&RichText {
+            text: &line.text,
+            spans: &line.spans,
+            style: line.style.line_font(1., &line.spans),
+            fit: Fit::Line,
+            share: None,
+        })
+    }
     /// Appends what the line shows. `at` is the point of its style.
     #[expect(clippy::too_many_arguments, reason = "the locals of one caller")]
     pub(crate) fn write(
@@ -204,7 +214,11 @@ impl TextLine {
         out: &mut Vec<Instance>,
     ) {
         let line = &*self.0;
-        let (spans, font, color) = simplify(&line.text, &line.spans, line.style.font(scale));
+        let (spans, font, color) = simplify(
+            &line.text,
+            &line.spans,
+            line.style.line_font(scale, &line.spans),
+        );
         let own = if color == Color::NONE {
             line.style.color
         } else {
@@ -239,16 +253,18 @@ impl TextLine {
             share: None,
         };
         let at = place(engine.rich_glyphs(&rich, raster, glyphs, parts));
-        let thick = match raster > 0. {
-            true => (font.size * raster / 14.).round().max(1.) / raster,
-            false => 1.,
-        };
         let mut start = 0;
         for part in &*parts {
             let span = spans.get(part.span).copied().unwrap_or_default();
             let color = match span.color() {
                 Color::NONE => own,
                 color => color,
+            };
+            let size = font.size * span.font_scale();
+            let thick = if raster > 0. {
+                (size * raster / 14.).round().max(1.) / raster
+            } else {
+                1.
             };
             let stroke = |y: f32| {
                 let [left, right] = [part.rect[0], part.rect[0] + part.rect[2]];
@@ -261,18 +277,24 @@ impl TextLine {
                 }
             };
             if span.is_underlined() {
-                out.push(stroke(font.size * 0.1));
+                out.push(stroke(size * 0.1));
             }
             let own = &glyphs[start..part.glyphs];
             start = part.glyphs;
             out.extend(own.iter().map(|g| glyph(at, color, g)));
             if span.is_struck() {
-                out.push(stroke(-font.size * 0.28));
+                out.push(stroke(-size * 0.28));
             }
         }
     }
 }
 impl TextStyle {
+    fn line_font(&self, scale: f32, spans: &[Span]) -> FontStyle {
+        let mut font = self.font(scale);
+        let largest = spans.iter().map(Span::font_scale).fold(1., f32::max);
+        font.line_height = (font.size * largest * 1.25).ceil();
+        font
+    }
     /// What the engine needs of the style, with larger letters.
     pub(crate) fn font(&self, scale: f32) -> FontStyle {
         let size = self.size * scale;
@@ -344,6 +366,19 @@ mod tests {
     use super::*;
     use crate::{render::text::FixedText, theme};
 
+    #[test]
+    fn scaled_spans_have_matching_test_carets_and_widths() {
+        let mut engine = FixedText::default();
+        let line = TextLine::lay_out(&mut engine, TextStyle::new(12., theme::TEXT), |out| {
+            out.push("a")?;
+            out.font_scale(2.).push("字")?;
+            out.push("b")
+        });
+        assert_eq!(line.x(4), 18.);
+        assert_eq!(line.position(17.), 4);
+        assert_eq!(line.width(), 24.);
+        assert_eq!(line.height(), 30.);
+    }
     #[test]
     fn inlays_keep_display_positions_and_leave_the_source_intact() {
         let mut engine = FixedText::default();

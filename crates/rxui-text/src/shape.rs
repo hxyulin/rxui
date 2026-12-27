@@ -166,6 +166,7 @@ fn shape_fallback(
                 ..font.instance
             },
             metadata: attrs.metadata,
+            scale: f32::from_bits(attrs.scale_bits),
             fake_italic: is_fake_italic(font, attrs),
             ascent,
             descent,
@@ -394,6 +395,8 @@ pub struct ShapeFace {
     pub instance: Instance,
     /// The number of the span; see [`Attrs::metadata`](crate::Attrs::metadata).
     pub metadata: usize,
+    /// Size relative to the paragraph. Advances already include this factor.
+    pub scale: f32,
     /// Whether the glyphs have to be slanted, because the font has no italic face.
     pub fake_italic: bool,
     /// How high the font is above the baseline.
@@ -424,11 +427,14 @@ pub(crate) fn shape_word(
 
     if is_simple_ascii && !word.is_empty() && {
         let attrs_start = attrs_list.get_span(word_range.start);
-        attrs_list.spans_iter().all(|(other_range, other_attrs)| {
-            word_range.end <= other_range.start
-                || other_range.end <= word_range.start
-                || attrs_start.compatible(other_attrs)
-        })
+        // A word can end in the default style after an explicit span.
+        (attrs_start.compatible(attrs_list.defaults())
+            || attrs_list.range_at(word_range.start).end >= word_range.end)
+            && attrs_list.spans_iter().all(|(other_range, other_attrs)| {
+                word_range.end <= other_range.start
+                    || other_range.end <= word_range.start
+                    || attrs_start.compatible(other_attrs)
+            })
     } {
         shape_run(
             glyphs,
@@ -928,6 +934,7 @@ impl ShapeLine {
                 .push_ascii(line, latin, &mut self.glyphs)
         {
             self.faces.push(face);
+            self.scale_advances(0);
             self.words.push(WordEnd::new(self.glyphs.len(), false));
             self.spans.push(Span {
                 level: unicode_bidi::Level::ltr(),
@@ -948,8 +955,21 @@ impl ShapeLine {
         } else {
             out.push_paragraphs();
         }
+        self.scale_advances(0);
         self.set_tabs(line, tab_width);
     }
+    // Use paragraph ems for advances, including table-shaped words. Offsets
+    // and face metrics stay in the glyph's own ems.
+    fn scale_advances(&mut self, start: usize) {
+        if self.faces.iter().any(|face| face.scale != 1.) {
+            for glyph in &mut self.glyphs[start..] {
+                let scale = self.faces[glyph.face as usize].scale;
+                glyph.x_advance *= scale;
+                glyph.y_advance *= scale;
+            }
+        }
+    }
+
     /// Adjust for tabs
     fn set_tabs(&mut self, line: &str, tab_width: u16) {
         if line.contains('\t') {
@@ -1466,6 +1486,7 @@ impl ShapeLine {
                                 x -= x_advance;
                             }
                             let y_advance = font_size * glyph.y_advance;
+                            let font_size = font_size * face.scale;
                             let mut layout_glyph = LayoutGlyph {
                                 start: glyph.start as usize,
                                 end: glyph.end as usize,

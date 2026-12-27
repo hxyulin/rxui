@@ -101,6 +101,7 @@ pub struct Attrs<'a> {
     pub style: Style,
     pub weight: Weight,
     pub optical_size: u16,
+    pub(crate) scale_bits: u32,
     pub metadata: usize,
     pub font_features: FontFeatures,
 }
@@ -122,6 +123,7 @@ impl<'a> Attrs<'a> {
             style: Style::Normal,
             weight: Weight::NORMAL,
             optical_size: 0,
+            scale_bits: 1f32.to_bits(),
             metadata: 0,
             font_features: FontFeatures::new(),
         }
@@ -151,6 +153,15 @@ impl<'a> Attrs<'a> {
         self
     }
 
+    /// Scale this run relative to the size passed to layout.
+    /// Invalid or nonpositive values leave the scale unchanged.
+    pub fn font_scale(mut self, scale: f32) -> Self {
+        if scale.is_finite() && scale > 0. {
+            self.scale_bits = scale.to_bits();
+        }
+        self
+    }
+
     /// Set metadata, a number that the glyphs get
     pub const fn metadata(mut self, metadata: usize) -> Self {
         self.metadata = metadata;
@@ -172,6 +183,7 @@ pub(crate) struct AttrsOwned {
     pub style: Style,
     pub weight: Weight,
     pub optical_size: u16,
+    pub(crate) scale_bits: u32,
     pub metadata: usize,
     pub font_features: FontFeatures,
 }
@@ -184,6 +196,7 @@ impl AttrsOwned {
             style: attrs.style,
             weight: attrs.weight,
             optical_size: attrs.optical_size,
+            scale_bits: attrs.scale_bits,
             metadata: attrs.metadata,
             font_features: attrs.font_features.clone(),
         }
@@ -196,6 +209,7 @@ impl AttrsOwned {
             style: self.style,
             weight: self.weight,
             optical_size: self.optical_size,
+            scale_bits: self.scale_bits,
             metadata: self.metadata,
             font_features: self.font_features.clone(),
         }
@@ -207,7 +221,9 @@ impl AttrsOwned {
 
     /// Check if this set of attributes can be shaped with another
     pub fn compatible(&self, other: &Self) -> bool {
-        self.same_font(other) && self.optical_size == other.optical_size
+        self.same_font(other)
+            && self.optical_size == other.optical_size
+            && self.scale_bits == other.scale_bits
     }
 
     /// The look of a variable font.

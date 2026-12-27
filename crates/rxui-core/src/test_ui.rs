@@ -19,7 +19,7 @@ use crate::{
     scene::{Color, GlyphUpload, Kind as Shape},
     settings::{self, SystemState},
     standard_text,
-    text::{Fit, FontStyle, Glyph, RichText, TextEngine, TextPart},
+    text::{Caret, CaretLine, Fit, FontStyle, Glyph, RichText, TextEngine, TextPart},
     timer,
     tree::{Kind, NONE},
 };
@@ -36,6 +36,14 @@ pub struct FixedText {
     pub(crate) generation: u32,
 }
 impl FixedText {
+    fn scaled(text: &RichText<'_>) -> bool {
+        matches!(text.fit, Fit::Line) && text.spans.iter().any(|span| span.font_scale() != 1.)
+    }
+    fn advance(text: &RichText<'_>, at: usize) -> f32 {
+        let index = text.spans.partition_point(|span| span.end() <= at);
+        let scale = text.spans.get(index).map_or(1., |s| s.font_scale());
+        text.style.size * scale / 2.
+    }
     /// What a text shows in lines of `most` characters, cut at one place.
     fn cut(text: &str, most: usize, lines: usize, ellipsis: Ellipsis) -> String {
         let most = most.max(1);
@@ -157,6 +165,42 @@ impl TextEngine for FixedText {
     ) -> [f32; 2] {
         Self::lay_out(text, style, Fit::Wrap(width), share, out)
     }
+    fn measure_rich(&mut self, text: &RichText<'_>) -> [f32; 2] {
+        if Self::scaled(text) {
+            let width = text
+                .text
+                .char_indices()
+                .map(|(at, _)| Self::advance(text, at))
+                .sum();
+            [width, text.style.line_height]
+        } else {
+            self.measure(text.text, &text.style, text.fit)
+        }
+    }
+    fn rich_caret_lines(&mut self, text: &RichText<'_>, out: &mut Vec<CaretLine>) {
+        if !Self::scaled(text) {
+            return self.caret_lines(
+                text.text,
+                &text.style,
+                text.fit,
+                text.share.unwrap_or(0.),
+                out,
+            );
+        }
+        use unicode_segmentation::UnicodeSegmentation;
+        let mut line = CaretLine::default();
+        let mut x = 0.;
+        for (at, part) in text.text.grapheme_indices(true) {
+            let end = x + part
+                .char_indices()
+                .map(|(i, _)| Self::advance(text, at + i))
+                .sum::<f32>();
+            line.carets.push(Caret { at, x, end });
+            x = end;
+        }
+        line.finish(text.text.len(), text.fit, 0.);
+        out.push(line);
+    }
     fn rich_glyphs(
         &mut self,
         text: &RichText<'_>,
@@ -181,7 +225,16 @@ impl TextEngine for FixedText {
         let solid: String = text.text.chars().map(|_| 'x').collect();
         let mut places = Vec::new();
         let share = text.share.unwrap_or(0.);
-        let size = Self::lay_out(&solid, style, *fit, share, &mut places);
+        let mut size = Self::lay_out(&solid, style, *fit, share, &mut places);
+        if Self::scaled(text) {
+            let mut x = 0.;
+            for ((at, _), place) in text.text.char_indices().zip(&mut places) {
+                place.rect[0] = x;
+                place.rect[2] = Self::advance(text, at);
+                x += place.rect[2];
+            }
+            size[0] = x;
+        }
         for ((at, c), place) in text.text.char_indices().zip(places) {
             let span = text.spans.iter().take_while(|s| s.end() <= at).count();
             let [x, y, width, height] = place.rect;
