@@ -768,3 +768,70 @@ fn option_edits_and_result_observers_preserve_values() {
     "#,
     );
 }
+
+#[test]
+fn module_exports_only_the_entry_points_and_uses_rxui_text_windows() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("model.rs");
+    let src = r#"
+        #[cfg(test)] mod missing;
+        #[path="../../crates/rxui-core/src/text_window.rs"] mod window;
+        pub fn projection() -> (usize,usize,Option<usize>) {
+            let mut view=window::TextWindow::new(4);
+            view.reset(vec![12usize]);
+            view.replace_lines(0..1, vec![6usize, 1]);
+            view.fit();
+            let p=view.projection(|line,col| if line==0 {col} else if line==1 {7} else {8});
+            (p.local(4), p.source().len(), p.document(4))
+        }
+    "#;
+    assert_module(
+        &super::module(src, &path).unwrap(),
+        r#"
+        assert.deepEqual(Object.keys(m),["projection"]);
+        assert.deepEqual(m.projection(),[5,8,4]);
+    "#,
+    );
+    let err = super::module("use rxui::Missing;\npub fn f() {}", &path).unwrap_err();
+    assert!(err.contains("model.rs:1:"), "{err}");
+}
+
+#[test]
+fn splice_utf16_and_mutable_slots_work_across_repeated_edits() {
+    assert_js(
+        r#"
+        pub fn change(xs:&mut Vec<u16>,a:usize,b:usize,add:Vec<u16>)->Vec<u16> {
+            xs.splice(a..b,add).collect()
+        }
+        pub fn units(s:&str) -> (usize,Vec<u16>,usize) {
+            let mut it=s.encode_utf16();
+            it.next();
+            (it.count(),s.encode_utf16().collect(),s.chars().map(|c| c.len_utf16()).sum())
+        }
+        pub fn slots(mut next:usize) -> (usize,Vec<usize>) {
+            fn bump(x:&mut usize) { *x+=1; }
+            let mut out=Vec::new();
+            let mut pair:[Vec<usize>;2]=Default::default();
+            let r:std::ops::Range<usize>=Default::default();
+            for _ in 0..4 {
+                bump(&mut next);
+                out.push(next);
+            }
+            pair[0].push(42);
+            (r.len()+pair[1].len()+next,out)
+        }
+    "#,
+        r#"
+        const v={value:[0,1,2,3]};
+        assert.deepEqual(m.change(v,1,2,[4,5,6]),[1]);
+        assert.deepEqual(v.value,[0,4,5,6,2,3]);
+        assert.deepEqual(m.change(v,0,5,[7]),[0,4,5,6,2]);
+        assert.deepEqual(v.value,[7,3]);
+        assert.throws(()=>m.change(v,1,0,[]),RangeError);
+        assert.deepEqual(m.change(v,1,1,Array(200000).fill(8)),[]);
+        assert.equal(v.value.length,200002);
+        assert.equal(v.value.at(-1),3);
+        assert.deepEqual(m.units("A𠮷"),[2,[65,0xd842,0xdfb7],3]);
+        assert.deepEqual(m.slots(8),[12,[9,10,11,12]]);
+    "#,
+    );
+}

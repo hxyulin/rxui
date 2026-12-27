@@ -70,6 +70,7 @@ pub struct Emitter<'a, 'p> {
     used: RefCell<BTreeSet<usize>>,
     /// Single uses of a temporary in the block that sets it.
     moves: HashSet<Local>,
+    cells: HashSet<usize>,
     aliases: RefCell<HashMap<Local, String>>,
     /// The number of edges into each reachable block.
     edges: HashMap<BasicBlock, usize>,
@@ -89,7 +90,30 @@ impl<'a, 'p> Emitter<'a, 'p> {
     }
 
     fn with_body(p: &'a Program<'p>, body: Body) -> Res<Self> {
+        // Materialize each mutably borrowed local once per invocation.
+        // Repeated Vec::push in a loop can then borrow the same slot without
+        // allocating a getter and setter for every element.
+        let mut cells = HashSet::new();
+        for (_, block) in body.blocks.iter() {
+            for stmt in &block.statements {
+                if let StatementKind::Assign(
+                    _,
+                    Rvalue::Ref {
+                        place,
+                        raw: false,
+                        mutability: Mutability::Mut,
+                        ..
+                    },
+                ) = &stmt.kind
+                    && place.projection.is_empty()
+                    && !p.identity(p.normalize(body.locals[place.local].ty))
+                {
+                    cells.insert(place.local.index());
+                }
+            }
+        }
         let mut emitter = Self {
+            cells,
             p,
             moves: single_uses(&body),
             aliases: RefCell::default(),
@@ -149,7 +173,12 @@ impl<'a, 'p> Emitter<'a, 'p> {
         if self.used.borrow_mut().insert(local.index()) && !self.p.supported(ty) {
             return Err(format!("unsupported type {ty} for local {}", local.index()));
         }
-        Ok((Loc::Var(format!("v{}", local.index())), ty))
+        let name = format!("v{}", local.index());
+        if self.cells.contains(&local.index()) {
+            Ok((Loc::Prop(name, ".value".into()), ty))
+        } else {
+            Ok((Loc::Var(name), ty))
+        }
     }
 
     /// The place, its type, and whether it is an object behind `&mut`,
@@ -531,8 +560,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
                 | Rvalue::Ref { place: from, .. } => Some(from.local),
                 _ => None,
             };
-            if self.p.app
-                && self.moves.contains(&dest.local)
+            if self.moves.contains(&dest.local)
                 && self.p.supported(ty)
                 && source.is_some_and(|from| !writes.contains(&from))
                 && value
@@ -577,13 +605,11 @@ impl<'a, 'p> Emitter<'a, 'p> {
         loop {
             let data = &self.body.blocks[block];
             let mut writes = HashSet::new();
-            if self.p.app {
-                for stmt in &data.statements {
-                    if let StatementKind::Assign(place, _) = &stmt.kind
-                        && place.projection.is_empty()
-                    {
-                        writes.insert(place.local);
-                    }
+            for stmt in &data.statements {
+                if let StatementKind::Assign(place, _) = &stmt.kind
+                    && place.projection.is_empty()
+                {
+                    writes.insert(place.local);
                 }
             }
             for statement in &data.statements {
@@ -745,6 +771,10 @@ impl<'a, 'p> Emitter<'a, 'p> {
         writeln!(js, "function {name}({}){{", params.join(",")).unwrap();
         for param in self.body.params() {
             let (loc, ty) = self.local(param)?;
+            if self.cells.contains(&param.index()) {
+                let i = param.index();
+                writeln!(js, "v{i}={{value:v{i}}};").unwrap();
+            }
             if exported && (ty.as_int().is_some() || ty == Ty::BOOL) {
                 let v = loc.read();
                 writeln!(js, "{v}={};", convert(v.clone(), ty)?).unwrap();
@@ -755,7 +785,13 @@ impl<'a, 'p> Emitter<'a, 'p> {
             .borrow()
             .iter()
             .filter(|&&i| i == 0 || i > self.body.param_count)
-            .map(|i| format!("v{i}"))
+            .map(|i| {
+                if self.cells.contains(i) {
+                    format!("v{i}={{}}")
+                } else {
+                    format!("v{i}")
+                }
+            })
             .collect();
         if !locals.is_empty() {
             writeln!(js, "let {};", locals.join(",")).unwrap();

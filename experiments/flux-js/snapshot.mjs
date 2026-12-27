@@ -27,8 +27,7 @@ function bundle(dir, code, flags = {}) {
     return js;
 }
 
-function actions(dir, ...args) {
-    const file = join(dir, "actions.mjs");
+function emit(file, args) {
     const fd = openSync(file, "w");
     try {
         execFileSync(
@@ -48,6 +47,15 @@ function actions(dir, ...args) {
     } finally {
         closeSync(fd);
     }
+}
+
+export function compileModule(source, output) {
+    emit(output, ["--module", source]);
+}
+
+function actions(dir, ...args) {
+    const file = join(dir, "actions.mjs");
+    emit(file, args);
     const code = readFileSync(file);
     if (args[0] === "--app") {
         const header = code.toString("utf8", 0, code.indexOf(10));

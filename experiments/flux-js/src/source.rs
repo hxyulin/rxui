@@ -94,11 +94,23 @@ impl File {
 #[derive(Default)]
 pub struct Sources {
     pub text: String,
+    pub view: bool,
     offsets: Vec<(usize, Rc<File>, usize)>,
 }
 impl Sources {
     pub fn prepare(input: &str, path: &Path) -> Result<Self, String> {
-        let mut out = Self::default();
+        Self::load(input, path, true)
+    }
+
+    pub fn module(input: &str, path: &Path) -> Result<Self, String> {
+        Self::load(input, path, false)
+    }
+
+    fn load(input: &str, path: &Path, view: bool) -> Result<Self, String> {
+        let mut out = Self {
+            view,
+            ..Self::default()
+        };
         let file = Rc::new(File {
             path: path.into(),
             input: input.into(),
@@ -114,7 +126,12 @@ impl Sources {
     }
     pub fn location(&self, at: usize) -> String {
         if at >= self.text.len() {
-            return "RXUI view entry or builder API".into();
+            return if self.view {
+                "RXUI view entry or builder API"
+            } else {
+                "end of module"
+            }
+            .into();
         }
         let (pos, file, offset) =
             &self.offsets[self.offsets.partition_point(|(base, ..)| *base <= at) - 1];
@@ -169,6 +186,7 @@ impl Sources {
                 text.replace_range(at..at + a.text().len(), &" ".repeat(a.text().len()));
             }
             if let Item::Fn(f) = item
+                && self.view
                 && depth == 0
                 && f.name().is_some_and(|name| name.text() == "main")
             {
@@ -179,6 +197,7 @@ impl Sources {
                 continue;
             }
             if let Item::Use(_) = item
+                && self.view
                 && text.trim_start().starts_with("use rxui::")
             {
                 if depth > 0 {

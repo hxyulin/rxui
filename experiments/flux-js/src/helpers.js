@@ -133,6 +133,10 @@ function compareTuple(a, b, items) {
 function encode(s) {
     return new TextEncoder().encode(s);
 }
+function utf16(s) {
+    let i = 0;
+    return { n: () => i < s.length ? s.charCodeAt(i++) : undefined, l: () => s.length - i };
+}
 function units(s, bytes) {
     let i = 0, n = 0;
     while (n < bytes && i < s.length) {
@@ -271,6 +275,16 @@ function sliceMut(v, a, b, checked = false) {
 function insert(v, i, x) {
     if (i > v.length) bounds(`insertion index (is ${i}) should be <= len (is ${v.length})`);
     v.splice(i, 0, x);
+}
+function splice(v, a, b, items) {
+    // Copy the tail once. Spreading an entire large document can overflow the stack.
+    const removed = slice(v, a, b);
+    const end = v.length + items.length - (b - a);
+    if (end > v.length) v.length = end;
+    v.copyWithin(a + items.length, b);
+    v.length = end;
+    for (let i = 0; i < items.length; i++) v[a + i] = items[i];
+    return iter(removed);
 }
 function drain(v, a, b) {
     slice(v, a, b);

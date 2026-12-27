@@ -90,6 +90,8 @@ const LIBRARY: &[(&str, &str)] = &[
     ("core::array::IntoIter", "array::IntoIter"),
     ("alloc::vec::IntoIter", "vec::IntoIter"),
     ("alloc::vec::Drain", "vec::Drain"),
+    ("alloc::vec::Splice", "vec::Splice"),
+    ("core::str::EncodeUtf16", "EncodeUtf16"),
     ("core::option::IntoIter", "option::IntoIter"),
     ("core::option::Iter", "option::Iter"),
     ("core::str::Chars", "Chars"),
@@ -402,7 +404,9 @@ impl<'a> Program<'a> {
                     ) => Kind::Range(tag, args.first().copied()),
                     ("PhantomData", _) => Kind::Unit,
                     ("Infallible", _) => Kind::Never,
-                    ("vec::IntoIter" | "vec::Drain", [_, ..]) if !global(1) => Kind::Unsupported,
+                    ("vec::IntoIter" | "vec::Drain" | "vec::Splice", [_, ..]) if !global(1) => {
+                        Kind::Unsupported
+                    }
                     ("Vec" | "Box" | "Rc", _) => Kind::Unsupported,
                     (tag, _) if tag.contains("::") && tag != "fmt::Error" => Kind::Iter(tag, args),
                     (
@@ -1022,6 +1026,17 @@ impl<'a> Program<'a> {
     }
 
     pub fn default(&self, ty: Ty) -> Res {
+        if let TyKind::Array(item, len) = ty.kind() {
+            let n = len.as_usize().ok_or("array without a length")?;
+            return if n == 0 {
+                Ok("[]".into())
+            } else {
+                Ok(format!(
+                    "Array.from({{length:{n}}},()=>{})",
+                    self.default(item)?
+                ))
+            };
+        }
         Ok(match self.kind(ty) {
             Kind::Unit => "undefined".into(),
             Kind::Bool => "false".into(),
@@ -1031,6 +1046,10 @@ impl<'a> Program<'a> {
             Kind::Text => return Err(format!("unsupported default for {ty}")),
             Kind::Ref(Mutability::Not, Ty::STR) => "''".into(),
             Kind::List(_) if self.tag(ty) == Some("Vec") => "[]".into(),
+            Kind::Range("Range", Some(item)) => {
+                let default = self.default(item)?;
+                format!("({{start:{default},end:{default}}})")
+            }
             Kind::Option(_) => "null".into(),
             Kind::Same(t) | Kind::Rc(t) => self.default(t)?,
             Kind::Cell(t) => format!("({{value:{}}})", self.default(t)?),

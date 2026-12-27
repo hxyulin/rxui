@@ -35,6 +35,9 @@ fn run() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
     let source = match args.as_slice() {
+        [flag, path] if flag == "--module" => {
+            return module(&read(path)?, std::path::Path::new(path));
+        }
         [flag, path, view, constructor] if flag == "--app" => {
             let path = std::path::Path::new(path);
             let input = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -55,7 +58,7 @@ fn run() -> Result<String, String> {
         [path] => read(path)?,
         _ => {
             return Err(
-                "expected FILE.rs, --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
+                "expected FILE.rs, --module FILE.rs, --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
             );
         }
     };
@@ -122,6 +125,11 @@ fn check(errors: &[Diagnostic], sources: Option<&source::Sources>) -> Result<(),
     Ok(())
 }
 
+fn module(input: &str, path: &std::path::Path) -> Result<String, String> {
+    let sources = source::Sources::module(input, path)?;
+    emit_program(&sources.text, &[], Some(&sources))
+}
+
 fn compile(source: &str) -> Result<String, String> {
     emit(source, &[])
 }
@@ -135,12 +143,12 @@ fn emit_program(
     bindings: &[[String; 2]],
     sources: Option<&source::Sources>,
 ) -> Result<String, String> {
-    let app = sources.is_some();
+    let app = sources.is_some_and(|s| s.view);
     let parsed = flux_syntax::parse_source_file(source);
     if let Some(error) = parsed.errors().first() {
         return Err(format!("{error:?}"));
     }
-    check_syntax(&parsed, app)?;
+    check_syntax(&parsed, sources.is_some())?;
     let (db, _, hir) = flux_hir::lower_text("input.rs", source);
     check(&db.syntax_errors(), sources)?;
     check(&hir.diagnostics, sources)?;
@@ -323,7 +331,7 @@ const ATTRIBUTES: &[&str] = &[
     "warn",
 ];
 
-fn check_syntax(parsed: &flux_syntax::Parse, app: bool) -> Result<(), String> {
+fn check_syntax(parsed: &flux_syntax::Parse, modules: bool) -> Result<(), String> {
     let root = parsed.root();
     if root.tokens().any(|t| t.kind() == SyntaxKind::UNSAFE_KW) {
         return Err("unsafe code".into());
@@ -340,14 +348,16 @@ fn check_syntax(parsed: &flux_syntax::Parse, app: bool) -> Result<(), String> {
             let name = text
                 .split(|c: char| !c.is_alphanumeric() && c != '_')
                 .next();
-            if !name.is_some_and(|name| ATTRIBUTES.contains(&name) || app && name == "macro_use") {
+            if !name
+                .is_some_and(|name| ATTRIBUTES.contains(&name) || modules && name == "macro_use")
+            {
                 return Err(format!("unsupported attribute {}", attr.syntax().text()));
             }
         }
         if matches!(
             Item::cast(node),
             Some(Item::ExternBlock(_) | Item::ExternCrate(_) | Item::Union(_))
-        ) || (!app && matches!(Item::cast(node), Some(Item::Module(_))))
+        ) || (!modules && matches!(Item::cast(node), Some(Item::Module(_))))
         {
             let text = node.text().lines().next().unwrap_or_default();
             return Err(format!("unsupported item {text}"));

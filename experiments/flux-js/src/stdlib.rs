@@ -329,6 +329,7 @@ fn char_method(p: &Program, method: &str, x: &[&str]) -> Res {
             let fold = |c: &str| format!("({c}>=65&&{c}<=90?{c}+32:{c})");
             format!("({}==={})", fold(a), fold(b))
         }
+        ("len_utf16", [c]) => format!("({c}<65536?1:2)"),
         ("len_utf8", [c]) => format!("({c}<128?1:{c}<2048?2:{c}<65536?3:4)"),
         ("to_digit", [c, radix]) => format!("{}({c},{radix})", p.need("digit")),
         ("is_digit", [c, radix]) => format!("({}({c},{radix})!==null)", p.need("digit")),
@@ -378,6 +379,7 @@ fn text_method(
         ("as_bytes", [_]) => format!("{}({s})", p.need("encode")),
         ("into_bytes", [_]) => format!("Array.from({}({s}))", p.need("encode")),
         ("is_empty", [_]) => format!("({s}.length===0)"),
+        ("encode_utf16", [_]) => format!("{}({s})", p.need("utf16")),
         ("chars", [_]) => format!("{}({s})", p.need("chars")),
         ("char_indices", [_]) => format!("{}({s})", p.need("charIndices")),
         ("bytes", [_]) => list(format!("{}({s})", p.need("encode"))),
@@ -769,6 +771,12 @@ fn list_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)]) -> 
             let same = p.equal(("x", item), ("y", item))?;
             format!("{}({v},(x,y)=>{same})", p.need("dedup"))
         }
+        // An owned list has no observable iterator effects to defer until drop.
+        ("splice", [_, _, items]) if p.kind(args[2].1) == Kind::List(item) => {
+            let (r, ty) = p.view(args[1].0.clone(), args[1].1);
+            let (a, b) = ends(p, &r, ty, &format!("{v}.length"))?;
+            format!("{}({v},{a},{b},{items})", p.need("splice"))
+        }
         ("drain", [_, _]) => {
             let (r, ty) = p.view(args[1].0.clone(), args[1].1);
             let (a, b) = ends(p, &r, ty, &format!("{v}.length"))?;
@@ -852,6 +860,9 @@ fn iterator_method(p: &Program, method: &str, args: &[(String, Ty)], x: &[&str],
     };
     // One step of a loop over a range needs no iterator object.
     let (r, inner) = p.view(args[0].0.clone(), ty);
+    if method == "len" && p.exact(inner) {
+        return Ok(format!("{}.l()", p.iterator(&r, inner)?));
+    }
     if method == "next" {
         match p.kind(inner) {
             Kind::Range("Range", _) => return Ok(format!("{}({r})", p.need("next"))),
@@ -947,6 +958,7 @@ fn iterator_method(p: &Program, method: &str, args: &[(String, Ty)], x: &[&str],
             with("scan", &[&place, f])
         }
         ("collect", [_]) => collect(p, &t, item, ret)?,
+        ("count", [_]) if p.tag(ty) == Some("EncodeUtf16") => format!("{t}.l()"),
         ("count", [_]) => with("fold", &["0", "n=>n+1"]),
         ("sum" | "product", [_]) => {
             let (_, item) = p.view(String::new(), item);
@@ -1012,7 +1024,6 @@ fn iterator_method(p: &Program, method: &str, args: &[(String, Ty)], x: &[&str],
                 p.need("sameList")
             )
         }
-        ("len", [_]) if p.exact(ty) => format!("{t}.l()"),
         _ => return Err(String::new()),
     })
 }

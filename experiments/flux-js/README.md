@@ -140,7 +140,13 @@ cargo run -p rxui-cli -- web --flux experiments/flux-js/meter.rs Meter default m
    to `receive` in a view update. Optional `start()` and `destroy()` methods
    initialize and release resources. Late events from removed instances are ignored.
 
-For a Rust library, build a Wasm module separately with Cargo and
+For a component with a portable Rust model, pass its entry file and an output
+path to `compileModule(source, output)` from [snapshot.mjs](snapshot.mjs).
+Import the resulting ES module from the host. This keeps application logic
+in Rust and lets the host supply browser primitives as function pointers.
+The model and view are bundled together and need no Wasm at runtime.
+
+For a Rust library with unsupported dependencies, build a Wasm module separately with Cargo and
 `wasm-bindgen --target web`. Re-export its default initializer from the host
 module and import its types there. Add `--wasm path/to/engine_bg.wasm` after
 `--host path/to/components.mjs`. The standalone page embeds the engine and
@@ -279,13 +285,19 @@ the model adapter support validation across fields and custom submit actions.
 From this directory, run
 
 ```sh
-cargo run --locked -- navigation.rs > /tmp/navigation.mjs
+cargo run --locked -- --module navigation.rs > /tmp/navigation.mjs
 node --input-type=module -e 'import {advance} from "file:///tmp/navigation.mjs"; console.log(advance(3, 5, true))'
 cargo run --locked -- --form ../../crates/rxui/examples/sign_up.rs
 cargo run --locked -- --counter
 cargo test --locked
 node --test reactive.test.mjs view.test.mjs
 ```
+
+Use `--module FILE.rs` for a source tree. This follows local `mod` and
+`#[path]` declarations, selects the same browser configuration as `--app`,
+and skips test modules. It exports public functions at the root. It preserves
+imports and adds no view builders. External crates still need an adapter or
+a portable implementation. A bare `FILE.rs` still compiles a single file.
 
 [The driver](src/main.rs) asks Flux to parse, type check and build MIR.
 [The emitter](src/js.rs) specializes internal generic functions for the types
@@ -311,8 +323,8 @@ own MIR even if their names match a library function.
 | `bool`, `i8` through `u32`, `usize` | Boolean or Number with width conversion after arithmetic. Web indices are 32-bit. |
 | Signed and unsigned 64- and 128-bit integers | BigInt with explicit width. Pass BigInt values at the JS boundary. |
 | Floating point | JavaScript numbers. Formatting supports `f64`. Formatting `f32` is rejected. |
-| `char`, `&str`, `String` | Unicode scalar number or string. UTF-8 byte length, character counting, whitespace, ASCII case, substring checks, splitting, comparison, cloning, push and clear. |
-| `Vec<T>`, `&[T]`, `&mut [T]` | Arrays of supported values, including nested records and vectors. Read-only UTF-8 bytes use a typed array. Operations include rotation, `retain_mut`, `resize_with`, range indexing and `split_at_mut`. |
+| `char`, `&str`, `String` | Unicode scalar number or string. UTF-8 byte length, UTF-16 iteration, character counting, whitespace, ASCII case, substring checks, splitting, comparison, cloning, push and clear. |
+| `Vec<T>`, `&[T]`, `&mut [T]` | Arrays of supported values, including nested records and vectors. Read-only UTF-8 bytes use a typed array. Operations include rotation, `retain_mut`, `resize_with`, range indexing, `split_at_mut` and `splice` with an owned vector or array. |
 | `Option<T>`, `Result<T, E>` | Option uses a payload or `null`. Result uses `[0, value]` or `[1, error]`. |
 | Enum | A variant number or a tagged array with its fields. |
 | Closures and function pointers | JavaScript functions. Captured writes reach the original binding. |
@@ -323,6 +335,7 @@ heap or allocator. Arithmetic wraps at release widths. Checked indexing,
 division by zero and signed division overflow throw a JavaScript
 `RangeError`. There is no Rust unwinder. Library calls with observable
 capacity, memory layout or pointer requirements are outside the adapter.
+A vector splice consumes the owned replacement immediately. A lazy replacement iterator is unsupported.
 The compiler rejects unsafe code, raw pointers, custom destructors, arbitrary
 trait objects, async functions, nested options, construction of `RefCell`, atomics and unsupported
 library calls. Mutable subslices use fixed-length views. Indexed writes
