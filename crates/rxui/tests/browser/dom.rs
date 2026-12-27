@@ -126,7 +126,10 @@ impl Signals {
 #[cfg(target_arch = "wasm32")]
 mod page {
     use super::*;
-    use rxui::dom::{DomApp, WebDom};
+    use rxui::{
+        controls::field,
+        dom::{DomApp, WebDom},
+    };
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen]
@@ -209,6 +212,60 @@ mod page {
         let app = WebDom::new(id).mount(view.clone())?;
         app.element(&surface).unwrap().append_child(&canvas)?;
         Ok(Example { _app: app, view })
+    }
+
+    struct Message {
+        text: Value<String>,
+        disabled: Value<bool>,
+        submits: Value<u32>,
+    }
+
+    impl View for Message {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().padding(16.).gap(12.).show(|ui| {
+                field("Message").show(ui, |ui| {
+                    ui.text_area(&self.text)
+                        .submit_with_enter()
+                        .disabled(&self.disabled)
+                        .on_submit(|this, _| this.submits.update(|n| *n += 1));
+                });
+                ui.text_input_with(|_, out| write!(out, "Reference text"))
+                    .accessibility_label("Reference");
+            });
+        }
+    }
+
+    #[wasm_bindgen]
+    pub struct Editing {
+        _app: DomApp,
+        view: Entity<Message>,
+    }
+
+    #[wasm_bindgen]
+    impl Editing {
+        pub fn contents(&self) -> String {
+            self.view.read(|v| v.text.get())
+        }
+        pub fn update(&self, text: String) {
+            self.view.read(|v| v.text.set(text));
+        }
+        pub fn disable(&self, disabled: bool) {
+            self.view.read(|v| v.disabled.set(disabled));
+        }
+        pub fn submits(&self) -> u32 {
+            self.view.read(|v| v.submits.get())
+        }
+    }
+
+    #[wasm_bindgen]
+    pub fn start_editing(id: &str) -> Result<Editing, JsValue> {
+        let view = Entity::new(Message {
+            text: Value::new("A🌏B".into()),
+            disabled: Value::new(false),
+            submits: Value::new(0),
+        });
+        let app = WebDom::new(id).mount(view.clone())?;
+        Ok(Editing { _app: app, view })
     }
 }
 #[cfg(target_arch = "wasm32")]

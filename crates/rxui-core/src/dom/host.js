@@ -156,6 +156,10 @@ export function mount(id, dispatch) {
         el.rxSelection = null;
         const value = el.value;
         if (value === el.model) return;
+        if (el.disabled || el.readOnly || el.closest("[inert]")) {
+            text(el, el.model);
+            return;
+        }
         if (!el.hasAttribute("data-edit")) return send(el, "input", value);
         const [start, end] = changedRange(el.model, value, selected, el.selectionStart, event);
         const inserted = value.slice(start, end + value.length - el.model.length);
@@ -177,22 +181,29 @@ export function mount(id, dispatch) {
 
 // Static pages use the same Enter, IME and caret behavior as a mounted view.
 export function submitKey(e, submit) {
-    if (e.isComposing || e.keyCode === 229 || e.key !== "Enter") return;
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.key !== "Enter") return;
     const el = e.target;
-    if (el instanceof HTMLButtonElement) return;
-    if (
-        el instanceof HTMLTextAreaElement &&
-        !(e.ctrlKey || e.metaKey || el.hasAttribute("data-submit"))
-    )
+    if (el.composing || el.closest("[inert]")) return;
+    const command = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
+    const plain = !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey);
+    if (el instanceof HTMLTextAreaElement) {
+        if (!(command || (plain && el.hasAttribute("data-submit")))) return;
+    } else if (!plain) return;
+    // Focus can move to a new dialog's button while the Enter key is still held.
+    if (e.repeat && el.hasAttribute("data-rx")) {
+        e.preventDefault();
         return;
+    }
+    if (el.disabled) return;
+    if (el instanceof HTMLButtonElement) return;
     if (submit(el)) {
         e.preventDefault();
         return;
     }
     const button = el.closest("dialog")?.querySelector("[data-default]");
-    if (button && !e.repeat && !button.closest("[inert]")) {
+    if (button && !button.disabled && !button.closest("[inert]")) {
         e.preventDefault();
-        button.click();
+        if (!e.repeat) button.click();
     }
 }
 
@@ -211,6 +222,7 @@ export function editEvents(listen, commit, remember, range) {
         el.composing = false;
         if (el.resync) {
             el.resync = false;
+            el.rxSelection = null;
             text(el, el.model);
         } else commit(el);
     });
@@ -325,17 +337,26 @@ export function replace(el, start, end, inserted) {
 }
 export function text(el, value) {
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-        el.model = value;
-        if (el.composing) el.resync = true;
-        else if (el.value !== value) {
-            const pos = el.selectionStart;
-            const shift = value.length - el.value.length;
-            el.value = value;
-            if (el === document.activeElement && pos !== null) {
-                const caret = Math.max(0, pos + shift);
-                el.setSelectionRange(caret, caret);
-            }
+        if (el.composing) {
+            if (el.model !== value) el.resync = true;
+            el.model = value;
+            return;
         }
+        el.model = value;
+        const old = el.value;
+        if (old === value) return;
+        const { selectionStart, selectionEnd, selectionDirection } = el;
+        el.value = value;
+        if (el !== document.activeElement || selectionStart === null) return;
+        const updated = el.value;
+        const [start, end] = changedRange(old, updated, null, -1);
+        const delta = updated.length - old.length;
+        const move = position => {
+            if (position < start) return position;
+            const offset = position >= end ? position + delta : Math.min(position, end + delta);
+            return (updated.charCodeAt(offset) & 0xfc00) === 0xdc00 ? offset - 1 : offset;
+        };
+        el.setSelectionRange(move(selectionStart), move(selectionEnd), selectionDirection);
     } else if (el.textContent !== value) el.textContent = value;
 }
 export function modal(el, open) {
@@ -439,7 +460,9 @@ export function paint(el, property, rgba) {
     el.style.setProperty(property, "#" + (rgba >>> 0).toString(16).padStart(8, "0"));
 }
 export function state(el, disabled, inert, opacity) {
-    el.inert = disabled || inert;
+    // Native disabled text controls stay in the accessibility tree and out of the tab order.
+    const field = el.dataset.rx === "input" || el.dataset.rx === "textarea";
+    el.inert = inert || (disabled && !field);
     if ("disabled" in el) el.disabled = disabled;
     if (el.box) el.box.disabled = disabled;
     el.style.opacity = opacity === 1 ? "" : opacity;

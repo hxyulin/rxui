@@ -125,9 +125,18 @@ Closing the page loses unsaved edits.
 
 In WebDom, `ui.text_input(&value)` and `ui.text_area(&value)` send a range and its replacement to
 Rust for a directly bound `Value<String>`. RXUI updates the string in place and leaves the
-browser's selection and history alone. Composition commits once. Programmatic changes still
-refresh the field. An `on_propose` listener receives the complete proposed string so it can
-reject or transform it as before.
+browser's selection and history alone. Marked text stays in the field until composition ends.
+RXUI sends one edit if the browser's final text differs from the model. A model change made
+during composition takes effect when composition ends. When a programmatic change refreshes
+a focused field, RXUI maps both ends of the selection through the changed span.
+An `on_propose` listener receives the complete proposed string so it can reject or transform it.
+
+In a text area with `on_submit`, Command+Enter or Ctrl+Enter submits. Use `submit_with_enter`
+to submit on plain Enter and insert a line break on Shift+Enter. Holding Enter triggers a
+submission only once. Read-only fields still support focus, selection and copying. Disabling
+a text field directly keeps it in the accessibility tree with its disabled state and skips it
+when tabbing. Use `controls::field` to give a text field a visible accessible name and to expose
+validation errors as its description.
 
 A small transfer does not guarantee constant work. The browser still owns a complete text
 control. RXUI can compare the previous and current text for uncertain edits such as history.
@@ -269,15 +278,15 @@ This lets the linker leave out unused code. A page that uses no icon setters can
 
 | Page | Standard Brotli | Optimized raw | Optimized gzip | Optimized Brotli |
 | --- | ---: | ---: | ---: | ---: |
-| Counter | 42.6 | 104.0 | 44.9 | 38.8 |
-| Sign-up form | 61.1 | 160.9 | 66.6 | 57.1 |
-| Scratchpad editor | 61.7 | 155.2 | 66.5 | 57.3 |
-| Task list | 72.7 | 184.6 | 80.3 | 68.6 |
-| Signal monitor with 100,000 rows | 103.0 | 272.2 | 116.8 | 98.0 |
+| Counter | 43.0 | 104.8 | 45.2 | 39.0 |
+| Sign-up form | 61.4 | 161.6 | 66.9 | 57.4 |
+| Scratchpad editor | 63.2 | 155.9 | 66.8 | 57.6 |
+| Task list | 73.0 | 185.3 | 80.5 | 68.8 |
+| Signal monitor with 100,000 rows and the editing fixture | 108.2 | 289.0 | 123.4 | 103.4 |
 
 Measured with Rust 1.100.1, wasm-bindgen 0.2.130, Binaryen 133, Bun 1.5.0 and Node 26.15.1.
 Use the same commands without and with `--optimize` to compare builds.
-The separate offline Scratchpad file was 89.1 KiB on disk.
+The separate offline Scratchpad file was 89.5 KiB on disk.
 
 The [Flux experiment](../experiments/flux-js/README.md) builds the counter,
 sign-up form and [guest list](../crates/rxui/examples/guest_list.rs) as
@@ -296,8 +305,8 @@ the Brotli-compressed Wasm portion in `wasmBrotli`.
 
 | Optimized page, KiB with Brotli | WebDom | WebCanvas CPU | WebCanvas with WebGPU |
 | --- | ---: | ---: | ---: |
-| Counter | 38.8 | 883.4 | 934.1 |
-| Sign-up form | 57.1 | 891.5 | 941.9 |
+| Counter | 39.0 | 883.4 | 934.1 |
+| Sign-up form | 57.4 | 891.5 | 941.9 |
 
 The WebCanvas builds include RXUI layout, text and drawing plus a 327 KiB
 uncompressed Source Sans font. The WebGPU build retains the CPU fallback.
@@ -318,8 +327,8 @@ size of a larger application.
   Images, RXUI canvas drawing, size-dependent content and non-dialog popups are outside this subset.
   Unsupported element kinds return an error during mount. Unsupported style properties and
   event types can have no effect.
-- The tests cover Chromium, including synthetic composition events. Other browsers, actual input
-  methods and screen readers still need testing.
+- Chromium tests check the accessibility tree, keyboard input and composition through the
+  DevTools Protocol. Other browsers, OS input methods and screen readers still need testing.
 
 ## Canvas
 

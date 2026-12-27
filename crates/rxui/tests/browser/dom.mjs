@@ -73,9 +73,9 @@ await init();
 for (const name of examples) {
     const script = optimize ? optimizeFiles(folder, name) : name + ".js";
     const check = name === "dom_check";
-    const entry = `import init${check ? ",{start}" : ""} from "./${script}";
+    const entry = `import init${check ? ",{start,start_editing}" : ""} from "./${script}";
 await init();
-${check ? 'window.start=start; window.demo=start("app");' : ""}`;
+${check ? 'Object.assign(window, { start, start_editing, demo: start("app") });' : ""}`;
     writeFileSync(join(folder, name + ".html"), domPage(name, entry));
     if (optimize && name === "scratchpad") {
         const js = readFileSync(join(folder, script));
@@ -154,6 +154,87 @@ async function incremental(page, body, button, file) {
     await download.delete();
 }
 
+async function checkEditing(page) {
+    await page.evaluate(() => {
+        window.editing = start_editing("app");
+    });
+    try {
+        const message = page.getByRole("textbox", { name: "Message", exact: true });
+        const reference = page.getByRole("textbox", { name: "Reference", exact: true });
+        const contents = () => page.evaluate(() => editing.contents());
+        const select = (start, end) => message.evaluate(
+            (el, [start, end]) => el.setSelectionRange(start, end, "backward"), [start, end],
+        );
+        const selection = () =>
+            message.evaluate(el => [el.selectionStart, el.selectionEnd, el.selectionDirection]);
+        const ax = await page.context().newCDPSession(page);
+        const state = async (name, property) => {
+            const { nodes } = await ax.send("Accessibility.getFullAXTree");
+            const node = nodes.find(node =>
+                !node.ignored && node.role.value === "textbox" && node.name.value === name);
+            assert(node, `Missing accessible textbox "${name}"`);
+            return node.properties.find(p => p.name === property)?.value.value;
+        };
+        assert.equal(await state("Reference", "readonly"), true);
+        await reference.press("x");
+        assert.equal(await reference.inputValue(), "Reference text");
+
+        await message.focus();
+        await select(1, 3);
+        await page.evaluate(() => editing.update("++A🌏B"));
+        assert.deepEqual(await selection(), [3, 5, "backward"], "preserve both ends after a prefix edit");
+        await page.evaluate(() => editing.update("++A🌏B!"));
+        assert.deepEqual(await selection(), [3, 5, "backward"], "leave a selection before a suffix edit");
+
+        await select(3, 3);
+        const compose = text => ax.send("Input.imeSetComposition", {
+            text, selectionStart: text.length, selectionEnd: text.length,
+        });
+        await compose("ni");
+        assert.equal(await message.inputValue(), "++Ani🌏B!");
+        assert.equal(await contents(), "++A🌏B!");
+        // Some engines report the key at the end of a composition without isComposing.
+        // Dispatch only the key event so Chromium's textarea default action cannot end the CDP draft.
+        await message.dispatchEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+        assert.equal(await page.evaluate(() => editing.submits()), 0);
+        await compose("");
+        assert.equal(await message.inputValue(), "++A🌏B!");
+        assert.equal(await contents(), "++A🌏B!");
+
+        await select(3, 5);
+        await compose("ni");
+        await page.evaluate(() => editing.update("New document"));
+        assert.equal(await message.inputValue(), "++AniB!");
+        await ax.send("Input.insertText", { text: "你" });
+        assert.equal(await message.inputValue(), "New document");
+        assert.equal(await contents(), "New document");
+
+        await message.press("Shift+Enter");
+        assert.match(await contents(), /\n/);
+        assert.equal(await page.evaluate(() => editing.submits()), 0);
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await page.keyboard.up("Enter");
+        assert.equal(await page.evaluate(() => editing.submits()), 1, "holding Enter submits once");
+        await message.press("ControlOrMeta+Enter");
+        assert.equal(await page.evaluate(() => editing.submits()), 2);
+
+        await page.evaluate(() => editing.disable(true));
+        assert.equal(await message.isDisabled(), true);
+        assert.equal(await state("Message", "disabled"), true);
+        await reference.focus();
+        await page.keyboard.press("Shift+Tab");
+        assert.equal(await message.evaluate(el => el === document.activeElement), false);
+        await page.evaluate(() => editing.disable(false));
+        await reference.focus();
+        await page.keyboard.press("Shift+Tab");
+        assert.equal(await message.evaluate(el => el === document.activeElement), true);
+        await ax.detach();
+    } finally {
+        await page.evaluate(() => editing.free());
+    }
+}
+
 async function check(name, page) {
     const button = name => page.getByRole("button", { name, exact: true });
     const field = name => page.getByRole("textbox", { name });
@@ -169,17 +250,29 @@ async function check(name, page) {
         await button("Less").click();
         await text("1").waitFor();
     } else if (name === "sign_up") {
+        const input = field("Name");
+        const ime = await page.context().newCDPSession(page);
         assert.equal(await text("Enter your name").count(), 0);
-        await button("Sign up").click();
+        await input.focus();
+        await ime.send("Input.imeSetComposition", { text: "Ad", selectionStart: 2, selectionEnd: 2 });
+        // Revalidate while the field still has focus. Its bound text is unchanged.
+        await button("Sign up").evaluate(el => el.click());
         await text("Enter your name").waitFor();
-        assert.equal(await field("Name").getAttribute("aria-invalid"), "true");
+        const { nodes } = await ime.send("Accessibility.getFullAXTree");
+        const nameField = nodes.find(node =>
+            !node.ignored && node.role.value === "textbox" && node.name.value === "Name");
+        assert(nameField, "the visible label names the textbox");
+        assert.equal(nameField.properties.find(p => p.name === "invalid").value.value, "true");
+        assert.equal(nameField.description.value, "Enter your name");
         assert.equal(
             await text("Enter your name").evaluate(el => getComputedStyle(el, "::before").width),
             "12px",
         );
-        await field("Name").fill("Ada <b>𠮷</b>");
+        await ime.send("Input.insertText", { text: "Ada <b>𠮷</b>" });
+        await ime.detach();
         await text("Enter your name").waitFor({ state: "detached" });
-        assert.equal(await field("Name").getAttribute("aria-invalid"), "false");
+        assert.equal(await input.getAttribute("aria-invalid"), "false");
+        assert.equal(await input.getAttribute("aria-description"), "");
         await field("Email").fill("ada@example.org");
         const age = field("Age");
         await age.fill("3");
@@ -194,6 +287,11 @@ async function check(name, page) {
         await age.press("Enter");
         await page.keyboard.press("Enter");
         assert.equal(await page.locator("dialog[open]").count(), 0);
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await page.keyboard.up("Enter");
+        assert.equal(await page.locator("dialog[open]").count(), 1, "held submit leaves a new dialog open");
+        await page.keyboard.press("Escape");
     } else if (name === "scratchpad") {
         const body = field("Document");
         const file = async (name, data) => {
@@ -402,6 +500,7 @@ async function check(name, page) {
         });
         await text("Gain 50%").waitFor();
         await page.evaluate(() => demo.free());
+        await checkEditing(page);
     }
 }
 
