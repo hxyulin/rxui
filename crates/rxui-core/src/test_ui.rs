@@ -525,9 +525,10 @@ impl<V: View, E: TextEngine> Stage for TestUi<V, E> {
         let (size, title) = (opening.options.size, opening.options.title.get());
         let is_fullscreen = opening.options.is_fullscreen;
         let position = opening.options.position;
+        let is_maximized = opening.options.is_maximized;
         let id = opening.open(&mut self.windows, size, 1.);
         self.prepare(id);
-        self.on(id).set_position(position);
+        self.on(id).set_placement(position, is_maximized);
         let wishes = self.wishes_of(id);
         (wishes.title, wishes.is_fullscreen) = (title, is_fullscreen);
     }

@@ -642,7 +642,9 @@ fn a_window_tells_where_it_is() {
     impl View for Main {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.button("Open").on_click(|this, cx| {
-                let options = WindowOptions::new("Second").position([30., 40.]);
+                let options = WindowOptions::new("Second")
+                    .position([30., 40.])
+                    .maximized(true);
                 this.0 = Some(cx.open_window(options, &Entity::new(Main(None))));
             });
         }
@@ -651,9 +653,11 @@ fn a_window_tells_where_it_is() {
     t.click("Open");
     let window = t.read(|main| main.0.clone()).expect("it is open");
     assert_eq!(window.position(), Some([30., 40.]));
+    assert!(window.is_maximized());
     window.close();
     t.settle();
     assert_eq!(window.position(), None);
+    assert!(!window.is_maximized());
 }
 #[test]
 fn a_control_reads_what_it_stores() {

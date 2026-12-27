@@ -98,6 +98,7 @@ pub(crate) struct Shared {
     known: Cell<Known>,
     /// See [`WindowHandle::position`].
     pub position: Cell<Option<[f32; 2]>>,
+    is_maximized: Cell<bool>,
     /// The system has a request for the pointer, and has not answered.
     pub is_waiting: Cell<bool>,
     /// The place that asked for the pointer last. The lock ends when it leaves the window.
@@ -136,6 +137,7 @@ pub(crate) fn enter(window: u16) -> (Rc<Shared>, Rc<Place>) {
         wishes: RefCell::default(),
         known: Cell::default(),
         position: Cell::default(),
+        is_maximized: Cell::default(),
         is_waiting: Cell::default(),
         asked_by: Cell::default(),
     });
@@ -339,6 +341,12 @@ impl WindowHandle {
     pub fn position(&self) -> Option<[f32; 2]> {
         self.shared()?.position.get()
     }
+    /// Whether the desktop reports this window as maximized. A part does not follow this.
+    /// Returns `false` before the window appears, after it closes, and in a browser.
+    pub fn is_maximized(&self) -> bool {
+        self.shared()
+            .is_some_and(|shared| shared.is_maximized.get())
+    }
     /// Whether the window covers the whole screen. A part does not follow this.
     pub fn is_fullscreen(&self) -> bool {
         self.known().is_fullscreen
@@ -351,8 +359,9 @@ impl Window {
         self.native.wishes.take()
     }
     /// The host tells where the window is.
-    pub(crate) fn set_position(&mut self, position: Option<[f32; 2]>) {
+    pub(crate) fn set_placement(&mut self, position: Option<[f32; 2]>, is_maximized: bool) {
         self.native.position.set(position);
+        self.native.is_maximized.set(is_maximized);
     }
     /// What the application knows about the window.
     pub(crate) fn known(&self) -> Known {

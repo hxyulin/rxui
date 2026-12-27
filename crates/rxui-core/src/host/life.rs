@@ -154,9 +154,15 @@ fn note_positions(screens: &mut impl Screens, event_loop: &ActiveEventLoop) {
     let unit = places::main_unit(event_loop);
     let ids: Vec<_> = screens.shell().contents.0.ids().collect();
     for id in ids {
-        let position = screens.place(id).and_then(|at| screens.position(at));
+        let at = screens.place(id);
+        let is_maximized = at.is_some_and(|at| screens.native(at).is_maximized());
+        let position = at.and_then(|at| screens.position(at));
         let position = position.map(|at| at.map(|v| (v / unit) as f32));
-        screens.shell().contents.get(id).set_position(position);
+        screens
+            .shell()
+            .contents
+            .get(id)
+            .set_placement(position, is_maximized);
     }
 }
 /// Wakes the thread again if something is left to serve.
@@ -199,6 +205,7 @@ pub(super) fn attributes(
         .with_title(options.title.get())
         .with_inner_size(size(options.size))
         .with_resizable(options.is_resizable)
+        .with_maximized(options.is_maximized)
         .with_fullscreen((options.is_fullscreen).then_some(Fullscreen::Borderless(None)))
         .with_decorations(options.has_frame)
         .with_window_level(match options.is_on_top {

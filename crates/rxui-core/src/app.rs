@@ -191,6 +191,7 @@ pub struct WindowOptions {
     pub(crate) max_size: Option<[f32; 2]>,
     pub(crate) is_resizable: bool,
     pub(crate) is_fullscreen: bool,
+    pub(crate) is_maximized: bool,
     pub(crate) has_frame: bool,
     pub(crate) is_on_top: bool,
     #[cfg_attr(
@@ -222,6 +223,7 @@ impl WindowOptions {
             max_size: None,
             is_resizable: true,
             is_fullscreen: false,
+            is_maximized: false,
             has_frame: true,
             is_on_top: false,
             saved_as: None,
@@ -249,6 +251,12 @@ impl WindowOptions {
     /// chooses, and so does Windows. Wayland gives no application a say, and it and a browser ignore this.
     pub fn position(mut self, position: [f32; 2]) -> Self {
         self.position = Some(position);
+        self
+    }
+    /// Ask the desktop to open this window maximized. The default is `false`.
+    /// A saved place from [`Self::saved_as`] takes precedence. A browser ignores this.
+    pub fn maximized(mut self, is_maximized: bool) -> Self {
+        self.is_maximized = is_maximized;
         self
     }
     /// The user cannot make the window smaller.
