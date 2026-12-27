@@ -3,8 +3,10 @@
 //! The DOM host is experimental. See `docs/web.md` for the supported subset.
 mod css;
 mod editor;
+mod files;
 pub(crate) use editor::{Editor, string_editor};
 pub use editor::{TextArea, TextEdit};
+pub use files::{ReadTextError, TextFile, download_text};
 pub(crate) mod rows;
 use crate::{
     Checked, Entity, Role, Theme, Value, View,

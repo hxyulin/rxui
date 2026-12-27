@@ -139,35 +139,23 @@ impl View for Scratchpad {
 #[cfg(all(target_arch = "wasm32", feature = "dom"))]
 mod files {
     use super::*;
-    use wasm_bindgen::prelude::*;
-
-    #[wasm_bindgen(module = "/examples/scratchpad.js")]
-    extern "C" {
-        fn pick(done: JsValue);
-        fn download(name: &str, text: &str);
-    }
 
     pub(super) fn open(_: &mut Scratchpad, cx: &mut Cx<'_, Scratchpad>) {
-        let editor = cx.entity().downgrade();
-        pick(Closure::once_into_js(
-            move |name: String, text: String, failed: bool| {
-                if let Some(editor) = editor.upgrade() {
-                    editor.read(|s| {
-                        if failed {
-                            s.error
-                                .set(Some("Could not read the file as UTF-8.".into()));
-                        } else if !name.is_empty() {
-                            s.receive(name, text);
-                        }
-                    });
-                }
+        cx.pick_text_file(
+            "text/*,.txt,.md,.rs,.toml",
+            |this, result, _| match result {
+                Ok(Some(file)) => this.receive(file.name, file.text),
+                Ok(None) => {}
+                Err(error) => this.error.set(Some(error.to_string())),
             },
-        ));
+        );
     }
     pub(super) fn save(editor: &mut Scratchpad, _: &mut Cx<'_, Scratchpad>) {
-        editor
-            .original
-            .with(|file| editor.text.with(|text| download(&file.name, text)));
+        editor.original.with(|file| {
+            editor
+                .text
+                .with(|text| dom::download_text(&file.name, text))
+        });
     }
 }
 

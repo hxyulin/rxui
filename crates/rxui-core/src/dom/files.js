@@ -1,8 +1,8 @@
 // The browser owns the file chooser. Pass only the file name and text back to Rust.
-export function pick(done) {
+export function pick(accept, done) {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = "text/*,.txt,.md,.rs,.toml";
+    input.accept = accept;
     input.oncancel = () => done("", "", false);
     input.onchange = async () => {
         const file = input.files[0];

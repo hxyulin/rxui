@@ -49,8 +49,25 @@ a dynamic part replaces it.
 ### Edit a text file
 
 [Scratchpad](../crates/rxui/examples/scratchpad.rs) uses the same `ui.text_area` and document state on
-desktop and in the browser. The browser supplies selection, undo, redo and composition. The
-[file picker and downloader](../crates/rxui/examples/scratchpad.js) are the only JavaScript specific to the editor.
+desktop and in the browser. The browser supplies selection, undo, redo and composition.
+WebDom provides the file picker and download, so the example needs no custom JavaScript.
+
+Call these from a user gesture such as a button click.
+
+```rust,ignore
+cx.pick_text_file("text/*,.rs,.toml", |view, result, _| match result {
+    Ok(Some(file)) => view.receive(file.name, file.text),
+    Ok(None) => {}
+    Err(error) => view.error.set(Some(error.to_string())),
+});
+// In the Save copy handler
+dom::download_text(&name, &text);
+```
+
+An empty filter accepts all files. The picker reads the entire file as strict UTF-8.
+It strips a leading byte order mark and preserves line endings. Cancellation returns
+`Ok(None)`. The callback runs only while the view exists. A download starts a copy.
+The browser does not report whether the user saved it.
 
 Open a local UTF-8 text file or type in the empty document. **Save copy** downloads the current
 text in the browser and asks for a destination on desktop. Line endings become LF. **Edited** means
@@ -105,7 +122,9 @@ if window.fit() {
     area.reset(&document.display_rows(line, column, rows.len()));
     area.highlight(colors);
 }
-area.show_window(&window, caret_row, [anchor, head], reveal);
+let map = window.projection(|line, column| document.utf16_offset(line, column));
+let (local, clipped) = map.selection([anchor, head]);
+area.show_window(&window, caret_row, local, reveal);
 ```
 
 Here `document.lines()` includes the final empty line and excludes LF from
@@ -124,8 +143,14 @@ lengths to `window.replace_lines`, then call `fit` again. Rebuild the display
 slice when either returns true. A color is a pair such as `(0..2, [198, 120, 221])`.
 Supply sorted, disjoint ranges. Text is never interpreted as HTML.
 
-Keep document positions for selection, clipboard and search. Map edits across
-continuations back to the source and exclude display-only breaks from copies.
+Cache the `TextProjection` until the mounted rows or document change.
+The application's `utf16_offset` returns an absolute UTF-16 offset, including the
+full document length for the line past the end. Use `map.local(offset)` for
+document positions and `map.document(offset)` for browser positions. Both sides of
+a display-only LF map to the same source position. Keep the original selection
+when `clipped` is true. Use `map.replacement([anchor, head], edit.range)` to
+recover the full range of a clipped edit such as typing after Select All.
+Copy from the document so offscreen text is included and display breaks are omitted.
 Browser Find and assistive tools can read only mounted rows. For whole-file
 reading, expose a selectable text view of the original document on demand.
 
@@ -155,6 +180,28 @@ Each pair has a `-cpu.png` from RXUI's offscreen CPU renderer and an `-html.png`
 The pictures include form errors, a focused dialog, edited text and both themes of the signal monitor.
 System fonts and antialiasing can differ. The browser tests check geometry and interaction directly.
 
+### Ship a single HTML file
+
+`node crates/rxui/tests/browser/dom.mjs --optimize` also writes `target/Scratchpad.html`.
+Open it directly from disk. To do the same for an app that starts automatically,
+bundle the wasm-bindgen web module and its imports into one JavaScript file.
+Use the [Node helper](../crates/rxui/web/standalone.mjs) at build time.
+
+```js
+import { readFileSync, writeFileSync } from "node:fs";
+import { inlineModule } from "./crates/rxui/web/standalone.mjs";
+
+const entry = inlineModule(readFileSync("app.min.js"), readFileSync("app_bg.wasm"));
+writeFileSync("App.html", `<!doctype html><meta charset="utf-8">
+<main id="app" style="height:100dvh"></main>
+<script type="module">${entry}</script>`);
+```
+
+The helper embeds both files with gzip and base64. It needs inline scripts,
+blob module imports and `DecompressionStream("gzip")`. Pass `{ gzip: false }` as
+the third argument to omit compression. Include any other assets separately.
+For hosted pages the three files can be cached independently and avoid base64 overhead.
+
 ### Download size
 
 KiB for all assets requested by each page, including HTML, CSS, JavaScript and Wasm.
@@ -165,14 +212,15 @@ This lets the linker leave out unused code. A page that uses no icon setters can
 
 | Page | Standard Brotli | Optimized raw | Optimized gzip | Optimized Brotli |
 | --- | ---: | ---: | ---: | ---: |
-| Counter | 42.4 | 103.7 | 44.8 | 38.7 |
-| Sign-up form | 61.0 | 160.5 | 66.5 | 56.9 |
-| Scratchpad editor | 61.5 | 154.7 | 66.3 | 57.1 |
-| Task list | 72.5 | 184.2 | 80.1 | 68.5 |
-| Signal monitor with 100,000 rows | 100.4 | 266.5 | 114.6 | 96.0 |
+| Counter | 42.5 | 103.7 | 44.8 | 38.6 |
+| Sign-up form | 61.0 | 160.5 | 66.5 | 57.0 |
+| Scratchpad editor | 61.6 | 154.8 | 66.3 | 57.1 |
+| Task list | 72.6 | 184.2 | 80.1 | 68.6 |
+| Signal monitor with 100,000 rows | 100.6 | 266.6 | 114.6 | 96.1 |
 
 Measured with Rust 1.100.1, wasm-bindgen 0.2.130, Binaryen 133, Bun 1.5.0 and Node 26.15.1.
 Use the same commands without and with `--optimize` to compare builds.
+The separate offline Scratchpad file was 88.9 KiB on disk.
 
 ### What works in HTML
 

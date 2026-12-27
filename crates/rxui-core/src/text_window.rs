@@ -162,11 +162,138 @@ impl TextWindow {
         let through = self.breaks.partition_point(|b| b.line <= line);
         line + before + (column / self.width).min(through - before)
     }
+
+    /// Map the current window to document offsets after [fit](Self::fit).
+    /// For a browser, `offset` returns the absolute UTF-16 offset at a logical
+    /// line and column. For the line just past the end, return the text length.
+    /// Recompute after a document change, even when the visible rows stay put.
+    pub fn projection(&self, offset: impl Fn(usize, usize) -> usize) -> TextProjection {
+        let rows = &self.mounted;
+        let (line, column) = self.start(rows.start);
+        let start = offset(line, column);
+        let (line, column) = self.start(rows.end);
+        // Exclude the LF before the first unmounted logical line.
+        let end = offset(line, column)
+            - usize::from(column == 0 && rows.end < self.total_rows() && !rows.is_empty());
+        let first = self.breaks.partition_point(|b| b.row <= rows.start);
+        let mut breaks = Vec::new();
+        for b in &self.breaks[first..] {
+            if b.row >= rows.end {
+                break;
+            }
+            let at = offset(b.line, self.start(b.row).1);
+            breaks.push((at, at - start + breaks.len()));
+        }
+        TextProjection {
+            source: start..end,
+            breaks,
+        }
+    }
+}
+
+/// Maps offsets between an LF-normalized source and the displayed text,
+/// which includes an extra LF at each continuation. See [TextWindow::projection].
+/// Both sides use the same units. Browser input uses UTF-16.
+#[derive(Debug, Default)]
+pub struct TextProjection {
+    source: Range<usize>,
+    // Absolute source and local display offset of each inserted LF.
+    breaks: Vec<(usize, usize)>,
+}
+
+impl TextProjection {
+    /// Absolute range represented by this window before adding display breaks.
+    pub fn source(&self) -> Range<usize> {
+        self.source.clone()
+    }
+
+    /// Whether the mounted slice includes any display-only line breaks.
+    pub fn wrapped(&self) -> bool {
+        !self.breaks.is_empty()
+    }
+
+    /// Map a document offset to the window, clipping at either edge.
+    /// A caret exactly on a continuation goes to the start of the next row.
+    pub fn local(&self, document: usize) -> usize {
+        let at = document.clamp(self.source.start, self.source.end);
+        at - self.source.start + self.breaks.partition_point(|&(src, _)| src <= at)
+    }
+
+    /// Map a local offset to the document. Both sides of a display-only LF
+    /// map to the same position. Returns `None` outside the window.
+    pub fn document(&self, local: usize) -> Option<usize> {
+        let at = local - self.breaks.partition_point(|&(_, display)| display < local);
+        (at <= self.source.len()).then(|| self.source.start + at)
+    }
+
+    /// Project a directed document selection as `[anchor, head]`. The second
+    /// result tells the caller to use the document for offscreen selection.
+    pub fn selection(&self, selection: [usize; 2]) -> ([usize; 2], bool) {
+        let clipped = selection
+            .iter()
+            .any(|&p| p < self.source.start || p > self.source.end);
+        (selection.map(|p| self.local(p)), clipped)
+    }
+
+    /// Map a local edit to the document. If it replaces a clipped selection
+    /// (including Select All), replace that entire selection.
+    pub fn replacement(&self, selection: [usize; 2], local: Range<usize>) -> Option<Range<usize>> {
+        if local.start > local.end {
+            return None;
+        }
+        let ([a, b], clipped) = self.selection(selection);
+        if clipped && local == (a.min(b)..a.max(b)) {
+            let [anchor, head] = selection;
+            return Some(anchor.min(head)..anchor.max(head));
+        }
+        Some(self.document(local.start)?..self.document(local.end)?)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn projected_replacements_respect_continuations_and_clipped_selections() {
+        let mut view = TextWindow::new(4);
+        view.reset([500]);
+        view.scroll(35, 4);
+        view.fit();
+        let projected = view.projection(|line, column| {
+            assert_eq!(line, 0);
+            column
+        });
+        assert_eq!(projected.source(), 124..172);
+        assert_eq!(projected.selection([500, 0]), ([59, 0], true));
+        assert_eq!(projected.replacement([500, 0], 0..59), Some(0..500));
+        assert_eq!(projected.replacement([500, 0], 0..60), None);
+        assert_eq!(projected.replacement([127, 129], 3..6), Some(127..129));
+        assert_eq!(projected.replacement([130, 130], 4..5), Some(128..128));
+        assert_eq!(projected.document(usize::MAX), None);
+        for i in 124..=172 {
+            assert_eq!(projected.document(projected.local(i)), Some(i));
+        }
+    }
+
+    #[test]
+    fn projected_offsets_use_the_document_index_for_non_bmp_characters() {
+        let mut view = TextWindow::new(2);
+        // "𠮷ab\n" uses three scalar columns and five UTF-16 units including LF.
+        view.reset([3, 0]);
+        view.fit();
+        let projection = view.projection(|line, column| match (line, column) {
+            (0, 0) => 0,
+            (0, 2) => 3,
+            (2, 0) => 5,
+            _ => unreachable!(),
+        });
+        assert_eq!(projection.source(), 0..5);
+        assert_eq!(projection.selection([5, 3]), ([6, 4], false));
+        assert_eq!(projection.document(3), Some(3));
+        assert_eq!(projection.document(4), Some(3));
+        assert_eq!(projection.document(6), Some(5));
+    }
 
     #[test]
     fn scrolling_does_not_remount_on_each_tick() {

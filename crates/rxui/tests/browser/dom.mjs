@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { chromium } from "playwright-core";
+import { inlineModule } from "../../web/standalone.mjs";
 import { compile, serve } from "./build.mjs";
 
 const picturesAt = process.argv.indexOf("--pictures");
@@ -23,6 +25,7 @@ if (pictures) {
 const optimize = process.argv.includes("--optimize");
 const examples = ["counter", "sign_up", "tasks", "dom_check", "scratchpad"];
 const folder = compile(examples, "dom", "web-small", optimize ? "rxui-dom-small" : "rxui-dom");
+const standalone = join(folder, "../Scratchpad.html");
 for (const name of examples) {
     let script = name + ".js";
     if (optimize) {
@@ -49,9 +52,7 @@ for (const name of examples) {
         ]);
     }
     const check = name === "dom_check";
-    writeFileSync(
-        join(folder, name + ".html"),
-        `<!doctype html>
+    const page = entry => `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
@@ -59,11 +60,17 @@ for (const name of examples) {
 <style>body{margin:0}main{height:100dvh}</style>
 <main id="app"></main>
 <script type="module">
-import init${check ? ",{start}" : ""} from "./${script}";
+${entry}
+</script>`;
+    const entry = `import init${check ? ",{start}" : ""} from "./${script}";
 await init();
-${check ? 'window.start=start; window.demo=start("app");' : ""}
-</script>`,
-    );
+${check ? 'window.start=start; window.demo=start("app");' : ""}`;
+    writeFileSync(join(folder, name + ".html"), page(entry));
+    if (optimize && name === "scratchpad") {
+        const js = readFileSync(join(folder, script));
+        const wasm = readFileSync(join(folder, name + "_bg.wasm"));
+        writeFileSync(standalone, page(inlineModule(js, wasm)));
+    }
 }
 
 async function incremental(page, body, button, file) {
@@ -191,7 +198,9 @@ async function check(name, page) {
         const file = async (name, data) => {
             const chooser = page.waitForEvent("filechooser");
             await button("Open…").click();
-            await (await chooser).setFiles({ name, mimeType: "text/plain", buffer: Buffer.from(data) });
+            const input = await chooser;
+            assert.equal(await input.element().getAttribute("accept"), "text/*,.txt,.md,.rs,.toml");
+            await input.setFiles(name ? { name, mimeType: "text/plain", buffer: Buffer.from(data) } : []);
         };
         const downloadIcon = await button("Save copy").evaluate(
             el => getComputedStyle(el, "::before").maskImage,
@@ -216,10 +225,13 @@ async function check(name, page) {
         assert.equal(await body.inputValue(), "One two\nThree");
         await body.press("ControlOrMeta+Shift+z");
         assert.equal(await body.inputValue(), "One two\nThrx");
+        await file();
+        assert.equal(await body.inputValue(), "One two\nThrx");
+        assert.equal(await button("Discard and open").count(), 0);
         await file("雪.txt", "猫 𠮷\r\n三\n");
         await button("Cancel").click();
         assert.equal(await body.inputValue(), "One two\nThrx");
-        await file("雪.txt", "猫 𠮷\r\n三\n");
+        await file("雪.txt", "\uFEFF猫 𠮷\r\n三\n");
         await button("Discard and open").click();
         await text("雪.txt").waitFor();
         await text("3 lines · 3 words").waitFor();
@@ -412,6 +424,14 @@ if (process.argv.includes("--serve")) {
             await page.close();
         }
         await compare(browser, "dark", server.origin);
+        if (optimize) {
+            const offline = await browser.newPage({ offline: true });
+            await offline.goto(pathToFileURL(standalone).href);
+            const document = offline.getByLabel("Document", { exact: true });
+            await document.fill("One two");
+            await offline.getByText("1 line · 2 words", { exact: true }).waitFor();
+            await offline.close();
+        }
         if (pictures) for (const name of examples) await compare(browser, name, server.origin);
         console.table(results);
     } finally {
