@@ -453,7 +453,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
         let unsupported = || Err(format!("unsupported conversion from {from} to {to}"));
         let (source, target) = match (p.kind(from), p.kind(to)) {
             (Kind::Ref(_, a), Kind::Ref(_, b)) | (Kind::Same(a), Kind::Same(b)) => (a, b),
-            (Kind::Rc(a), Kind::Rc(b)) => (a, b),
+            (Kind::Shared(a), Kind::Shared(b)) => (a, b),
             _ => return unsupported(),
         };
         match (p.kind(source), p.kind(target)) {

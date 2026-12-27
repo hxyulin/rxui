@@ -172,7 +172,7 @@ text painting still need another host or a component. The optional Guest List
 
 For a deterministic Flux module, call its constructor and first update in
 Node during the build. [`materialize(value, live)`](materialize.mjs) emits a
-JavaScript factory for the resulting records, arrays and primitive values.
+JavaScript factory for records, arrays, maps, sets and primitive values.
 Pass live browser handles in the same order when mounting. Each invocation
 creates fresh data and preserves shared references and cycles within it.
 
@@ -215,6 +215,64 @@ This experiment targets single-threaded components with the tested
 `wasm-bindgen` 0.2.130 and Binaryen output. The direct Flux compiler
 still accepts only its supported Rust subset. Native system APIs, threads
 and unsupported Wasm operations require a different target.
+
+#### Keep a Rust module's data in JavaScript
+
+Choose a self-contained Rust module whose public functions operate on a
+record. Flux compiles that module before linking erases the collection
+types. The rest of the Cargo component can still use ordinary crates.
+The same source file works in both builds.
+
+For a crate with a `native` feature, select the generated bindings in the
+parent module. Keep the record fields private to the implementation.
+
+```rust
+#[cfg(feature = "native")]
+mod log {
+    include!(env!("RXUI_NATIVE_LOG"));
+}
+
+#[cfg(not(feature = "native"))]
+mod log;
+```
+
+Pass the source path relative to the Cargo working directory. The key
+`LOG` controls the name of the environment variable.
+
+```js
+compileCargoJs({
+    ...options,
+    args: [...options.args, "--features", "native"],
+    nativeModules: { LOG: "src/log.rs" },
+});
+```
+
+The builder runs `--native` to generate Rust bindings with inline JS.
+Use `#[cfg(rxui_flux)]` for code that only the Flux compiler should see.
+An owned record becomes an opaque handle. Calls can take the record by
+value, by reference or by mutable reference. Records must be concrete
+types declared at module scope. Other arguments and results can be
+booleans, integers up to 32 bits on wasm32, floats and `String`. Arguments
+also accept `&str`. Functions can return `()` or `Vec<u32>`.
+
+Keep repeated work in one module. Crossing the boundary copies strings
+and result vectors. Wizer cannot call imported JS during initialization.
+The rest of the component retains its linear memory. Measure the whole
+bundle before choosing this split.
+
+[The revision log](collections.rs) keeps a queue, two kinds of map, a
+set and shared snapshots in one record. Run `node collections.mjs --bench`
+with the Cargo translation tools installed. The [test](collections.mjs)
+builds a temporary wasm-bindgen crate, disables WebAssembly and compares
+both Cargo paths with direct Flux after each of 16,384 operations.
+
+On an Apple M5 Max with Rust 1.100.1, Binaryen 133 and Node 26.15.1,
+the scalar build took 17,892 Brotli bytes. Moving the log to JS took
+9,795. These are minified modules without an application shell. Across
+20 alternating rounds after four warmups, 4,096 edits and restores took
+2.13 ms at the median and 2.65 ms at p95 in the scalar build. The JS
+log took 1.97 ms and 4.24 ms respectively. Checksums and snapshot copies
+run outside the timer. The smaller bundle had a slower tail.
 
 #### Scalar replacement for Rust stack frames and temporary allocations
 
@@ -312,13 +370,15 @@ by `init`. The comparison script needs no list of guest controls or action names
 | `row_label` | `fn(&str) -> String` |
 | `row_click` | `fn(&mut M, &str)` |
 
-The [runtime](reactive.mjs) tracks record fields and vectors read during
+The [runtime](reactive.mjs) tracks record fields and collections read during
 each binding evaluation. A branch can change those dependencies. Writes in
 one action trigger each affected binding once. Nested owned records and
 vectors such as `Vec<Vec<u32>>` work in both `--view` and `--app`.
 Readers follow object identity, individual properties and array lengths.
-The compiler rejects shared mutable handles such as `Rc<Cell<T>>` even
-inside records. A hidden group detaches its nodes and skips its readers until
+A map lookup or membership test tracks one key. Iteration tracks changes
+to the whole collection. The snapshot adapter rejects shared handles in
+its model. Direct apps can use shared values with tracked payloads.
+Both reject interior mutation through `Rc<Cell<T>>` in reactive models. A hidden group detaches its nodes and skips its readers until
 the group returns. The runtime reuses
 WebDom's input, composition, checkbox, caret and disabled-state helpers.
 
@@ -426,10 +486,25 @@ own MIR even if their names match a library function.
 | Floating point | JavaScript numbers. Formatting supports `f64`. Formatting `f32` is rejected. |
 | `char`, `&str`, `String` | Unicode scalar number or string. UTF-8 byte length, UTF-16 iteration, character counting, whitespace, ASCII case, substring checks, splitting, comparison, cloning, push and clear. |
 | `Vec<T>`, `&[T]`, `&mut [T]` | Arrays of supported values, including nested records and vectors. Read-only UTF-8 bytes use a typed array. Operations include rotation, `retain_mut`, `resize_with`, range indexing, `split_at_mut` and `splice` with an owned vector or array. |
+| `VecDeque<T>` | Array with front and back operations. Inserting or removing at the front can take linear time. |
+| `HashMap`, `BTreeMap` | JS Map. Supports lookup, insertion, removal, mutable entries, iteration and collection from pairs. |
+| `HashSet`, `BTreeSet` | JS Set. Supports membership, insertion, removal and iteration. |
+| `Rc<T>`, `Arc<T>` | Object with a `value` field. A clone aliases the object. `ptr_eq` compares its identity. |
 | `Option<T>`, `Result<T, E>` | Option uses a payload or `null`. Result uses `[0, value]` or `[1, error]`. |
 | Enum | A variant number or a tagged array with its fields. |
 | Closures and function pointers | JavaScript functions. Captured writes reach the original binding. |
 | Named record | Object with named properties. Pass the same object to actions. Mutable scalar, string and vector arguments use a cell such as `{ value: 0 }`. |
+
+Map and set keys can be integers, booleans, characters and strings.
+Hash collections require the default hasher. Do not rely on their iteration
+order. Ordered collections sort keys on iteration using Rust ordering.
+Cloning a collection clones its elements, preserving shared handles.
+
+Both shared types use JavaScript garbage collection on one thread.
+`make_mut` and `unwrap_or_clone` eagerly copy the payload because the JS
+runtime cannot report unique ownership. They require a supported clone
+without observable effects. Reference counts, weak references, custom
+destructors and synchronization across threads are unsupported.
 
 JavaScript manages allocations. The generated code has no simulated Rust
 heap or allocator. Arithmetic wraps at release widths. Checked indexing,

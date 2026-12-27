@@ -6,13 +6,16 @@
 //! | integers, floats, `char` | number, or BigInt above 32 bits |
 //! | `str`, `String` | string |
 //! | tuple | array that is never changed in place |
-//! | array, slice, `Vec` | array |
+//! | array, slice, `Vec`, `VecDeque` | array |
+//! | `HashMap`, `BTreeMap` | Map with primitive keys |
+//! | `HashSet`, `BTreeSet` | Set with primitive keys |
 //! | `Option<T>` | the payload or `null` |
 //! | `Result<T, E>` | `[0, value]` or `[1, error]` |
 //! | struct | object with the field names |
 //! | enum | variant number, or `[variant, ...fields]` if any has fields |
 //! | closure, function | function |
-//! | `&T`, `Box<T>`, `Rc<T>` | the same as `T` |
+//! | `&T`, `Box<T>` | the same as `T` |
+//! | `Rc<T>`, `Arc<T>` | a shared object with a `value` property |
 //! | `&mut T` | the object itself, or a cell with a `value` property |
 //!
 //! Every type without a row here is rejected.
@@ -44,6 +47,9 @@ pub enum Kind {
     Tuple(GenericArgs),
     /// An array, slice or vector.
     List(Ty),
+    Map(Ty, Ty),
+    Entry(Ty),
+    Set(Ty),
     Option(Ty),
     Result(Ty, Ty),
     /// -1, 0 or 1.
@@ -58,7 +64,7 @@ pub enum Kind {
     Ref(Mutability, Ty),
     /// `Box` and `Reverse` add nothing to what they hold.
     Same(Ty),
-    Rc(Ty),
+    Shared(Ty),
     /// Other library values with one use each.
     Library(&'static str),
     Unsupported,
@@ -74,6 +80,37 @@ const LIBRARY: &[(&str, &str)] = &[
     ("core::cmp::Reverse", "Reverse"),
     ("alloc::boxed::Box", "Box"),
     ("alloc::rc::Rc", "Rc"),
+    ("alloc::sync::Arc", "Arc"),
+    ("alloc::collections::vec_deque::VecDeque", "VecDeque"),
+    ("alloc::collections::vec_deque::Iter", "deque::Iter"),
+    ("alloc::collections::vec_deque::IterMut", "deque::IterMut"),
+    ("alloc::collections::vec_deque::IntoIter", "deque::IntoIter"),
+    ("alloc::collections::btree_map::BTreeMap", "BTreeMap"),
+    ("alloc::collections::btree_map::Entry", "Entry"),
+    ("std::collections::hash_map::Entry", "Entry"),
+    ("alloc::collections::btree_set::BTreeSet", "BTreeSet"),
+    ("std::collections::hash_map::HashMap", "HashMap"),
+    ("std::collections::hash_set::HashSet", "HashSet"),
+    ("alloc::collections::btree_map::Iter", "btree::Iter"),
+    ("alloc::collections::btree_map::IntoIter", "btree::IntoIter"),
+    ("alloc::collections::btree_map::Keys", "btree::Keys"),
+    ("alloc::collections::btree_map::Values", "btree::Values"),
+    (
+        "alloc::collections::btree_map::ValuesMut",
+        "btree::ValuesMut",
+    ),
+    ("alloc::collections::btree_map::IterMut", "btree::IterMut"),
+    ("alloc::collections::btree_set::Iter", "btree::Iter"),
+    ("alloc::collections::btree_set::IntoIter", "btree::IntoIter"),
+    ("std::collections::hash_map::Iter", "hash::Iter"),
+    ("std::collections::hash_map::IntoIter", "hash::IntoIter"),
+    ("std::collections::hash_map::Keys", "hash::Keys"),
+    ("std::collections::hash_map::Values", "hash::Values"),
+    ("std::collections::hash_map::ValuesMut", "hash::ValuesMut"),
+    ("std::collections::hash_map::IterMut", "hash::IterMut"),
+    ("std::collections::hash_set::Iter", "hash::Iter"),
+    ("std::collections::hash_set::IntoIter", "hash::IntoIter"),
+    ("std::hash::RandomState", "RandomState"),
     ("core::cell::Cell", "Cell"),
     ("core::cell::RefCell", "RefCell"),
     ("core::cell::RefMut", "RefMut"),
@@ -162,6 +199,7 @@ pub struct Program<'a> {
     /// Whether the function being compiled formats with options.
     pub options: Cell<bool>,
     pub app: bool,
+    pub maps: Cell<bool>,
     state: RefCell<State>,
 }
 
@@ -277,6 +315,7 @@ impl<'a> Program<'a> {
         };
         Self {
             app: false,
+            maps: Cell::default(),
             hir,
             sigs,
             mir,
@@ -347,6 +386,18 @@ impl<'a> Program<'a> {
         }
     }
 
+    // Only these keys have the same equality in Rust and JS Map / Set.
+    fn key(&self, ty: Ty) -> bool {
+        matches!(
+            self.kind(ty),
+            Kind::Int(_)
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Text
+                | Kind::Ref(Mutability::Not, Ty::STR)
+        )
+    }
+
     pub fn kind(&self, ty: Ty) -> Kind {
         match ty.kind() {
             TyKind::Int(int) => Kind::Int(int),
@@ -394,7 +445,21 @@ impl<'a> Program<'a> {
                     ("Ordering", _) => Kind::Ordering,
                     ("Reverse", [item]) => Kind::Same(*item),
                     ("Box", [item, ..]) if global(1) => Kind::Same(*item),
-                    ("Rc", [item, ..]) if global(1) => Kind::Rc(*item),
+                    ("Rc" | "Arc", [item, ..]) if global(1) => Kind::Shared(*item),
+                    ("VecDeque", [item]) => Kind::List(*item),
+                    ("BTreeMap", [key, value]) if self.key(*key) => Kind::Map(*key, *value),
+                    ("Entry", [key, value]) if self.key(*key) => Kind::Entry(*value),
+                    ("BTreeSet", [key]) if self.key(*key) => Kind::Set(*key),
+                    ("HashMap", [key, value, hash])
+                        if self.key(*key) && self.tag(*hash) == Some("RandomState") =>
+                    {
+                        Kind::Map(*key, *value)
+                    }
+                    ("HashSet", [key, hash])
+                        if self.key(*key) && self.tag(*hash) == Some("RandomState") =>
+                    {
+                        Kind::Set(*key)
+                    }
                     ("Cell", [item]) => Kind::Cell(*item),
                     ("RefCell" | "RefMut", [_]) if self.app => Kind::Library(tag),
                     (
@@ -407,7 +472,11 @@ impl<'a> Program<'a> {
                     ("vec::IntoIter" | "vec::Drain" | "vec::Splice", [_, ..]) if !global(1) => {
                         Kind::Unsupported
                     }
-                    ("Vec" | "Box" | "Rc", _) => Kind::Unsupported,
+                    (
+                        "Vec" | "Box" | "Rc" | "Arc" | "HashMap" | "HashSet" | "BTreeMap"
+                        | "BTreeSet" | "VecDeque" | "RandomState" | "Entry",
+                        _,
+                    ) => Kind::Unsupported,
                     (tag, _) if tag.contains("::") && tag != "fmt::Error" => Kind::Iter(tag, args),
                     (
                         "Formatter" | "Arguments" | "fmt::Error" | "Argument" | "Placeholder"
@@ -464,6 +533,14 @@ impl<'a> Program<'a> {
             Kind::Unsupported => false,
             Kind::Tuple(types) => types.iter().all(|&t| self.supported(t)),
             Kind::List(t) => self.supported(t) && self.present(t),
+            Kind::Map(_, v) | Kind::Entry(v) => {
+                self.maps.set(true);
+                self.supported(v) && self.present(v)
+            }
+            Kind::Set(_) => {
+                self.maps.set(true);
+                true
+            }
             Kind::Option(t) => self.supported(t) && self.nonnull(t),
             Kind::Result(a, b) => self.supported(a) && self.supported(b),
             Kind::Record(id) | Kind::Enum(id) => self
@@ -471,7 +548,7 @@ impl<'a> Program<'a> {
                 .iter()
                 .flatten()
                 .all(|&t| self.supported(t)),
-            Kind::Ref(_, t) | Kind::Same(t) | Kind::Rc(t) | Kind::Cell(t) => self.supported(t),
+            Kind::Ref(_, t) | Kind::Same(t) | Kind::Shared(t) | Kind::Cell(t) => self.supported(t),
             Kind::Range(_, Some(t)) => t.as_int().is_some(),
             Kind::Iter(_, args) => args
                 .iter()
@@ -493,7 +570,7 @@ impl<'a> Program<'a> {
     pub fn present(&self, ty: Ty) -> bool {
         match self.kind(ty) {
             Kind::Unit | Kind::Never => false,
-            Kind::Same(t) | Kind::Rc(t) | Kind::Ref(Mutability::Not, t) => self.present(t),
+            Kind::Same(t) | Kind::Ref(Mutability::Not, t) => self.present(t),
             _ => true,
         }
     }
@@ -502,7 +579,7 @@ impl<'a> Program<'a> {
     pub fn nonnull(&self, ty: Ty) -> bool {
         match self.kind(ty) {
             Kind::Unit | Kind::Never | Kind::Option(_) => false,
-            Kind::Same(t) | Kind::Rc(t) | Kind::Ref(Mutability::Not, t) => self.nonnull(t),
+            Kind::Same(t) | Kind::Ref(Mutability::Not, t) => self.nonnull(t),
             _ => true,
         }
     }
@@ -523,7 +600,7 @@ impl<'a> Program<'a> {
             | Kind::Text
             | Kind::Ordering
             | Kind::Ref(..)
-            | Kind::Rc(_) => true,
+            | Kind::Shared(_) => true,
             Kind::Library(tag) => !matches!(tag, "Formatter" | "DebugStruct" | "DebugTuple"),
             _ => false,
         }
@@ -554,7 +631,11 @@ impl<'a> Program<'a> {
                     }
                     t
                 }
-                Kind::Ref(_, t) | Kind::Rc(t) => t,
+                Kind::Ref(_, t) => t,
+                Kind::Shared(t) => {
+                    expr.push_str(".value");
+                    t
+                }
                 Kind::Same(t) if self.tag(ty) != Some("Reverse") => t,
                 _ => return (expr, ty),
             };
@@ -842,7 +923,7 @@ impl<'a> Program<'a> {
                 let name = self.implementation("core::clone::Clone", "clone", &[ty])?;
                 Ok(format!("{name}({expr})"))
             }
-            Kind::Ref(Mutability::Not, _) | Kind::Rc(_) => Ok(expr.into()),
+            Kind::Ref(Mutability::Not, _) | Kind::Shared(_) => Ok(expr.into()),
             Kind::Option(t) | Kind::Same(t) if self.immutable(t) => self.clone(expr, t),
             Kind::Tuple(types) if types.iter().all(|&t| self.shares_clone(t)) => Ok(expr.into()),
             _ if self.immutable(ty) && self.shares_clone(ty) => Ok(expr.into()),
@@ -860,6 +941,19 @@ impl<'a> Program<'a> {
         }
     }
 
+    // The JS runtime cannot ask the GC whether an object is unique. Eager
+    // detachment is sound only when cloning has no user-visible effects.
+    pub fn detachable(&self, ty: Ty) -> bool {
+        match self.kind(ty) {
+            Kind::List(t) | Kind::Map(_, t) | Kind::Cell(t) | Kind::Option(t) | Kind::Same(t) => {
+                self.detachable(t)
+            }
+            Kind::Set(_) => true,
+            Kind::Tuple(ts) => ts.iter().all(|&t| self.detachable(t)),
+            _ => self.shares_clone(ty),
+        }
+    }
+
     fn duplicate(&self, expr: &str, ty: Ty, item: &dyn Fn(Ty, &str) -> Res) -> Res {
         let fields = |types: &[Ty], first: usize| -> Res<Vec<String>> {
             let fields = types.iter().enumerate();
@@ -872,6 +966,11 @@ impl<'a> Program<'a> {
                 "x" => Ok(format!("{expr}.slice()")),
                 copy => Ok(format!("{expr}.map(x=>{copy})")),
             },
+            Kind::Map(_, t) => match item(t, "v")?.as_str() {
+                "v" => Ok(format!("new Map({expr})")),
+                copy => Ok(format!("new Map(Array.from({expr},([k,v])=>[k,{copy}]))")),
+            },
+            Kind::Set(_) => Ok(format!("new Set({expr})")),
             Kind::Option(t) => Ok(format!("({expr}===null?null:{})", item(t, expr)?)),
             Kind::Same(t) => item(t, expr),
             Kind::Tuple(types) => Ok(format!("[{}]", fields(types, 0)?.join(","))),
@@ -948,6 +1047,14 @@ impl<'a> Program<'a> {
                 item => Ok(format!("{}({x},{y},{item})", self.need("sameOption"))),
             },
             (Kind::Same(l), Kind::Same(r)) => self.equal((&x, l), (&y, r)),
+            (Kind::Map(_, l), Kind::Map(_, r)) => Ok(format!(
+                "{}({x},{y},{})",
+                self.need("sameMap"),
+                by_item(l, r)?
+            )),
+            (Kind::Set(_), Kind::Set(_)) => Ok(format!(
+                "({x}.size==={y}.size&&Array.from({x}).every(k=>{y}.has(k)))"
+            )),
             (Kind::List(l), Kind::List(r)) => Ok(format!(
                 "{}({x},{y},{})",
                 self.need("sameList"),
@@ -1045,14 +1152,16 @@ impl<'a> Program<'a> {
             Kind::Text if self.tag(ty) == Some("String") => "''".into(),
             Kind::Text => return Err(format!("unsupported default for {ty}")),
             Kind::Ref(Mutability::Not, Ty::STR) => "''".into(),
-            Kind::List(_) if self.tag(ty) == Some("Vec") => "[]".into(),
+            Kind::List(_) if matches!(self.tag(ty), Some("Vec" | "VecDeque")) => "[]".into(),
+            Kind::Map(..) => "new Map()".into(),
+            Kind::Set(_) => "new Set()".into(),
             Kind::Range("Range", Some(item)) => {
                 let default = self.default(item)?;
                 format!("({{start:{default},end:{default}}})")
             }
             Kind::Option(_) => "null".into(),
-            Kind::Same(t) | Kind::Rc(t) => self.default(t)?,
-            Kind::Cell(t) => format!("({{value:{}}})", self.default(t)?),
+            Kind::Same(t) => self.default(t)?,
+            Kind::Shared(t) | Kind::Cell(t) => format!("({{value:{}}})", self.default(t)?),
             Kind::Tuple(types) => {
                 let items = types.iter().map(|&t| self.default(t));
                 format!("[{}]", items.collect::<Res<Vec<_>>>()?.join(","))
@@ -1238,6 +1347,37 @@ impl<'a> Program<'a> {
         }
     }
 
+    // BTree iteration follows Rust key order, even when JS string order differs.
+    // A mutable reference to a scalar needs a setter into the original Map.
+    pub fn map_iter(&self, map: &str, ty: Ty, method: &str) -> Res {
+        let (key, value) = match self.kind(ty) {
+            Kind::Map(key, value) => (key, Some(value)),
+            Kind::Set(key) => (key, None),
+            _ => return Err(String::new()),
+        };
+        let mut keys = format!("Array.from({map}.keys())");
+        if matches!(self.tag(ty), Some("BTreeMap" | "BTreeSet")) {
+            let compare = self.compare(("a", key), ("b", key), true)?;
+            write!(keys, ".sort((a,b)=>{compare})").unwrap();
+        }
+        if method != "keys"
+            && let Some(v) = value
+        {
+            let item = if matches!(method, "iter_mut" | "values_mut") && !self.identity(v) {
+                format!("{}({map},k)", self.need("mapCell"))
+            } else {
+                format!("{map}.get(k)")
+            };
+            let element = if matches!(method, "values" | "values_mut") {
+                item
+            } else {
+                format!("[k,{item}]")
+            };
+            write!(keys, ".map(k=>{element})").unwrap();
+        }
+        Ok(format!("{}({keys})", self.need("iter")))
+    }
+
     /// `IntoIterator::into_iter`: the iterator's value and its type.
     pub fn iterate(&self, expr: &str, ty: Ty) -> Res<(String, Ty)> {
         let method = self.method("core::iter::IntoIterator", "into_iter")?;
@@ -1248,6 +1388,19 @@ impl<'a> Program<'a> {
             return Ok((format!("{}({expr})", self.name(found)), ret));
         }
         let value = match self.kind(ty) {
+            Kind::Map(..) | Kind::Set(_) => self.map_iter(expr, ty, "iter")?,
+            Kind::Ref(m, t) if matches!(self.kind(t), Kind::Map(..) | Kind::Set(_)) => {
+                let (map, _) = self.view(expr.into(), ty);
+                self.map_iter(
+                    &map,
+                    t,
+                    if m == Mutability::Mut {
+                        "iter_mut"
+                    } else {
+                        "iter"
+                    },
+                )?
+            }
             Kind::List(_) => iter(expr),
             Kind::Option(_) => iter(&format!("{expr}===null?[]:[{expr}]")),
             Kind::Ref(Mutability::Not, t) => match self.kind(t) {
@@ -1343,10 +1496,11 @@ impl<'a> Program<'a> {
             // A view can carry an empty optional capture handle. Construction
             // of a RefCell still has no lowering and fails at compile time.
             Kind::Option(t) if self.app && self.kind(t) == Kind::Library("RefCell") => true,
-            Kind::Iter(..) | Kind::Library(_) | Kind::Unsupported => false,
+            Kind::Entry(_) | Kind::Iter(..) | Kind::Library(_) | Kind::Unsupported => false,
             Kind::Function => !reactive && matches!(ty.kind(), TyKind::FnPtr(_)),
             Kind::Cell(_) if reactive => false,
-            Kind::Rc(_) if reactive && !self.app => false,
+            Kind::Map(_, t) => self.boundary(t, seen, reactive),
+            Kind::Shared(_) if reactive && !self.app => false,
             Kind::Record(id)
                 if self.app
                     && self.hir.items.structs[id].name.as_str() == "Derived"
@@ -1370,7 +1524,7 @@ impl<'a> Program<'a> {
             | Kind::Option(t)
             | Kind::Ref(_, t)
             | Kind::Same(t)
-            | Kind::Rc(t)
+            | Kind::Shared(t)
             | Kind::Cell(t) => self.boundary(t, seen, reactive),
             _ => true,
         }

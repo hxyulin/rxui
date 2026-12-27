@@ -157,3 +157,32 @@ test("nested array membership reacts to deletion and implicit length changes", (
     assert.deepEqual(membership, [false, true, false, true, false]);
     assert.deepEqual(sizes, [0, 3, 1]);
 });
+
+test("map keys, nested records and set membership update their subscribers", () => {
+    const { watch, run } = reactive({ versions: new Map(), selected: new Set() });
+    const reads = [],
+        all = [];
+    watch(({ versions, selected }) => reads.push([versions.get(1)?.n, selected.has(1)]));
+    watch(({ versions }) => all.push(Array.from(versions.values(), v => v.n)));
+    run(({ versions, selected }) => {
+        versions.set(1, { n: 2 }).set(2, { n: 7 });
+        selected.add(1);
+    });
+    run(({ versions, selected }) => {
+        versions.get(2).n++;
+        selected.add(2);
+    });
+    run(({ versions }) => versions.get(1).n++);
+    run(({ versions, selected }) => {
+        versions.clear();
+        selected.delete(1);
+    });
+    assert.deepEqual(reads, [
+        [undefined, false],
+        [2, true],
+        [3, true],
+        [undefined, false],
+    ]);
+    assert.deepEqual(all, [[], [2, 7], [2, 8], [3, 8], []]);
+    assert.throws(() => watch(s => s.selected.add(3)), /cannot edit/);
+});

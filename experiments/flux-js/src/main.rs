@@ -1,6 +1,7 @@
 //! A small JavaScript target for Flux's typed, initialization-checked MIR.
 mod bindings;
 mod js;
+mod native;
 mod source;
 mod stdlib;
 mod types;
@@ -35,6 +36,10 @@ fn run() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
     let source = match args.as_slice() {
+        [flag, path] if flag == "--native" => {
+            let sources = source::Sources::module(&read(path)?, std::path::Path::new(path))?;
+            return emit_program(&sources.text, &[], Some(&sources), true);
+        }
         [flag, path] if flag == "--module" => {
             return module(&read(path)?, std::path::Path::new(path));
         }
@@ -58,7 +63,7 @@ fn run() -> Result<String, String> {
         [path] => read(path)?,
         _ => {
             return Err(
-                "expected FILE.rs, --module FILE.rs, --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
+                "expected FILE.rs, --module FILE.rs, --native FILE.rs, --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
             );
         }
     };
@@ -102,6 +107,7 @@ fn app_in(
         &program,
         &[["init".into(), "rx_init".into()]],
         Some(&sources),
+        false,
     )
     .map_err(|error| {
         format!(
@@ -127,7 +133,7 @@ fn check(errors: &[Diagnostic], sources: Option<&source::Sources>) -> Result<(),
 
 fn module(input: &str, path: &std::path::Path) -> Result<String, String> {
     let sources = source::Sources::module(input, path)?;
-    emit_program(&sources.text, &[], Some(&sources))
+    emit_program(&sources.text, &[], Some(&sources), false)
 }
 
 fn compile(source: &str) -> Result<String, String> {
@@ -135,14 +141,16 @@ fn compile(source: &str) -> Result<String, String> {
 }
 
 fn emit(source: &str, bindings: &[[String; 2]]) -> Result<String, String> {
-    emit_program(source, bindings, None)
+    emit_program(source, bindings, None, false)
 }
 
 fn emit_program(
     source: &str,
     bindings: &[[String; 2]],
     sources: Option<&source::Sources>,
+    native: bool,
 ) -> Result<String, String> {
+    let mut bridge = native.then(native::Bindings::default);
     let app = sources.is_some_and(|s| s.view);
     let parsed = flux_syntax::parse_source_file(source);
     if let Some(error) = parsed.errors().first() {
@@ -229,6 +237,11 @@ fn emit_program(
                 return Err(format!("in {name}: unsupported type {ty} in an export"));
             }
         }
+        if let Some(bridge) = &mut bridge {
+            bridge
+                .function(&program, name, &sig.params, sig.ret)
+                .map_err(|e| format!("in {name}: {e}"))?;
+        }
         let symbol = program.name(instance(id));
         if app {
             entries.push(format!("{name}:{symbol}"));
@@ -295,12 +308,21 @@ fn emit_program(
         }
     }
     js.push_str(&stdlib::helpers(&program.helpers()));
-    if app {
+    if app || !bindings.is_empty() {
+        if program.maps.get() {
+            features.insert("rx_maps");
+        }
         let flags = serde_json::to_string(&features).map_err(|e| e.to_string())?;
+        if !app {
+            return Ok(format!("// rxui {flags}\n{js}"));
+        }
         return Ok(format!(
             "// rxui {flags}\nexport function rx_create(observe=x=>x,download,send){{\n{js}return {{{}}}}}\nexport const {{rx_init,rx_build}}=rx_create();\n",
             entries.join(",")
         ));
+    }
+    if let Some(bridge) = bridge {
+        return Ok(bridge.finish(&js));
     }
     Ok(js)
 }

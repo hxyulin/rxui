@@ -73,10 +73,47 @@ export function reactive(initial) {
             return true;
         },
     };
+    // Map and Set require their real receiver. Rust keys are primitives.
+    // A lookup tracks one key, iteration tracks the whole collection.
+    function collection(target, key, proxy) {
+        const all = Symbol.iterator;
+        if (key === "get" || key === "has")
+            return k => {
+                read(target, k);
+                return observe(target[key](k));
+            };
+        if (key === "set" || key === "add" || key === "delete" || key === "clear")
+            return (k, value) => {
+                writing();
+                value = raw.get(value) ?? value;
+                if (key === "clear") {
+                    for (const k of target.keys()) changed(target, k);
+                    if (target.size) changed(target, all);
+                    return target.clear();
+                }
+                const had = target.has(k);
+                if (key === "delete" && !had) return false;
+                if (had && (key === "add" || (key === "set" && Object.is(target.get(k), value))))
+                    return proxy;
+                target[key](k, value);
+                changed(target, k);
+                changed(target, all);
+                return key === "delete" ? true : proxy;
+            };
+        read(target, all);
+        if (key === "size") return target.size;
+        if (key === "keys" || key === "values" || key === "entries" || key === all)
+            return function* () {
+                for (const x of target[key]()) yield observe(x);
+            };
+        return target[key];
+    }
     function observe(value) {
         if (!value || typeof value !== "object" || raw.has(value)) return value;
         if (!proxies.has(value)) {
-            const proxy = new Proxy(value, handler);
+            const isCollection =
+                (typeof RX_MAPS === "undefined" || RX_MAPS) && (value instanceof Map || value instanceof Set);
+            const proxy = new Proxy(value, isCollection ? { get: collection } : handler);
             proxies.set(value, proxy);
             raw.set(proxy, value);
         }

@@ -375,14 +375,14 @@ fn text_method(
     Ok(match (method, x) {
         ("as_str" | "to_owned" | "into_string" | "to_string" | "into_boxed_str", [_])
         | ("as_ref", [_]) => s.into(),
-        ("len", [_]) => format!("{}({s}).length", p.need("encode")),
+        ("len", [_]) => format!("{}({s})", p.need("byteLength")),
         ("as_bytes", [_]) => format!("{}({s})", p.need("encode")),
         ("into_bytes", [_]) => format!("Array.from({}({s}))", p.need("encode")),
         ("is_empty", [_]) => format!("({s}.length===0)"),
         ("encode_utf16", [_]) => format!("{}({s})", p.need("utf16")),
         ("chars", [_]) => format!("{}({s})", p.need("chars")),
         ("char_indices", [_]) => format!("{}({s})", p.need("charIndices")),
-        ("bytes", [_]) => list(format!("{}({s})", p.need("encode"))),
+        ("bytes", [_]) => format!("{}({s})", p.need("textBytes")),
         ("is_ascii", [_]) => format!(r"!/[^\x00-\x7f]/.test({s})"),
         ("to_ascii_lowercase", [_]) => format!("{}({s})", p.need("asciiFold")),
         ("to_ascii_uppercase", [_]) => format!("{s}.replace(/[a-z]/g,c=>c.toUpperCase())"),
@@ -515,15 +515,23 @@ fn option_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)], r
     Ok(match (method, x) {
         ("is_some", [_]) => format!("({v}!==null)"),
         ("is_none", [_]) => format!("({v}===null)"),
+        ("as_deref", [_]) if matches!(p.kind(item), Kind::Shared(_)) => some(format!("{v}.value")),
         ("as_ref" | "as_deref", [_]) => v.into(),
-        ("copied", [_]) => match p.kind(item) {
-            Kind::Ref(_, t) => some(p.copy(&p.view(v.into(), item).0, t)?),
-            _ => return Err(String::new()),
-        },
-        ("cloned", [_]) => match p.kind(item) {
-            Kind::Ref(_, t) => some(p.clone(&p.view(v.into(), item).0, t)?),
-            _ => return Err(String::new()),
-        },
+        ("copied" | "cloned", [_]) => {
+            let Kind::Ref(mode, t) = p.kind(item) else {
+                return Err(String::new());
+            };
+            let value = if mode == Mutability::Mut && !p.identity(t) {
+                format!("{v}.value")
+            } else {
+                v.to_owned()
+            };
+            some(if method == "copied" {
+                p.copy(&value, t)?
+            } else {
+                p.clone(&value, t)?
+            })
+        }
         // The payload's place is the option's own.
         ("as_mut", [_]) if p.identity(item) => v.into(),
         ("as_mut", [_]) => some(raw(0).into()),
@@ -810,9 +818,15 @@ fn callback_result(p: &Program, ty: Ty) -> Res<Ty> {
 fn collect(p: &Program, t: &str, item: Ty, into: Ty) -> Res {
     let text = |ty: Ty| p.kind(p.view(String::new(), ty).1);
     match (p.kind(into), p.kind(item)) {
-        (Kind::List(want), _) if p.tag(into) == Some("Vec") && want == item => {
+        (Kind::List(want), _)
+            if matches!(p.tag(into), Some("Vec" | "VecDeque")) && want == item =>
+        {
             Ok(format!("{}({t})", p.need("toList")))
         }
+        (Kind::Map(k, v), Kind::Tuple([key, value])) if *key == k && *value == v => {
+            Ok(format!("new Map({}({t}))", p.need("toList")))
+        }
+        (Kind::Set(k), _) if k == item => Ok(format!("new Set({}({t}))", p.need("toList"))),
         (Kind::Text, _) if text(item) == Kind::Char => Ok(format!("{}({t})", p.need("joinChars"))),
         (Kind::Text, _) if text(item) == Kind::Text => {
             Ok(format!("{}({t}).join('')", p.need("toList")))
@@ -838,7 +852,9 @@ fn collect(p: &Program, t: &str, item: Ty, into: Ty) -> Res {
 /// A list of items as the collection a fallible `collect` asks for.
 fn collected(p: &Program, item: Ty, want: Ty, list: &str) -> Res {
     match p.kind(want) {
-        Kind::List(t) if t == item && p.tag(want) == Some("Vec") => Ok(list.into()),
+        Kind::List(t) if t == item && matches!(p.tag(want), Some("Vec" | "VecDeque")) => {
+            Ok(list.into())
+        }
         Kind::Unit if p.kind(item) == Kind::Unit => Ok("undefined".into()),
         Kind::Text if p.kind(p.view(String::new(), item).1) == Kind::Text => {
             Ok(format!("{list}.join('')"))
@@ -1044,7 +1060,18 @@ fn from(p: &Program, x: &str, ty: Ty, source: Ty) -> Res {
             Kind::Ref(..) => list_method(p, "to_vec", &[&v], &[(v.clone(), inner)])?,
             _ => v,
         },
-        (Kind::Option(t) | Kind::Same(t) | Kind::Rc(t), _) if t == source => x.into(),
+        (Kind::Option(t) | Kind::Same(t), _) if t == source => x.into(),
+        (Kind::Shared(t), _) if t == source => format!("({{value:{x}}})"),
+        (Kind::Shared(Ty::STR), Kind::Text) => format!("({{value:{v}}})"),
+        (Kind::Shared(t), Kind::List(_)) if matches!(t.kind(), TyKind::Slice(_)) => {
+            let data = from(p, x, t, source)?;
+            format!("({{value:{data}}})")
+        }
+        (Kind::Map(k, t), Kind::List(pair)) if matches!(p.kind(pair), Kind::Tuple([a, b]) if *a == k && *b == t) =>
+        {
+            format!("new Map({v})")
+        }
+        (Kind::Set(k), Kind::List(t)) if k == t => format!("new Set({v})"),
         _ => return Err(String::new()),
     })
 }
@@ -1100,6 +1127,99 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
         }
         "Option" if !args.is_empty() => return option_method(p, method, &x, args, ret),
         "Result" if !args.is_empty() => return result_method(p, method, &x, args, ret),
+        "VecDeque" if matches!(kind, Some(Kind::List(_))) && method != "with_capacity" => {
+            let name = match method {
+                "push_back" => "push",
+                "pop_back" => "pop",
+                "front" => "first",
+                "front_mut" => "first_mut",
+                "back" => "last",
+                "back_mut" => "last_mut",
+                "make_contiguous" => "as_mut_slice",
+                "push_front" => return Ok(format!("{}.unshift({})", x[0], raw(1))),
+                "pop_front" => return Ok(format!("({}.shift()??null)", x[0])),
+                "remove" => return Ok(format!("({}.splice({},1)[0]??null)", x[0], x[1])),
+                _ => method,
+            };
+            return list_method(p, name, &x, args);
+        }
+        "Entry" => {
+            let Some(Kind::Entry(t)) = kind else {
+                return Err(String::new());
+            };
+            // Hold the collection and key together so mutation through the
+            // returned reference still writes through to the original map.
+            let entry = x[0];
+            let map = format!("{entry}[0]");
+            let key = format!("{entry}[1]");
+            let slot = if p.identity(t) {
+                format!("{map}.get({key})")
+            } else {
+                format!("{}({map},{key})", p.need("mapCell"))
+            };
+            let default = match (method, x.as_slice()) {
+                ("key", [_]) => return Ok(key),
+                ("and_modify", [_, f]) => {
+                    return Ok(format!("({map}.has({key})&&{f}({slot}),{entry})"));
+                }
+                ("or_default", [_]) => p.default(t)?,
+                ("or_insert", [_, _]) => raw(1).to_owned(),
+                ("or_insert_with", [_, f]) => format!("{f}()"),
+                ("or_insert_with_key", [_, f]) => format!("{f}({key})"),
+                _ => return Err(String::new()),
+            };
+            return Ok(format!(
+                "({map}.has({key})||{map}.set({key},{default}),{slot})"
+            ));
+        }
+        "HashMap" | "BTreeMap" | "HashSet" | "BTreeSet" => {
+            let constructor = match p.kind(ret) {
+                Kind::Map(..) => "Map",
+                Kind::Set(_) => "Set",
+                _ => "",
+            };
+            if !constructor.is_empty() && matches!(method, "new" | "with_capacity") {
+                return Ok(format!("new {constructor}()"));
+            }
+            let [map, ..] = x.as_slice() else {
+                return Err(String::new());
+            };
+            if matches!(
+                method,
+                "iter" | "keys" | "values" | "iter_mut" | "values_mut"
+            ) {
+                return p.map_iter(map, views[0].1, method);
+            }
+            return Ok(match (kind, method, x.as_slice()) {
+                (Some(Kind::Map(..) | Kind::Set(_)), "len", [_]) => format!("{map}.size"),
+                (Some(Kind::Map(..) | Kind::Set(_)), "is_empty", [_]) => {
+                    format!("({map}.size===0)")
+                }
+                (Some(Kind::Map(..) | Kind::Set(_)), "clear", [_]) => format!("{map}.clear()"),
+                (Some(Kind::Map(..) | Kind::Set(_)), "contains_key" | "contains", [_, k]) => {
+                    format!("{map}.has({k})")
+                }
+                (Some(Kind::Map(..)), "entry", [_, k]) => format!("[{map},{k}]"),
+                (Some(Kind::Map(..)), "insert", [_, k, _]) => {
+                    format!("{}({map},{k},{})", p.need("mapInsert"), raw(2))
+                }
+                (Some(Kind::Map(..)), "remove", [_, k]) => {
+                    format!("{}({map},{k})", p.need("mapRemove"))
+                }
+                (Some(Kind::Map(..)), "get", [_, k]) => format!("({map}.get({k})??null)"),
+                (Some(Kind::Map(_, v)), "get_mut", [_, k]) if p.identity(v) => {
+                    format!("({map}.get({k})??null)")
+                }
+                (Some(Kind::Map(..)), "get_mut", [_, k]) => {
+                    format!("{}({map},{k})", p.need("mapCell"))
+                }
+                (Some(Kind::Set(_)), "insert", [_, k]) => {
+                    format!("(!{map}.has({k})&&!!{map}.add({k}))")
+                }
+                (Some(Kind::Set(_)), "remove", [_, k]) => format!("{map}.delete({k})"),
+                _ => return Err(String::new()),
+            });
+        }
         "slice" | "Vec" | "array" if kind.is_some_and(|k| matches!(k, Kind::List(_))) => {
             if method != "__from_array" && (owner, method) != ("array", "map") {
                 return list_method(p, method, &x, args);
@@ -1118,14 +1238,22 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
     }
     Ok(match (path, x.as_slice()) {
         // Values and references.
-        ("Clone::clone", [v]) => p.clone(v, generics[0])?,
+        ("Clone::clone", [_]) => p.clone(raw(0), generics[0])?,
         ("Default::default", []) => p.default(generics[0])?,
+        ("ToOwned::to_owned", [_]) if matches!(p.kind(generics[0]), Kind::Shared(_)) => {
+            raw(0).into()
+        }
         ("ToOwned::to_owned", [v]) => match kind {
             Some(Kind::Text) => (*v).into(),
             Some(Kind::List(_)) => list_method(p, "to_vec", &x, args)?,
-            _ => p.clone(v, generics[0])?,
+            _ => p.clone(raw(0), generics[0])?,
         },
-        ("Deref::deref", [v]) => (*v).into(),
+        ("Deref::deref" | "AsRef::as_ref" | "Borrow::borrow", [_])
+            if matches!(p.kind(generics[0]), Kind::Shared(_)) =>
+        {
+            format!("{}.value", raw(0))
+        }
+        ("Deref::deref", [_]) => raw(0).into(),
         ("AsRef::as_ref" | "Borrow::borrow", [v])
             if matches!(kind, Some(Kind::Text | Kind::List(_)))
                 && Some(p.kind(p.view(String::new(), ret).1)) == kind =>
@@ -1167,9 +1295,26 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
             )
         }
         ("FromStr::from_str", [s]) => parse(p, s, generics[0], ret)?,
-        ("Box::new" | "Rc::new" | "core::convert::identity" | "core::hint::black_box", [_]) => {
-            raw(0).into()
+        ("Rc::make_mut" | "Arc::make_mut", [_]) => {
+            let Kind::Ref(Mutability::Mut, t) = p.kind(ret) else {
+                return Err(String::new());
+            };
+            if !p.detachable(t) {
+                return Err("shared mutation requires an effect-free Clone".into());
+            }
+            let copy = p.clone(&format!("{}.value.value", raw(0)), t)?;
+            let access = if p.identity(t) { ".value" } else { "" };
+            format!("({}.value={{value:{copy}}}){access}", raw(0))
         }
+        ("Rc::unwrap_or_clone" | "Arc::unwrap_or_clone", [_]) if p.detachable(ret) => {
+            p.clone(&format!("{}.value", raw(0)), ret)?
+        }
+        ("Rc::new" | "Arc::new", [_]) => format!("({{value:{}}})", raw(0)),
+        ("Rc::ptr_eq" | "Arc::ptr_eq", [_, _]) if p.app => {
+            format!("(observe({})===observe({}))", raw(0), raw(1))
+        }
+        ("Rc::ptr_eq" | "Arc::ptr_eq", [_, _]) => format!("({}==={})", raw(0), raw(1)),
+        ("Box::new" | "core::convert::identity" | "core::hint::black_box", [_]) => raw(0).into(),
         // A disabled optional capture plan may contain a RefCell. No
         // constructor is exposed to this target, so this path is unreachable.
         ("RefCell::borrow_mut", [_]) if p.app => {
@@ -1318,7 +1463,12 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
         ("bool::then", [c, f]) => format!("({c}?{f}():null)"),
 
         // Lists.
-        ("Vec::new", []) | ("Vec::with_capacity", [_]) if p.supported(ret) => "[]".into(),
+        ("Vec::new" | "VecDeque::new", [])
+        | ("Vec::with_capacity" | "VecDeque::with_capacity", [_])
+            if p.supported(ret) =>
+        {
+            "[]".into()
+        }
         ("Vec::__from_array", [v]) => (*v).into(),
         ("alloc::vec::from_elem", [_, n]) => {
             format!(
@@ -1353,6 +1503,10 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
             }
         }
         ("Index::index", [v, r]) => match (kind, p.kind(views[1].1)) {
+            (Some(Kind::Map(..)), _) => format!(
+                "({v}.has({r})?{v}.get({r}):{}('missing key'))",
+                p.need("fail")
+            ),
             (Some(Kind::List(_)), Kind::Int(_)) => format!("{}({v},{r})", p.need("at")),
             (Some(Kind::List(_)), _) => {
                 let (a, b) = ends(p, r, views[1].1, &format!("{v}.length"))?;

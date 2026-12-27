@@ -355,6 +355,12 @@ fn view_bindings_use_one_model_and_distinguish_readers_from_actions() {
 fn string_and_vector_operations_agree_with_rust() {
     let source = r#"
         pub fn bytes(s:&str)->usize {s.len()}
+        pub fn middle(s:&str)->Vec<u8> {
+            let mut it=s.bytes();
+            it.next();
+            it.next_back();
+            it.rev().collect()
+        }
         pub fn characters(s:&str)->usize {s.chars().count()}
         pub fn checksum(s:&str)->u32 {
             let mut sum=0;
@@ -396,6 +402,15 @@ fn string_and_vector_operations_agree_with_rust() {
     ] {
         let literal = serde_json::json!(s);
         let sum: u32 = s.bytes().map(u32::from).sum();
+        let mut it = s.bytes();
+        it.next();
+        it.next_back();
+        writeln!(
+            checks,
+            "assert.deepEqual(m.middle({literal}),{:?});",
+            it.rev().collect::<Vec<_>>()
+        )
+        .unwrap();
         writeln!(checks, "assert.equal(m.bytes({literal}),{});", s.len()).unwrap();
         writeln!(
             checks,
@@ -834,4 +849,210 @@ fn splice_utf16_and_mutable_slots_work_across_repeated_edits() {
         assert.deepEqual(m.slots(8),[12,[9,10,11,12]]);
     "#,
     );
+}
+
+#[path = "../collections.rs"]
+mod collections;
+
+#[test]
+fn native_collections_preserve_shared_snapshots_across_calls() {
+    let source = include_str!("../collections.rs");
+    let mut log = collections::create();
+    let mut expected = Vec::new();
+    for i in 0..1024u32 {
+        let id = i.wrapping_mul(2654435769) % 51;
+        let value = if i % 5 == 0 {
+            u32::from(collections::restore(&mut log, id))
+        } else {
+            collections::push(&mut log, id)
+        };
+        expected.push([id, value, collections::checksum(&log)]);
+    }
+    let mut assertions = format!("const expected={};", serde_json::json!(expected));
+    assertions.push_str(
+        r#"
+        const log=m.create();
+        assert(log.revisions instanceof Map);
+        assert(log.visits instanceof Map);
+        assert(log.seen instanceof Set);
+        assert(Array.isArray(log.order));
+        for(const [i,[id,result,checksum]] of expected.entries()){
+            assert.equal(i%5===0 ? +m.restore(log,id) : m.push(log,id),result);
+            assert.equal(m.checksum(log),checksum);
+            assert(log.order.length<=32);
+            if(i%5) assert.equal(log.revisions.get(id),log.active);
+        }
+        const a=m.snapshot(log);
+        a.push(0);
+    "#,
+    );
+    writeln!(
+        assertions,
+        "assert.deepEqual(m.snapshot(log),{:?});",
+        collections::snapshot(&log)
+    )
+    .unwrap();
+    assert_js(source, &assertions);
+    let bridge = super::emit_program(source, &[], None, true).unwrap();
+    assert!(bridge.contains("pub struct Log(JsValue)"));
+    assert!(bridge.contains("fn push(a0: &mut Log,a1: u32)"));
+    assert!(bridge.contains("new Map()"));
+}
+
+#[test]
+fn shared_identity_is_separate_from_payload_equality() {
+    assert_js(
+        r#"
+        use std::{rc::Rc, sync::Arc, cell::Cell};
+        pub fn check(x:u32) -> bool {
+            let a=Rc::new(x);
+            let b=Rc::clone(&a);
+            let c=Rc::new(x);
+            let nested=Arc::new(b);
+            let absent=Rc::new(None::<u32>);
+            let alias=Some(absent.clone());
+            let cell=Rc::new(Cell::new(9u32));
+            cell.clone().set(14);
+            Rc::ptr_eq(&a,&nested) && !Rc::ptr_eq(&a,&c) && a==c
+                && alias.is_some() && alias.unwrap().is_none() && Some(c).as_deref()==Some(&x) && cell.get()==14
+        }
+        pub fn detach(x:u32)->(u32,u32) {
+            let mut a=Arc::new(vec![x]);
+            let b=a.clone();
+            Arc::make_mut(&mut a).push(42);
+            let mut v=Arc::unwrap_or_clone(b);
+            v[0]=23;
+            (a[0],v[0])
+        }
+    "#,
+        r#"
+        for (const x of [0,1,42,4294967295]) {
+            assert(m.check(x));
+            assert.deepEqual(m.detach(x),[x,23]);
+        }
+    "#,
+    );
+}
+
+#[test]
+fn ordered_collections_use_rust_order_and_mutate_live_values() {
+    assert_js(
+        r#"
+        use std::collections::{BTreeMap,BTreeSet,HashMap,HashSet,VecDeque};
+        pub fn keys() -> Vec<String> {
+            let mut tree=BTreeMap::new();
+            for key in ["𐀀","","漢","a"] {tree.insert(key.to_owned(),1u32);}
+            for v in tree.values_mut() { *v+=1; }
+            assert!(tree.values().all(|v|*v==2));
+            tree.keys().cloned().collect()
+        }
+        pub fn change()->Vec<u32>{
+            let mut queue=VecDeque::new();
+            queue.push_back(2u32);
+            queue.push_front(1);
+            queue.push_back(3);
+            *queue.back_mut().unwrap()+=1;
+            assert!(queue.remove(5).is_none());
+            let mut set: BTreeSet<u32>=queue.iter().copied().collect();
+            assert!(set.insert(0));
+            let mut seen=HashSet::new();
+            let mut table=HashMap::new();
+            table.insert("key".to_string(),vec![8u32]);
+            let old=table.clone();
+            table.get_mut("key").unwrap().push(9);
+            assert!(old["key"].len()==1);
+            let mut nested=HashMap::new();
+            nested.insert(3u32,old);
+            let mut other=nested.clone();
+            assert!(nested==other);
+            other.insert(3,table.clone());
+            assert!(nested!=other);
+            assert!(seen.insert(0u32) && !seen.insert(0));
+            assert!(table.remove("key").unwrap().len()==2);
+            set.iter().rev().copied().collect()
+        }
+    "#,
+        r#"
+        assert.deepEqual(m.keys(),["a","漢","\uE000","𐀀"]);
+        assert.deepEqual(m.change(),[4,2,1,0]);
+    "#,
+    )
+}
+
+#[test]
+fn unsupported_ownership_and_keys_fail_at_compile_time() {
+    for source in [
+        "pub fn count(x:std::rc::Rc<u32>)->usize { std::rc::Rc::strong_count(&x) }",
+        "pub fn weak(x:std::sync::Arc<u32>)->bool { std::sync::Arc::downgrade(&x).upgrade().is_some() }",
+        "pub fn map(x:std::collections::HashMap<(u32,u32),u32>)->usize { x.len() }",
+        "pub fn make(x:&mut std::rc::Rc<Custom>){std::rc::Rc::make_mut(x);} pub struct Custom(u32); impl Clone for Custom {fn clone(&self)->Self{panic!()}}",
+    ] {
+        assert!(compile(source).is_err(), "{source}");
+    }
+    for source in [
+        "pub fn a(x:&mut Vec<u32>) {x.clear();}",
+        "pub fn a(x:u64) -> u64 {x}",
+        "pub fn a(x:&str) -> &str {x}",
+    ] {
+        assert!(compile(source).is_ok(), "{source}");
+        assert!(
+            super::emit_program(source, &[], None, true).is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn entry_api_keeps_the_original_slot_and_shared_slice() {
+    assert_js(
+        r#"
+        use std::{collections::{BTreeMap,HashMap,HashSet},sync::Arc,rc::Rc};
+        pub fn run() -> u32 {
+            let name: Arc<str>=Arc::from("hello");
+            let mut values=vec![4u32,5];
+            let data:Rc<[u32]>=Rc::from(values.as_slice());
+            values[0]=99;
+            let mut calls=0u32;
+            let mut table=HashMap::from([(1u32,3u32)]);
+            *table.entry(1).and_modify(|n|*n+=1).or_insert_with(||{calls+=1;100})+=1;
+            *table.entry(2).or_insert_with_key(|k|{calls+=1;*k})+=3;
+            assert!(calls==1);
+            let mut index:BTreeMap<String,Vec<Rc<[u32]>>>=BTreeMap::new();
+            index.entry(name.to_string()).or_default().push(data.clone());
+            let copies = index.entry("hello".to_string()).or_insert(vec![]);
+            assert!(Rc::ptr_eq(&copies[0], &data));
+            let unique=HashSet::from([1u32,1,2]);
+            table[&1]+table[&2]+copies[0][0]+unique.len() as u32
+        }
+    "#,
+        r#"assert.equal(m.run(),16);"#,
+    )
+}
+
+#[test]
+fn native_modules_reject_unrepresentable_boundaries() {
+    for source in [
+        "pub fn count(x:u64)->u64{x}",
+        "pub fn read(x:&[u32])->usize { x.len() }",
+        "pub fn names()->Vec<String>{Vec::new()}",
+        "pub fn handle()->std::rc::Rc<u32>{std::rc::Rc::new(1)}",
+    ] {
+        let error = super::emit_program(source, &[], None, true).unwrap_err();
+        assert!(error.contains("unsupported native JS boundary"), "{error}");
+    }
+}
+
+#[test]
+fn only_collection_views_request_the_reactive_map_runtime() {
+    for (ty, maps) in [
+        ("Vec<u32>", false),
+        ("std::collections::HashMap<u32,Vec<String>>", true),
+        ("std::collections::BTreeSet<String>", true),
+    ] {
+        let source = format!(
+            "pub struct Model{{items:{ty}}} pub fn init()->Model{{Model{{items:Default::default()}}}}"
+        );
+        let js = super::emit(&source, &[["init".into(), "init".into()]]).unwrap();
+        assert_eq!(js.lines().next().unwrap().contains("rx_maps"), maps);
+    }
 }

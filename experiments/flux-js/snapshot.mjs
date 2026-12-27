@@ -49,6 +49,10 @@ function emit(file, args) {
     }
 }
 
+export function compileNativeModule(source, output) {
+    emit(output, ["--native", source]);
+}
+
 export function compileModule(source, output) {
     emit(output, ["--module", source]);
 }
@@ -57,9 +61,9 @@ function actions(dir, ...args) {
     const file = join(dir, "actions.mjs");
     emit(file, args);
     const code = readFileSync(file);
-    if (args[0] === "--app") {
+    if (args[0] === "--app" || args[0] === "--view") {
         const header = code.toString("utf8", 0, code.indexOf(10));
-        assert(header.startsWith("// rxui "), "missing Flux app feature list");
+        assert(header.startsWith("// rxui "), "missing Flux feature list");
         return new Set(JSON.parse(header.slice(8)));
     }
     // Key Node's module cache by content when building several forms in one run.
@@ -278,7 +282,7 @@ export function capturePlan(root) {
 export async function buildReactive(page, dir, source, showErrors) {
     const { init, plan } = await page.locator(".rx-root").evaluate(capturePlan);
     const spec = [["init", init], ...plan.flatMap(Object.entries)];
-    actions(dir, "--view", source, JSON.stringify(spec));
+    const features = actions(dir, "--view", source, JSON.stringify(spec));
     const reference = name => {
         assert(/^[A-Za-z_][A-Za-z_0-9]*$/.test(name), "invalid model export " + name);
         return "model." + name;
@@ -305,6 +309,7 @@ export async function buildReactive(page, dir, source, showErrors) {
         import * as model from "./actions.mjs";
         import {mount} from ${runtime};
         mount(${reference(init)}(), [${entries.join(",")}]);`,
+        { MAPS: features.has("rx_maps") },
     );
     return inline(html, js, error);
 }
@@ -369,6 +374,7 @@ export function compileApp(
     const features = actions(dir, "--app", source, type, constructor);
     const has = name => features.has(name);
     const flags = {
+        MAPS: has("rx_maps"),
         ATTACH: has("attach"),
         REFS: has("reference") || has("blur") || has("focus") || has("reveal"),
         CANVAS: has("canvas"),

@@ -94,6 +94,11 @@ function parseFloat64(s) {
 function sameOption(a, b, f) {
     return a === null || b === null ? a === b : f(a, b);
 }
+function sameMap(a, b, f) {
+    if (a.size !== b.size) return false;
+    for (const [k, v] of a) if (!b.has(k) || !f(v, b.get(k))) return false;
+    return true;
+}
 function sameList(a, b, f) {
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; ++i) if (!f(a[i], b[i])) return false;
@@ -130,8 +135,49 @@ function compareTuple(a, b, items) {
 }
 
 // Text. Rust offsets count UTF-8 bytes.
+const encoder = new TextEncoder();
 function encode(s) {
-    return new TextEncoder().encode(s);
+    return encoder.encode(s);
+}
+function byteLength(s) {
+    let n = 0;
+    for (let i = 0; i < s.length;) {
+        const c = s.codePointAt(i);
+        n += c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4;
+        i += c > 65535 ? 2 : 1;
+    }
+    return n;
+}
+// Consume ASCII prefixes and suffixes directly. Only encode the remaining
+// slice when a byte crosses a multi-byte character or we need its exact size.
+function textBytes(s) {
+    let i = 0, j = s.length, data;
+    const expand = () => {
+        data = encode(s.slice(i, j));
+        i = 0;
+        j = data.length;
+    };
+    return {
+        n() {
+            if (i >= j) return;
+            if (!data) {
+                const c = s.charCodeAt(i);
+                if (c < 128) { ++i; return c; }
+                expand();
+            }
+            return data[i++];
+        },
+        b() {
+            if (i >= j) return;
+            if (!data) {
+                const c = s.charCodeAt(j - 1);
+                if (c < 128) { --j; return c; }
+                expand();
+            }
+            return data[--j];
+        },
+        l() { if (!data) expand(); return j - i; }
+    };
 }
 function utf16(s) {
     let i = 0;
@@ -219,7 +265,7 @@ function findTest(s, f) {
     return -1;
 }
 function byteOffset(s, i) {
-    return i < 0 ? null : encode(s.slice(0, i)).length;
+    return i < 0 ? null : byteLength(s.slice(0, i));
 }
 function trimTest(s, f, start, end) {
     const list = [...s];
@@ -765,4 +811,19 @@ function print(s) {
         console.log(printed.slice(0, i));
         printed = printed.slice(i + 1);
     }
+}
+
+function mapCell(map, key) {
+    if (!map.has(key)) return null;
+    return { get value() { return map.get(key); }, set value(x) { map.set(key, x); } };
+}
+function mapInsert(map, key, value) {
+    const old = map.get(key);
+    map.set(key, value);
+    return old ?? null;
+}
+function mapRemove(map, key) {
+    const old = map.get(key);
+    map.delete(key);
+    return old ?? null;
 }

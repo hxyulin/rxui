@@ -267,10 +267,10 @@ export function mountApp(initial, build, styles, components) {
                 if (typeof RX_CHECK === "undefined" || RX_CHECK) {
                     const target = el;
                     target.dataset.click = "";
-                    scope.push(watch(() => checked(target, control.state.read(), false)));
+                    scope.push(watch(() => checked(target, control.state.read.value(), false)));
                     target.box.onchange = () => {
                         if (control.action) run(control.action, target.box.checked);
-                        checked(target, control.state.read(), false);
+                        checked(target, control.state.read.value(), false);
                     };
                 }
             },

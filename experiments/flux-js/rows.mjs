@@ -91,7 +91,7 @@ export function rows(group, source, template, render, watch, run, scope) {
     scope.push(
         watch(v => {
             model = v;
-            items = source.read ? source.read() : source.value;
+            items = source.read ? source.read.value() : source.value;
             paint();
         }),
         () => {

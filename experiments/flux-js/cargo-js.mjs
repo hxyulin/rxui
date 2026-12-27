@@ -1,17 +1,35 @@
 // Optional compatibility path for Cargo libraries outside the direct Flux subset.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
+import { compileNativeModule } from "./snapshot.mjs";
 import { features, scalarizeModule } from "./scalar.mjs";
 
-export function compileCargoJs({ root, args, input, stage, name, initialize, scalarize = false }) {
+export function compileCargoJs({
+    root,
+    args,
+    input,
+    stage,
+    name,
+    initialize,
+    scalarize = false,
+    nativeModules = {},
+}) {
     // wasm2js needs a single function table and scalar returns. Disable externref
     // in the Rust bindings as well as in the CLI. Prebuilt std can advertise
     // newer features even when nothing in the linked module uses them.
     const key = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS";
     const flags = "-Ctarget-feature=-reference-types,-multivalue";
     const env = { ...process.env, [key]: [process.env[key], flags].filter(Boolean).join(" ") };
+    // Keep native JS objects behind wasm-bindgen handles. Select a whole
+    // typed module before Rust erases collection types and pointer provenance.
+    for (const [key, source] of Object.entries(nativeModules)) {
+        if (!/^[A-Z][A-Z0-9_]*$/.test(key)) throw new Error("Invalid native module name " + key);
+        const file = resolve(stage, key + ".rs");
+        compileNativeModule(resolve(root, source), file);
+        env["RXUI_NATIVE_" + key] = file;
+    }
     const run = (tool, ...args) => execFileSync(tool, args, { cwd: root, env, stdio: "inherit" });
     run(process.env.RXUI_CARGO ?? "cargo", ...args);
     const stripped = join(stage, "stripped.wasm");

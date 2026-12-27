@@ -36,7 +36,7 @@ fn enabled(meta: &Meta) -> Result<bool, String> {
                 _ => return Err(format!("unsupported cfg predicate {name}")),
             }
         }
-        Meta::Path(_) => false,
+        Meta::Path(_) => name == "rxui_flux",
         Meta::NameValue(_) => {
             let value = literal(meta)?;
             matches!(

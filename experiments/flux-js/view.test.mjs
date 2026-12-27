@@ -243,7 +243,7 @@ test("build-time values keep aliases within a mount and bind live host objects",
     first[0].data.push("changed");
     assert.deepEqual(make([browser])[0].data, shared.data);
     assert.throws(() => materialize(host), /Unbound host/);
-    assert.throws(() => materialize(new Map()), /plain mutable/);
+    assert.throws(() => materialize(new WeakMap()), /plain mutable/);
     assert.throws(
         () =>
             materialize({
@@ -253,6 +253,25 @@ test("build-time values keep aliases within a mount and bind live host objects",
             }),
         /Unsupported property/,
     );
+});
+
+test("precomputed maps and sets retain shared references, cycles and fresh mounts", async () => {
+    const { materialize } = await import("./materialize.mjs");
+    const shared = { value: [42] };
+    const map = new Map([
+        [1, shared],
+        [2, shared],
+    ]);
+    const set = new Set([map]);
+    map.set(3, set);
+    const code = "export default " + materialize({ map, set });
+    const { default: create } = await import("data:text/javascript," + encodeURIComponent(code));
+    const a = create([]);
+    assert(a.set.has(a.map));
+    assert.equal(a.map.get(3), a.set);
+    assert.equal(a.map.get(1), a.map.get(2));
+    a.map.get(1).value.push(7);
+    assert.deepEqual(create([]).map.get(2).value, [42]);
 });
 
 test("the UTF-8 reader respects subviews and split scalar boundaries", async () => {
