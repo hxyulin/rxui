@@ -327,92 +327,14 @@ mod inner {
     pub(super) use super::{NodeChildrenInternal, NodeSmallString};
 }
 
-// Replace MaybeUninit slots and manual drop with initialized vectors.
-#[derive(Debug, Clone)]
-struct NodeChildrenInternal {
-    items: Vec<Arc<Node>>,
-    meta: Vec<TextInfo>,
-}
-#[flux_replace("tree/node_children.rs", inner)]
-impl NodeChildrenInternal {
-    fn new() -> NodeChildrenInternal {
-        Self {
-            items: Vec::new(),
-            meta: Vec::new(),
-        }
-    }
-    fn len(&self) -> usize {
-        self.items.len()
-    }
-    fn nodes(&self) -> &[Arc<Node>] {
-        &self.items
-    }
-    fn nodes_mut(&mut self) -> &mut [Arc<Node>] {
-        &mut self.items
-    }
-    fn info(&self) -> &[TextInfo] {
-        &self.meta
-    }
-    fn info_mut(&mut self) -> &mut [TextInfo] {
-        &mut self.meta
-    }
-    fn data_mut(&mut self) -> (&mut [TextInfo], &mut [Arc<Node>]) {
-        (&mut self.meta, &mut self.items)
-    }
-    fn push(&mut self, item: (TextInfo, Arc<Node>)) {
-        self.items.push(item.1);
-        self.meta.push(item.0);
-    }
-    fn pop(&mut self) -> (TextInfo, Arc<Node>) {
-        (self.meta.pop().unwrap(), self.items.pop().unwrap())
-    }
-    fn insert(&mut self, i: usize, item: (TextInfo, Arc<Node>)) {
-        self.items.insert(i, item.1);
-        self.meta.insert(i, item.0);
-    }
-    fn remove(&mut self, i: usize) -> (TextInfo, Arc<Node>) {
-        (self.meta.remove(i), self.items.remove(i))
-    }
-}
-#[derive(Debug, Clone, Default)]
-struct NodeSmallString(String);
-#[flux_replace("tree/node_text.rs", inner)]
-impl NodeSmallString {
-    fn as_str(&self) -> &str {
-        &self.0
-    }
-    fn new() -> Self {
-        Self(String::new())
-    }
-    fn from_str(s: &str) -> Self {
-        Self(s.to_string())
-    }
-    fn insert_str(&mut self, i: usize, s: &str) {
-        self.0.insert_str(i, s);
-    }
-    fn truncate(&mut self, i: usize) {
-        self.0.truncate(i);
-    }
-    fn remove_range(&mut self, i: usize, j: usize) {
-        let end = self.0[j..].to_string();
-        self.0.truncate(i);
-        self.0.push_str(&end);
-    }
-    fn split_off(&mut self, i: usize) -> Self {
-        let end = self.0[i..].to_string();
-        self.0.truncate(i);
-        Self(end)
-    }
-    fn inline_if_possible(&mut self) {}
-}
+// Infer the initialized prefix shared by the child and metadata arrays.
+flux_storage!("tree/node_children.rs", inner, NodeChildrenInternal);
+// Infer UTF-8 storage from construction, boundary guards and byte edits.
+flux_storage!("tree/node_text.rs", inner, NodeSmallString);
 
 // Safe scalar equivalents for str_indices with LF line endings.
 fn count_chars(t: &str) -> usize {
-    if t.is_ascii() {
-        t.encode_utf16().count()
-    } else {
-        t.chars().count()
-    }
+    t.chars().count()
 }
 fn count_line_breaks(t: &str) -> usize {
     t.split('\n').count() - 1

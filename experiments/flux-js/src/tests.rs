@@ -10,7 +10,7 @@ mod navigation;
 #[allow(clippy::all, dead_code)]
 mod language;
 
-fn assert_js(source: &str, assertions: &str) {
+pub(crate) fn assert_js(source: &str, assertions: &str) {
     assert_module(&compile(source).unwrap(), assertions);
 }
 
@@ -1492,5 +1492,55 @@ fn copied_enums_detach_only_the_active_payload() {
         }
     "#,
         "assert.deepEqual(m.cases(),[0,4,8]);",
+    );
+}
+
+#[test]
+fn count_char_splits_without_materializing_fields() {
+    let source = r#"
+        pub fn counts(s:&str)->(usize,usize){
+           (s.split('\n').count(),s.split('𠮷').count())
+        }
+    "#;
+    let js = compile(source).unwrap();
+    assert!(js.contains("function splitCount("));
+    assert!(!js.contains("function splitText("));
+    assert_js(
+        source,
+        r#"
+        assert.deepEqual(m.counts(""),[1,1]);
+        assert.deepEqual(m.counts("\n𠮷a𠮷\n\n"),[4,3]);
+        assert.deepEqual(m.counts("𠮷".repeat(1000)),[1,1001]);
+    "#,
+    );
+}
+
+#[test]
+fn repeated_string_measurements_keep_checked_byte_offsets() {
+    let source = r#"
+        pub fn parts(s:&str, left:usize, right:usize)->(usize,&str,usize){
+            (s.len(),&s[left..right],s.len())
+        }
+        pub fn sizes(input:Vec<String>)->Vec<usize>{
+            let mut out=Vec::new();
+            for item in input {
+                let s=item.as_str();
+                out.push(s.len()+s.len());
+            }
+            out
+        }
+    "#;
+    let js = compile(source).unwrap();
+    assert!(js.contains("function cachedSlice("));
+    assert_js(
+        source,
+        r#"
+        assert.deepEqual(m.parts("ascii",1,5),[5,"scii",5]);
+        assert.deepEqual(m.parts("a𠮷b",1,5),[6,"𠮷",6]);
+        assert.throws(()=>m.parts("a𠮷b",1,3),RangeError);
+        assert.throws(()=>m.parts("abc",1,4),RangeError);
+        assert.throws(()=>m.parts("abc",1,0),RangeError);
+        assert.deepEqual(m.sizes(["a","中","𠮷","x","é",""]),[2,6,8,2,4,0]);
+    "#,
     );
 }

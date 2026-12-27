@@ -109,12 +109,14 @@ fn signature(mut sig: Signature) -> Signature {
     sig
 }
 
-fn check_replacements(mut items: &[Item], modules: &[syn::Path], block: &ItemImpl) -> Res<()> {
+fn nested<'a>(mut items: &'a [Item], modules: &[syn::Path]) -> Res<&'a [Item]> {
     for path in modules {
         let name = simple(path)?;
         items = unique(
             items.iter().filter_map(|i| match i {
-                Item::Mod(m) if m.ident == *name => {
+                Item::Mod(m)
+                    if m.ident == *name && m.attrs.iter().all(|a| a.path().is_ident("doc")) =>
+                {
                     m.content.as_ref().map(|(_, items)| items.as_slice())
                 }
                 _ => None,
@@ -122,13 +124,18 @@ fn check_replacements(mut items: &[Item], modules: &[syn::Path], block: &ItemImp
             name,
         )?;
     }
+    Ok(items)
+}
+
+fn check_replacements(items: &[Item], modules: &[syn::Path], block: &ItemImpl) -> Res<()> {
+    let items = nested(items, modules)?;
     let Type::Path(ty) = block.self_ty.as_ref() else {
         return Err("expected a named type".into());
     };
-    let ty = ty
-        .path
-        .get_ident()
-        .ok_or("expected a simple replacement type")?;
+    if ty.qself.is_some() || ty.path.leading_colon.is_some() || ty.path.segments.len() != 1 {
+        return Err("expected an unqualified replacement type".into());
+    }
+    let ty = &ty.path.segments[0].ident;
     if block.trait_.is_some() {
         return Err("expected an inherent implementation".into());
     }
@@ -335,6 +342,12 @@ pub fn expand(lib: &Path, adapter: &Path) -> Res {
     let mut sources = Sources::default();
     for mut item in std::mem::take(&mut output.items) {
         if let Item::Macro(m) = &item
+            && m.mac.path.is_ident("flux_unicode")
+        {
+            output.items.push(crate::unicode::expand(m)?);
+            continue;
+        }
+        if let Item::Macro(m) = &item
             && m.mac
                 .path
                 .get_ident()
@@ -342,6 +355,22 @@ pub fn expand(lib: &Path, adapter: &Path) -> Res {
         {
             let selection = m.mac.parse_body::<Selection>().map_err(|e| e.to_string())?;
             let items = sources.items(root, &selection)?;
+            if m.mac.path.is_ident("flux_storage") {
+                if !m.attrs.is_empty() || items.iter().any(|i| matches!(i, Item::Macro(_))) {
+                    return Err(
+                        "storage analysis requires explicit items without macros or attributes"
+                            .into(),
+                    );
+                }
+                let Some((ty, modules)) = selection.names.split_last() else {
+                    return Err("expected storage type".into());
+                };
+                let lowered =
+                    crate::storage::lower(nested(items, modules)?, simple(ty)?, &output.items)
+                        .map_err(|e| format!("{}: {e}", selection.path))?;
+                output.items.extend(lowered);
+                continue;
+            }
             output.items.extend(
                 select(items, m, &selection).map_err(|e| format!("{}: {e}", selection.path))?,
             );
@@ -370,6 +399,23 @@ pub fn expand(lib: &Path, adapter: &Path) -> Res {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacement_checks_the_type_arguments_and_impl_bounds() {
+        let original: Item = syn::parse_quote! {
+            impl<'a, T: Copy> Cursor<'a, T> { fn peek(&self) -> T { self.data[0] } }
+        };
+        let items = [original];
+        let mut replacement: ItemImpl = syn::parse_quote! {
+            impl<'a, T: Copy> Cursor<'a, T> { fn peek(&self) -> T { self.first } }
+        };
+        check_replacements(&items, &[], &replacement).unwrap();
+        replacement.self_ty = syn::parse_quote!(Cursor<'static, T>);
+        assert!(check_replacements(&items, &[], &replacement).is_err());
+        replacement.self_ty = syn::parse_quote!(Cursor<'a, T>);
+        replacement.generics = syn::parse_quote!(<'a, T>);
+        assert!(check_replacements(&items, &[], &replacement).is_err());
+    }
 
     #[test]
     fn sidecar_matches_only_the_reviewed_storage_and_methods() {

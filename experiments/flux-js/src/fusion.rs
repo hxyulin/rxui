@@ -9,6 +9,9 @@ pub enum Step {
     Forward,
     FirstChar,
     FirstByte,
+    SplitCount(char),
+    CachedLength,
+    CachedSlice,
     TestBytes(bool),
     Bytes,
     Chars,
@@ -24,6 +27,13 @@ impl Step {
             Self::FirstChar => format!("({s}.codePointAt(0)??null)"),
             Self::FirstByte => format!("{}({s})", p.need("firstByte")),
             Self::TestBytes(until) => format!("{}({s},{},{until})", p.need("testBytes"), args[1].0),
+            Self::CachedLength => format!("{}({s},textCache)", p.need("cachedLength")),
+            Self::CachedSlice => format!("{}({s},{},textCache)", p.need("cachedSlice"), args[1].0),
+            Self::SplitCount(c) => format!(
+                "{}({s},String.fromCodePoint({}))",
+                p.need("splitCount"),
+                c as u32
+            ),
             Self::Units => format!("{s}.length"),
             Self::Bytes => format!("{}({s})", p.need("byteLength")),
             Self::Chars => format!("{}({s})", p.need("charCount")),
@@ -109,6 +119,7 @@ pub fn text(
     edges: &HashMap<BasicBlock, usize>,
 ) -> HashMap<BasicBlock, Step> {
     let mut steps = HashMap::new();
+    let mut measurements = HashMap::<Local, Vec<(BasicBlock, Step)>>::new();
     let next = |b| consumer(p, body, once, edges, b);
     for (block, data) in body.blocks.iter() {
         let TerminatorKind::Call { func, .. } = data.terminator.kind else {
@@ -118,7 +129,53 @@ pub fn text(
             continue;
         }
         let method = p.hir.items.functions[func].name.as_str();
-        if !matches!(method, "bytes" | "chars" | "encode_utf16")
+        // Group byte counts and bounded slices of the same borrowed
+        // string. Check the actual string at runtime too, since a local
+        // may be assigned again in a loop or reached along another edge.
+        if matches!(method, "len" | "index")
+            && let TerminatorKind::Call { args, .. } = &data.terminator.kind
+            && let Some(Operand::Copy(first) | Operand::Move(first)) = args.first()
+            && first.projection.is_empty()
+            && stdlib::string(p.normalize(body.locals[first.local].ty))
+        {
+            let step = match (stdlib::path(p, func).as_str(), args.as_slice()) {
+                ("str::len", [_]) => Step::CachedLength,
+                ("Index::index", [_, Operand::Copy(r) | Operand::Move(r)])
+                    if matches!(
+                        p.kind(p.normalize(body.place_ty(r, p.sigs))),
+                        crate::types::Kind::Range("Range", _)
+                    ) =>
+                {
+                    Step::CachedSlice
+                }
+                _ => continue,
+            };
+            // A method call normally reborrows the receiver into a fresh local.
+            let receiver = data
+                .statements
+                .iter()
+                .rev()
+                .find_map(|stmt| {
+                    let StatementKind::Assign(dest, value) = &stmt.kind else {
+                        return None;
+                    };
+                    if dest != first {
+                        return None;
+                    }
+                    Some(match value {
+                        Rvalue::Ref { place, .. }
+                        | Rvalue::Use(Operand::Copy(place) | Operand::Move(place)) => place.local,
+                        _ => first.local,
+                    })
+                })
+                .unwrap_or(first.local);
+            measurements
+                .entry(receiver)
+                .or_default()
+                .push((block, step));
+            continue;
+        }
+        if !matches!(method, "bytes" | "chars" | "encode_utf16" | "split")
             || !stdlib::path(p, func).starts_with("str::")
         {
             continue;
@@ -127,6 +184,15 @@ pub fn text(
             continue;
         };
         let step = match (method, op.as_str()) {
+            ("split", "Iterator::count") => {
+                let TerminatorKind::Call { args, .. } = &data.terminator.kind else {
+                    continue;
+                };
+                let [_, Operand::Const(Constant::Char(separator))] = args.as_slice() else {
+                    continue;
+                };
+                Step::SplitCount(*separator)
+            }
             ("bytes", "Iterator::next") => Step::FirstByte,
             ("bytes", "Iterator::any" | "Iterator::all") => Step::TestBytes(op == "Iterator::any"),
             ("chars", "Iterator::next") => Step::FirstChar,
@@ -179,6 +245,11 @@ pub fn text(
         };
         steps.insert(block, Step::Forward);
         steps.insert(end, step);
+    }
+    for uses in measurements.into_values() {
+        if uses.len() > 1 && uses.iter().any(|(_, s)| matches!(s, Step::CachedLength)) {
+            steps.extend(uses);
+        }
     }
     steps
 }

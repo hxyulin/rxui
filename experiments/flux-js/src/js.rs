@@ -820,6 +820,13 @@ impl<'a, 'p> Emitter<'a, 'p> {
         if !locals.is_empty() {
             writeln!(js, "let {};", locals.join(",")).unwrap();
         }
+        if self
+            .fused
+            .values()
+            .any(|s| matches!(s, crate::fusion::Step::CachedLength))
+        {
+            js.push_str("const textCache={};\n");
+        }
         flow::emit(js, &chunks, start);
         js.push_str("}\n");
         Ok(())

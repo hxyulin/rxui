@@ -639,23 +639,61 @@ Ordinary imports and automatic partitioning never enable them implicitly.
 | `#[flux_field(...)]` | The named field must have the expected Rust type before it can change. |
 | `#[flux_replace(...)]` | Each replacement must match the original inherent method signature, including the receiver, safety and bounds. Parameter bindings can differ. |
 | `#[flux_pattern(...)]`, `#[flux_omit_import(...)]` | Each selected method must contain exactly one occurrence of the specified pattern or top-level import. |
+| `flux_storage!` | Check the private storage module and the bodies of its methods before deriving a safe representation. |
+| `flux_unicode!` | Generate identifier and emoji predicates from the pinned Unicode data. |
+
+### Inferring private storage
 
 The Ropey sidecar selects 191 inherent methods and 12 trait implementations.
 It keeps upstream tree balancing, edits, range removal, slices and chunk
-traversal. It replaces 21 methods, including the private uninitialized
-child arrays and inline text buffer operations, character insertion and
-bulk construction. A vector holds the builder stack. Scalar Rust helpers
-implement the LF-only index calculations. The supported surface excludes
-I/O, line iterators and the alternate newline features.
+traversal. Two declarations replace 19 hand-written method bodies.
+
+```rust
+flux_storage!("tree/node_children.rs", inner, NodeChildrenInternal);
+flux_storage!("tree/node_text.rs", inner, NodeSmallString);
+```
+
+[Storage inference](src/storage.rs) recognizes fixed arrays of
+`MaybeUninit<T>` that share a count of initialized entries. It checks how
+each column is initialized, exposed, shifted, cloned and dropped. The
+result uses one vector per column. [UTF-8 inference](src/storage/utf8.rs)
+recognizes a byte buffer that starts empty, takes bytes from strings and
+checks character boundaries before editing. It can then use a Rust
+`String`. Both paths emit ordinary safe Rust for Flux to check and compile.
+
+Recognition is deliberately narrow. It matches the syntax of operations
+in an explicitly selected module. Different field and method names work.
+An unknown access, escaping byte buffer or missing guard fails the build.
+This does not infer arbitrary pointer aliases, hash tables or allocation
+layouts. Standard collections still use the library adapter below.
+
+Ropey still needs the source selection, a vector for the builder stack,
+LF-only index helpers and two explicit method replacements. Those handle
+character insertion and bounded slices for bulk construction. I/O, line
+iterators and the alternate newline features are outside this selection.
+
+### Compiling the Rust lexer
+
+For [the lexer](sidecars/lexer.rs), import `lexer` from `partition.mjs` and
+pass `[lexer]` or `[ropey, lexer]` to `compileModule`. Use the Cargo dependency
+`rustc_lexer = { package = "ra-ap-rustc_lexer", version = "=0.186.0" }`.
+The build checks the lexer's resolved edges to `unicode-ident` 1.0.27
+and `unicode-properties` 0.1.5 with the emoji feature. It generates Unicode
+tables at build time so the browser's Unicode version cannot change token
+boundaries. The upstream token rules run on a borrowed string window.
+Seven cursor methods adapt iteration and UTF-8 position tracking.
+
+### Checking dependency updates
 
 Signature checks detect source drift. They cannot establish semantic
-equivalence. Run [the differential test](ropey.mjs) from this directory
-with Ropey 1.6.1 and serde_json available in the Cargo cache. It exercises
-one Rust caller with stock Ropey and again in Node with WebAssembly disabled.
-Check the expanded source to locate diagnostics or review a version change.
+equivalence. Run the [Ropey](ropey.mjs) and [lexer](lexer.mjs) comparisons
+from this directory with the pinned dependencies and serde_json in the
+Cargo cache. Each compares native Rust against Node with WebAssembly
+disabled. Check the expanded source to investigate diagnostics.
 
 ```sh
 node ropey.mjs
+node lexer.mjs
 cargo run --release --locked -- --expand-sidecar /path/to/ropey/src/lib.rs sidecars/ropey.rs
 ```
 

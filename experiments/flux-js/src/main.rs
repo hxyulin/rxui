@@ -8,7 +8,9 @@ mod native;
 mod sidecar;
 mod source;
 mod stdlib;
+mod storage;
 mod types;
+mod unicode;
 
 #[cfg(test)]
 mod survey;

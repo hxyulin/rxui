@@ -73,3 +73,25 @@ test("a sidecar is scoped to a locked registry package and exact features", () =
     assert.throws(() => sidecarImports(input, [{ ...spec, version: "2" }]), /Missing locked/);
     assert.equal(importGraph(input)["/app/facade/src/lib.rs"].alias, undefined);
 });
+
+test("generated data follows the selected package's own dependency edge", () => {
+    const input = graph();
+    for (const pkg of input.packages.filter(p => p.name === "model" || p.name === "facade"))
+        pkg.source = "registry+https://github.com/rust-lang/crates.io-index";
+    for (const node of input.resolve.nodes) node.features = [];
+    const dep = { name: "model", version: "1", features: [] };
+    const spec = {
+        name: "facade",
+        version: undefined,
+        features: [],
+        path: "/adapters/facade.rs",
+        dependencies: [dep],
+    };
+    const [, edges] = sidecarImports(input, [spec]);
+    assert(!("/app/model@1/src/lib.rs" in JSON.parse(edges)));
+    dep.version = "2";
+    assert.throws(() => sidecarImports(input, [spec]), /Missing locked/);
+    dep.version = "1";
+    input.resolve.nodes.find(n => n.id === "model@1").features = ["different"];
+    assert.throws(() => sidecarImports(input, [spec]), /Unexpected features/);
+});

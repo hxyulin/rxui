@@ -13,11 +13,23 @@ function bounds(message) {
 }
 
 // Mutable places.
+// Share accessors across mutable borrows. Tuple writes still replace
+// the tuple so that existing copies keep their old contents.
+class FieldRef {
+    constructor(object, key) { this.object = object; this.key = key; }
+    get value() { return this.object[this.key]; }
+    set value(x) { this.object[this.key] = x; }
+}
 function cell(o, k) {
-    return { get value() { return o[k]; }, set value(x) { o[k] = x; } };
+    return new FieldRef(o, k);
+}
+class TupleRef {
+    constructor(place, i) { this.place = place; this.i = i; }
+    get value() { return this.place.value[this.i]; }
+    set value(x) { this.place.value = this.place.value.with(this.i, x); }
 }
 function part(place, i) {
-    return { get value() { return place.value[i]; }, set value(x) { place.value = place.value.with(i, x); } };
+    return new TupleRef(place, i);
 }
 function replace(place, x) {
     const old = place.value;
@@ -144,6 +156,7 @@ function firstByte(s) {
     return c === undefined ? null : c < 128 ? c : c < 2048 ? 192 | c >> 6 : c < 65536 ? 224 | c >> 12 : 240 | c >> 18;
 }
 function charCount(s) {
+    if (s.length >= 32 && !/[\ud800-\udbff]/.test(s)) return s.length;
     let count = 0;
     for (let i = 0; i < s.length; ++count) i += s.codePointAt(i) > 65535 ? 2 : 1;
     return count;
@@ -189,6 +202,21 @@ function byteLength(s) {
         i += c > 65535 ? 2 : 1;
     }
     return n;
+}
+// This last-value cache lives for one function invocation. Equality of
+// UTF-8 and UTF-16 lengths implies every scalar is ASCII.
+function cachedLength(s, cache) {
+    if (cache.text !== s) {
+        cache.text = s;
+        cache.bytes = byteLength(s);
+    }
+    return cache.bytes;
+}
+function cachedSlice(s, range, cache) {
+    const {start, end} = range;
+    if (cache.text === s && cache.bytes === s.length && start <= end && end <= s.length)
+        return s.slice(start, end);
+    return sliceText(s, start, end);
 }
 // A retained cursor can stop in the middle of a scalar at either end.
 // Buffer just the remaining bytes of those two scalars, in UTF-8 order.
@@ -312,6 +340,14 @@ function splitInclusive(s, p) {
             return s.slice(j, end);
         },
     };
+}
+function splitCount(s, separator) {
+    let i = 0, n = 1;
+    while ((i = s.indexOf(separator, i)) !== -1) {
+        i += separator.length;
+        ++n;
+    }
+    return n;
 }
 function splitText(s, p) {
     return p ? s.split(p) : ["", ...s, ""];

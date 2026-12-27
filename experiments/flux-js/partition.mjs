@@ -16,7 +16,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 const target = "wasm32-unknown-unknown";
 const cargo = () => process.env.RXUI_CARGO ?? "cargo";
 
-function metadata(root, manifest, args, locked) {
+function featureArgs(args) {
     const flags = [];
     for (let i = 0; i < args.length; i++) {
         const arg = args[i];
@@ -24,6 +24,10 @@ function metadata(root, manifest, args, locked) {
         else if (["--all-features", "--no-default-features"].includes(arg) || arg.startsWith("--features="))
             flags.push(arg);
     }
+    return flags;
+}
+
+function metadata(root, manifest, args, locked) {
     const result = execFileSync(
         cargo(),
         [
@@ -34,7 +38,7 @@ function metadata(root, manifest, args, locked) {
             "--manifest-path",
             manifest,
             locked ? "--locked" : "--offline",
-            ...flags,
+            ...featureArgs(args),
         ],
         { cwd: root, maxBuffer: 64 * 1024 * 1024 },
     );
@@ -63,6 +67,17 @@ export function importGraph({ packages, resolve }, approved = new Set()) {
     return graph;
 }
 
+export const lexer = {
+    name: "ra-ap-rustc_lexer",
+    version: "0.186.0",
+    features: [],
+    path: join(import.meta.dirname, "sidecars/lexer.rs"),
+    dependencies: [
+        { name: "unicode-ident", version: "1.0.27", features: [] },
+        { name: "unicode-properties", version: "0.1.5", features: ["emoji"] },
+    ],
+};
+
 export const ropey = {
     name: "ropey",
     version: "1.6.1",
@@ -77,18 +92,27 @@ export function sidecarImports(graph, adapters) {
     const files = Object.create(null),
         features = Object.create(null);
     const nodes = new Map(graph.resolve.nodes.map(n => [n.id, n]));
-    for (const adapter of adapters) {
+    function lockedPackage(adapter, parent) {
         const pkg = graph.packages.find(
             p =>
                 p.name === adapter.name &&
                 p.version === adapter.version &&
                 p.source === "registry+https://github.com/rust-lang/crates.io-index" &&
-                nodes.has(p.id),
+                nodes.has(p.id) &&
+                (!parent ||
+                    parent.deps.some(edge => edge.pkg === p.id && edge.dep_kinds.some(k => k.kind === null))),
         );
         if (!pkg) throw new Error("Missing locked crates.io package " + adapter.name + "@" + adapter.version);
         const flags = nodes.get(pkg.id).features.toSorted();
         if (JSON.stringify(flags) !== JSON.stringify(adapter.features.toSorted()))
             throw new Error("Unexpected features for " + pkg.name + ": " + flags.join(", "));
+        return pkg;
+    }
+    for (const adapter of adapters) {
+        const pkg = lockedPackage(adapter);
+        // Generated tables must agree with the dependency used by this
+        // package, even if a second version is present in the workspace.
+        for (const dependency of adapter.dependencies ?? []) lockedPackage(dependency, nodes.get(pkg.id));
         if (approved.has(pkg.id)) throw new Error("Duplicate sidecar for " + pkg.name);
         approved.add(pkg.id);
         const root = pkg.targets.find(t => t.kind.includes("lib") || t.kind.includes("rlib"))?.src_path;
@@ -116,7 +140,7 @@ export function cargoImports(manifest, args = [], adapters = []) {
         return [];
     }
     const graph = metadata(dirname(manifest), resolve(manifest), args, true);
-    if (adapters.length) return sidecarImports(graph, adapters);
+    if (adapters.length || featureArgs(args).length) return sidecarImports(graph, adapters);
     return ["--imports", JSON.stringify(importGraph(graph))];
 }
 

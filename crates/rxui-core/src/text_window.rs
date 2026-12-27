@@ -243,6 +243,24 @@ impl TextProjection {
         !self.breaks.is_empty()
     }
 
+    /// Render the mounted text with an LF at each continuation.
+    ///
+    /// The callback reads ranges relative to the start of the mounted
+    /// source. This lets an editor read its backing store once and reuse
+    /// the offsets already computed by [TextWindow::project_into].
+    pub fn display_text(&self, mut fragment: impl FnMut(Range<usize>) -> String) -> String {
+        let mut start = 0;
+        let mut text = String::new();
+        for &(source, _) in &self.breaks {
+            let end = source - self.source.start;
+            text.push_str(&fragment(start..end));
+            text.push('\n');
+            start = end;
+        }
+        text.push_str(&fragment(start..self.source.len()));
+        text
+    }
+
     /// Map a document offset to the window, clipping at either edge.
     /// A caret exactly on a continuation goes to the start of the next row.
     pub fn local(&self, document: usize) -> usize {
@@ -284,6 +302,21 @@ impl TextProjection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn render_continuations_from_a_single_mounted_slice() {
+        let mut view = TextWindow::new(3);
+        view.reset([3, 20, 1, 7]);
+        view.scroll(8, 4);
+        view.fit();
+        let text = "abc\n01234567890123456789\nz\nabcdefg";
+        let map = view.projection(|line, col| [0, 4, 25, 27, 34][line] + col);
+        let mounted = &text[map.source()];
+        assert_eq!(
+            map.display_text(|r| mounted[r].to_owned()),
+            "901\n234\n567\n89\nz\nabc\ndef\ng"
+        );
+    }
 
     #[test]
     fn unwrapped_load_discards_old_breaks_and_resets_the_viewport() {
