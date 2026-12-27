@@ -197,6 +197,13 @@ async function check(name, page) {
             el => getComputedStyle(el, "::before").maskImage,
         );
         assert.equal(decodeURIComponent(downloadIcon).split("<path ").length - 1, 3);
+        // Autofill and assistive input can arrive without a preceding beforeinput.
+        await body.evaluate(el => {
+            el.value = "initial";
+            el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        });
+        await text("1 line · 1 word").waitFor();
+        assert.equal(await body.evaluate(el => typeof el.before), "function");
         await body.fill("One two");
         await body.press("Enter");
         await body.pressSequentially("Three");

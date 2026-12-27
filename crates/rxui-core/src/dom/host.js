@@ -162,12 +162,12 @@ export function mount(id, dispatch) {
         }
     });
     const remember = el => {
-        el.before = el.value === el.model ? [el.selectionStart, el.selectionEnd] : null;
+        el.rxSelection = el.value === el.model ? [el.selectionStart, el.selectionEnd] : null;
     };
     const commit = (el, event) => {
         if (!el.rxId || el.model === undefined) return;
-        const selected = el.before;
-        el.before = null;
+        const selected = el.rxSelection;
+        el.rxSelection = null;
         const value = el.value;
         if (value === el.model) return;
         if (!el.hasAttribute("data-edit")) return send(el, "input", value);
