@@ -55,8 +55,37 @@ desktop and in the browser. The browser supplies selection, undo, redo and compo
 Open a local UTF-8 text file or type in the empty document. **Save copy** downloads the current
 text in the browser and asks for a destination on desktop. Line endings become LF. **Edited** means
 the text differs from the original. The editor asks before replacing edits with an opened file.
-Closing the page loses unsaved edits. The binding sends the text of the whole document to Rust
-on each edit, so this example is intended for small files.
+Closing the page loses unsaved edits.
+
+### Incremental edits
+
+In WebDom, `ui.text_input(&value)` and `ui.text_area(&value)` send a range and its replacement to
+Rust for a directly bound `Value<String>`. RXUI updates the string in place and leaves the
+browser's selection and history alone. Composition commits once. Programmatic changes still
+refresh the field. An `on_propose` listener receives the complete proposed string so it can
+reject or transform it as before.
+
+A small transfer does not guarantee constant work. The browser still owns a complete text
+control. RXUI can compare the previous and current text for uncertain edits such as history.
+Editing a Rust string can move its suffix. Scratchpad also recomputes word and line counts.
+
+For a rope or a custom history engine, keep a `dom::TextArea` handle in the view. Supply a
+snapshot reader and an edit callback when building the element.
+
+```rust,ignore
+self.area.show(
+    ui,
+    |view| view.document.to_string(),
+    |view, edit, _| view.document.replace_utf16(edit.range, &edit.text),
+).accessibility_label("Document").fill();
+```
+
+Here `replace_utf16` is an application method. The range counts UTF-16 code units in the
+previous LF-normalized document. Return `true` after applying the exact replacement.
+Return `false` to restore the field from the reader. The reader otherwise runs only when the
+element mounts. Mirror application changes with `area.replace(range, inserted)` and use
+`area.reset(&snapshot)` after a file load or if replacement returns false. Neither method
+emits another input event. Use `area.element()` to connect selection and keyboard handlers.
 
 ### Try the examples
 
@@ -94,11 +123,11 @@ This lets the linker leave out unused code. A page that uses no icon setters can
 
 | Page | Standard Brotli | Optimized raw | Optimized gzip | Optimized Brotli |
 | --- | ---: | ---: | ---: | ---: |
-| Counter | 41.6 | 102.1 | 44.2 | 38.1 |
-| Sign-up form | 58.7 | 155.2 | 64.2 | 55.1 |
-| Scratchpad editor | 59.3 | 149.3 | 64.0 | 55.2 |
-| Task list | 70.3 | 179.0 | 78.0 | 66.6 |
-| Signal monitor with 100,000 rows | 99.4 | 264.6 | 113.9 | 95.2 |
+| Counter | 42.4 | 103.7 | 44.8 | 38.7 |
+| Sign-up form | 61.0 | 160.5 | 66.5 | 56.9 |
+| Scratchpad editor | 61.5 | 154.7 | 66.3 | 57.1 |
+| Task list | 72.5 | 184.2 | 80.1 | 68.5 |
+| Signal monitor with 100,000 rows | 100.4 | 266.5 | 114.6 | 96.0 |
 
 Measured with Rust 1.100.1, wasm-bindgen 0.2.130, Binaryen 133, Bun 1.5.0 and Node 26.15.1.
 Use the same commands without and with `--optimize` to compare builds.

@@ -353,7 +353,7 @@ pub struct Derived<T> {
     value: Value<T>,
     slot: Rc<DeriveSlot>,
 }
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, all(target_arch = "wasm32", feature = "dom")))]
 impl<T> Value<T> {
     pub(crate) fn changes(&self) -> u32 {
         self.0.follow.changes()

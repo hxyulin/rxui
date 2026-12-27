@@ -564,18 +564,26 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// A text in several lines that can be edited, like [`Self::text_input`]. Long lines wrap.
     ///
     /// It grows with its text, see [`Element::max_lines`]. Enter breaks the line, and Tab goes to the
-    /// next element. The text is one `String` that each edit copies, which suits up to about 1 MB.
+    /// next element. The canvas and desktop hosts copy the string on each edit. WebDom edits a
+    /// directly bound value in place. A proposal listener always receives the whole string.
     #[track_caller]
     pub fn text_area(
         &mut self,
         text: impl Into<Binding<String>>,
     ) -> Element<'_, Self, kinds::TextArea> {
-        let (text, mut spec) = text.into().input();
+        let (text, spec) = text.into().input();
+        self.area_element(text.0, spec)
+    }
+    pub(crate) fn area_element(
+        &mut self,
+        text: TextSource,
+        mut spec: InputSpec,
+    ) -> Element<'_, Self, kinds::TextArea> {
         spec.area = Some(AreaSpec {
             lines: [3, u32::MAX],
             submits_with_enter: false,
         });
-        add_text(self, Kind::Input, text.0);
+        add_text(self, Kind::Input, text);
         let node = self.rec.last();
         node.own = Some(Box::new(OwnSpec::Input(spec)));
         // One line is in the middle of the height. Several need room above and below.
@@ -1541,6 +1549,10 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::$kind> {
     /// [`Cx::on_change`] with the value.
     pub fn on_propose(mut self, f: impl Fn(&mut V, String, &mut Cx<'_, V>) + 'static) -> Self {
         let entity = self.ui.entity.clone();
+        #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+        {
+            self.spec().dom = None;
+        }
         self.spec().propose = Some(Rc::new(move |text| {
             entity.update_for(None, |view, cx| f(view, text, cx));
         }));

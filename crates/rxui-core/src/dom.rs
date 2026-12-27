@@ -2,6 +2,9 @@
 //!
 //! The DOM host is experimental. See `docs/web.md` for the supported subset.
 mod css;
+mod editor;
+pub(crate) use editor::{Editor, string_editor};
+pub use editor::{TextArea, TextEdit};
 pub(crate) mod rows;
 use crate::{
     Checked, Entity, Role, Theme, Value, View,
@@ -26,7 +29,7 @@ use std::{
 };
 use wasm_bindgen::prelude::*;
 
-type Dispatch = dyn Fn(u32, String, String, f64) -> bool;
+type Dispatch = dyn Fn(u32, String, String, f64, u32) -> bool;
 
 #[wasm_bindgen(module = "/src/dom/host.js")]
 extern "C" {
@@ -98,9 +101,9 @@ impl<'a> WebDom<'a> {
             theme: self.theme,
         });
         let host = page.clone();
-        let dispatch = Closure::new(move |id, action: String, data: String, n: f64| {
+        let dispatch = Closure::new(move |id, action: String, data: String, n: f64, end| {
             crate::refs::in_window(host.queue, host.queue, || {
-                host.dispatch(id, &action, data, n)
+                host.dispatch(id, &action, data, n, end)
             })
         });
         let root = mount(self.id, &dispatch)?;
@@ -403,7 +406,7 @@ impl Page {
             wake();
         }
     }
-    fn dispatch(&self, id: u32, action: &str, data: String, n: f64) -> bool {
+    fn dispatch(&self, id: u32, action: &str, data: String, n: f64, end: u32) -> bool {
         if action == "resize" {
             let mut size = self.around.size.now();
             size[id as usize] = n as f32;
@@ -443,6 +446,19 @@ impl Page {
                     && n.is_finite()
                 {
                     change(n)
+                }
+            }
+            "edit" => {
+                if let Some(OwnSpec::Input(spec)) = item.node.own.as_deref()
+                    && let Some(editor) = &spec.dom
+                {
+                    editor.edit(
+                        &item.el,
+                        TextEdit {
+                            range: n as usize..end as usize,
+                            text: data,
+                        },
+                    );
                 }
             }
             "input" => {
@@ -529,7 +545,7 @@ impl Item {
         };
         follow::run(me, Follower::NOBODY, Track::Fresh, run).0
     }
-    fn init(&self) {
+    fn init(self: &Rc<Self>) {
         let el = &self.el;
         if self.node.kind == Kind::List {
             set(el, "role", "list");
@@ -556,7 +572,10 @@ impl Item {
             if spec.is_password {
                 set(el, "type", "password");
             }
-            if spec.is_read_only() {
+            if let Some(editor) = &spec.dom {
+                editor.mount(self);
+                set(el, "data-edit", "");
+            } else if spec.is_read_only() {
                 set(el, "readonly", "");
             }
         }
@@ -596,7 +615,14 @@ impl Item {
             let mut style = self.node.style;
             let mut out = Out::default();
             let mut bound = false;
-            for (i, (bind, _, _)) in self.node.binds.iter().enumerate() {
+            for (i, (bind, _, target)) in self.node.binds.iter().enumerate() {
+                if matches!(target, crate::record::Target::Text)
+                    && let Some(OwnSpec::Input(spec)) = self.node.own.as_deref()
+                    && let Some(editor) = &spec.dom
+                {
+                    editor.sync(&self.el);
+                    continue;
+                }
                 out.clear();
                 let setting = match bind {
                     Bound::View(run) => run.run(&mut out),

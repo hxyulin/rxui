@@ -7,7 +7,7 @@ export function wake() {
     pending = true;
     queueMicrotask(() => {
         pending = false;
-        for (const page of pages) page.dispatch(0, "flush", "", 0);
+        for (const page of pages) page.dispatch(0, "flush", "", 0, 0);
     });
 }
 
@@ -99,7 +99,7 @@ export function mount(id, dispatch) {
         root.addEventListener(type, handler, { capture, signal: controller.signal });
     pages.add(page);
     root.page = page;
-    const send = (el, action, data = "") => dispatch(el.rxId, action, data, 0);
+    const send = (el, action, data = "") => page.dispatch(el.rxId, action, data, 0, 0);
     listen("click", e => {
         const el = e.target.closest("[data-click]");
         if (el?.box && el.box !== e.target) return;
@@ -121,8 +121,8 @@ export function mount(id, dispatch) {
         for (const { target } of entries) {
             if (!target.isConnected) continue;
             if (target === root) {
-                dispatch(0, "resize", "", width(root));
-                dispatch(1, "resize", "", height(root));
+                dispatch(0, "resize", "", width(root), 0);
+                dispatch(1, "resize", "", height(root), 0);
             } else if (target.space) send(target, "scroll");
         }
     });
@@ -161,24 +161,50 @@ export function mount(id, dispatch) {
             button.click();
         }
     });
+    const remember = el => {
+        el.before = el.value === el.model ? [el.selectionStart, el.selectionEnd] : null;
+    };
+    const commit = (el, event) => {
+        if (!el.rxId || el.model === undefined) return;
+        const selected = el.before;
+        el.before = null;
+        const value = el.value;
+        if (value === el.model) return;
+        if (!el.hasAttribute("data-edit")) return send(el, "input", value);
+        const [start, end] = changedRange(el.model, value, selected, el.selectionStart, event);
+        const inserted = value.slice(start, end + value.length - el.model.length);
+        // Scripted selections can split a pair. Keep the DOM and Rust on the same scalars.
+        if (inserted.isWellFormed && !inserted.isWellFormed()) {
+            text(el, el.model);
+            return;
+        }
+        // A rejected edit or a synchronous application write can immediately overwrite this.
+        el.model = value;
+        page.dispatch(el.rxId, "edit", inserted, start, end);
+    };
+    listen("beforeinput", e => {
+        if (!e.target.composing && !e.isComposing) remember(e.target);
+    });
     listen("compositionstart", e => {
+        remember(e.target);
         e.target.composing = true;
     });
     listen("compositionend", e => {
         const el = e.target;
         el.composing = false;
-        if (el.rxId && el.value !== el.model) send(el, "input", el.value);
+        if (el.resync) {
+            el.resync = false;
+            text(el, el.model);
+        } else commit(el);
     });
     listen("change", e => {
         if (e.target.dataset.rx === "range") send(e.target, "change");
     });
     listen("input", e => {
         if (e.target.dataset.rx === "range")
-            return dispatch(e.target.rxId, "range", "", e.target.valueAsNumber);
+            return dispatch(e.target.rxId, "range", "", e.target.valueAsNumber, 0);
         const el = e.target;
-        if (el.rxId && !el.composing && !e.isComposing && el.value !== el.model) {
-            send(el, "input", el.value);
-        }
+        if (!el.composing && !e.isComposing) commit(el, e);
     });
     return root;
 }
@@ -233,10 +259,62 @@ export function set(el, name, value) {
     if (el.box && name.startsWith("aria-")) el = el.box;
     if (el.getAttribute(name) !== value) el.setAttribute(name, value);
 }
+// Prefer the user's actual selection, even between repeated characters. A browser may
+// replace a different range for deletion, autocorrect, drag-and-drop or history.
+function changedRange(old, value, selected, caret, event) {
+    const delta = value.length - old.length;
+    const fits = (a, b) =>
+        a >= 0 &&
+        b <= old.length &&
+        b + delta >= a &&
+        value.startsWith(old.slice(0, a)) &&
+        value.endsWith(old.slice(b));
+    let [start, end] = selected ?? [-1, -1];
+    // The usual typing path needs only the selected span and the committed characters.
+    const typed =
+        event?.isTrusted &&
+        event.inputType === "insertText" &&
+        event.data != null &&
+        start >= 0 &&
+        end + delta === caret &&
+        caret === start + event.data.length &&
+        value.slice(start, caret) === event.data;
+    if (!typed && !fits(start, end)) {
+        if (delta < 0 && fits(caret, caret - delta)) {
+            start = caret;
+            end = caret - delta;
+        } else {
+            start = 0;
+            end = old.length;
+            while (start < Math.min(end, value.length) && old[start] === value[start]) start++;
+            while (end > start && end + delta > start && old[end - 1] === value[end + delta - 1]) end--;
+        }
+    }
+    // Two different scalars can share either half of a surrogate pair.
+    const low = i => (old.charCodeAt(i) & 0xfc00) === 0xdc00;
+    if (low(start)) start--;
+    if (low(end)) end++;
+    return [start, end];
+}
+export function replace(el, start, end, inserted) {
+    if (
+        el.composing ||
+        el.model !== el.value ||
+        start > end ||
+        end > el.model.length ||
+        (el.model.charCodeAt(start) & 0xfc00) === 0xdc00 ||
+        (el.model.charCodeAt(end) & 0xfc00) === 0xdc00
+    )
+        return false;
+    el.setRangeText(inserted, start, end, "preserve");
+    el.model = el.value;
+    return true;
+}
 export function text(el, value) {
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
         el.model = value;
-        if (!el.composing && el.value !== value) {
+        if (el.composing) el.resync = true;
+        else if (el.value !== value) {
             const pos = el.selectionStart;
             const shift = value.length - el.value.length;
             el.value = value;

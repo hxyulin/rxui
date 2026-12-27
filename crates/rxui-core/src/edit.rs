@@ -55,6 +55,8 @@ type Run<T> = Rc<dyn Fn(&T)>;
 pub struct InputSpec {
     /// Writes the value that the input shows.
     pub(crate) write: Option<Run<str>>,
+    #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+    pub(crate) dom: Option<Rc<dyn crate::dom::Editor>>,
     /// Gets each edit instead.
     pub(crate) propose: Option<Rc<dyn Fn(String)>>,
     pub(crate) placeholder: String,

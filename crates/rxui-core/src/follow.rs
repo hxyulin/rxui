@@ -295,7 +295,7 @@ pub(crate) struct Follow {
     #[cfg(debug_assertions)]
     is_loose: Cell<bool>,
     /// How often it changed.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, all(target_arch = "wasm32", feature = "dom")))]
     changes: Cell<u32>,
     #[cfg_attr(not(feature = "devtools"), allow(dead_code, reason = "it is empty"))]
     pub info: trace::Info,
@@ -310,12 +310,12 @@ impl Follow {
             rest: Cell::new(None),
             #[cfg(debug_assertions)]
             is_loose: Cell::new(false),
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, all(target_arch = "wasm32", feature = "dom")))]
             changes: Cell::new(0),
             info: trace::Info::new(Site::here()),
         }
     }
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, all(target_arch = "wasm32", feature = "dom")))]
     pub fn changes(&self) -> u32 {
         self.changes.get()
     }
@@ -448,7 +448,7 @@ impl Follow {
     pub fn changed_at(&self, site: Site) -> trace::Why {
         let why = trace::changed(self.id, &self.info, site);
         touch();
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, all(target_arch = "wasm32", feature = "dom")))]
         self.changes.set(self.changes.get().wrapping_add(1));
         #[cfg(debug_assertions)]
         if self.is_loose.take() {

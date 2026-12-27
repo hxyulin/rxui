@@ -66,6 +66,76 @@ ${check ? 'window.start=start; window.demo=start("app");' : ""}
     );
 }
 
+async function incremental(page, body, button, file) {
+    const prefix = ("青𠮷 e\u0301".repeat(30) + "\n").repeat(500);
+    const initial = prefix + "🌏aaa" + prefix;
+    await file("large.txt", initial);
+    await button("Discard and open").click();
+    await page.getByText("large.txt", { exact: true }).waitFor();
+    await body.focus();
+    await body.evaluate((el, offset) => {
+        // Observe both directions at the Wasm boundary. ASCII arguments bypass TextEncoder.
+        const host = el.closest(".rx-root").page;
+        const send = host.dispatch;
+        const decode = TextDecoder.prototype.decode;
+        window.edits = [];
+        window.largest = 0;
+        host.dispatch = (id, action, value, start, end) => {
+            if (id === el.rxId) edits.push([action, value, start, end]);
+            return send(id, action, value, start, end);
+        };
+        TextDecoder.prototype.decode = function (bytes, ...args) {
+            largest = Math.max(largest, bytes?.byteLength ?? 0);
+            return decode.call(this, bytes, ...args);
+        };
+        el.setSelectionRange(offset, offset + 2);
+    }, prefix.length);
+    await page.keyboard.insertText("🌍");
+    await body.press("ArrowRight");
+    await body.press("a");
+    await body.press("Backspace");
+    const at = prefix.length;
+    assert.deepEqual(await page.evaluate(() => edits), [
+        ["edit", "🌍", at, at + 2],
+        ["edit", "a", at + 3, at + 3],
+        ["edit", "", at + 3, at + 4],
+    ]);
+    await body.evaluate((el, offset) => {
+        const input = () => el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        // No beforeinput, a common high surrogate, then a common low surrogate.
+        el.setRangeText("🌎", offset, offset + 2);
+        input();
+        el.setRangeText("𐌎", offset, offset + 2);
+        input();
+        el.setSelectionRange(offset, offset + 2);
+        el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        el.setRangeText("zh", offset, offset + 2);
+        input();
+        el.setRangeText("中", offset, offset + 2);
+        el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+        input();
+    }, at);
+    assert.deepEqual(await page.evaluate(() => edits.slice(3)), [
+        ["edit", "🌎", at, at + 2],
+        ["edit", "𐌎", at, at + 2],
+        ["edit", "中", at, at + 2],
+    ]);
+    // Drive Chromium's composition machinery, including replacement of the marked text.
+    await body.evaluate((el, pos) => el.setSelectionRange(pos, pos + 1), at);
+    const ime = await page.context().newCDPSession(page);
+    await ime.send("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
+    assert.equal(await page.evaluate(() => edits.length), 6);
+    await ime.send("Input.insertText", { text: "你" });
+    await ime.detach();
+    assert.deepEqual(await page.evaluate(() => edits.slice(6)), [["edit", "你", at, at + 1]]);
+    assert((await page.evaluate(() => largest)) < 1024, "Rust sent the document back during an edit");
+    const saved = page.waitForEvent("download");
+    await button("Save copy").click();
+    const download = await saved;
+    assert.equal(readFileSync(await download.path(), "utf8") === prefix + "你aaa" + prefix, true);
+    await download.delete();
+}
+
 async function capture(name, page) {
     if (!pictures) return;
     await page.screenshot({
@@ -157,6 +227,7 @@ async function check(name, page) {
         assert.equal(copy.suggestedFilename(), "雪.txt");
         assert.equal(readFileSync(await copy.path(), "utf8"), "a\n\nHello 🌏\n");
         await copy.delete();
+        await incremental(page, body, button, file);
         await page.setViewportSize({ width: 320, height: 420 });
         assert(
             await body.evaluate(

@@ -143,6 +143,10 @@ impl Binding<String> {
     pub(crate) fn input(self) -> (Text, InputSpec) {
         let mut spec = InputSpec::default();
         if let Source::Value(value) = &self.source {
+            #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+            if self.propose.is_none() {
+                spec.dom = Some(crate::dom::string_editor(value.clone()));
+            }
             let value = value.clone();
             spec.write = Some(Rc::new(move |text| value.set(text.to_owned())));
         }
