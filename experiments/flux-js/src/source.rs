@@ -1,5 +1,6 @@
 //! Prepare a browser application for Flux. Select the DOM items before
 //! resolving modules, so native-only dependencies need not be available.
+use crate::link::{self, Linker};
 use flux_syntax::ast::{AstNode, Attr, Item, MacroExpr};
 use std::{
     fs,
@@ -62,6 +63,9 @@ fn attribute(a: Attr<'_>) -> Result<Option<Meta>, String> {
         .trim_end_matches(']')
         .trim();
     let name = raw.split(|c: char| !c.is_alphanumeric() && c != '_').next();
+    if name == Some("cfg_attr") {
+        return Err("conditional module attributes need explicit configuration".into());
+    }
     if !matches!(name, Some("cfg" | "test" | "path")) {
         return Ok(None);
     }
@@ -69,11 +73,32 @@ fn attribute(a: Attr<'_>) -> Result<Option<Meta>, String> {
         .map(Some)
         .map_err(|e| format!("invalid attribute {raw}: {e}"))
 }
-fn cfg(meta: &Meta) -> Result<bool, String> {
+fn cfg(meta: &Meta, strict: bool) -> Result<bool, String> {
     let Meta::List(list) = meta else {
         return Err("expected cfg(predicate)".into());
     };
-    enabled(&list.parse_args().map_err(|e| e.to_string())?)
+    let predicate: Meta = list.parse_args().map_err(|e| e.to_string())?;
+    if strict && !matches!(&predicate,Meta::Path(name) if name.is_ident("test")) {
+        return Err("conditional compilation needs explicit configuration".into());
+    }
+    enabled(&predicate)
+}
+
+pub(crate) fn enabled_item<'a>(
+    attrs: impl Iterator<Item = Attr<'a>>,
+    strict: bool,
+) -> Result<bool, String> {
+    for attr in attrs {
+        if let Some(meta) = attribute(attr)? {
+            if meta.path().is_ident("path") {
+                return Err("cannot follow a redirected Cargo import".into());
+            }
+            if meta.path().is_ident("test") || !cfg(&meta, strict)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 struct File {
@@ -94,34 +119,65 @@ impl File {
 #[derive(Default)]
 pub struct Sources {
     pub text: String,
+    linker: Linker,
     pub view: bool,
     offsets: Vec<(usize, Rc<File>, usize)>,
 }
 impl Sources {
     pub fn prepare(input: &str, path: &Path) -> Result<Self, String> {
-        Self::load(input, path, true)
+        Self::load(input, path, true, Linker::default())
     }
 
     pub fn module(input: &str, path: &Path) -> Result<Self, String> {
-        Self::load(input, path, false)
+        Self::load(input, path, false, Linker::default())
     }
 
-    fn load(input: &str, path: &Path, view: bool) -> Result<Self, String> {
+    pub fn linked(
+        input: &str,
+        path: &Path,
+        graph: &link::Graph,
+        strict: bool,
+    ) -> Result<Self, String> {
+        Self::load(
+            input,
+            path,
+            false,
+            Linker {
+                graph: graph.clone(),
+                strict,
+                ..Linker::default()
+            },
+        )
+    }
+
+    pub fn linked_files(&self) -> &[PathBuf] {
+        &self.linker.files
+    }
+
+    fn load(input: &str, path: &Path, view: bool, linker: Linker) -> Result<Self, String> {
         let mut out = Self {
             view,
+            linker,
             ..Self::default()
         };
         let file = Rc::new(File {
             path: path.into(),
             input: input.into(),
         });
-        out.expand(
-            &file,
-            0,
-            input.len(),
-            path.parent().unwrap_or(Path::new(".")),
-            0,
-        )?;
+        out.expand(&file, 0, input.len(), &out.linker.module_dir(path), 0)?;
+        // Imported files can themselves refer to other workspace libraries.
+        // One module per source path preserves type and function identity.
+        let mut i = 0;
+        while let Some(path) = out.linker.files.get(i).cloned() {
+            let input =
+                fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let dir = out.linker.module_dir(&path);
+            let file = Rc::new(File { path, input });
+            out.text.push_str(&format!("\nmod __flux_dep{i}{{\n"));
+            out.expand(&file, 0, file.input.len(), &dir, 1)?;
+            out.text.push_str("\n}\n");
+            i += 1;
+        }
         Ok(out)
     }
     pub fn location(&self, at: usize) -> String {
@@ -177,8 +233,11 @@ impl Sources {
                 if meta.path().is_ident("test") {
                     keep = false;
                 } else if meta.path().is_ident("cfg") {
-                    keep &= cfg(&meta)?;
+                    keep &= cfg(&meta, self.linker.strict)?;
                 } else {
+                    if self.linker.strict {
+                        return Err("explicit path in automatic partition".into());
+                    }
                     path = Some(literal(&meta)?);
                 }
                 let a = attr.syntax();
@@ -203,6 +262,10 @@ impl Sources {
                 if depth > 0 {
                     self.text.push_str("use crate::*;");
                 }
+            } else if let Item::Use(u) = item
+                && let Some(imports) = self.linker.rewrite(&file.path, u)?
+            {
+                self.text.push_str(&imports);
             } else if let Item::Module(module) = item {
                 let name = module.name().ok_or("expected module name")?.text();
                 if let Some(items) = module.item_list() {
@@ -230,12 +293,7 @@ impl Sources {
                         };
                         base.join(path)
                     } else {
-                        let flat = dir.join(format!("{name}.rs"));
-                        let nested = dir.join(name).join("mod.rs");
-                        if flat.exists() && nested.exists() {
-                            return Err(format!("ambiguous module {name}"));
-                        }
-                        if nested.exists() { nested } else { flat }
+                        link::child(dir, name)?
                     };
                     let input = fs::read_to_string(&path)
                         .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -258,7 +316,7 @@ impl Sources {
                     if !meta.path().is_ident("cfg") {
                         continue;
                     }
-                    let yes = cfg(&meta)?;
+                    let yes = cfg(&meta, self.linker.strict)?;
                     let a = a.syntax();
                     let range = if yes {
                         a.raw_range()
@@ -288,7 +346,7 @@ impl Sources {
                         .text();
                     let meta =
                         syn::parse_str::<Meta>(&format!("cfg{args}")).map_err(|e| e.to_string())?;
-                    let value = cfg(&meta)?;
+                    let value = cfg(&meta, self.linker.strict)?;
                     text.replace_range(at..at + len, &format!("{value:len$}"));
                 }
                 self.text.push_str(&text);

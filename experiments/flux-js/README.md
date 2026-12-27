@@ -222,7 +222,7 @@ Pass the component's package manifest relative to the Cargo working directory.
 Use an existing lockfile and the same wasm32 build arguments as the baseline.
 
 ```js
-const { selected, rejected } = compileCargoJs({
+const { selected, rejected, linked } = compileCargoJs({
     ...options,
     partition: "crates/web/Cargo.toml",
 });
@@ -231,15 +231,24 @@ const { selected, rejected } = compileCargoJs({
 The [partitioner](partition.mjs) follows normal dependencies by Cargo package
 ID, including renamed and transitive dependencies. It tries each local library
 under the workspace root. If a whole library cannot cross the boundary, it
-tries its unconditional top-level `mod name;` files. The report in
-`stage/partition.json` lists selected source paths and diagnostics for failed
-probes. An empty selection runs the ordinary build.
+tries its unconditional top-level `mod name;` files. Both `name.rs` and
+`name/mod.rs` work. The report in `stage/partition.json` records selected
+files, the imported sources compiled into each one under `linked`, and the
+first diagnostic for each rejected file. An empty selection runs the
+ordinary build.
 
-The first version admits self-contained files with free functions and opaque
-records. Registry crates, Git dependencies, sibling workspaces, build scripts
-and libraries that already depend on wasm-bindgen stay in Cargo. A module
-with conditional compilation or dependencies on its parent needs a manual
-binding site. Build scripts and procedural macros must be trusted.
+The public API can expose free functions and opaque records. The implementation
+can use private modules and [local Cargo imports](#compile-a-rust-module).
+Flux compiles each imported file once per selected module. An internal call
+to a linked function stays in JS. Two independently selected modules can
+each include a copy of the same function. The build can also discard unused
+imports, so inspect the final artifact when checking which calls are live.
+
+Automatic replacement excludes registry and Git packages, sibling workspaces,
+packages with build scripts and libraries that already depend on wasm-bindgen.
+It skips tests and rejects other conditional compilation and explicit module
+paths. Use an explicit binding site when the code needs browser configuration.
+Build scripts and procedural macros must be trusted.
 
 The builder creates a temporary workspace with links to unchanged sources,
 a private lockfile and generated Rust bindings in place of the selected files.
@@ -251,7 +260,7 @@ that the interface links.
 
 #### Keep a Rust module's data in JavaScript
 
-Choose a self-contained Rust module whose public functions operate on a
+Choose a Rust module whose public functions operate on a
 record. Flux compiles that module before linking erases the collection
 types. The rest of the Cargo component can still use ordinary crates.
 The same source file works in both builds.
@@ -276,6 +285,7 @@ Pass the source path relative to the Cargo working directory. The key
 compileCargoJs({
     ...options,
     args: [...options.args, "--features", "native"],
+    manifest: "Cargo.toml",
     nativeModules: { LOG: "src/log.rs" },
 });
 ```
@@ -284,11 +294,22 @@ The builder runs `--native` to generate Rust bindings with inline JS.
 Use `#[cfg(rxui_flux)]` for code that only the Flux compiler should see.
 An owned record becomes an opaque handle. Calls can take the record by
 value, by reference or by mutable reference. Records must be concrete
-types declared at module scope. Other arguments and results can be
-booleans, integers up to 32 bits on wasm32, floats and `String`. Arguments
-also accept `&str`. Functions can return `()` or `Vec<u32>`. Optional byte
-arrays of length one through three fit in a single return word. The high
-byte distinguishes a missing value from an array of zeros.
+types declared at module scope.
+
+| Rust type | How it crosses the boundary |
+| --- | --- |
+| Booleans, integers through 32 bits, floats, `String` | Ordinary wasm-bindgen values. Indices are 32 bits. |
+| `&str`, `&[u8]`, `&[u32]` | Input only. The JS function receives a string or a copied array. |
+| `i64`, `u64` | Two 32-bit words. JS reconstructs a BigInt before arithmetic. |
+| Tuples, `Range<T>`, `Option<T>`, `Result<T, E>`, byte arrays of length 1–4 | Fixed layouts for integer, boolean and byte-array fields. These layouts can nest. Immutable references to these values work as inputs. |
+| `()`, `Vec<u8>`, `Vec<u32>`, vectors of fixed layouts | Return values. One typed array carries the entire vector. |
+
+A fixed layout has a limit of 32 words. Arguments use scalar words and
+aggregate results use a typed array. A tag distinguishes absence from zero.
+Returning `Option<[u8; 3]>` takes one word including the tag. For example,
+a function returning `Vec<(Range<usize>, [u8; 3])>` sends three words per
+span. Flux generates both the packing and the Rust reconstruction.
+Mutable slices, borrowed results and vectors of strings are unsupported.
 
 Keep repeated work in one module. Crossing the boundary copies strings
 and result vectors. Wizer cannot call imported JS during initialization.
@@ -548,8 +569,33 @@ node --test reactive.test.mjs view.test.mjs
 Use `--module FILE.rs` for a source tree. This follows local `mod` and
 `#[path]` declarations, selects the same browser configuration as `--app`,
 and skips test modules. It exports public functions at the root. It preserves
-imports and adds no view builders. External crates still need an adapter or
-a portable implementation. A bare `FILE.rs` still compiles a single file.
+imports and adds no view builders. A bare `FILE.rs` compiles a single file.
+
+Pass a package manifest to [compileModule](snapshot.mjs) or
+`compileNativeModule` to resolve local Cargo imports. The fourth argument
+selects Cargo features for metadata. Use the application's existing lockfile.
+
+```js
+import { compileModule } from "./snapshot.mjs";
+
+compileModule("crates/web/src/engine.rs", "/tmp/engine.mjs", "crates/web/Cargo.toml", [
+    "--features", "dom",
+]);
+```
+
+[The resolver](src/link.rs) follows ordinary wasm32 path dependencies by
+their Cargo extern names. It handles grouped imports, aliases, file modules,
+named re-exports and a single unambiguous wildcard re-export. For instance,
+`use document::{spans, syntax_rgb};` can link two files behind a facade
+without compiling its unrelated modules. Within a package, a file can also
+import a sibling through `use crate::syntax::tokens;`. Diagnostics keep the
+original source path and position.
+
+This is a subset of Rust name resolution. Prefer explicit imports. Multiple
+wildcard re-exports, arbitrary parent paths, registry packages and macro
+expansion can require an adapter. The optional `--imports` argument for
+`--module`, `--native`, `--partition` and `--candidates` takes the JSON graph
+produced by [importGraph](partition.mjs) before the command flag.
 
 [The driver](src/main.rs) asks Flux to parse, type check and build MIR.
 [The emitter](src/js.rs) specializes internal generic functions for the types

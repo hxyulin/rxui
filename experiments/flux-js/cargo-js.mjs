@@ -16,6 +16,7 @@ export function compileCargoJs({
     initialize,
     scalarize = false,
     nativeModules = {},
+    manifest,
     partition,
 }) {
     // wasm2js needs a single function table and scalar returns. Disable externref
@@ -29,7 +30,7 @@ export function compileCargoJs({
     for (const [key, source] of Object.entries(nativeModules)) {
         if (!/^[A-Z][A-Z0-9_]*$/.test(key)) throw new Error("Invalid native module name " + key);
         const file = resolve(stage, key + ".rs");
-        compileNativeModule(resolve(root, source), file);
+        compileNativeModule(resolve(root, source), file, manifest && resolve(root, manifest), args);
         env["RXUI_NATIVE_" + key] = file;
     }
     const run = (tool, ...args) => execFileSync(tool, args, { cwd: root, env, stdio: "inherit" });
@@ -38,7 +39,11 @@ export function compileCargoJs({
         console.log("Cargo partitions", report.selected);
         writeFileSync(
             join(stage, "partition.json"),
-            JSON.stringify({ selected: report.selected, rejected: report.rejected }, null, 2),
+            JSON.stringify(
+                { selected: report.selected, rejected: report.rejected, linked: report.linked },
+                null,
+                2,
+            ),
         );
     }
     if (report?.wasm) input = report.wasm;

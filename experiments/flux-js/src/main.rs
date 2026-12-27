@@ -3,6 +3,7 @@ mod bindings;
 mod flow;
 mod fusion;
 mod js;
+mod link;
 mod native;
 mod source;
 mod stdlib;
@@ -36,13 +37,25 @@ fn main() -> ExitCode {
 
 fn run() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
+    let (graph, args) = match args.as_slice() {
+        [flag, json, rest @ ..] if flag == "--imports" => (
+            serde_json::from_str::<link::Graph>(json).map_err(|e| e.to_string())?,
+            rest,
+        ),
+        args => (link::Graph::default(), args),
+    };
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
-    let source = match args.as_slice() {
-        [flag, paths @ ..] if flag == "--partition" => return native::partition(paths),
-        [flag, path] if flag == "--native" => return native::compile(path.as_ref()),
-        [flag, root] if flag == "--candidates" => return native::candidates(root.as_ref()),
+    let source = match args {
+        [flag, paths @ ..] if flag == "--partition" => return native::partition(paths, &graph),
+        [flag, path] if flag == "--native" => return native::compile(path.as_ref(), &graph),
+        [flag, root] if flag == "--candidates" => return native::candidates(root.as_ref(), &graph),
         [flag, path] if flag == "--module" => {
-            return module(&read(path)?, std::path::Path::new(path));
+            let input = read(path)?;
+            if graph.is_empty() {
+                return module(&input, path.as_ref());
+            }
+            let sources = source::Sources::linked(&input, path.as_ref(), &graph, false)?;
+            return emit_program(&sources.text, &[], Some(&sources), false);
         }
         [flag, path, view, constructor] if flag == "--app" => {
             let path = std::path::Path::new(path);

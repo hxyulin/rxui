@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
+import { cargoImports } from "./partition.mjs";
 import { inlineModule } from "../../crates/rxui/web/standalone.mjs";
 
 const runtime = JSON.stringify(join(import.meta.dirname, "runtime.mjs"));
@@ -49,12 +50,12 @@ function emit(file, args) {
     }
 }
 
-export function compileNativeModule(source, output) {
-    emit(output, ["--native", source]);
+export function compileNativeModule(source, output, manifest, args) {
+    emit(output, [...cargoImports(manifest, args), "--native", resolve(source)]);
 }
 
-export function compileModule(source, output) {
-    emit(output, ["--module", source]);
+export function compileModule(source, output, manifest, args) {
+    emit(output, [...cargoImports(manifest, args), "--module", resolve(source)]);
 }
 
 function actions(dir, ...args) {

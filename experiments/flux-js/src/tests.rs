@@ -991,7 +991,7 @@ fn unsupported_ownership_and_keys_fail_at_compile_time() {
     }
     for source in [
         "pub fn a(x:&mut Vec<u32>) {x.clear();}",
-        "pub fn a(x:u64) -> u64 {x}",
+        "pub fn a(x:u128) -> u128 {x}",
         "pub fn a(x:&str) -> &str {x}",
     ] {
         assert!(compile(source).is_ok(), "{source}");
@@ -1032,8 +1032,8 @@ fn entry_api_keeps_the_original_slot_and_shared_slice() {
 #[test]
 fn native_modules_reject_unrepresentable_boundaries() {
     for source in [
-        "pub fn count(x:u64)->u64{x}",
-        "pub fn read(x:&[u32])->usize { x.len() }",
+        "pub fn count(x:u128)->u128{x}",
+        "pub fn read(x:&[String])->usize { x.len() }",
         "pub fn names()->Vec<String>{Vec::new()}",
         "pub fn handle()->std::rc::Rc<u32>{std::rc::Rc::new(1)}",
     ] {
@@ -1255,8 +1255,8 @@ fn candidate_scan_checks_the_actual_public_boundary() {
     std::fs::create_dir(dir.join("nested")).unwrap();
     std::fs::write(dir.join("nested/log.rs"), include_str!("../collections.rs")).unwrap();
     std::fs::write(dir.join("private.rs"), "fn private() -> u32 { 1 }").unwrap();
-    std::fs::write(dir.join("wide.rs"), "pub fn wide() -> u64 { 1 }").unwrap();
-    let result = super::native::candidates(&dir);
+    std::fs::write(dir.join("wide.rs"), "pub fn wide() -> u128 { 1 }").unwrap();
+    let result = super::native::candidates(&dir, &Default::default());
     std::fs::remove_dir_all(dir).unwrap();
     let report: serde_json::Value = serde_json::from_str(&result.unwrap()).unwrap();
     let name = std::path::Path::new("nested").join("log.rs");
@@ -1381,6 +1381,43 @@ fn forwarding_preserves_temporaries_across_assignments() {
         r#"
         assert.deepEqual(m.pair(4),[4,6]);
         assert.deepEqual(m.rotate(12,34),[34,12]);
+    "#,
+    );
+}
+
+#[test]
+fn native_words_roundtrip_tags_signed_values_slices_and_wide_bits() {
+    let bridge=super::emit_program(r#"
+        pub fn wide(pair: (i64,u64)) -> (i64,u64) { pair }
+        pub fn alternate(x:Result<u64,i32>)->Result<u64,i32> { x }
+        pub fn spans(x:Option<&(std::ops::Range<usize>,usize)>)->Vec<(std::ops::Range<usize>,[u8;3])> {
+            let mut out=Vec::new();
+            if let Some((r,n))=x { out.push((r.start..r.end,[*n as u8,128,255])); }
+            out
+        }
+        pub fn read(bytes:&[u8],words:&[u32])->u32{words[0]+bytes[0] as u32}
+        pub fn color(x:Option<[u8;4]>)->Option<[u8;4]>{x}
+    "#,&[],None,true).unwrap();
+    let inline = bridge
+        .split_once("inline_js = ")
+        .unwrap()
+        .1
+        .split_once(")]\nextern")
+        .unwrap()
+        .0;
+    let js: String = serde_json::from_str(inline).unwrap();
+    assert_module(
+        &js,
+        r#"
+        assert.deepEqual([...m.wide(1,0x80000000,3,0xffffffff)],[1,0x80000000,3,0xffffffff]);
+        assert.deepEqual([...m.alternate(0,1,0xffffffff,123)],[0,1,0xffffffff,0]);
+        assert.deepEqual([...m.alternate(1,345,123,-2)],[1,0,0,0xfffffffe]);
+        assert.deepEqual([...m.spans(0,0,0,0)],[]);
+        assert.deepEqual([...m.spans(1,0,0,0)],[0,0,0xff8000]);
+        assert.deepEqual([...m.spans(1,1,7,42)],[1,7,0xff802a]);
+        assert.equal(m.read(Uint8Array.of(8),Uint32Array.of(257)),265);
+        assert.deepEqual([...m.color(0,123)],[0,0]);
+        assert.deepEqual([...m.color(1,0xffffffff)],[1,0xffffffff]);
     "#,
     );
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dependencies } from "./partition.mjs";
+import { dependencies, importGraph } from "./partition.mjs";
 
 function graph() {
     const packages = [],
@@ -48,4 +48,13 @@ test("custom build scripts and sources outside the workspace stay in Cargo", () 
     assert.deepEqual(dependencies(input).libraries, []);
     input.resolve.root = null;
     assert.throws(() => dependencies(input), /package manifest/);
+});
+
+test("imports use Cargo extern names and exclude registry, build, dev and proc-macro edges", () => {
+    const input = graph();
+    for (const edge of input.resolve.nodes[0].deps) if (edge.pkg !== "facade") edge.name = edge.pkg;
+    const links = importGraph(input);
+    assert.deepEqual({ ...links["/app/editor/src/lib.rs"] }, { alias: "/app/facade/src/lib.rs" });
+    assert.deepEqual({ ...links["/app/facade/src/lib.rs"] }, { alias: "/app/model@1/src/lib.rs" });
+    assert(!("/app/derive/src/lib.rs" in links));
 });

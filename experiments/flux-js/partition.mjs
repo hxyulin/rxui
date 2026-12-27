@@ -41,6 +41,34 @@ function metadata(root, manifest, args, locked) {
     return JSON.parse(result);
 }
 
+// Pass only local library edges to Flux. Cargo has already selected the
+// target, feature set and extern name for each renamed dependency.
+export function importGraph({ packages, resolve }) {
+    const roots = new Map();
+    for (const pkg of packages) {
+        if (pkg.source) continue;
+        const lib = pkg.targets.find(t => t.kind.includes("lib") || t.kind.includes("rlib"));
+        if (lib) roots.set(pkg.id, lib.src_path);
+    }
+    const graph = Object.create(null);
+    for (const node of resolve.nodes) {
+        if (!roots.has(node.id)) continue;
+        const deps = Object.create(null);
+        for (const edge of node.deps) {
+            if (roots.has(edge.pkg) && edge.dep_kinds.some(k => k.kind === null))
+                deps[edge.name] = roots.get(edge.pkg);
+        }
+        graph[roots.get(node.id)] = deps;
+    }
+    return graph;
+}
+
+export function cargoImports(manifest, args = []) {
+    if (!manifest) return [];
+    const graph = metadata(dirname(manifest), resolve(manifest), args, true);
+    return ["--imports", JSON.stringify(importGraph(graph))];
+}
+
 // Use package IDs throughout. A renamed import, an unrelated workspace member
 // or a build dependency with the same name must not select the wrong library.
 export function dependencies({ packages, resolve, workspace_root }) {
@@ -119,6 +147,7 @@ export function buildPartition({ root, args, stage, input, env, manifest }) {
     const { libraries, version } = dependencies(graph);
     const changes = new Map();
     const selected = [];
+    const linked = {};
     const rejected = {};
     if (!libraries.length) return { selected, rejected };
     const probe = execFileSync(
@@ -131,24 +160,27 @@ export function buildPartition({ root, args, stage, input, env, manifest }) {
             "--manifest-path",
             join(import.meta.dirname, "Cargo.toml"),
             "--",
+            "--imports",
+            JSON.stringify(importGraph(graph)),
             "--partition",
             ...libraries.map(l => l.file),
         ],
         { maxBuffer: 32 * 1024 * 1024 },
     );
-    for (const [file, { bindings, reason }] of Object.entries(JSON.parse(probe))) {
+    for (const [file, { bindings, reason, imports, owner }] of Object.entries(JSON.parse(probe))) {
         const key = relative(workspace, file);
         if (!bindings) {
             rejected[key] = reason;
             continue;
         }
-        const { pkg } = libraries.find(l => dirname(l.file) === dirname(file));
+        const { pkg } = libraries.find(l => l.file === owner);
         changes.set(file, bindings);
         changes.set(
             pkg.manifest_path,
             readFileSync(pkg.manifest_path, "utf8") +
                 `\n[dependencies.wasm-bindgen]\nversion = "=${version}"\n`,
         );
+        if (imports?.length) linked[key] = imports.map(file => relative(workspace, file));
         selected.push(key);
     }
     if (!selected.length) return { selected, rejected };
@@ -179,14 +211,15 @@ export function buildPartition({ root, args, stage, input, env, manifest }) {
         const flags = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS";
         env = { ...env, [flags]: env[flags] + " --remap-path-prefix=" + scratch + "=.." };
         if (!build.includes("--locked")) build.push("--locked");
-        execFileSync(
-            cargo(),
-            [...build, "--manifest-path", stagedManifest, "--offline", "--target-dir", output],
-            { cwd: copy, env, stdio: "inherit" },
-        );
+        if (!build.includes("--offline")) build.push("--offline");
+        execFileSync(cargo(), [...build, "--manifest-path", stagedManifest, "--target-dir", output], {
+            cwd: copy,
+            env,
+            stdio: "inherit",
+        });
         const wasm = join(stage, "partition.wasm");
         copyFileSync(join(output, artifact), wasm);
-        return { selected, rejected, wasm };
+        return { selected, rejected, linked, wasm };
     } finally {
         rmSync(scratch, { recursive: true, force: true });
     }
