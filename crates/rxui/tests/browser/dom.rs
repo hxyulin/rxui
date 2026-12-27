@@ -218,6 +218,7 @@ mod page {
         text: Value<String>,
         disabled: Value<bool>,
         submits: Value<u32>,
+        recipients: Value<Vec<String>>,
     }
 
     impl View for Message {
@@ -231,6 +232,17 @@ mod page {
                 });
                 ui.text_input_with(|_, out| write!(out, "Reference text"))
                     .accessibility_label("Reference");
+                ui.each_by(&self.recipients, String::clone, |ui| {
+                    ui.button("Remove")
+                        .bind_accessibility_label(|this, name, out| {
+                            let n = this.recipients.with(Vec::len);
+                            write!(out, "Remove {} of {n}", name.as_str())
+                        })
+                        .on_click(|this, name, _| {
+                            this.recipients
+                                .update(|all| all.retain(|s| s != name.as_str()));
+                        });
+                });
             });
         }
     }
@@ -263,6 +275,7 @@ mod page {
             text: Value::new("A🌏B".into()),
             disabled: Value::new(false),
             submits: Value::new(0),
+            recipients: Value::new(vec!["Ada".into(), "Bea".into()]),
         });
         let app = WebDom::new(id).mount(view.clone())?;
         Ok(Editing { _app: app, view })

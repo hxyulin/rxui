@@ -230,6 +230,11 @@ async function checkEditing(page) {
         await page.keyboard.press("Shift+Tab");
         assert.equal(await message.evaluate(el => el === document.activeElement), true);
         await ax.detach();
+        // Removing the click target also invalidates its own accessible name.
+        const remove = name => page.getByRole("button", { name, exact: true });
+        await remove("Remove Ada of 2").click();
+        await remove("Remove Bea of 1").click();
+        assert.equal(await page.getByRole("button", { name: /^Remove / }).count(), 0);
     } finally {
         await page.evaluate(() => editing.free());
     }

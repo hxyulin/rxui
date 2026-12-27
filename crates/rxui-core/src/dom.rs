@@ -338,13 +338,11 @@ impl Page {
         follow::take_queue(self.queue, &mut queue);
         for f in queue {
             if f.element == follow::NOTIFIED {
-                let items: Vec<_> = self
-                    .elements
-                    .borrow()
-                    .values()
-                    .filter_map(Weak::upgrade)
-                    .collect();
-                for item in items {
+                // A parent can release a row while handling this notification.
+                // Look up each item only when it is its turn to run.
+                let ids: Vec<_> = self.elements.borrow().keys().copied().collect();
+                for id in ids {
+                    let Some(item) = self.item(id) else { continue };
                     if item
                         .node
                         .binds
@@ -514,9 +512,13 @@ impl Page {
             }
             _ => {}
         }
+        // An action may remove its own row. Don't keep its bindings alive
+        // after update_rows releases the record backing them.
+        drop(item);
         self.flush();
         // A proposal can be rejected without a change, so no follower was queued.
-        if item.props_birth.get() == before
+        if let Some(item) = self.item(id)
+            && item.props_birth.get() == before
             && (matches!(action, "input" | "range")
                 || (action == "click"
                     && item
