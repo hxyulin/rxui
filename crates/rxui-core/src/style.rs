@@ -696,7 +696,7 @@ impl Styles {
     }
 }
 /// Replaces the names of sizes. All fields are words, and only sizes can look like a name.
-fn resolve(style: &Style, sizes: &[f32]) -> Style {
+pub(crate) fn resolve(style: &Style, sizes: &[f32]) -> Style {
     let mut style = *style;
     let words: &mut [u32; size_of::<Style>() / 4] = bytemuck::cast_mut(&mut style);
     for word in words {

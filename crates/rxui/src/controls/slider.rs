@@ -137,6 +137,7 @@ impl<V: 'static, T: Number> Control<V> for Slider<T> {
         let held = ui.keep("held", Value::default);
         ui.control(Scope { set: self, held }, |this, ui| {
             let rule = this.set.rule;
+            let html = ui.is_dom();
             let range = [rule.least as f32, rule.most as f32];
             let root = ui
                 .stack()
@@ -150,10 +151,17 @@ impl<V: 'static, T: Number> Control<V> for Slider<T> {
                     range,
                     this.set.steps()[0] as f32,
                 )
-                .on_accessibility_change(|this, number, _| {
+                .on_accessibility_change(move |this, number, _| {
                     this.set.propose(f64::from(number));
-                    this.set.commit();
+                    if !html {
+                        this.set.commit();
+                    }
                 });
+            #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+            if html {
+                root.on_dom_change(|this, _| this.set.commit()).show(|_| {});
+                return;
+            }
             listen(root).show(|ui| {
                 ui.block()
                     .fill_width()

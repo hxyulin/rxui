@@ -509,6 +509,8 @@ pub(crate) struct Inbox {
 impl Inbox {
     fn wake(&self) {
         if !self.woken.swap(true, Ordering::SeqCst) {
+            #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+            crate::dom::wake();
             let waker = self.waker.lock().expect("lock poisoned").clone();
             if let Some(wake) = waker {
                 wake();

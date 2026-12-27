@@ -112,6 +112,21 @@ impl View for Tasks {
     }
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "dom"))]
+fn main() {
+    rxui::dom::WebDom::new("app").spawn(Entity::new(Tasks::new()));
+}
+
+#[cfg(not(any(
+    all(target_arch = "wasm32", feature = "dom"),
+    all(not(target_arch = "wasm32"), feature = "native")
+)))]
+fn main() {
+    let _ = Tasks::new();
+    eprintln!("Enable native for desktop or dom for wasm32.");
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 fn main() -> Result<(), AppError> {
     App::new("org.example.tasks").run(|cx| {
         cx.open_window(

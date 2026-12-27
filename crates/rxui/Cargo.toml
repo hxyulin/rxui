@@ -28,6 +28,8 @@ devtools = ["rxui-core/devtools"]
 hot-reload = ["native", "rxui-core/hot-reload"]
 # Reads images from files in the formats PNG and JPEG.
 image-decoding = ["rxui-core/image-decoding"]
+# HTML controls and CSS layout in a browser.
+dom = ["rxui-core/dom"]
 # A canvas of a page, drawn with the CPU. It exists only on wasm32. Add `wgpu` for WebGPU.
 web = ["rxui-core/web"]
 # WebGL2 for browsers without WebGPU. The download grows much.
@@ -106,7 +108,6 @@ test = true
 
 [[example]]
 name = "counter"
-required-features = ["native"]
 test = true
 
 [[example]]
@@ -166,12 +167,10 @@ test = true
 
 [[example]]
 name = "sign_up"
-required-features = ["native"]
 test = true
 
 [[example]]
 name = "tasks"
-required-features = ["native"]
 test = true
 
 [[example]]
@@ -311,3 +310,8 @@ required-features = ["devtools", "native"]
 name = "switching"
 harness = false
 required-features = ["native"]
+
+[[example]]
+name = "dom_check"
+path = "tests/browser/dom.rs"
+required-features = ["dom"]

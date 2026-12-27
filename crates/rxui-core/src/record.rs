@@ -464,6 +464,8 @@ pub(crate) fn is_same_variant(a: &Option<Variant>, b: &Option<Variant>) -> bool 
 /// What parts can read of the window that shows them.
 #[derive(Clone)]
 pub(crate) struct Around {
+    #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+    pub dom: bool,
     pub size: Value<[f32; 2]>,
     pub scale_factor: Value<f32>,
     pub theme: Value<Theme>,

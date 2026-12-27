@@ -11,13 +11,23 @@ const cargo = process.env.RXUI_CARGO ?? "cargo";
 
 /** Builds the pages into a new folder in `target` and returns it. */
 export function build({ features = "webgl", release = false, name = "rxui-web" } = {}) {
+  const examples = ["web_check", "web_dashboard", "web_hud"];
+  const out = compile(examples, `web,${features}`, release ? "release" : "dev", name);
+  copyFileSync(join(here, "index.html"), join(out, "index.html"));
+  for (const page of ["web_dashboard.html", "web_hud.html"]) {
+    copyFileSync(join(here, "../../examples", page), join(out, page));
+  }
+  return out;
+}
+
+/** Each host uses the same Rust target and matching version of wasm-bindgen. */
+export function compile(examples, features, profile, name) {
   const target = resolve(root, process.env.CARGO_TARGET_DIR ?? "target");
   const run = (command, ...args) =>
     execFileSync(command, args, { cwd: root, stdio: ["ignore", "inherit", "inherit"] });
-  const examples = ["web_check", "web_dashboard", "web_hud"];
-  run(cargo, "build", "-p", "rxui", "--no-default-features", "--features", `web,${features}`,
+  run(cargo, "build", "-p", "rxui", "--no-default-features", "--features", features,
     ...examples.flatMap((example) => ["--example", example]),
-    "--target", "wasm32-unknown-unknown", "--locked", ...(release ? ["--release"] : []));
+    "--target", "wasm32-unknown-unknown", "--locked", "--profile", profile);
   // The tool must have the version of the crate.
   const version = readFileSync(join(root, "Cargo.lock"), "utf8")
     .match(/name = "wasm-bindgen"\nversion = "(.+)"/)[1];
@@ -36,14 +46,10 @@ export function build({ features = "webgl", release = false, name = "rxui-web" }
     bindgen = join(tools, "bin/wasm-bindgen");
   }
   const out = join(target, name);
-  const profile = release ? "release" : "debug";
+  const strip = profile === "web-small" ? ["--remove-name-section", "--remove-producers-section"] : [];
   for (const example of examples) {
-    run(bindgen, "--target", "web", "--no-typescript", "--out-dir", out,
-      join(target, "wasm32-unknown-unknown", profile, "examples", `${example}.wasm`));
-  }
-  copyFileSync(join(here, "index.html"), join(out, "index.html"));
-  for (const page of ["web_dashboard.html", "web_hud.html"]) {
-    copyFileSync(join(here, "../../examples", page), join(out, page));
+    run(bindgen, "--target", "web", "--no-typescript", ...strip, "--out-dir", out,
+      join(target, "wasm32-unknown-unknown", profile === "dev" ? "debug" : profile, "examples", `${example}.wasm`));
   }
   return out;
 }
@@ -54,7 +60,8 @@ export async function serve(folder, port = 0) {
   const server = createServer((request, response) => {
     const name = new URL(request.url, "http://localhost").pathname.slice(1) || "index.html";
     const file = join(folder, name);
-    if (!types[extname(name)] || name.includes("/") || !existsSync(file)) {
+    const snippet = /^snippets\/rxui-core-[a-f0-9]+\/src\/dom\/host\.js$/.test(name);
+    if (!types[extname(name)] || (name.includes("/") && !snippet) || !existsSync(file)) {
       response.writeHead(404).end();
       return;
     }

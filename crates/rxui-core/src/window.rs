@@ -247,6 +247,8 @@ impl Window {
             identity: native.id,
             home: id,
             around: Around {
+                #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+                dom: false,
                 size: Value::new(size),
                 scale_factor: Value::new(scale_factor),
                 theme: Value::new(theme),

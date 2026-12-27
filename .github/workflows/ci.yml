@@ -100,7 +100,7 @@ jobs:
 
   web:
     timeout-minutes: 30
-    name: Browser canvas host (wasm32)
+    name: Browser hosts (wasm32)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -111,6 +111,7 @@ jobs:
       # The host in rxui::web is compiled only for wasm32, so the native jobs skip it.
       - run: cargo clippy -p rxui -p rxui-core --no-default-features --features web --lib --example web_dashboard --example web_hud --target wasm32-unknown-unknown --locked -- -D warnings
       - run: cargo clippy -p rxui -p rxui-core --no-default-features --features web,webgl --lib --example web_dashboard --example web_hud --example web_check --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: cargo clippy -p rxui -p rxui-core --no-default-features --features dom --lib --example counter --example sign_up --example tasks --example dom_check --target wasm32-unknown-unknown --locked -- -D warnings
       - run: cargo build -p rxui --no-default-features --features web --example web_dashboard --target wasm32-unknown-unknown --release --locked
       # 6.9 MB when this limit was set. Raise it when a change is worth its size.
       - name: Browser build size
@@ -121,7 +122,7 @@ jobs:
 
   browser:
     timeout-minutes: 30
-    name: Browser canvas host (Chromium)
+    name: Browser hosts (Chromium)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -146,6 +147,7 @@ jobs:
           npm ci --ignore-scripts
           npx --no-install playwright-core install-deps chromium
       - run: npm test --prefix crates/rxui/tests/browser
+      - run: node crates/rxui/tests/browser/dom.mjs
 
   features:
     timeout-minutes: 30

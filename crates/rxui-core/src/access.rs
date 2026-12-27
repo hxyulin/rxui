@@ -167,6 +167,8 @@ pub(crate) struct Access {
     pub facts: Vec<(FactRun, Site)>,
     pub items: Option<ItemsRun>,
     pub change: Option<Rc<dyn Fn(f64)>>,
+    #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+    pub dom_commit: Option<Rc<dyn Fn()>>,
     pub press: Option<Rc<dyn Fn(u32)>>,
     /// The element takes typed text.
     pub text: Option<TextTarget>,

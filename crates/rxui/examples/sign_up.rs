@@ -90,6 +90,21 @@ impl View for SignUp {
     }
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "dom"))]
+fn main() {
+    rxui::dom::WebDom::new("app").spawn(Entity::new(SignUp::new()));
+}
+
+#[cfg(not(any(
+    all(target_arch = "wasm32", feature = "dom"),
+    all(not(target_arch = "wasm32"), feature = "native")
+)))]
+fn main() {
+    let _ = SignUp::new();
+    eprintln!("Enable native for desktop or dom for wasm32.");
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 fn main() -> Result<(), AppError> {
     App::new("org.example.sign-up").run(|cx| {
         let options = WindowOptions::new("Sign up").size([360., 420.]);

@@ -598,6 +598,8 @@ impl Window {
             root,
             window: 0,
             around: Around {
+                #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+                dom: false,
                 size: Value::new(self.tree.scene.size),
                 scale_factor: Value::new(self.tree.scene.scale_factor),
                 theme: Value::new(self.tree.theme.clone()),

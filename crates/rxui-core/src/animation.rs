@@ -34,7 +34,7 @@ const REST: f32 = 1e-3;
         any(target_os = "macos", target_os = "linux", windows),
         feature = "native"
     ),
-    all(target_arch = "wasm32", feature = "web")
+    all(target_arch = "wasm32", any(feature = "web", feature = "dom"))
 ))]
 const STEP: Duration = Duration::from_millis(4);
 
@@ -291,7 +291,7 @@ pub(crate) fn is_due() -> bool {
         any(target_os = "macos", target_os = "linux", windows),
         feature = "native"
     ),
-    all(target_arch = "wasm32", feature = "web")
+    all(target_arch = "wasm32", any(feature = "web", feature = "dom"))
 ))]
 pub(crate) fn next() -> Option<Duration> {
     let is_waiting = ANY.get() && !is_due();

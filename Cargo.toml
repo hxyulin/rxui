@@ -29,6 +29,15 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# A small download for the DOM examples.
+[profile.web-small]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
+
 [workspace.lints.rust]
 missing_debug_implementations = "warn"
 missing_docs = "warn"

@@ -22,6 +22,21 @@ impl View for Counter {
     }
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "dom"))]
+fn main() {
+    rxui::dom::WebDom::new("app").spawn(Entity::new(Counter::default()));
+}
+
+#[cfg(not(any(
+    all(target_arch = "wasm32", feature = "dom"),
+    all(not(target_arch = "wasm32"), feature = "native")
+)))]
+fn main() {
+    let _ = Counter::default();
+    eprintln!("Enable native for desktop or dom for wasm32.");
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 fn main() -> Result<(), AppError> {
     let window = WindowOptions::new("Counter").size([240., 80.]);
     App::new("org.example.counter").run_window(window, Counter::default())

@@ -97,6 +97,8 @@ fn cancel(key: Key) {
 pub(crate) fn after(time: Duration, f: Rc<dyn Fn()>) -> (Task, End) {
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
     set_now(Duration::from_secs_f64(crate::web::now()));
+    #[cfg(all(target_arch = "wasm32", feature = "dom", not(feature = "web")))]
+    crate::dom::tick();
     let key = (ELAPSED.get().saturating_add(time), crate::follow::new_key());
     TIMERS.with_borrow_mut(|t| t.insert(key, f));
     // Any code of a page can call this, and no event loop looks afterwards.

@@ -452,6 +452,17 @@ macro_rules! elements {
 }
 
 impl<'a, V: 'static> Ui<'a, V> {
+    /// Whether the view is building real HTML elements in a WebDom mount.
+    pub fn is_dom(&self) -> bool {
+        #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+        {
+            self.rec.around.dom
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "dom")))]
+        {
+            false
+        }
+    }
     pub(crate) fn new(rec: &'a mut Recorder, entity: &'a Entity<V>) -> Self {
         Self::at(rec, entity, entity.place())
     }

@@ -109,6 +109,7 @@ The pages list more limits of each part. The API can change with each minor vers
 | `image-decoding` | PNG and JPEG files as images |
 | `devtools` | The [inspector](docs/inspector.md), and what the [`rxui` command](docs/devtools-cli.md) connects to. Only for development |
 | `hot-reload` | What `rxui dev` needs. It turns the feature on itself |
+| `dom` | Experimental [HTML controls and CSS layout](docs/web.md#html) on `wasm32` |
 | `web` | A view in the canvas of a page, on `wasm32` |
 | `webgl` | `web` and `wgpu`, with WebGL2 for browsers without WebGPU |
 

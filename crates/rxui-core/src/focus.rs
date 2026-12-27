@@ -75,7 +75,7 @@ static HAS_MAC_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 pub(crate) fn has_mac_keys() -> bool {
     HAS_MAC_KEYS.load(std::sync::atomic::Ordering::Relaxed)
 }
-#[cfg(all(target_arch = "wasm32", feature = "web"))]
+#[cfg(all(target_arch = "wasm32", any(feature = "web", feature = "dom")))]
 pub(crate) fn set_mac_keys(has: bool) {
     HAS_MAC_KEYS.store(has, std::sync::atomic::Ordering::Relaxed);
 }

@@ -68,6 +68,8 @@ hot-reload = ["native", "dep:subsecond"]
 # Reads images from files in the formats PNG and JPEG.
 image-decoding = ["dep:image_codec"]
 
+# HTML controls and CSS layout in a browser.
+dom = ["dep:wasm-bindgen", "dep:web-sys"]
 # A canvas of a page, drawn with the CPU. It exists only on wasm32. Add `wgpu` for WebGPU.
 web = ["accessibility", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 # WebGL2 for browsers without WebGPU. The download grows much.

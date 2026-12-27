@@ -68,6 +68,10 @@ impl<V: 'static> Control<V> for Switch {
                 .accessibility_role(Role::Switch)
                 .bind_accessibility_checked(|this| this.on.get())
                 .show(|ui| {
+                    if ui.is_dom() {
+                        ui.label(&this.label);
+                        return;
+                    }
                     ui.stack()
                         .width(TRACK[0])
                         .height(TRACK[1])

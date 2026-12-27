@@ -34,6 +34,8 @@ mod cpu;
 #[doc(hidden)]
 pub mod devtools;
 mod dialog;
+#[cfg(all(target_arch = "wasm32", feature = "dom"))]
+pub mod dom;
 mod drag;
 mod each;
 mod edit;

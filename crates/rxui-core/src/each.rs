@@ -47,6 +47,12 @@ pub(crate) trait RowSet {
     fn follow_sizes(&self, heights: &mut Option<Box<Heights>>);
     /// Whether the content of a row decides its height.
     fn is_measured(&self) -> bool;
+    #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+    fn dom_rows(
+        &self,
+        item: &crate::dom::Item,
+        event: crate::dom::rows::Event<'_>,
+    ) -> Result<(), wasm_bindgen::JsValue>;
     /// An empty map from rows to records.
     fn by_id(&self) -> ByRow;
     /// Returns some of the rows.
@@ -240,6 +246,17 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
         self.prepare(pulled);
         self.seen.set(seen.get());
         result
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "dom"))]
+    fn dom_rows(
+        &self,
+        item: &crate::dom::Item,
+        event: crate::dom::rows::Event<'_>,
+    ) -> Result<(), wasm_bindgen::JsValue> {
+        if !matches!(self.height, Height::One(_)) {
+            return Err("WebDom needs a fixed row height".into());
+        }
+        item.rows(event)
     }
     fn is_measured(&self) -> bool {
         matches!(self.height, Height::Measured(_))

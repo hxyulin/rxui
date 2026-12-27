@@ -74,6 +74,10 @@ where
                 .accessibility_role(Role::CheckBox)
                 .bind_accessibility_checked(Self::state)
                 .show(|ui| {
+                    if ui.is_dom() {
+                        ui.label(&this.label);
+                        return;
+                    }
                     ui.stack()
                         .width(theme::ICON_SIZE)
                         .height(theme::ICON_SIZE)
