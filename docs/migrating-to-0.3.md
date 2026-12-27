@@ -117,7 +117,7 @@ Each of them shows it with `ui.view(&entity)`.
 | `popover(anchor, content)` in an `if` | `ui.popup(&is_open, \|this, ui\| ..)`, right after its anchor |
 | `modal(..)` | `ui.dialog(&item, \|this, item, ui\| ..)` |
 | `text_input_client(true)`, `on_ime` | `on_text`, `text_context`. See [an editor of your own](editors.md) |
-| `accessibility_text(..)` | `Canvas::document_line` and `Canvas::offscreen_line` |
+| `accessibility_text(..)` | `accessibility_document` for the full text, `Canvas::document_line` and `Canvas::offscreen_line` for bounds |
 | `CustomElement::paint` | `ui.canvas(\|this, c\| ..)`, see [below](#drawing-of-your-own) |
 | Order of table columns | [`column_order` and `on_reorder`](lists.md#tables) |
 | Vertical toolbar | `toolbar(…).vertical()` |

@@ -144,11 +144,7 @@ impl Window {
                 if is_enabled =>
             {
                 let Some(input) = self.tree.input(e) else {
-                    let lines = self.tree.shown_lines(e);
-                    let ends = [selection.anchor, selection.focus]
-                        .map(|end| self.target_position(e, &lines, end));
-                    drop(lines);
-                    let [Some(anchor), Some(caret)] = ends else {
+                    let Some([anchor, caret]) = self.target_selection(e, selection) else {
                         return false;
                     };
                     self.select_document(e, anchor, caret);

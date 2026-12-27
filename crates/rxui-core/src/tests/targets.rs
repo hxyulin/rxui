@@ -24,6 +24,7 @@ struct Editor {
     asked: Rc<Cell<u32>>,
     other: Value<String>,
     offscreen: bool,
+    virtualized: bool,
 }
 impl Editor {
     fn new(text: &str, ends: [usize; 2]) -> Self {
@@ -38,6 +39,10 @@ impl Editor {
         let mut start = 0;
         for (n, line) in text.split('\n').enumerate() {
             let end = start + line.len();
+            if self.virtualized && n != 1 {
+                start = end + 1;
+                continue;
+            }
             let style = TextStyle::new(10., theme::TEXT);
             let laid = c.lay_out(style, |out| {
                 let (new, range) = &composed;
@@ -98,8 +103,13 @@ impl Reset for Value<(String, Range<usize>)> {
 }
 impl View for Editor {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.canvas(Self::draw)
-            .on_text(Self::edit)
+        let canvas = ui.canvas(Self::draw).on_text(Self::edit);
+        let canvas = if self.virtualized {
+            canvas.accessibility_document(|this| this.text.get())
+        } else {
+            canvas
+        };
+        canvas
             .text_context(Self::context)
             .accepts_text(|this| !this.is_off.get())
             .on_pointer_down(Self::press)
@@ -385,6 +395,11 @@ fn built_in_inputs_answer_the_same_questions() {
 fn a_screen_reader_selects_across_offscreen_lines() {
     let mut editor = Editor::new("one\ntwo\nthree", [1, 11]);
     editor.offscreen = true;
+    check_offscreen_selection(editor);
+}
+
+#[cfg(feature = "accessibility")]
+fn check_offscreen_selection(editor: Editor) {
     let mut t = Test::new(editor);
     t.window.key_pressed(Key::Tab);
     t.frame();
@@ -412,4 +427,12 @@ fn a_screen_reader_selects_across_offscreen_lines() {
     assert!(t.window.accessibility_action(&request));
     t.frame();
     assert_eq!(t.view.peek(|e| e.ends.get()), [0, 10]);
+}
+
+#[test]
+#[cfg(feature = "accessibility")]
+fn a_screen_reader_selects_across_unshaped_lines() {
+    let mut editor = Editor::new("one\ntwo\nthree", [1, 11]);
+    editor.virtualized = true;
+    check_offscreen_selection(editor);
 }

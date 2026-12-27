@@ -118,6 +118,7 @@ type Describe = Rc<dyn Fn(&mut TextContext)>;
 #[derive(Clone, Default)]
 pub(crate) struct TextTarget {
     context: Option<Describe>,
+    document: Option<Rc<dyn Fn() -> String>>,
     accepts: Option<Rc<dyn Fn() -> bool>>,
     /// It moves along if the element gets other functions.
     composition: Rc<RefCell<Option<Composition>>>,
@@ -140,6 +141,11 @@ impl TextTarget {
             return true;
         };
         quietly(|| accepts()).unwrap_or(false)
+    }
+    #[cfg(feature = "accessibility")]
+    pub fn document(&self) -> Option<String> {
+        let read = self.document.as_ref()?;
+        quietly(|| read())
     }
     pub fn context(&self) -> TextContext {
         let mut context = TextContext::default();
@@ -743,6 +749,17 @@ impl<V: 'static, K: Placed> Element<'_, Ui<'_, V>, K> {
         let entity = self.ui().entity().clone();
         self.text_target().context =
             Some(Rc::new(move |context| entity.read(|view| f(view, context))));
+        self
+    }
+    /// Supplies the complete text of a virtualized editor to assistive technology.
+    /// Include unfinished input as displayed and omit inlay hints. Drawn document
+    /// lines still supply bounds. Offscreen lines need no shaping.
+    ///
+    /// The callback runs when building the accessibility tree or resolving a
+    /// selection request. Signal edits through [`Self::text_context`] as usual.
+    pub fn accessibility_document(mut self, f: impl Fn(&V) -> String + 'static) -> Self {
+        let entity = self.ui().entity().clone();
+        self.text_target().document = Some(Rc::new(move || entity.read(&f)));
         self
     }
     /// Whether an element with [`Self::on_text`] takes text now. While `f` says no, letters are

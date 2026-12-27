@@ -121,6 +121,8 @@ All positions are bytes of your document.
 | `accepts_text(\|this\| ..)` | Whether letters are text now |
 | `c.lay_out(style, \|out\| ..)` | Makes a `TextLine`, with the styles of [`ui.text`](text.md) |
 | `line.x(byte)`, `line.position(x)`, `line.bars(range)` | Places for a caret, the pointer and a selection |
+| `c.line_baseline(&line)` | Distance from the top of the line to the shared baseline of its spans |
+| `accessibility_document(\|this\| ..)` | Supplies the whole displayed document to screen readers, including unshaped lines |
 | `c.offscreen_line(at, &line, start)` | Supplies a line to text input and screen readers without painting it |
 | `c.document_line(at, &line, start)` | Draws a line of the document, and says where it starts in it |
 | `e.text` in the events of the pointer | The byte of the document at the pointer |
@@ -176,9 +178,13 @@ Read the offset of the handle in `draw`, and draw only the visible lines.
 
 ## Limits
 
-- A screen reader knows the lines the editor supplies. To include text outside the viewport, interleave
-  `offscreen_line` and `document_line` in document order. Give each its actual position, even above the
-  viewport, and its byte offset in the document. Reuse measured lines to keep this work bounded.
+- For virtualized text, use `accessibility_document` to return a `String` with the current composition and
+  without inlay hints. RXUI reads this snapshot when building accessibility runs or resolving selections.
+  A full snapshot costs time proportional to the document size while accessibility is active.
+  Only measured lines have bounds. For an offscreen caret, supply its measured line with `offscreen_line`.
+  Without a snapshot, screen readers get the lines supplied by `offscreen_line` and `document_line` in order.
+- When testing Pinyin on macOS, switch input sources from the macOS input menu.
+  Switching programmatically from another process can report Pinyin while the editor still receives Latin letters.
 - `lay_out` always lays out a whole line. A line with many thousand characters is slow. RXUI does not break lines on a
   canvas, so an editor that wraps finds the places itself.
 - An input method has one caret. An editor with several of them inserts the text at each one, if the range is the

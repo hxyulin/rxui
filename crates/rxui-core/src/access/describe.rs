@@ -1,13 +1,13 @@
 //! What an element is, from its kind, its state and what the application wrote.
 use super::{Access, AccessibilityItem, Checked, Live, Role, meaning::Facts, tree::text_id};
-use crate::text_line::{DocumentLine, line_with};
+use crate::text_line::DocumentLine;
 use crate::{
     input::On,
     tree::{Kind, NONE},
     window::Window,
 };
 use accesskit::{Action, Affine, Node, NodeId, Rect, Role as Native, TextDirection, Toggled};
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 
 fn rect(at: [f32; 2], size: [f32; 2]) -> Rect {
@@ -36,15 +36,46 @@ pub(super) fn starts(text: &str) -> Vec<usize> {
     let starts = text.grapheme_indices(true).map(|(at, _)| at);
     starts.chain([text.len()]).collect()
 }
-/// The text of a line that a canvas drew, with the line break after it if there is one.
-fn run_text(lines: &[DocumentLine], n: usize) -> String {
-    let line = &lines[n];
-    let breaks = lines.get(n + 1).is_some_and(|next| next.start > line.end());
-    let mut text = line.line.text().to_owned();
-    if breaks {
-        text.push('\n');
-    }
-    text
+
+struct Run<'a> {
+    start: usize,
+    text: Cow<'a, str>,
+    drawn: Option<&'a DocumentLine>,
+}
+
+// The same source and offsets must be used when producing and resolving IDs.
+fn document_runs<'a>(
+    lines: &'a [DocumentLine],
+    document: Option<&'a str>,
+) -> impl Iterator<Item = Run<'a>> {
+    let drawn = lines.iter().enumerate().map(move |(n, line)| {
+        let mut text = Cow::Borrowed(line.line.text());
+        if lines.get(n + 1).is_some_and(|next| next.start > line.end()) {
+            text.to_mut().push('\n');
+        }
+        Run {
+            start: line.start,
+            text,
+            drawn: Some(line),
+        }
+    });
+    let all = document.into_iter().flat_map(move |doc| {
+        paragraphs(doc, true).map(move |range| {
+            let start = range.start;
+            let index = lines.partition_point(|line| line.start < start);
+            let text = &doc[range];
+            let shown = text.strip_suffix('\n').unwrap_or(text);
+            let drawn = lines.get(index).filter(|line| {
+                shown.get(line.start - start..line.end() - start) == Some(line.line.text())
+            });
+            Run {
+                start,
+                text: Cow::Borrowed(text),
+                drawn,
+            }
+        })
+    });
+    all.chain(drawn.take(if document.is_some() { 0 } else { lines.len() }))
 }
 // The adapter for macOS gives a heading a role that the system does not know, and a scroll area the
 // one for unknown elements. These two arrive as a heading and as a group.
@@ -411,18 +442,22 @@ impl Window {
         let Some(state) = self.tree.target_state(e) else {
             return Vec::new();
         };
+        let document = self
+            .tree
+            .text_target(e)
+            .and_then(|target| target.document());
         let mut runs = Vec::new();
-        let (first, last) = match &lines[..] {
-            [] => return Vec::new(),
-            [first, .., last] => (first.start, last.end()),
-            [only] => (only.start, only.end()),
-        };
-        let has_caret = (first..=last).contains(&state.caret);
-        let ends = [state.anchor.clamp(first, last), state.caret];
-        let ends = ends.map(|at| line_with(&lines, at).map(|line| (line.start, at)));
+        let mut ids = rustc_hash::FxHashSet::default();
         let mut found = [None; 2];
-        for (n, line) in lines.iter().enumerate() {
-            let text = run_text(&lines, n);
+        let (first, last) = match &document {
+            Some(text) => (0, text.len()),
+            None => match (lines.first(), lines.last()) {
+                (Some(first), Some(last)) => (first.start, last.end()),
+                _ => return runs,
+            },
+        };
+        let ends = [state.anchor.clamp(first, last), state.caret];
+        for Run { start, text, drawn } in document_runs(&lines, document.as_deref()) {
             let starts = starts(&text);
             let lengths = starts
                 .windows(2)
@@ -431,28 +466,42 @@ impl Window {
                 // AccessKit cannot express such a long character.
                 continue;
             };
-            let id = text_id(birth, line.start, &text);
+            let id = text_id(birth, start, &text);
+            if !ids.insert(id) {
+                continue;
+            }
             let mut run = Node::new(Native::TextRun);
             run.set_character_lengths(lengths);
-            let [x, y, width, height] = line.rect(&(line.start..line.end()));
-            run.set_bounds(rect([x, y], [width, height]));
-            // The place of a line break is the end of the line.
-            let carets = line.line.carets();
-            let shown = starts.iter().filter(|at| **at <= line.line.text().len());
-            let is_known = carets.iter().map(|c| c.at).eq(shown.copied())
-                && carets.windows(2).all(|pair| pair[0].x <= pair[1].x);
-            if is_known {
-                let x = |n: usize| carets[n.min(carets.len() - 1)].x * line.scale;
-                let count = starts.len() - 1;
-                run.set_text_direction(TextDirection::LeftToRight);
-                run.set_character_positions((0..count).map(x).collect::<Vec<_>>());
-                run.set_character_widths((0..count).map(|n| x(n + 1) - x(n)).collect::<Vec<_>>());
+            if let Some(line) = drawn {
+                let [x, y, width, height] = line.rect(&(line.start..line.end()));
+                run.set_bounds(rect([x, y], [width, height]));
+                // A horizontal window can omit either end. Collapse the missing
+                // characters onto its edges and preserve the visible glyph positions.
+                let carets = line.line.carets();
+                let first = starts.partition_point(|at| start + at < line.start);
+                let shown = starts[first..]
+                    .iter()
+                    .take_while(|at| start + **at <= line.end());
+                let is_known = !carets.is_empty()
+                    && carets
+                        .iter()
+                        .map(|c| line.start + c.at)
+                        .eq(shown.map(|at| start + at))
+                    && carets.windows(2).all(|pair| pair[0].x <= pair[1].x);
+                if is_known {
+                    let x = |n: usize| {
+                        carets[n.saturating_sub(first).min(carets.len() - 1)].x * line.scale
+                    };
+                    let count = starts.len() - 1;
+                    run.set_text_direction(TextDirection::LeftToRight);
+                    run.set_character_positions((0..count).map(x).collect::<Vec<_>>());
+                    run.set_character_widths(
+                        (0..count).map(|n| x(n + 1) - x(n)).collect::<Vec<_>>(),
+                    );
+                }
             }
-            run.set_value(text);
-            for (end, wanted) in found.iter_mut().zip(ends) {
-                if let Some((start, at)) = wanted
-                    && start == line.start
-                {
+            for (end, at) in found.iter_mut().zip(ends) {
+                if (start..=start + text.len()).contains(&at) {
                     let inside = starts.partition_point(|s| start + s <= at);
                     *end = Some(accesskit::TextPosition {
                         node: id,
@@ -460,13 +509,10 @@ impl Window {
                     });
                 }
             }
-            if !runs.iter().any(|(known, _)| *known == id) {
-                runs.push((id, run));
-            }
+            run.set_value(text.into_owned());
+            runs.push((id, run));
         }
-        if let [Some(anchor), Some(focus)] = found
-            && has_caret
-        {
+        if let [Some(anchor), Some(focus)] = found {
             node.set_text_selection(accesskit::TextSelection { anchor, focus });
         }
         if !self.tree.is_disabled(e) {
@@ -474,19 +520,29 @@ impl Window {
         }
         runs
     }
-    /// The position in the document that a screen reader means.
-    pub(super) fn target_position(
+    /// Resolve both ends from one snapshot, even when a line is offscreen.
+    pub(super) fn target_selection(
         &self,
         e: u32,
-        lines: &[DocumentLine],
-        end: accesskit::TextPosition,
-    ) -> Option<usize> {
+        selection: &accesskit::TextSelection,
+    ) -> Option<[usize; 2]> {
         let birth = self.tree.heads[e as usize].birth;
-        let texts = (0..lines.len()).map(|n| (&lines[n], run_text(lines, n)));
-        let (line, text) =
-            { texts }.find(|(line, text)| end.node == text_id(birth, line.start, text))?;
-        let at = line.start + starts(&text).get(end.character_index)?;
-        Some(self.tree.to_document(e, at))
+        let document = self.tree.text_target(e)?.document();
+        let lines = self.tree.shown_lines(e);
+        let mut found = [None; 2];
+        for run in document_runs(&lines, document.as_deref()) {
+            let id = text_id(birth, run.start, &run.text);
+            for (at, end) in found.iter_mut().zip([selection.anchor, selection.focus]) {
+                if id == end.node {
+                    let position = run.start + starts(&run.text).get(end.character_index)?;
+                    *at = Some(self.tree.to_document(e, position));
+                }
+            }
+            if let [Some(anchor), Some(caret)] = found {
+                return Some([anchor, caret]);
+            }
+        }
+        None
     }
     pub(super) fn item_node(&self, e: u32, item: &AccessibilityItem) -> Node {
         let mut node = Node::new(native(item.role));
