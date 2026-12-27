@@ -1,9 +1,10 @@
-//! Emit an ES module from scalar MIR. Mutable arguments use cells with a single `value` field.
+//! Emit an ES module from Flux MIR. Mutable arguments use cells with a single `value` field.
+use crate::text::{self, Nullable};
 use std::fmt::Write;
 
 use flux_mir::{
-    BinOp, Body, Constant, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind,
-    UnOp,
+    AggregateKind, BinOp, Body, Constant, Operand, Place, ProjectionElem, Rvalue, StatementKind,
+    TerminatorKind, UnOp,
 };
 use flux_ty::{IntTy, Mutability, Signatures, Ty, TyKind};
 
@@ -24,18 +25,39 @@ fn convert(expr: String, ty: Ty) -> Result<String, String> {
     }
 }
 
-fn place(p: &Place) -> Result<String, String> {
+fn place(body: &Body, p: &Place) -> Result<String, String> {
     let index = p.local.index();
+    let ty = body.locals[p.local].ty;
     match &*p.projection {
         [] => Ok(format!("v{index}")),
-        [ProjectionElem::Deref] => Ok(format!("v{index}.value")),
+        [ProjectionElem::Deref] if matches!(ty.kind(), TyKind::Ref(Mutability::Mut, _)) => {
+            Ok(format!("v{index}.value"))
+        }
+        [ProjectionElem::Deref] if matches!(ty.kind(), TyKind::Ref(Mutability::Not, _)) => {
+            Ok(format!("v{index}"))
+        }
+        [ProjectionElem::Downcast(0), ProjectionElem::Field(0)]
+            if text::nullable(ty) == Some(Nullable::Number) =>
+        {
+            Ok(format!("v{index}"))
+        }
+        [ProjectionElem::Downcast(1), ProjectionElem::Field(0)]
+            if text::nullable(ty) == Some(Nullable::Text) =>
+        {
+            Ok(format!("v{index}"))
+        }
+        [
+            ProjectionElem::Downcast(1),
+            ProjectionElem::Field(0),
+            ProjectionElem::Field(i @ 0..=1),
+        ] if text::nullable(ty) == Some(Nullable::Pair) => Ok(format!("v{index}[{i}]")),
         _ => Err(format!("unsupported place {p:?}")),
     }
 }
 
-fn operand(value: &Operand) -> Result<String, String> {
+fn operand(body: &Body, value: &Operand) -> Result<String, String> {
     match value {
-        Operand::Copy(p) | Operand::Move(p) => place(p),
+        Operand::Copy(p) | Operand::Move(p) => place(body, p),
         Operand::Const(Constant::Int {
             bits,
             ty: IntTy::I32,
@@ -45,16 +67,46 @@ fn operand(value: &Operand) -> Result<String, String> {
             ty: IntTy::U32,
         }) => Ok((*bits as u32).to_string()),
         Operand::Const(Constant::Bool(b)) => Ok(b.to_string()),
+        Operand::Const(Constant::Char(c)) => Ok((*c as u32).to_string()),
+        Operand::Const(Constant::Promoted { index, ty }) if text::string(*ty) => {
+            text::literal(body, *index)
+        }
         Operand::Const(Constant::Unit) => Ok("undefined".into()),
         _ => Err(format!("unsupported operand {value:?}")),
     }
 }
 
-fn expression(rhs: &Rvalue, ty: Ty) -> Result<String, String> {
+fn expression(body: &Body, rhs: &Rvalue, ty: Ty) -> Result<String, String> {
     use BinOp::*;
+    let operand = |x: &Operand| operand(body, x);
     let value = match rhs {
         Rvalue::Use(x) => return operand(x),
         Rvalue::Cast(x, _) => operand(x)?,
+        Rvalue::Ref {
+            raw: false,
+            mutability: Mutability::Not,
+            place: p,
+            ..
+        } if text::string(ty) || matches!(ty.kind(), TyKind::Ref(Mutability::Not, Ty::CHAR)) => {
+            return place(body, p);
+        }
+        Rvalue::Aggregate(AggregateKind::Variant(_, variant), args)
+            if text::nullable(ty) == Some(Nullable::Text) =>
+        {
+            return match (variant, args.as_slice()) {
+                (0, []) => Ok("null".into()),
+                (1, [value]) => operand(value),
+                _ => Err("unsupported Option payload".into()),
+            };
+        }
+        Rvalue::Discriminant(p) if p.projection.is_empty() => {
+            let op = match text::nullable(body.locals[p.local].ty) {
+                Some(Nullable::Number) => "===",
+                Some(Nullable::Text | Nullable::Pair) => "!==",
+                _ => return Err("unsupported discriminant".into()),
+            };
+            return Ok(format!("+({}{op}null)", place(body, p)?));
+        }
         Rvalue::UnaryOp(op, x) => {
             let op = match op {
                 UnOp::Neg => "-",
@@ -109,6 +161,22 @@ fn locals(js: &mut String, body: &Body) -> Result<(), String> {
         if param && matches!(ty.kind(), TyKind::Ref(Mutability::Mut, inner) if scalar(inner)) {
             continue;
         }
+        if ty == Ty::CHAR
+            || text::string(ty)
+            || text::nullable(ty) == Some(Nullable::Text)
+            || (!param
+                && i != 0
+                && (text::nullable(ty).is_some()
+                    || matches!(
+                        ty.kind(),
+                        TyKind::Ref(Mutability::Not, Ty::CHAR) | TyKind::Int(IntTy::Isize)
+                    )))
+        {
+            if !param {
+                writeln!(js, "let v{i};").unwrap();
+            }
+            continue;
+        }
         if !scalar(ty) {
             return Err(format!("unsupported type {ty} for local {i}"));
         }
@@ -127,6 +195,7 @@ pub fn function(
     body: &Body,
     sigs: &Signatures,
     hir: &flux_hir::Hir,
+    helpers: &mut text::Helpers,
 ) -> Result<(), String> {
     let params = body
         .params()
@@ -154,9 +223,9 @@ pub fn function(
             match &statement.kind {
                 StatementKind::Assign(dest, rhs) => {
                     let ty = body.place_ty(dest, sigs);
-                    let value = expression(rhs, ty)?;
+                    let value = expression(body, rhs, ty)?;
                     if ty != Ty::UNIT {
-                        writeln!(js, "{}={value};", place(dest)?).unwrap();
+                        writeln!(js, "{}={value};", place(body, dest)?).unwrap();
                     }
                 }
                 StatementKind::StorageDead(_) | StatementKind::PlaceMention(_) => {}
@@ -176,28 +245,31 @@ pub fn function(
                 args,
                 dest,
                 target: Some(target),
-                ..
-            } if hir.is_program(*func) => {
-                if body.place_ty(dest, sigs) != Ty::UNIT {
-                    write!(js, "{}=", place(dest)?).unwrap();
+                generic_args,
+            } => {
+                let ty = body.place_ty(dest, sigs);
+                if ty != Ty::UNIT {
+                    write!(js, "{}=", place(body, dest)?).unwrap();
                 }
-                let args = args.iter().map(operand).collect::<Result<Vec<_>, _>>()?;
-                writeln!(
-                    js,
-                    "f{}({});pc={};continue;",
-                    func.index(),
-                    args.join(","),
-                    target.index()
-                )
-                .unwrap();
+                let args = args
+                    .iter()
+                    .map(|arg| operand(body, arg))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let call = if hir.is_program(*func) {
+                    format!("f{}({})", func.index(), args.join(","))
+                } else {
+                    let path = hir.items.function_path(&hir.items.functions[*func]);
+                    helpers.call(&path, generic_args, &args, ty)?
+                };
+                writeln!(js, "{call};pc={};continue;", target.index()).unwrap();
             }
             TerminatorKind::SwitchInt {
                 discr,
                 targets,
                 otherwise,
-                variants: None,
+                ..
             } => {
-                write!(js, "switch({}>>>0){{", operand(discr)?).unwrap();
+                write!(js, "switch({}>>>0){{", operand(body, discr)?).unwrap();
                 for (bits, target) in targets {
                     write!(js, "case {}:pc={};continue;", *bits as u32, target.index()).unwrap();
                 }

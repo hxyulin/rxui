@@ -1,6 +1,7 @@
 //! A small JavaScript target for Flux's typed, initialization-checked MIR.
-mod counter;
+mod bindings;
 mod js;
+mod text;
 
 #[cfg(test)]
 mod tests;
@@ -24,15 +25,15 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<String, String> {
-    let [path] = env::args()
-        .skip(1)
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|_| "expected FILE.rs or --counter")?;
-    let source = if path == "--counter" {
-        counter::actions(include_str!("../../../crates/rxui/examples/counter.rs"))?
-    } else {
-        fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?
+    let args: Vec<_> = env::args().skip(1).collect();
+    let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
+    let source = match args.as_slice() {
+        [flag] if flag == "--counter" => {
+            bindings::counter(include_str!("../../../crates/rxui/examples/counter.rs"))?
+        }
+        [flag, path] if flag == "--form" => bindings::form(&read(path)?)?,
+        [path] => read(path)?,
+        _ => return Err("expected FILE.rs, --form VIEW.rs or --counter".into()),
     };
     compile(&source)
 }
@@ -61,7 +62,7 @@ fn compile(source: &str) -> Result<String, String> {
     {
         return Err("expected only plain, non-generic Rust functions".into());
     }
-    let (db, _, hir) = flux_hir::lower_text_bare("input.rs", source);
+    let (db, _, hir) = flux_hir::lower_text("input.rs", source);
     check(&db.syntax_errors())?;
     check(&hir.diagnostics)?;
     let typed = flux_mir::check_file(&hir);
@@ -79,6 +80,7 @@ fn compile(source: &str) -> Result<String, String> {
         return Err("expected only top-level functions".into());
     }
     let mut js = String::new();
+    let mut helpers = text::Helpers::default();
     for (id, f) in functions {
         let name = f.name.to_string();
         let body = mir
@@ -86,7 +88,7 @@ fn compile(source: &str) -> Result<String, String> {
             .get(id)
             .ok_or_else(|| format!("missing body for {name}"))?;
         let symbol = format!("f{}", id.index());
-        js::function(&mut js, &symbol, body, &typed.sigs, &hir)
+        js::function(&mut js, &symbol, body, &typed.sigs, &hir, &mut helpers)
             .map_err(|e| format!("in {name}: {e}"))?;
         if matches!(f.loc.vis, Visibility::Public) {
             if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
@@ -98,5 +100,6 @@ fn compile(source: &str) -> Result<String, String> {
     if js.is_empty() {
         return Err("no functions in input".into());
     }
+    helpers.emit(&mut js);
     Ok(js)
 }

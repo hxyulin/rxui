@@ -138,29 +138,14 @@ export function mount(id, dispatch) {
         },
         true,
     );
+    const submit = el => el.rxId && send(el, "submit");
     listen("keydown", e => {
         if (e.target.space && e.target.tabIndex === 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
             e.preventDefault();
             send(e.target, "arrow", e.key);
             return;
         }
-        if (e.isComposing || e.keyCode === 229 || e.key !== "Enter") return;
-        const el = e.target;
-        if (el instanceof HTMLButtonElement) return;
-        if (
-            el instanceof HTMLTextAreaElement &&
-            !(e.ctrlKey || e.metaKey || el.hasAttribute("data-submit"))
-        )
-            return;
-        if (el.rxId && send(el, "submit")) {
-            e.preventDefault();
-            return;
-        }
-        const button = el.closest("dialog")?.querySelector("[data-default]");
-        if (button && !e.repeat && !button.closest("[inert]")) {
-            e.preventDefault();
-            button.click();
-        }
+        submitKey(e, submit);
     });
     const remember = el => {
         el.rxSelection = el.value === el.model ? [el.selectionStart, el.selectionEnd] : null;
@@ -183,11 +168,42 @@ export function mount(id, dispatch) {
         el.model = value;
         page.dispatch(el.rxId, "edit", inserted, start, end);
     };
-    listen("beforeinput", e => {
-        if (!e.target.composing && !e.isComposing) remember(e.target);
+    listen("change", e => {
+        if (e.target.dataset.rx === "range") send(e.target, "change");
     });
+    editEvents(listen, commit, remember, el => dispatch(el.rxId, "range", "", el.valueAsNumber, 0));
+    return root;
+}
+
+// Static pages use the same Enter, IME and caret behavior as a mounted view.
+export function submitKey(e, submit) {
+    if (e.isComposing || e.keyCode === 229 || e.key !== "Enter") return;
+    const el = e.target;
+    if (el instanceof HTMLButtonElement) return;
+    if (
+        el instanceof HTMLTextAreaElement &&
+        !(e.ctrlKey || e.metaKey || el.hasAttribute("data-submit"))
+    )
+        return;
+    if (submit(el)) {
+        e.preventDefault();
+        return;
+    }
+    const button = el.closest("dialog")?.querySelector("[data-default]");
+    if (button && !e.repeat && !button.closest("[inert]")) {
+        e.preventDefault();
+        button.click();
+    }
+}
+
+export function editEvents(listen, commit, remember, range) {
+    if (remember) {
+        listen("beforeinput", e => {
+            if (!e.target.composing && !e.isComposing) remember(e.target);
+        });
+    }
     listen("compositionstart", e => {
-        remember(e.target);
+        remember?.(e.target);
         e.target.composing = true;
     });
     listen("compositionend", e => {
@@ -198,16 +214,11 @@ export function mount(id, dispatch) {
             text(el, el.model);
         } else commit(el);
     });
-    listen("change", e => {
-        if (e.target.dataset.rx === "range") send(e.target, "change");
-    });
     listen("input", e => {
-        if (e.target.dataset.rx === "range")
-            return dispatch(e.target.rxId, "range", "", e.target.valueAsNumber, 0);
+        if (range && e.target.dataset.rx === "range") return range(e.target);
         const el = e.target;
         if (!el.composing && !e.isComposing) commit(el, e);
     });
-    return root;
 }
 export function unmount(root) {
     pages.delete(root.page);

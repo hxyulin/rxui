@@ -12,6 +12,7 @@ flux-hir = { git = "https://github.com/hxyulin/flux-lang.git", rev = "fd043b2373
 flux-mir = { git = "https://github.com/hxyulin/flux-lang.git", rev = "fd043b2373e521dddee46c97910256b46e7026fd" }
 flux-syntax = { git = "https://github.com/hxyulin/flux-lang.git", rev = "fd043b2373e521dddee46c97910256b46e7026fd" }
 flux-ty = { git = "https://github.com/hxyulin/flux-lang.git", rev = "fd043b2373e521dddee46c97910256b46e7026fd" }
+serde_json = "1"
 
 [profile.dev]
 debug = false

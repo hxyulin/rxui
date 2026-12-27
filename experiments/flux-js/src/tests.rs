@@ -1,7 +1,7 @@
 use std::fmt::Write;
 use std::process::Command;
 
-use super::{compile, counter};
+use super::{bindings, compile};
 
 #[path = "../navigation.rs"]
 mod navigation;
@@ -102,7 +102,7 @@ fn integers_wrap_and_compare_like_rust() {
 fn updates_mutate_the_same_cell() {
     let source = include_str!("../../../crates/rxui/examples/counter.rs");
     assert_js(
-        &counter::actions(source).unwrap(),
+        &bindings::counter(source).unwrap(),
         r#"
         const cell = { value: 2147483647 };
         m.more(cell);
@@ -111,7 +111,7 @@ fn updates_mutate_the_same_cell() {
         assert.equal(cell.value, 2147483647);
     "#,
     );
-    assert!(counter::actions(&source.replace("this.count", "this.other")).is_err());
+    assert!(bindings::counter(&source.replace("this.count", "this.other")).is_err());
 }
 
 #[test]
@@ -128,4 +128,98 @@ fn diagnostics_and_unsupported_input_stop_emission() {
     ] {
         assert!(compile(bad).is_err(), "accepted {bad}");
     }
+}
+
+#[test]
+fn sign_up_matches_rust_string_and_number_semantics() {
+    let view = include_str!("../../../crates/rxui/examples/sign_up.rs");
+    let mut checks = String::new();
+    for s in [
+        "",
+        " ",
+        "\u{85}",
+        "\u{feff}",
+        "\u{2000}\t\u{3000}",
+        "a@b.c",
+        "@host.org",
+        "a@@.",
+        "𠮷@.中",
+        "a.b@host",
+        "a@b@c.d",
+        "É <b>&",
+        "17",
+        "18",
+        "120",
+        "121",
+        "00018",
+        "+36",
+        "4294967295",
+        "4294967296",
+        "1e2",
+        "36\n",
+        "٣٦",
+        " 36",
+        "0x21",
+        "-0",
+    ] {
+        let name = s.trim().is_empty().then_some("Enter your name");
+        let email = match s.split_once('@') {
+            Some((user, host)) if !user.is_empty() && host.contains('.') => None,
+            _ => Some("Enter an address such as ada@example.org"),
+        };
+        let age = match s.parse::<u32>() {
+            Ok(18..=120) => None,
+            Ok(_) => Some("You have to be 18 or older"),
+            Err(_) => Some("Enter your age"),
+        };
+        for (i, expected) in [name, email, age].into_iter().enumerate() {
+            writeln!(
+                checks,
+                "assert.equal(m.check_{i}({}),{});",
+                serde_json::json!(s),
+                serde_json::json!(expected)
+            )
+            .unwrap();
+        }
+    }
+    for c in [' ', '0', '5', '9', ':', '/', '١', '𠮷'] {
+        for (i, expected) in [true, c != ' ', c.is_ascii_digit()].into_iter().enumerate() {
+            writeln!(
+                checks,
+                "assert.equal(m.accept_{i}({}),{expected});",
+                u32::from(c)
+            )
+            .unwrap();
+        }
+    }
+    assert_js(&bindings::form(view).unwrap(), &checks);
+}
+
+#[test]
+fn bindings_follow_members_instead_of_declaration_order() {
+    let form = r#"
+        impl Application {
+            fn new() -> Self { Self {
+                code: Entry::new(|s| s.is_empty().then_some("Missing \"code\"")),
+                city: Entry::new(|s| s.trim().is_empty().then_some("城市")),
+            } }
+            fn build(&self, ui: &mut Ui) {
+                self.field(ui, "City", &self.city, |_| true);
+                self.field(ui, "Join code", &self.code, |ch| ch != '𠮷');
+            }
+        }
+    "#;
+    assert_js(
+        &bindings::form(form).unwrap(),
+        r#"
+        assert.equal(m.label_0(), "City");
+        assert.equal(m.check_0(" "), "城市");
+        assert.equal(m.check_1(" "), null);
+        assert.equal(m.label_1(), "Join code");
+        assert.equal(m.check_1(""), 'Missing "code"');
+        assert.equal(m.accept_1("𠮷".codePointAt(0)), false);
+    "#,
+    );
+    assert!(bindings::form(&form.replace("&self.code", "&self.city")).is_err());
+    assert!(bindings::form(&form.replace("&self.city", "&self.unknown")).is_err());
 }
