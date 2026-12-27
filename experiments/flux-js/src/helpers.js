@@ -1,0 +1,729 @@
+// Library operations that need more than one JavaScript expression. The
+// compiler copies only the functions a module uses, found by name.
+//
+// An iterator has `n` for the next item and may have `b` for the last item
+// and `l` for the number remaining. `undefined` ends it, because `null` can
+// be a Rust `None`. Placeholder options are [flags, precision, width].
+
+function fail(message) {
+    throw new Error(message);
+}
+function bounds(message) {
+    throw new RangeError(message);
+}
+
+// Mutable places.
+function cell(o, k) {
+    return { get value() { return o[k]; }, set value(x) { o[k] = x; } };
+}
+function part(place, i) {
+    return { get value() { return place.value[i]; }, set value(x) { place.value = place.value.with(i, x); } };
+}
+function replace(place, x) {
+    const old = place.value;
+    place.value = x;
+    return old;
+}
+function exchange(a, b) {
+    a.value = replace(b, a.value);
+}
+function overwrite(o, x) {
+    const old = { ...o };
+    Object.assign(o, x);
+    return old;
+}
+
+// Numbers.
+function within(x, lo, hi) {
+    return x < lo || x > hi ? null : x;
+}
+function clamp(x, lo, hi) {
+    if (lo > hi) fail("assertion failed: min <= max");
+    return x < lo ? lo : x > hi ? hi : x;
+}
+function divisible(a, b, lo, rem) {
+    if (b == 0) bounds(rem ? "attempt to calculate the remainder with a divisor of zero" : "attempt to divide by zero");
+    if (a === lo && b == -1) bounds(rem ? "attempt to calculate the remainder with overflow" : "attempt to divide with overflow");
+    return b;
+}
+function power(x, n, one, multiply) {
+    let result = one;
+    for (; n; n >>>= 1) {
+        if (n & 1) result = multiply(result, x);
+        x = multiply(x, x);
+    }
+    return result;
+}
+function bitCount(x) {
+    let n = 0;
+    for (; x; x &= x - 1) ++n;
+    return n;
+}
+function toInteger(x, lo, hi) {
+    return x !== x ? 0 : x <= lo ? lo : x >= hi ? hi : Math.trunc(x) + 0;
+}
+function toWide(x, lo, hi) {
+    return x !== x ? 0n : x <= Number(lo) ? lo : x >= Number(hi) ? hi : BigInt(Math.trunc(x));
+}
+function roundAway(x) {
+    const t = Math.trunc(x);
+    return Math.abs(x - t) >= 0.5 ? t + Math.sign(x) : t;
+}
+function parseInteger(s, lo, hi, zero) {
+    if (!s) return [1, "cannot parse integer from empty string"];
+    const minus = s[0] === "-" && lo < 0;
+    let x = zero, i = minus || s[0] === "+" ? 1 : 0;
+    const invalid = [1, "invalid digit found in string"];
+    if (i === s.length) return invalid;
+    const convert = zero === 0 ? Number : BigInt;
+    for (; i < s.length; ++i) {
+        if (s[i] < "0" || s[i] > "9") return invalid;
+        x = x * convert(10) + convert(s[i]);
+        if (minus ? -x < lo : x > hi) return [1, `number too ${minus ? "small" : "large"} to fit in target type`];
+    }
+    return [0, minus && x ? -x : x];
+}
+function parseFloat64(s) {
+    if (!s) return [1, "cannot parse float from empty string"];
+    const word = /^([+-]?)(inf|infinity|nan)$/i.exec(s);
+    if (word) return [0, (word[1] === "-" ? -1 : 1) * (/n$/i.test(s) && !/inf/i.test(s) ? NaN : Infinity)];
+    return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s) ? [0, Number(s)] : [1, "invalid float literal"];
+}
+
+// Equality and order.
+function sameOption(a, b, f) {
+    return a === null || b === null ? a === b : f(a, b);
+}
+function sameList(a, b, f) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; ++i) if (!f(a[i], b[i])) return false;
+    return true;
+}
+function compare(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+function compareFloat(a, b) {
+    return a < b ? -1 : a > b ? 1 : a === b ? 0 : null;
+}
+// By code point. JavaScript compares UTF-16 units, which puts U+E000 after U+10000.
+function compareText(a, b) {
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) ++i;
+    return compare(a.codePointAt(i) ?? -1, b.codePointAt(i) ?? -1);
+}
+function compareOption(a, b, f) {
+    return a === null || b === null ? compare(a !== null, b !== null) : f(a, b);
+}
+function compareList(a, b, f) {
+    for (let i = 0; i < a.length && i < b.length; ++i) {
+        const c = f(a[i], b[i]);
+        if (c !== 0) return c;
+    }
+    return compare(a.length, b.length);
+}
+function compareTuple(a, b, items) {
+    for (let i = 0; i < items.length; ++i) {
+        const c = items[i](a[i], b[i]);
+        if (c !== 0) return c;
+    }
+    return 0;
+}
+
+// Text. Rust offsets count UTF-8 bytes.
+function encode(s) {
+    return new TextEncoder().encode(s);
+}
+function units(s, bytes) {
+    let i = 0, n = 0;
+    while (n < bytes && i < s.length) {
+        const c = s.codePointAt(i);
+        n += c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4;
+        i += c > 65535 ? 2 : 1;
+    }
+    return n === bytes ? i : -1;
+}
+function getText(s, from, to) {
+    const a = units(s, from), b = to === undefined ? s.length : units(s, to);
+    return a < 0 || b < a ? null : s.slice(a, b);
+}
+function sliceText(s, from, to) {
+    return getText(s, from, to) ?? bounds("string index is out of bounds or not on a char boundary");
+}
+function boundary(s, i) {
+    const at = units(s, i);
+    return at < 0 ? bounds("string index is out of bounds or not on a char boundary") : at;
+}
+function insertText(s, i, text) {
+    const at = boundary(s, i);
+    return s.slice(0, at) + text + s.slice(at);
+}
+function removeText(place, i) {
+    const at = boundary(place.value, i);
+    const c = place.value.codePointAt(at) ?? fail("cannot remove a char from the end of a string");
+    place.value = place.value.slice(0, at) + place.value.slice(at + (c > 65535 ? 2 : 1));
+    return c;
+}
+function popText(place) {
+    const c = chars(place.value).b() ?? null;
+    if (c !== null) place.value = place.value.slice(0, c > 65535 ? -2 : -1);
+    return c;
+}
+function trimStart(s) {
+    // JS trim removes U+FEFF and preserves U+0085. Rust does the reverse.
+    let a = 0;
+    while (a < s.length && /\p{White_Space}/u.test(s[a])) ++a;
+    return s.slice(a);
+}
+function trimEnd(s) {
+    let b = s.length;
+    while (b && /\p{White_Space}/u.test(s[b - 1])) --b;
+    return s.slice(0, b);
+}
+function asciiFold(s) {
+    return s.replace(/[A-Z]/g, c => c.toLowerCase());
+}
+function splitOnce(s, p, i) {
+    return i < 0 ? null : [s.slice(0, i), s.slice(i + p.length)];
+}
+function splitText(s, p) {
+    return p ? s.split(p) : ["", ...s, ""];
+}
+function splitTest(s, f) {
+    const parts = [""];
+    for (const c of s) if (f(c.codePointAt(0))) parts.push(""); else parts[parts.length - 1] += c;
+    return parts;
+}
+function splitLimit(parts, n, p) {
+    return n && parts.length > n ? [...parts.slice(0, n - 1), parts.slice(n - 1).join(p)] : parts.slice(0, n);
+}
+function lines(s) {
+    const parts = s.split("\n");
+    const last = parts.pop();
+    const list = parts.map(x => (x.endsWith("\r") ? x.slice(0, -1) : x));
+    if (last) list.push(last);
+    return list;
+}
+function words(s) {
+    return s.split(/\p{White_Space}+/u).filter(x => x);
+}
+function findTest(s, f) {
+    let i = 0;
+    for (const c of s) {
+        if (f(c.codePointAt(0))) return i;
+        i += c.length;
+    }
+    return -1;
+}
+function byteOffset(s, i) {
+    return i < 0 ? null : encode(s.slice(0, i)).length;
+}
+function trimTest(s, f, start, end) {
+    const list = [...s];
+    let a = 0, b = list.length;
+    while (start && a < b && f(list[a].codePointAt(0))) ++a;
+    while (end && a < b && f(list[b - 1].codePointAt(0))) --b;
+    return list.slice(a, b).join("");
+}
+function trimText(s, p, start, end) {
+    while (start && p && s.startsWith(p)) s = s.slice(p.length);
+    while (end && p && s.endsWith(p)) s = s.slice(0, -p.length);
+    return s;
+}
+function digit(c, radix) {
+    const d = c >= 48 && c < 58 ? c - 48 : (c |= 32) >= 97 && c < 123 ? c - 87 : 36;
+    return d < radix ? d : null;
+}
+
+// Lists.
+function at(v, i) {
+    if (i >= v.length) bounds(`index out of bounds: the len is ${v.length} but the index is ${i}`);
+    return v[i];
+}
+function cellAt(v, i) {
+    at(v, i);
+    return cell(v, i);
+}
+function getRange(v, a, b) {
+    return a > b || b > v.length ? null : v.slice(a, b);
+}
+function slice(v, a, b) {
+    return getRange(v, a, b) ?? bounds(`range ${a}..${b} is out of bounds for a slice of length ${v.length}`);
+}
+function insert(v, i, x) {
+    if (i > v.length) bounds(`insertion index (is ${i}) should be <= len (is ${v.length})`);
+    v.splice(i, 0, x);
+}
+function drain(v, a, b) {
+    slice(v, a, b);
+    return iter(v.splice(a, b - a));
+}
+function swap(v, i, j) {
+    const x = at(v, i);
+    v[i] = at(v, j);
+    v[j] = x;
+}
+function swapRemove(v, i) {
+    const x = at(v, i), last = v.pop();
+    if (i < v.length) v[i] = last;
+    return x;
+}
+function retain(v, f) {
+    let n = 0;
+    for (let i = 0; i < v.length; ++i) {
+        const x = v[i];
+        if (f(x)) v[n++] = x;
+    }
+    v.length = n;
+}
+function dedup(v, same) {
+    let n = 0;
+    for (let i = 0; i < v.length; ++i) {
+        const x = v[i];
+        if (!n || !same(x, v[n - 1])) v[n++] = x;
+    }
+    v.length = n;
+}
+function resize(v, n, copy) {
+    if (n < v.length) v.length = n;
+    while (v.length < n) v.push(copy());
+}
+function repeat(n, copy) {
+    return Array.from({ length: n }, copy);
+}
+function windows(v, n) {
+    if (!n) fail("window size must be non-zero");
+    const list = [];
+    for (let i = 0; i + n <= v.length; ++i) list.push(v.slice(i, i + n));
+    return list;
+}
+function chunks(v, n) {
+    if (!n) fail("chunk size must be non-zero");
+    const list = [];
+    for (let i = 0; i < v.length; i += n) list.push(v.slice(i, i + n));
+    return list;
+}
+// The steps of the standard library, which decide between equal items.
+function search(v, f) {
+    let a = 0, c = -1;
+    for (let n = v.length; n > 1; ) {
+        const half = n >> 1;
+        if (f(v[a + half]) <= 0) a += half;
+        n -= half;
+    }
+    if (v.length) c = f(v[a]);
+    return c === 0 ? [0, a] : [1, v.length && c < 0 ? a + 1 : a];
+}
+
+// Iterators.
+function iter(v, get) {
+    let i = 0, j = v.length;
+    const item = i => (get ? get(v, i) : v[i]);
+    return {
+        n() { if (i < j) return item(i++); },
+        b() { if (i < j) return item(--j); },
+        l: () => j - i,
+    };
+}
+function chars(s) {
+    let i = 0, j = s.length;
+    return {
+        n() {
+            if (i >= j) return;
+            const c = s.codePointAt(i);
+            i += c > 65535 ? 2 : 1;
+            return c;
+        },
+        b() {
+            if (i >= j) return;
+            const c = s.codePointAt(j - 2);
+            j -= j - i > 1 && c > 65535 ? 2 : 1;
+            return s.codePointAt(j);
+        },
+    };
+}
+function charIndices(s) {
+    let i = 0;
+    return iter(Array.from(s, x => {
+        const c = x.codePointAt(0), at = i;
+        i += c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4;
+        return [at, c];
+    }));
+}
+function next(r) {
+    return r.start < r.end ? r.start++ : null;
+}
+function range(r) {
+    return {
+        n: () => next(r) ?? undefined,
+        b() { if (r.start < r.end) return --r.end; },
+        l: () => Math.max(0, Number(r.end) - Number(r.start)),
+    };
+}
+function nextInclusive(r) {
+    if (r.exhausted || r.start > r.end) return null;
+    if (r.start < r.end) return r.start++;
+    r.exhausted = true;
+    return r.start;
+}
+function rangeInclusive(r) {
+    return {
+        n: () => nextInclusive(r) ?? undefined,
+        b() {
+            if (r.exhausted || r.start > r.end) return;
+            if (r.start < r.end) return r.end--;
+            r.exhausted = true;
+            return r.end;
+        },
+    };
+}
+function rangeFrom(r, step) {
+    return { n: () => step(r) };
+}
+function custom(o, next, back) {
+    return { n: () => next(o) ?? undefined, b: () => back(o) ?? undefined };
+}
+function map(t, f) {
+    const item = x => (x === undefined ? x : f(x));
+    return { n: () => item(t.n()), b: () => item(t.b()), l: t.l };
+}
+function filter(t, f) {
+    const find = k => () => {
+        let x;
+        while ((x = t[k]()) !== undefined && !f(x));
+        return x;
+    };
+    return { n: find("n"), b: find("b") };
+}
+function filterMap(t, f) {
+    const find = k => () => {
+        let x;
+        while ((x = t[k]()) !== undefined) if ((x = f(x)) !== null) return x;
+    };
+    return { n: find("n"), b: find("b") };
+}
+function enumerate(t) {
+    let i = 0;
+    return {
+        n() {
+            const x = t.n();
+            if (x !== undefined) return [i++, x];
+        },
+        b() {
+            const x = t.b();
+            if (x !== undefined) return [i + t.l(), x];
+        },
+        l: t.l,
+    };
+}
+function rev(t) {
+    return { n: t.b, b: t.n, l: t.l };
+}
+function zip(a, b) {
+    return {
+        n() {
+            const x = a.n(), y = x === undefined ? x : b.n();
+            if (y !== undefined) return [x, y];
+        },
+    };
+}
+function chain(a, b) {
+    return {
+        n() {
+            if (a) {
+                const x = a.n();
+                if (x !== undefined) return x;
+                a = 0;
+            }
+            if (b) return b.n();
+        },
+        b() {
+            if (b) {
+                const x = b.b();
+                if (x !== undefined) return x;
+                b = 0;
+            }
+            if (a) return a.b();
+        },
+    };
+}
+function take(t, n) {
+    return { n() { if (n) return --n, t.n(); } };
+}
+function skip(t, n) {
+    return {
+        n() {
+            for (; n; --n) if (t.n() === undefined) return void (n = 0);
+            return t.n();
+        },
+    };
+}
+function takeWhile(t, f) {
+    let on = true;
+    return {
+        n() {
+            if (!on) return;
+            const x = t.n();
+            if (x !== undefined && (on = f(x))) return x;
+        },
+    };
+}
+function skipWhile(t, f) {
+    let on = true;
+    return {
+        n() {
+            let x = t.n();
+            while (on && x !== undefined && (on = f(x))) x = t.n();
+            return x;
+        },
+    };
+}
+function mapWhile(t, f) {
+    return {
+        n() {
+            const x = t.n();
+            if (x !== undefined) return f(x) ?? undefined;
+        },
+    };
+}
+function stepBy(t, step) {
+    if (!step) fail("assertion failed: step != 0");
+    let first = true;
+    return {
+        n() {
+            for (let i = first ? 1 : step; i > 1; --i) if (t.n() === undefined) return;
+            first = false;
+            return t.n();
+        },
+    };
+}
+function fuse(t) {
+    let on = true;
+    return {
+        n() {
+            const x = on ? t.n() : undefined;
+            on = x !== undefined;
+            return x;
+        },
+    };
+}
+function peekable(t) {
+    let held = false, x;
+    const n = () => (held ? ((held = false), x) : t.n());
+    return {
+        n,
+        k() {
+            if (!held) (x = t.n()), (held = true);
+            return x ?? null;
+        },
+        // Takes the next item only if the test accepts it.
+        i(f) {
+            const y = n();
+            if (y !== undefined && f(y)) return y;
+            (x = y), (held = true);
+            return null;
+        },
+    };
+}
+function flatten(t, into) {
+    let inner;
+    return {
+        n() {
+            for (;;) {
+                const x = inner?.n();
+                if (x !== undefined) return x;
+                const y = t.n();
+                if (y === undefined) return void (inner = undefined);
+                inner = into(y);
+            }
+        },
+    };
+}
+function scan(t, state, f) {
+    return mapWhile(t, x => f(state, x));
+}
+function fromFn(f) {
+    return { n: () => f() ?? undefined };
+}
+function successors(x, f) {
+    return {
+        n() {
+            if (x === null) return;
+            const y = x;
+            x = f(y);
+            return y;
+        },
+    };
+}
+function toList(t) {
+    const list = [];
+    for (let x; (x = t.n()) !== undefined; ) list.push(x);
+    return list;
+}
+// Stops at the first error, which the result then holds.
+function tryList(t) {
+    const list = [];
+    for (let x; (x = t.n()) !== undefined; list.push(x[1])) if (x[0]) return x;
+    return [0, list];
+}
+function tryOptions(t) {
+    const list = [];
+    for (let x; (x = t.n()) !== undefined; list.push(x)) if (x === null) return x;
+    return list;
+}
+function joinChars(t) {
+    let s = "";
+    for (let c; (c = t.n()) !== undefined; ) s += String.fromCodePoint(c);
+    return s;
+}
+function fold(t, x, f) {
+    for (let y; (y = t.n()) !== undefined; ) x = f(x, y);
+    return x;
+}
+function reduce(t, f) {
+    const x = t.n();
+    return x === undefined ? null : fold(t, x, f);
+}
+function find(t, f) {
+    for (let x; (x = t.n()) !== undefined; ) if (f(x)) return x;
+    return null;
+}
+function some(t, f) {
+    for (let x; (x = t.n()) !== undefined; ) if (f(x)) return true;
+    return false;
+}
+function position(t, f) {
+    for (let x, i = 0; (x = t.n()) !== undefined; ++i) if (f(x)) return i;
+    return null;
+}
+function nth(t, n) {
+    for (; n; --n) if (t.n() === undefined) return null;
+    return t.n() ?? null;
+}
+// Rust keeps the first of equal minimums and the last of equal maximums.
+function best(t, order) {
+    return reduce(t, (a, b) => (order(a, b) > 0 ? b : a));
+}
+function bestBy(t, key, order) {
+    return best(map(t, x => [key(x), x]), (a, b) => order(a[0], b[0]))?.[1] ?? null;
+}
+function partition(t, f) {
+    const sides = [[], []];
+    for (let x; (x = t.n()) !== undefined; ) sides[f(x) ? 0 : 1].push(x);
+    return sides;
+}
+function unzip(t) {
+    const a = [], b = [];
+    for (let x; (x = t.n()) !== undefined; ) a.push(x[0]), b.push(x[1]);
+    return [a, b];
+}
+
+// Formatting.
+function format(pieces, args) {
+    return pieces.map((s, i) => s + (args[i] ?? "")).join("");
+}
+function formatWith(pieces, args, holes) {
+    const count = x => (Array.isArray(x) ? args[x[0]] : x);
+    return pieces.map((s, i) => {
+        const h = holes[i];
+        return h ? s + args[h[0]]([h[1], count(h[2]), count(h[3])]) : s;
+    }).join("");
+}
+function pad(s, o, right) {
+    const n = (o?.[2] ?? 0) - [...s].length;
+    if (n <= 0) return s;
+    const c = String.fromCodePoint(o[0] & 0x1fffff), side = o[0] >>> 29;
+    const a = side > 2 ? (right ? n : 0) : [0, n, n >> 1][side];
+    return c.repeat(a) + s + c.repeat(n - a);
+}
+function padText(s, o) {
+    return pad(o?.[1] == null ? s : [...s].slice(0, o[1]).join(""), o);
+}
+function padNumber(minus, prefix, s, o) {
+    const sign = (minus ? "-" : o && o[0] & (1 << 21) ? "+" : "") + prefix;
+    return o && o[0] & (1 << 24) ? sign + s.padStart((o[2] ?? 0) - sign.length, "0") : pad(sign + s, o, true);
+}
+function showInteger(x, o) {
+    return padNumber(x < 0, "", String(x).replace("-", ""), o);
+}
+function showRadix(x, radix, upper, o) {
+    const s = x.toString(radix);
+    return padNumber(false, o && o[0] & (1 << 23) ? { 2: "0b", 8: "0o", 16: "0x" }[radix] : "", upper ? s.toUpperCase() : s, o);
+}
+// Exact decimal digits. A tie rounds to the even digit, as in Rust.
+function fixed(x, digits) {
+    let scale = 0n;
+    for (; !Number.isInteger(x); x *= 2) ++scale;
+    const n = BigInt(x) * 10n ** BigInt(digits), one = 1n << scale;
+    let q = n >> scale;
+    const twice = (n - q * one) * 2n;
+    if (twice > one || (twice === one && q & 1n)) ++q;
+    const s = String(q).padStart(digits + 1, "0");
+    return digits ? s.slice(0, -digits) + "." + s.slice(-digits) : s;
+}
+function showFloat(x, debug, o) {
+    if (x !== x) return pad("NaN", o, true);
+    const minus = x < 0 || Object.is(x, -0);
+    x = Math.abs(x);
+    let s;
+    if (x === Infinity) return pad((minus ? "-" : o && o[0] & (1 << 21) ? "+" : "") + "inf", o, true);
+    if (o?.[1] != null) s = fixed(x, o[1]);
+    else if (debug && x && (x < 1e-4 || x >= 1e16)) s = x.toExponential().replace("+", "");
+    else {
+        s = String(x);
+        const e = /^(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(s);
+        if (e) {
+            const digits = e[1] + (e[2] ?? ""), n = +e[3];
+            s = n < 0 ? "0." + "0".repeat(-n - 1) + digits : digits.padEnd(n + 1, "0");
+        }
+        if (debug && !s.includes(".")) s += ".0";
+    }
+    return padNumber(minus, "", s, o);
+}
+function escapeText(s, quote) {
+    const names = { "\0": "0", "\t": "t", "\n": "n", "\r": "r", "\\": "\\" };
+    return quote + s.replace(/[\\"']|(?! )[\p{C}\p{Z}\p{Grapheme_Extend}]/gu, c =>
+        c in names ? "\\" + names[c]
+        : c === '"' || c === "'" ? (c === quote ? "\\" + c : c)
+        : `\\u{${c.codePointAt(0).toString(16)}}`) + quote;
+}
+function showParseError(s, o) {
+    const kind = { c: "Empty", i: "InvalidDigit" }[s[0]] ?? (s.includes("large") ? "PosOverflow" : "NegOverflow");
+    return group("ParseIntError {", ["kind: " + kind], "}", o);
+}
+// `Name(a, b)`, `Name { a: 1 }` or `[a, b]`, or one part per line for `{:#?}`.
+function group(open, parts, close, o) {
+    const braces = close === "}", name = open.slice(0, -1).trimEnd();
+    if (!parts.length) return name || open + close;
+    if (o && o[0] & (1 << 23)) {
+        const body = parts.map(p => (p + ",").split("\n").map(l => "    " + l + "\n").join("")).join("");
+        return open + "\n" + body + close;
+    }
+    const comma = open === "(" && parts.length === 1 ? "," : "";
+    return open + (braces ? " " : "") + parts.join(", ") + comma + (braces ? " " : "") + close;
+}
+function show(format, x, o) {
+    const f = { s: "", o };
+    format(x, f);
+    return f.s;
+}
+function write(f, s) {
+    f.s += s;
+    return [0];
+}
+function append(place, s) {
+    place.value += s;
+    return [0];
+}
+function field(b, s) {
+    b.p.push(s);
+    return b;
+}
+let printed = "";
+function print(s) {
+    printed += s;
+    const i = printed.lastIndexOf("\n");
+    if (i >= 0) {
+        console.log(printed.slice(0, i));
+        printed = printed.slice(i + 1);
+    }
+}

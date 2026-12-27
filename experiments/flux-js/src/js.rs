@@ -1,435 +1,794 @@
-//! Emit an ES module from the checked subset of Flux MIR.
-use crate::stdlib::{self, Nullable, scalar};
-use std::fmt::Write;
-
-use flux_mir::{
-    AggregateKind, BinOp, Body, Constant, Operand, Place, ProjectionElem, Rvalue, StatementKind,
-    TerminatorKind, UnOp,
+//! Emit the JavaScript for one function from its MIR.
+use crate::{
+    stdlib,
+    types::{Kind, Program, Res, convert, integer, property, wide},
 };
-use flux_ty::{IntTy, Mutability, Signatures, Ty, TyKind};
+use flux_mir::{
+    AggregateKind, BasicBlock, BinOp, Body, Constant, Local, Operand, Place, ProjectionElem,
+    Rvalue, Statement, StatementKind, TerminatorKind, UnOp,
+};
+use flux_ty::{Instance, IntTy, Mutability, Ty, TyKind};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    fmt::Write,
+};
 
-// The web ABI has 32-bit indices. Narrow big integers before converting
-// to Number so the low bits of a large value survive the conversion.
-pub fn wide(ty: Ty) -> bool {
-    matches!(
-        ty.as_int(),
-        Some(IntTy::I64 | IntTy::U64 | IntTy::I128 | IntTy::U128)
-    )
+/// A place in JavaScript terms.
+enum Loc {
+    /// A variable.
+    Var(String),
+    /// `object[key]`, with the key as written after the object.
+    Prop(String, String),
+    /// An element of a tuple, which changes by replacing the tuple.
+    Part(Box<Loc>, u32),
+    /// Only a value, such as part of a slice.
+    Value(String),
 }
 
-fn integer(bits: u128, ty: IntTy) -> String {
-    let width = match ty {
-        IntTy::Usize | IntTy::Isize => 32,
-        _ => ty.bits(),
-    };
-    let suffix = if width > 32 { "n" } else { "" };
-    if ty.is_signed() {
-        let shift = 128 - width;
-        let signed = ((bits << shift) as i128) >> shift;
-        format!("({signed}{suffix})")
-    } else {
-        format!("{bits}{suffix}")
-    }
-}
-
-// Round at each Rust operation, including unsigned shifts and casts.
-pub fn convert(expr: String, ty: Ty) -> Result<String, String> {
-    match ty.kind() {
-        TyKind::Int(int) if wide(ty) => {
-            let op = if int.is_signed() { "asIntN" } else { "asUintN" };
-            Ok(format!("BigInt.{op}({},{expr})", int.bits()))
-        }
-        TyKind::Int(IntTy::I8) => Ok(format!("({expr})<<24>>24")),
-        TyKind::Int(IntTy::U8) => Ok(format!("({expr})&255")),
-        TyKind::Int(IntTy::I16) => Ok(format!("({expr})<<16>>16")),
-        TyKind::Int(IntTy::U16) => Ok(format!("({expr})&65535")),
-        TyKind::Int(IntTy::I32) => Ok(format!("({expr})|0")),
-        TyKind::Int(IntTy::U32 | IntTy::Usize) => Ok(format!("({expr})>>>0")),
-        TyKind::Bool => Ok(format!("!!({expr})")),
-        _ => Err(format!("unsupported conversion to {ty}")),
-    }
-}
-
-pub struct Emitter<'a> {
-    pub body: &'a Body,
-    pub hir: &'a flux_hir::Hir,
-    pub sigs: &'a Signatures,
-}
-
-impl Emitter<'_> {
-    fn record(&self, ty: Ty) -> Option<&flux_hir::Struct> {
-        match ty.kind() {
-            TyKind::Adt(id, []) if id.strukt.index() >= self.hir.items.core.structs as usize => {
-                Some(&self.hir.items.structs[id.strukt])
-            }
-            _ => None,
+impl Loc {
+    fn read(&self) -> String {
+        match self {
+            Loc::Var(name) | Loc::Value(name) => name.clone(),
+            Loc::Prop(object, key) => format!("{object}{key}"),
+            Loc::Part(tuple, i) => format!("{}[{i}]", tuple.read()),
         }
     }
 
-    fn place(&self, p: &Place) -> Result<String, String> {
-        let body = self.body;
-        let index = p.local.index();
-        let ty = body.locals[p.local].ty;
-        let (base, fields, access) = match (ty.kind(), &*p.projection) {
-            (TyKind::Ref(m, inner), [ProjectionElem::Deref, rest @ ..]) => {
-                let access = if m == Mutability::Mut && self.record(inner).is_none() {
-                    ".value"
-                } else {
-                    ""
+    fn write(&self, value: &str) -> Res {
+        match self {
+            Loc::Var(_) | Loc::Prop(..) => Ok(format!("{}={value};", self.read())),
+            Loc::Part(tuple, i) => tuple.write(&format!("{}.with({i},{value})", tuple.read())),
+            Loc::Value(_) => Err("unsupported assignment".into()),
+        }
+    }
+
+    /// A cell that reads and writes the place. Its object and key are
+    /// evaluated now. A variable is one place for the whole call.
+    fn cell(&self, p: &Program) -> Res {
+        match self {
+            Loc::Var(v) => Ok(format!(
+                "({{get value(){{return {v}}},set value(x){{{v}=x}}}})"
+            )),
+            Loc::Prop(object, key) if key == ".value" => Ok(object.clone()),
+            Loc::Prop(object, key) => {
+                let key = match key.strip_prefix('.') {
+                    Some(name) => format!("'{name}'"),
+                    None => key[1..key.len() - 1].into(),
                 };
-                (inner, rest, access)
+                Ok(format!("{}({object},{key})", p.need("cell")))
             }
-            (_, proj) => (ty, proj, ""),
+            Loc::Part(tuple, i) => Ok(format!("{}({},{i})", p.need("part"), tuple.cell(p)?)),
+            Loc::Value(_) => Err("unsupported mutable borrow".into()),
+        }
+    }
+}
+
+pub struct Emitter<'a, 'p> {
+    p: &'a Program<'p>,
+    body: Body,
+    used: RefCell<BTreeSet<usize>>,
+    /// Single uses of a temporary in the block that sets it.
+    moves: HashSet<Local>,
+    /// The number of edges into each reachable block.
+    edges: HashMap<BasicBlock, usize>,
+    /// Blocks reached through the program counter.
+    cases: RefCell<BTreeMap<usize, Option<String>>>,
+}
+
+/// Nested blocks deeper than this go through the program counter, since
+/// JavaScript engines limit the nesting they parse.
+const DEPTH: usize = 40;
+
+impl<'a, 'p> Emitter<'a, 'p> {
+    pub fn new(p: &'a Program<'p>, instance: Instance) -> Res<Self> {
+        let body = p.body(instance)?;
+        p.enter(&body);
+        Self::with_body(p, body)
+    }
+
+    fn with_body(p: &'a Program<'p>, body: Body) -> Res<Self> {
+        let mut emitter = Self {
+            p,
+            moves: single_uses(&body),
+            body,
+            used: RefCell::default(),
+            edges: HashMap::new(),
+            cases: RefCell::default(),
         };
-        match fields {
-            [] => Ok(format!("v{index}{access}")),
-            [ProjectionElem::Index(i)] if stdlib::slice(ty) => {
-                Ok(format!("v{index}[v{}]", i.index()))
+        let mut stack = vec![Body::entry()];
+        emitter.edges.insert(Body::entry(), 2);
+        while let Some(block) = stack.pop() {
+            for next in emitter.body.blocks[block].terminator.kind.successors() {
+                let next = emitter.thread(next);
+                let count = emitter.edges.entry(next).or_default();
+                *count += 1;
+                if *count == 1 {
+                    stack.push(next);
+                }
             }
-            [ProjectionElem::Field(i)] if self.record(base).is_some() => {
-                let field = &self.record(base).unwrap().fields[*i as usize];
-                Ok(format!("v{index}{access}[{:?}]", field.name.as_str()))
+        }
+        Ok(emitter)
+    }
+
+    /// Whether a statement has nothing to do in JavaScript.
+    fn idle(&self, statement: &Statement) -> bool {
+        match &statement.kind {
+            StatementKind::Assign(place, Rvalue::Use(_) | Rvalue::Aggregate(..)) => {
+                self.body.place_ty(place, self.p.sigs) == Ty::UNIT
             }
-            [ProjectionElem::Downcast(0), ProjectionElem::Field(0)]
-                if stdlib::nullable(ty) == Some(Nullable::Parsed) =>
-            {
-                Ok(format!("v{index}"))
-            }
-            [ProjectionElem::Downcast(1), ProjectionElem::Field(0)]
-                if stdlib::nullable(ty) == Some(Nullable::Option) =>
-            {
-                Ok(format!("v{index}"))
-            }
-            [
-                ProjectionElem::Downcast(1),
-                ProjectionElem::Field(0),
-                ProjectionElem::Field(i @ 0..=1),
-            ] if stdlib::nullable(ty) == Some(Nullable::Pair) => Ok(format!("v{index}[{i}]")),
-            _ => Err(format!("unsupported place {p:?}")),
+            StatementKind::Assign(..) => false,
+            StatementKind::StorageDead(_) | StatementKind::PlaceMention(_) => true,
         }
     }
 
-    fn operand(&self, value: &Operand) -> Result<String, String> {
+    /// Skips blocks that only jump.
+    fn thread(&self, mut block: BasicBlock) -> BasicBlock {
+        for _ in 0..self.body.blocks.iter().len() {
+            let data = &self.body.blocks[block];
+            match data.terminator.kind {
+                TerminatorKind::Goto(next) | TerminatorKind::Drop { target: next, .. }
+                    if data.statements.iter().all(|s| self.idle(s)) =>
+                {
+                    block = next;
+                }
+                _ => break,
+            }
+        }
+        block
+    }
+
+    /// Admits a local the first time the code mentions it.
+    fn local(&self, local: Local) -> Res<(Loc, Ty)> {
+        let ty = self.p.normalize(self.body.locals[local].ty);
+        if self.used.borrow_mut().insert(local.index()) && !self.p.supported(ty) {
+            return Err(format!("unsupported type {ty} for local {}", local.index()));
+        }
+        Ok((Loc::Var(format!("v{}", local.index())), ty))
+    }
+
+    /// The place, its type, and whether it is an object behind `&mut`,
+    /// which an assignment overwrites instead of replacing.
+    fn place(&self, place: &Place) -> Res<(Loc, Ty, bool)> {
+        let p = self.p;
+        let (mut loc, mut ty) = self.local(place.local)?;
+        let mut variant = 0;
+        let mut through = false;
+        for elem in &*place.projection {
+            let kind = p.kind(ty);
+            let unsupported = || Err(format!("unsupported place {place:?} in {ty}"));
+            match *elem {
+                ProjectionElem::Deref => match kind {
+                    Kind::Ref(Mutability::Not, inner) => {
+                        loc = Loc::Value(loc.read());
+                        ty = inner;
+                    }
+                    Kind::Ref(Mutability::Mut, inner) => {
+                        through = p.identity(inner);
+                        if !through {
+                            loc = Loc::Prop(loc.read(), ".value".into());
+                        }
+                        ty = inner;
+                    }
+                    _ => return unsupported(),
+                },
+                ProjectionElem::BoxDeref => match kind {
+                    Kind::Same(inner) => ty = inner,
+                    _ => return unsupported(),
+                },
+                ProjectionElem::Downcast(v) => {
+                    variant = v;
+                    continue;
+                }
+                ProjectionElem::Field(i) => {
+                    // A box's own fields are its pointer and allocator.
+                    if p.tag(ty) == Some("Box") {
+                        return unsupported();
+                    }
+                    let next = match ty.kind() {
+                        TyKind::Tuple(types) => types[i as usize],
+                        TyKind::Closure(_, args) => {
+                            flux_ty::ClosureArgs::split(args).upvar_types()[i as usize]
+                        }
+                        _ => p.field(ty, variant, i as usize),
+                    };
+                    let at = |i: u32| format!("[{i}]");
+                    loc = match kind {
+                        Kind::Tuple(_) => Loc::Part(Box::new(loc), i),
+                        Kind::Function => Loc::Prop(loc.read(), at(i)),
+                        Kind::Record(id) => {
+                            let field = &p.hir.items.structs[id].fields[i as usize];
+                            Loc::Prop(loc.read(), property(field.name.as_str()))
+                        }
+                        Kind::Enum(_) => Loc::Prop(loc.read(), at(i + 1)),
+                        Kind::Result(..) => Loc::Prop(loc.read(), at(1)),
+                        Kind::Option(_) if variant == 1 => loc,
+                        Kind::Range(..) => {
+                            let TyKind::Adt(id, _) = ty.kind() else {
+                                return unsupported();
+                            };
+                            let field = &p.hir.items.structs[id.strukt].fields[i as usize];
+                            Loc::Prop(loc.read(), property(field.name.as_str()))
+                        }
+                        Kind::Same(_) => loc,
+                        _ => return unsupported(),
+                    };
+                    ty = next;
+                    through = false;
+                }
+                ProjectionElem::Index(i) => {
+                    let Kind::List(item) = kind else {
+                        return unsupported();
+                    };
+                    loc = Loc::Prop(loc.read(), format!("[{}]", self.local(i)?.0.read()));
+                    ty = item;
+                    through = false;
+                }
+                ProjectionElem::ConstantIndex {
+                    offset, from_end, ..
+                } => {
+                    let Kind::List(item) = kind else {
+                        return unsupported();
+                    };
+                    let list = loc.read();
+                    let key = match from_end {
+                        true => format!("[{list}.length-{offset}]"),
+                        false => format!("[{offset}]"),
+                    };
+                    loc = Loc::Prop(list, key);
+                    ty = item;
+                    through = false;
+                }
+                ProjectionElem::Subslice { from, to, from_end } => {
+                    let list = loc.read();
+                    let end = match from_end {
+                        true => format!("{list}.length-{to}"),
+                        false => to.to_string(),
+                    };
+                    loc = Loc::Value(format!("{list}.slice({from},{end})"));
+                    ty = match ty.kind() {
+                        TyKind::Array(item, _) => Ty::array(item, u64::from(to - from)),
+                        _ => ty,
+                    };
+                    through = false;
+                }
+            }
+            ty = p.normalize(ty);
+            variant = 0;
+        }
+        Ok((loc, ty, through))
+    }
+
+    fn operand(&self, value: &Operand) -> Res<(String, Ty)> {
+        let p = self.p;
         match value {
-            Operand::Copy(p) | Operand::Move(p) => self.place(p),
-            Operand::Const(Constant::Int {
-                bits,
-                ty: IntTy::Usize,
-            }) if *bits > u128::from(u32::MAX) => {
-                Err("usize literal outside the 32-bit web target".into())
+            Operand::Copy(place) | Operand::Move(place) => {
+                let (loc, ty, _) = self.place(place)?;
+                if ty == Ty::UNIT {
+                    return Ok(("undefined".into(), ty));
+                }
+                let moved = matches!(value, Operand::Move(_))
+                    || (place.projection.is_empty() && self.moves.contains(&place.local));
+                let expr = loc.read();
+                Ok((if moved { expr } else { p.copy(&expr, ty)? }, ty))
             }
-            Operand::Const(Constant::Int { bits, ty }) => Ok(integer(*bits, *ty)),
-            Operand::Const(Constant::Bool(b)) => Ok(b.to_string()),
-            Operand::Const(Constant::Char(c)) => Ok((*c as u32).to_string()),
-            Operand::Const(Constant::Promoted { index, ty }) if stdlib::string(*ty) => {
-                stdlib::literal(self.body, *index)
+            Operand::Const(constant) => {
+                let ty = p.normalize(constant.ty());
+                let expr = match *constant {
+                    Constant::Int { bits, ty } => {
+                        p.constant(&flux_mir::eval::Value::Int { bits, ty }, Ty::int(ty))?
+                    }
+                    Constant::Bool(b) => b.to_string(),
+                    Constant::Char(c) => (c as u32).to_string(),
+                    Constant::Float { bits, ty } => crate::types::float(bits, ty),
+                    Constant::Unit => "undefined".into(),
+                    Constant::FnItem(ty) => match p.normalize(ty).kind() {
+                        TyKind::FnDef(f) => p.function(f.function, f.args)?,
+                        _ => return Err("unsupported function value".into()),
+                    },
+                    Constant::Fn { function, args, .. } => p.function(function, args)?,
+                    Constant::Promoted { index, ty } => {
+                        let value = self
+                            .body
+                            .promoted
+                            .get(index as usize)
+                            .ok_or("missing promoted constant")?;
+                        match p.normalize(ty).kind() {
+                            TyKind::Ref(Mutability::Not, inner) => p.constant(value, inner)?,
+                            _ => return Err(format!("unsupported constant of type {ty}")),
+                        }
+                    }
+                    Constant::Item { id, args, ty } => {
+                        let value = p.mir.const_values.get(id, args);
+                        let value = value.ok_or("constant without a known value")?;
+                        p.constant(value, p.normalize(ty))?
+                    }
+                    // A static of a supported type cannot change.
+                    Constant::ItemRef { id, ty, .. } | Constant::Static { id, ty } => {
+                        let args = match *constant {
+                            Constant::ItemRef { args, .. } => args,
+                            _ => &[],
+                        };
+                        let value = p.mir.const_values.get(id, args);
+                        let value = value.ok_or("constant without a known value")?;
+                        match p.normalize(ty).kind() {
+                            TyKind::Ref(Mutability::Not, inner) => p.constant(value, inner)?,
+                            _ => return Err(format!("unsupported constant of type {ty}")),
+                        }
+                    }
+                    Constant::Inline { index, .. } => {
+                        let constant = self.body.inline_constants.get(index as usize);
+                        let constant = constant.ok_or("missing inline constant")?.clone();
+                        let mut code = String::new();
+                        Self::with_body(p, constant)?.function(&mut code, "", false)?;
+                        format!("({})()", code.trim_end())
+                    }
+                    _ => return Err(format!("unsupported operand {value:?}")),
+                };
+                Ok((expr, ty))
             }
-            Operand::Const(Constant::Unit) => Ok("undefined".into()),
-            _ => Err(format!("unsupported operand {value:?}")),
         }
     }
 
-    fn expression(&self, rhs: &Rvalue, ty: Ty) -> Result<String, String> {
-        use BinOp::*;
-        let body = self.body;
-        let operand = |x: &Operand| self.operand(x);
-        let value = match rhs {
-            Rvalue::Use(x) => return operand(x),
-            Rvalue::Len { place, .. }
-                if matches!(body.place_ty(place, self.sigs).kind(), TyKind::Slice(_)) =>
-            {
-                return Ok(format!("{}.length", self.place(place)?));
-            }
-            Rvalue::Cast(x, _)
-                if ty == Ty::CHAR && body.operand_ty(x, self.sigs).as_int() == Some(IntTy::U8) =>
-            {
-                return operand(x);
+    fn operands(&self, values: &[Operand]) -> Res<Vec<(String, Ty)>> {
+        values.iter().map(|value| self.operand(value)).collect()
+    }
+
+    fn expression(&self, rhs: &Rvalue, ty: Ty) -> Res {
+        let p = self.p;
+        match rhs {
+            Rvalue::Use(x) => Ok(self.operand(x)?.0),
+            Rvalue::Len { place, .. } => {
+                let (loc, list, _) = self.place(place)?;
+                match p.kind(list) {
+                    Kind::List(_) => Ok(format!("{}.length", loc.read())),
+                    _ => Err(format!("unsupported length of {list}")),
+                }
             }
             Rvalue::Cast(x, _) => {
-                let value = operand(x)?;
-                match (wide(body.operand_ty(x, self.sigs)), wide(ty)) {
-                    (true, false) => format!("Number(BigInt.asUintN(32,{value}))"),
-                    (false, true) => format!("BigInt({value})"),
-                    _ => value,
-                }
+                let (x, from) = self.operand(x)?;
+                stdlib::cast(&x, from, ty, p)
             }
             Rvalue::Ref {
                 raw: false,
-                mutability,
-                place: p,
+                mutability: Mutability::Not,
+                place,
                 ..
+            } => Ok(self.place(place)?.0.read()),
+            Rvalue::Ref {
+                raw: false, place, ..
             } => {
-                let target = self.place(p)?;
-                // Records have stable object identity. Mutable references to other
-                // places need a write-through setter, including borrows of fields.
-                if *mutability == Mutability::Not
-                    || self.record(body.place_ty(p, self.sigs)).is_some()
-                {
-                    return Ok(target);
+                let (loc, target, _) = self.place(place)?;
+                if p.identity(target) {
+                    Ok(loc.read())
+                } else {
+                    loc.cell(p)
                 }
-                return Ok(format!(
-                    "({{get value(){{return {target}}},set value(x){{{target}=x}}}})"
-                ));
             }
-            Rvalue::Aggregate(AggregateKind::Struct(id), args) if self.record(ty).is_some() => {
-                let fields = &self.hir.items.structs[*id].fields;
-                if args.len() != fields.len() {
-                    return Err("incomplete record".into());
+            Rvalue::Aggregate(kind, args) => {
+                let args: Vec<_> = self.operands(args)?.into_iter().map(|(x, _)| x).collect();
+                match kind {
+                    AggregateKind::Tuple | AggregateKind::Array(_) => {
+                        Ok(format!("[{}]", args.join(",")))
+                    }
+                    AggregateKind::Struct(_) => p.aggregate(ty, 0, &args),
+                    AggregateKind::Variant(_, variant) => p.aggregate(ty, *variant, &args),
+                    AggregateKind::Closure => p.closure(ty, &args),
+                    AggregateKind::Union(..) => Err("unsupported union".into()),
                 }
-                let mut value = String::from("({");
-                for (f, arg) in fields.iter().zip(args) {
-                    write!(value, "[{:?}]:{},", f.name.as_str(), operand(arg)?).unwrap();
-                }
-                value.push_str("})");
-                return Ok(value);
             }
-            Rvalue::Aggregate(AggregateKind::Variant(_, variant), args)
-                if stdlib::nullable(ty) == Some(Nullable::Option) =>
-            {
-                return match (variant, args.as_slice()) {
-                    (0, []) => Ok("null".into()),
-                    (1, [value]) => operand(value),
-                    _ => Err("unsupported Option payload".into()),
-                };
+            Rvalue::Repeat(x, count) => {
+                let (x, item) = self.operand(x)?;
+                let count = count.as_usize().ok_or("array without a length")?;
+                let copy = p.copy(&x, item)?;
+                Ok(format!("Array.from({{length:{count}}},()=>{copy})"))
             }
-            Rvalue::Discriminant(p) if p.projection.is_empty() => {
-                let op = match stdlib::nullable(body.locals[p.local].ty) {
-                    Some(Nullable::Parsed) => "===",
-                    Some(Nullable::Option | Nullable::Pair) => "!==",
-                    _ => return Err("unsupported discriminant".into()),
-                };
-                return Ok(format!("+({}{op}null)", self.place(p)?));
+            Rvalue::Discriminant(place) => {
+                let (loc, enumeration, _) = self.place(place)?;
+                stdlib::discriminant(p, &loc.read(), enumeration)
+            }
+            Rvalue::Unsize(x, _) => {
+                let (x, from) = self.operand(x)?;
+                self.unsize(x, from, ty)
             }
             Rvalue::UnaryOp(op, x) => {
-                let op = match op {
-                    UnOp::Neg => "-",
-                    UnOp::Not if ty == Ty::BOOL => "!",
-                    UnOp::Not => "~",
-                };
-                format!("{op}{}", operand(x)?)
-            }
-            Rvalue::BinaryOp(op, a, b) => {
-                let rhs_ty = body.operand_ty(b, self.sigs);
-                let (a, mut b) = (operand(a)?, operand(b)?);
-                if matches!(op, Shl | Shr) {
-                    if wide(ty) {
-                        let mask = ty.as_int().unwrap().bits() - 1;
-                        b = format!("(BigInt({b})&{mask}n)");
-                    } else if wide(rhs_ty) {
-                        b = format!("Number({b}&31n)");
-                    }
-                    match ty.as_int() {
-                        Some(IntTy::U8 | IntTy::I8) => b = format!("({b}&7)"),
-                        Some(IntTy::U16 | IntTy::I16) => b = format!("({b}&15)"),
-                        _ => {}
-                    }
+                let (x, _) = self.operand(x)?;
+                match op {
+                    UnOp::Not if ty == Ty::BOOL => Ok(format!("!{x}")),
+                    UnOp::Not => convert(format!("~{x}"), ty),
+                    UnOp::Neg => convert(format!("-{x}"), ty),
                 }
-                let op = match op {
-                    Add => "+",
-                    Sub => "-",
-                    Mul if wide(ty) => "*",
-                    Mul => return convert(format!("Math.imul({a},{b})"), ty),
-                    Shl => "<<",
-                    Shr if matches!(ty.as_int(), Some(IntTy::U32 | IntTy::Usize)) => ">>>",
-                    Shr => ">>",
-                    BitAnd => "&",
-                    BitOr => "|",
-                    BitXor => "^",
-                    Eq => "===",
-                    Ne => "!==",
-                    Lt => "<",
-                    Le => "<=",
-                    Gt => ">",
-                    Ge => ">=",
-                    // Flux emits Assert terminators before potentially trapping operations.
-                    Div => "/",
-                    Rem => "%",
-                };
-                format!("{a}{op}{b}")
             }
-            _ => return Err(format!("unsupported expression {rhs:?}")),
+            Rvalue::BinaryOp(op, a, b) => self.binary(*op, a, b, ty),
+            _ => Err(format!("unsupported expression {rhs:?}")),
+        }
+    }
+
+    fn unsize(&self, x: String, from: Ty, to: Ty) -> Res {
+        let p = self.p;
+        let unsupported = || Err(format!("unsupported conversion from {from} to {to}"));
+        let (source, target) = match (p.kind(from), p.kind(to)) {
+            (Kind::Ref(_, a), Kind::Ref(_, b)) | (Kind::Same(a), Kind::Same(b)) => (a, b),
+            (Kind::Rc(a), Kind::Rc(b)) => (a, b),
+            _ => return unsupported(),
         };
-        convert(value, ty)
+        match (p.kind(source), p.kind(target)) {
+            // A mutable slice is the array itself.
+            (Kind::List(_), Kind::List(_)) => match from.kind() {
+                TyKind::Ref(Mutability::Mut, _) => Ok(format!("{x}.value")),
+                _ => Ok(x),
+            },
+            (Kind::Function, Kind::Function) => Ok(x),
+            (_, Kind::Library("dyn Debug")) => {
+                Ok(format!("(x=>o=>{})({x})", p.text("Debug", "x", from, "o")?))
+            }
+            _ => unsupported(),
+        }
     }
 
-    fn supported(&self, ty: Ty) -> bool {
-        stdlib::owned(ty)
-            || self.record(ty).is_some()
-            || stdlib::string(ty)
-            || stdlib::slice(ty)
-            || stdlib::nullable(ty) == Some(Nullable::Option)
+    fn binary(&self, op: BinOp, a: &Operand, b: &Operand, ty: Ty) -> Res {
+        use BinOp::*;
+        let ((a, operand), (mut b, amount)) = (self.operand(a)?, self.operand(b)?);
+        // Pointers and function addresses have no JavaScript value.
+        match self.p.kind(operand) {
+            Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => {}
+            _ => return Err(format!("unsupported operator on {operand}")),
+        }
+        if matches!(op, Shl | Shr) {
+            let int = ty.as_int().ok_or("shift of a non-integer")?;
+            let mask = crate::types::width(int) - 1;
+            b = match (wide(ty), wide(amount)) {
+                (true, _) => format!("(BigInt({b})&{mask}n)"),
+                (false, true) => format!("Number({b}&{mask}n)"),
+                (false, false) if mask < 31 => format!("({b}&{mask})"),
+                _ => b,
+            };
+        }
+        let op = match op {
+            Add => "+",
+            Sub => "-",
+            Mul if ty.as_int().is_some() && !wide(ty) => {
+                return convert(format!("Math.imul({a},{b})"), ty);
+            }
+            Mul => "*",
+            Shl => "<<",
+            Shr if matches!(ty.as_int(), Some(IntTy::U32 | IntTy::Usize)) => ">>>",
+            Shr => ">>",
+            BitAnd => "&",
+            BitOr => "|",
+            BitXor => "^",
+            Eq => return Ok(format!("{a}==={b}")),
+            Ne => return Ok(format!("{a}!=={b}")),
+            Lt => return Ok(format!("{a}<{b}")),
+            Le => return Ok(format!("{a}<={b}")),
+            Gt => return Ok(format!("{a}>{b}")),
+            Ge => return Ok(format!("{a}>={b}")),
+            // Flux emits Assert terminators before potentially trapping operations.
+            Div => "/",
+            Rem => "%",
+        };
+        convert(format!("{a}{op}{b}"), ty)
     }
 
-    fn locals(&self, js: &mut String) -> Result<(), String> {
-        let body = self.body;
-        for (id, local) in body.locals.iter() {
-            let i = id.index();
-            let param = (1..=body.param_count).contains(&i);
-            let ty = local.ty;
-            if ty == Ty::UNIT {
-                // Even a unit local may be passed to another function.
-                if param {
-                    writeln!(js, "v{i}=undefined;").unwrap();
-                } else if i != 0 {
-                    writeln!(js, "let v{i};").unwrap();
-                }
-                continue;
+    /// Stores a value that is already evaluated without side effects.
+    fn assign(&self, js: &mut String, dest: &Place, value: &str) -> Res<()> {
+        let (loc, ty, through) = self.place(dest)?;
+        if ty == Ty::UNIT {
+            return Ok(());
+        }
+        if !through {
+            writeln!(js, "{}", loc.write(value)?).unwrap();
+            return Ok(());
+        }
+        match self.p.kind(self.p.view(String::new(), ty).1) {
+            Kind::Record(_) | Kind::Range(..) | Kind::Cell(_) => {
+                writeln!(js, "Object.assign({},{value});", loc.read()).unwrap();
+                Ok(())
             }
-            let temporary = i != 0 && !param;
-            let valid = self.supported(ty)
-                || (temporary
-                    && (ty == Ty::NEVER
-                        || stdlib::nullable(ty).is_some()
-                        || stdlib::iterator(ty)
-                        || matches!(ty.kind(),TyKind::Ref(Mutability::Mut,t) if stdlib::iterator(t))
-                        || matches!(ty.kind(), TyKind::Int(IntTy::Isize))))
-                || (i != 0 && matches!(ty.kind(),TyKind::Ref(_,inner) if self.supported(inner)));
-            if !valid {
-                return Err(format!("unsupported type {ty} for local {i}"));
-            }
-            if !param {
-                writeln!(js, "let v{i};").unwrap();
-            } else if scalar(ty) {
-                writeln!(js, "v{i}={};", convert(format!("v{i}"), ty)?).unwrap();
-            }
+            _ => Err(format!("unsupported assignment through &mut {ty}")),
+        }
+    }
+
+    fn statement(&self, js: &mut String, statement: &Statement) -> Res<()> {
+        if self.idle(statement) {
+            return Ok(());
+        }
+        if let StatementKind::Assign(dest, rhs) = &statement.kind {
+            let ty = self.p.normalize(self.body.place_ty(dest, self.p.sigs));
+            let value = self.expression(rhs, ty)?;
+            self.assign(js, dest, &value)?;
         }
         Ok(())
     }
 
-    pub fn function(
-        &self,
-        js: &mut String,
-        name: &str,
-        helpers: &mut stdlib::Helpers,
-    ) -> Result<(), String> {
-        let Self { body, hir, sigs } = *self;
-        let params = body
-            .params()
-            .map(|p| format!("v{}", p.index()))
-            .collect::<Vec<_>>();
-        writeln!(js, "function {name}({}) {{", params.join(",")).unwrap();
-        self.locals(js)?;
-        // Keep straight-line callbacks small. For branching functions a
-        // program counter preserves MIR control flow, including back edges.
-        let dispatch = body
-            .blocks
-            .iter()
-            .any(|(id, block)| match &block.terminator.kind {
-                TerminatorKind::Goto(target)
-                | TerminatorKind::Drop { target, .. }
-                | TerminatorKind::Assert { target, .. }
-                | TerminatorKind::Call {
-                    target: Some(target),
-                    ..
-                } => target.index() != id.index() + 1,
-                TerminatorKind::Return | TerminatorKind::Unreachable => false,
-                _ => true,
-            });
-        if dispatch {
-            js.push_str("let pc=0; for (;;) switch(pc) {\n");
+    fn call(&self, js: &mut String, call: String, dest: &Place, diverges: bool) -> Res<()> {
+        let ty = self.p.normalize(self.body.place_ty(dest, self.p.sigs));
+        if diverges || ty == Ty::UNIT {
+            writeln!(js, "{call};").unwrap();
+        } else if dest.projection.is_empty() {
+            self.assign(js, dest, &call)?;
+        } else {
+            // The call may change other parts of the destination.
+            writeln!(js, "{{const x={call};").unwrap();
+            self.assign(js, dest, "x")?;
+            js.push_str("}\n");
         }
-        for (block, data) in body.blocks.iter() {
-            if dispatch {
-                writeln!(js, "case {}:", block.index()).unwrap();
-            }
+        Ok(())
+    }
+
+    /// Continues at `target`, in place if nothing else reaches it.
+    fn goto(&self, js: &mut String, target: BasicBlock, depth: usize) -> Res<()> {
+        let target = self.thread(target);
+        if self.edges[&target] == 1 && depth < DEPTH {
+            return self.block(js, target, depth);
+        }
+        self.cases.borrow_mut().entry(target.index()).or_default();
+        writeln!(js, "pc={};continue;", target.index()).unwrap();
+        Ok(())
+    }
+
+    fn block(&self, js: &mut String, mut block: BasicBlock, depth: usize) -> Res<()> {
+        loop {
+            let data = &self.body.blocks[block];
             for statement in &data.statements {
-                match &statement.kind {
-                    StatementKind::Assign(dest, rhs) => {
-                        let ty = body.place_ty(dest, sigs);
-                        let value = self.expression(rhs, ty)?;
-                        if self.record(ty).is_some()
-                            && matches!(&*dest.projection, [ProjectionElem::Deref])
-                        {
-                            writeln!(js, "Object.assign({},{value});", self.place(dest)?).unwrap();
-                        } else if ty != Ty::UNIT {
-                            writeln!(js, "{}={value};", self.place(dest)?).unwrap();
-                        }
-                    }
-                    StatementKind::StorageDead(_) | StatementKind::PlaceMention(_) => {}
-                }
+                self.statement(js, statement)?;
             }
-            match &data.terminator.kind {
-                TerminatorKind::Return if body.locals[Body::RETURN].ty == Ty::UNIT => {
-                    js.push_str("return;\n")
+            let next = match &data.terminator.kind {
+                TerminatorKind::Return => {
+                    let ty = self.p.normalize(self.body.locals[Body::RETURN].ty);
+                    if ty == Ty::UNIT {
+                        js.push_str("return;\n");
+                    } else {
+                        let (loc, _) = self.local(Body::RETURN)?;
+                        writeln!(js, "return {};", loc.read()).unwrap();
+                    }
+                    return Ok(());
                 }
-                TerminatorKind::Return => js.push_str("return v0;\n"),
-                TerminatorKind::Unreachable => js.push_str("throw new Error('unreachable');\n"),
+                TerminatorKind::Unreachable => {
+                    js.push_str("throw new Error('unreachable');\n");
+                    return Ok(());
+                }
                 TerminatorKind::Assert {
                     cond,
                     expected,
                     msg,
                     target,
                 } => {
-                    writeln!(
-                        js,
-                        "if({}!=={expected}) throw new RangeError({:?});",
-                        self.operand(cond)?,
-                        msg.lang_fn()
-                    )
-                    .unwrap();
-                    if dispatch {
-                        writeln!(js, "pc={};continue;", target.index()).unwrap();
-                    }
+                    let (cond, _) = self.operand(cond)?;
+                    let not = if *expected { "!" } else { "" };
+                    let text = msg.text();
+                    writeln!(js, "if({not}{cond})throw new RangeError('{text}');").unwrap();
+                    *target
                 }
                 // Admitted types have no observable destructor.
-                TerminatorKind::Goto(target) | TerminatorKind::Drop { target, .. } => {
-                    if dispatch {
-                        writeln!(js, "pc={};continue;", target.index()).unwrap()
-                    }
-                }
+                TerminatorKind::Goto(target) | TerminatorKind::Drop { target, .. } => *target,
                 TerminatorKind::Call {
                     func,
                     args,
                     dest,
-                    target: Some(target),
+                    target,
                     generic_args,
                 } => {
-                    let ty = body.place_ty(dest, sigs);
-                    if ty != Ty::UNIT {
-                        write!(js, "{}=", self.place(dest)?).unwrap();
-                    }
-                    let args = args
-                        .iter()
-                        .map(|arg| self.operand(arg))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let call = if hir.is_program(*func) {
-                        format!("f{}({})", func.index(), args.join(","))
-                    } else {
-                        let path = hir.items.function_path(&hir.items.functions[*func]);
-                        helpers.call(&path, generic_args, &args, ty)?
-                    };
-                    writeln!(js, "{call};").unwrap();
-                    if dispatch {
-                        writeln!(js, "pc={};continue;", target.index()).unwrap();
-                    }
+                    let args = self.operands(args)?;
+                    let ret = self.p.normalize(self.body.place_ty(dest, self.p.sigs));
+                    let call = stdlib::call(self.p, *func, generic_args, &args, ret)?;
+                    self.call(js, call, dest, target.is_none())?;
+                    let Some(target) = target else { return Ok(()) };
+                    *target
+                }
+                TerminatorKind::CallIndirect {
+                    callee,
+                    args,
+                    dest,
+                    target,
+                } => {
+                    let (callee, _) = self.operand(callee)?;
+                    let args: Vec<_> = self.operands(args)?.into_iter().map(|(x, _)| x).collect();
+                    let call = format!("{callee}({})", args.join(","));
+                    self.call(js, call, dest, target.is_none())?;
+                    let Some(target) = target else { return Ok(()) };
+                    *target
                 }
                 TerminatorKind::SwitchInt {
                     discr,
                     targets,
                     otherwise,
-                    ..
-                } => {
-                    let ty = body.operand_ty(discr, sigs);
-                    let discr = self.operand(discr)?;
-                    let value = if ty == Ty::BOOL {
-                        format!("+{discr}")
-                    } else {
-                        discr
-                    };
-                    write!(js, "switch({value}){{").unwrap();
-                    for (bits, target) in targets {
-                        let literal = integer(*bits, ty.as_int().unwrap_or(IntTy::U32));
-                        write!(js, "case {literal}:pc={};continue;", target.index()).unwrap();
-                    }
-                    writeln!(js, "default:pc={};continue;}}", otherwise.index()).unwrap();
-                }
+                    variants,
+                } => return self.switch(js, discr, targets, *otherwise, *variants, depth),
                 term => return Err(format!("unsupported terminator {term:?}")),
+            };
+            let next = self.thread(next);
+            if self.edges[&next] != 1 {
+                return self.goto(js, next, depth);
+            }
+            block = next;
+        }
+    }
+
+    fn switch(
+        &self,
+        js: &mut String,
+        discr: &Operand,
+        targets: &[(u128, BasicBlock)],
+        otherwise: BasicBlock,
+        variants: Option<flux_hir::StructId>,
+        depth: usize,
+    ) -> Res<()> {
+        let p = self.p;
+        let (discr, ty) = self.operand(discr)?;
+        let int = ty.as_int().unwrap_or(IntTy::U32);
+        let literal = |bits: u128| -> Res {
+            let bits = match variants {
+                Some(id) => {
+                    flux_mir::discriminant_bits(&p.hir.items, &p.mir.discriminants, id, bits as u32)
+                        .ok_or("enum without known discriminants")?
+                }
+                None => bits,
+            };
+            Ok(integer(bits, int))
+        };
+        if let [(bits, target)] = targets {
+            match (ty == Ty::BOOL, bits) {
+                (true, 0) => write!(js, "if(!{discr}){{"),
+                (true, _) => write!(js, "if({discr}){{"),
+                _ => write!(js, "if({discr}==={}){{", literal(*bits)?),
+            }
+            .unwrap();
+            self.goto(js, *target, depth + 1)?;
+            js.push_str("}\n");
+            return self.goto(js, otherwise, depth + 1);
+        }
+        let discr = if ty == Ty::BOOL {
+            format!("+{discr}")
+        } else {
+            discr
+        };
+        write!(js, "switch({discr}){{").unwrap();
+        for (bits, target) in targets {
+            write!(js, "case {}:", literal(*bits)?).unwrap();
+            self.goto(js, *target, depth + 1)?;
+        }
+        js.push_str("default:");
+        self.goto(js, otherwise, depth + 1)?;
+        js.push_str("}\n");
+        Ok(())
+    }
+
+    /// The whole function. `exported` functions convert scalar arguments
+    /// that JavaScript code may pass out of range.
+    pub fn function(&self, js: &mut String, name: &str, exported: bool) -> Res<()> {
+        let mut entry = String::new();
+        self.block(&mut entry, Body::entry(), 0)?;
+        loop {
+            let next = self
+                .cases
+                .borrow()
+                .iter()
+                .find(|(_, b)| b.is_none())
+                .map(|(i, _)| *i);
+            let Some(index) = next else { break };
+            let mut text = String::new();
+            self.block(&mut text, BasicBlock::from_raw(index as u32), 0)?;
+            self.cases.borrow_mut().insert(index, Some(text));
+        }
+        let mut params: Vec<_> = self
+            .body
+            .params()
+            .map(|v| format!("v{}", v.index()))
+            .collect();
+        if let Some(upvars) = &self.body.upvars {
+            // A closure is bound to its captures. Calls spread the tuple
+            // of its arguments.
+            if let Some(last) = params.last_mut() {
+                last.insert_str(0, "...");
+            }
+            if upvars.names.is_empty() {
+                params.remove(0);
             }
         }
-        if dispatch {
+        writeln!(js, "function {name}({}){{", params.join(",")).unwrap();
+        for param in self.body.params() {
+            let (loc, ty) = self.local(param)?;
+            if exported && (ty.as_int().is_some() || ty == Ty::BOOL) {
+                let v = loc.read();
+                writeln!(js, "{v}={};", convert(v.clone(), ty)?).unwrap();
+            }
+        }
+        let locals: Vec<_> = self
+            .used
+            .borrow()
+            .iter()
+            .filter(|&&i| i == 0 || i > self.body.param_count)
+            .map(|i| format!("v{i}"))
+            .collect();
+        if !locals.is_empty() {
+            writeln!(js, "let {};", locals.join(",")).unwrap();
+        }
+        let cases = self.cases.borrow();
+        if cases.is_empty() {
+            js.push_str(&entry);
+        } else {
+            let start = Body::entry().index();
+            writeln!(js, "let pc={start};for(;;)switch(pc){{").unwrap();
+            if !cases.contains_key(&start) {
+                write!(js, "case {start}:{entry}").unwrap();
+            }
+            for (index, text) in cases.iter() {
+                write!(js, "case {index}:{}", text.as_deref().unwrap_or_default()).unwrap();
+            }
             js.push_str("}\n");
         }
         js.push_str("}\n");
         Ok(())
     }
+}
+
+/// Temporaries set once and read once, later in the same block. Reading
+/// one of these is a move even where MIR says the type allows a copy.
+fn single_uses(body: &Body) -> HashSet<Local> {
+    #[derive(Default)]
+    struct Uses {
+        set: Vec<usize>,
+        read: Vec<usize>,
+        other: usize,
+    }
+    let mut uses: HashMap<Local, Uses> = HashMap::new();
+    let operand = |uses: &mut HashMap<Local, Uses>, op: &Operand, at: usize| {
+        if let Operand::Copy(place) | Operand::Move(place) = op {
+            let entry = uses.entry(place.local).or_default();
+            if place.projection.is_empty() {
+                entry.read.push(at);
+            } else {
+                entry.other += 1;
+            }
+            for index in place.index_locals() {
+                uses.entry(index).or_default().other += 1;
+            }
+        }
+    };
+    let set = |uses: &mut HashMap<Local, Uses>, place: &Place, at: usize| {
+        let entry = uses.entry(place.local).or_default();
+        if place.projection.is_empty() {
+            entry.set.push(at);
+        } else {
+            entry.other += 1;
+        }
+        for index in place.index_locals() {
+            uses.entry(index).or_default().other += 1;
+        }
+    };
+    for (id, data) in body.blocks.iter() {
+        for statement in &data.statements {
+            let StatementKind::Assign(dest, rhs) = &statement.kind else {
+                continue;
+            };
+            rhs.operands()
+                .for_each(|op| operand(&mut uses, op, id.index()));
+            if let Rvalue::Ref { place, .. }
+            | Rvalue::Len { place, .. }
+            | Rvalue::Discriminant(place)
+            | Rvalue::DiscriminantForDrop(place) = rhs
+            {
+                uses.entry(place.local).or_default().other += 1;
+            }
+            set(&mut uses, dest, id.index());
+        }
+        let term = &data.terminator.kind;
+        term.operands()
+            .for_each(|op| operand(&mut uses, op, id.index()));
+        if let TerminatorKind::Call { dest, .. } | TerminatorKind::CallIndirect { dest, .. } = term
+        {
+            // The value arrives in the next block.
+            set(&mut uses, dest, usize::MAX);
+        }
+    }
+    uses.into_iter()
+        .filter(|(local, uses)| {
+            matches!((&*uses.set, &*uses.read), ([a], [b]) if a == b)
+                && uses.other == 0
+                && !body.is_param(*local)
+                && *local != Body::RETURN
+        })
+        .map(|(local, _)| local)
+        .collect()
 }

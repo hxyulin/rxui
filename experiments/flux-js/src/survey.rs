@@ -1,7 +1,17 @@
-//! Measure the boundary on a local Flux checkout. No fixture is executed.
+//! Measure the boundary on a local Flux checkout.
 use crate::compile;
 use flux_syntax::ast::{AstNode, Item};
-use std::{collections::BTreeMap, env, fs};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+};
 
 #[derive(Default)]
 struct Counts {
@@ -11,15 +21,16 @@ struct Counts {
 }
 
 impl Counts {
-    fn try_source(&mut self, source: &str) {
+    fn add(&mut self, result: Result<(), String>) {
         self.total += 1;
-        match compile(source) {
-            Ok(_) => self.emitted += 1,
+        match result {
+            Ok(()) => self.emitted += 1,
             Err(error) => {
                 let reason = if error.starts_with("at ") {
                     "Flux diagnostic"
                 } else if let Some((_, cause)) = error.split_once(": ") {
-                    cause.split_once(" for local").map_or(cause, |(s, _)| s)
+                    let cause = cause.split_once(" for local").map_or(cause, |(s, _)| s);
+                    cause.split_once(" with [").map_or(cause, |(s, _)| s)
                 } else {
                     &error
                 };
@@ -32,32 +43,54 @@ impl Counts {
         println!("{kind}: {}/{} emitted", self.emitted, self.total);
         let mut reasons: Vec<_> = self.reasons.iter().collect();
         reasons.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
-        for (reason, count) in reasons.into_iter().take(10) {
+        let limit = env::var("SURVEY_REASONS").map_or(10, |n| n.parse().unwrap());
+        for (reason, count) in reasons.into_iter().take(limit) {
             println!("  {count} {}", reason.chars().take(100).collect::<String>());
         }
     }
 }
 
+fn fixtures() -> Vec<PathBuf> {
+    let dir = env::var_os("FLUX_RUN_DIR").expect("set FLUX_RUN_DIR");
+    let mut paths: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+        .collect();
+    paths.sort();
+    assert!(!paths.is_empty());
+    paths
+}
+
+/// Runs `work` on every fixture, with one thread per available core.
+fn each(paths: &[PathBuf], work: impl Fn(&Path) + Sync) {
+    let next = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..thread::available_parallelism().map_or(1, |n| n.get()) {
+            scope.spawn(|| {
+                while let Some(path) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    work(path);
+                }
+            });
+        }
+    });
+}
+
+/// Emission only. No generated module is executed.
 #[test]
 #[ignore = "set FLUX_RUN_DIR to the pinned Flux tests/run directory"]
 fn survey() {
-    let dir = env::var_os("FLUX_RUN_DIR").expect("set FLUX_RUN_DIR");
-    let mut files = Counts::default();
-    let mut functions = Counts::default();
-    let mut paths = fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect::<Vec<_>>();
-    paths.sort();
-    for path in paths {
-        if path.extension().is_none_or(|ext| ext != "rs") {
-            continue;
-        }
-        let source = fs::read_to_string(&path).unwrap();
-        let before = files.emitted;
-        files.try_source(&source);
-        if files.emitted > before {
-            println!("emitted {}", path.display());
+    let files = Mutex::new((Counts::default(), Vec::new()));
+    let functions = Mutex::new(Counts::default());
+    each(&fixtures(), |path| {
+        let source = fs::read_to_string(path).unwrap();
+        let result = compile(&source).map(|_| ());
+        {
+            let mut files = files.lock().unwrap();
+            if result.is_ok() {
+                files.1.push(path.file_name().unwrap().to_owned());
+            }
+            files.0.add(result);
         }
         // A function cut out of a test may require its surrounding declarations.
         // Keep these diagnostics visible instead of dropping them from the total.
@@ -66,11 +99,77 @@ fn survey() {
             if let Item::Fn(f) = item
                 && f.name().is_some_and(|name| name.text() != "main")
             {
-                functions.try_source(f.syntax().text());
+                let result = compile(f.syntax().text()).map(|_| ());
+                functions.lock().unwrap().add(result);
             }
         }
-    }
-    assert!(files.total > 0);
+    });
+    let (files, mut names) = files.into_inner().unwrap();
+    names.sort();
+    println!("emitted files: {names:?}");
     files.report("complete files");
-    functions.report("isolated top-level functions other than main");
+    functions
+        .into_inner()
+        .unwrap()
+        .report("isolated top-level functions other than main");
+}
+
+/// Runs the complete files that compile, in Node and as native programs.
+#[test]
+#[ignore = "set FLUX_RUN_DIR to the pinned Flux tests/run directory"]
+fn emitted_files_print_what_rustc_builds_print() {
+    let temp = env::temp_dir().join(format!("flux-js-survey-{}", std::process::id()));
+    fs::create_dir(&temp).unwrap();
+    let (agreed, skipped) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let different = Mutex::new(Vec::new());
+    each(&fixtures(), |path| {
+        let source = fs::read_to_string(path).unwrap();
+        let source = source.replacen("\nfn main()", "\npub fn main()", 1);
+        let Ok(module) = compile(&source) else { return };
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        let native = temp.join(name);
+        let built = Command::new("rustc")
+            .args(["--edition=2024", "-O", "--cap-lints=allow"])
+            // Flux sets the first; integers in its code wrap.
+            .args(["-Cdebug-assertions=on", "-Coverflow-checks=off", "-o"])
+            .args([&native, path])
+            .output()
+            .expect("rustc");
+        if !built.status.success() || !module.contains(" as main}") {
+            skipped.lock().unwrap().push(name.to_owned());
+            return;
+        }
+        let expected = Command::new(&native).output().unwrap();
+        let script = temp.join(format!("{name}.mjs"));
+        fs::write(&script, module).unwrap();
+        let run = format!("(await import('{}')).main()", script.display());
+        let actual = Command::new("node")
+            .args(["--input-type=module", "-e", &run])
+            .output()
+            .expect("node");
+        let same = |a: &Output, b: &Output| {
+            a.stdout == b.stdout && a.status.success() == b.status.success()
+        };
+        if same(&expected, &actual) {
+            agreed.fetch_add(1, Ordering::Relaxed);
+        } else {
+            let text = |bytes: &[u8]| {
+                String::from_utf8_lossy(bytes)
+                    .chars()
+                    .take(600)
+                    .collect::<String>()
+            };
+            different.lock().unwrap().push(format!(
+                "{name}\n--- rustc\n{}\n--- node\n{}{}",
+                text(&expected.stdout),
+                text(&actual.stdout),
+                text(&actual.stderr)
+            ));
+        }
+    });
+    fs::remove_dir_all(&temp).unwrap();
+    println!("{} files agree", agreed.into_inner());
+    println!("not built by rustc: {:?}", skipped.into_inner().unwrap());
+    let different = different.into_inner().unwrap();
+    assert!(different.is_empty(), "{}", different.join("\n\n"));
 }

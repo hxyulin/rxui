@@ -6,6 +6,10 @@ use super::{bindings, compile};
 #[path = "../navigation.rs"]
 mod navigation;
 
+#[path = "../language.rs"]
+#[allow(clippy::all, dead_code)]
+mod language;
+
 fn assert_js(source: &str, assertions: &str) {
     let module = compile(source).unwrap();
     let script = format!(
@@ -115,24 +119,95 @@ fn updates_mutate_the_same_cell() {
 }
 
 #[test]
+fn safe_library_code_agrees_with_native_rust() {
+    macro_rules! functions {
+        ($($name:ident)*) => { [$((stringify!($name), language::$name as fn(&str) -> String)),*] };
+    }
+    let texts = [
+        "",
+        "a",
+        "ab b",
+        "abc é x",
+        "é 𠮷 a",
+        "e\u{301}\u{85}\u{feff}\0",
+        "1,2, 3",
+        "0,1",
+        "1,,2",
+        "42",
+        "300",
+        "-5",
+        "1.5",
+        "a\"\\'\t",
+        "ab bb ccc a",
+        "0 10 9 é \u{ffff}",
+    ];
+    let mut checks = String::new();
+    for (name, function) in functions!(
+        captures callbacks adapters consumers stops_early evaluation_order formatting
+        debug_output values errors text places aliasing generics integers
+    ) {
+        for s in texts {
+            writeln!(
+                checks,
+                "assert.equal(m.{name}({}),{});",
+                serde_json::json!(s),
+                serde_json::json!(function(s))
+            )
+            .unwrap();
+        }
+    }
+    for s in [
+        "index", "slice", "unwrap", "expect", "divide", "assert", "custom", "other",
+    ] {
+        let error = std::panic::catch_unwind(|| language::panics(s)).unwrap_err();
+        let message = match (s, error.downcast_ref::<String>()) {
+            // These leave out the numbers.
+            ("index", _) => "index out of bounds",
+            ("slice", _) => "string index is out of bounds or not on a char boundary",
+            (_, Some(message)) => message,
+            _ => error.downcast_ref::<&str>().unwrap(),
+        };
+        writeln!(checks, "stops({s:?},{});", serde_json::json!(message)).unwrap();
+    }
+    assert_js(
+        include_str!("../language.rs"),
+        &format!(
+            "const stops = (s, message) => {{
+                try {{ m.panics(s); }} catch (e) {{ return assert.equal(e.message, message); }}
+                assert.fail(s);
+            }};
+            {checks}"
+        ),
+    );
+}
+
+#[test]
 fn diagnostics_and_unsupported_input_stop_emission() {
     for bad in [
         "pub fn broken( {",
         "pub fn wrong(x: bool) -> u32 { x }",
         "pub fn uninit() -> i32 { let x: i32; x }",
-        "pub fn float(x: f64) -> f64 { x }",
         "pub fn capacity(s: String) -> usize { s.capacity() }",
         "pub unsafe fn bad() -> u32 { 10 }",
         "pub fn bad() -> u32 { unsafe { 10 } }",
         "pub fn bad(p: *const i32) -> i32 { 0 }",
         "pub fn bad() -> u32 { extern \"C\" { fn f(); } 1 }",
         "pub fn nested(x: Option<Option<u32>>) -> bool { x.is_none() }",
-        "struct State { hidden: f64 } pub fn f() {}",
-        "struct Vec { field: i32 } pub fn f() {}",
         "pub fn alias(s: &mut String) { let a = &mut *s; s.clear(); a.clear(); }",
         "pub fn generic<T>(x: T) -> T { x }",
-        "pub fn nested() -> i32 { fn inner() -> i32 { 1 } inner() }",
         "struct Point { x: i32 }",
+        "use std::sync::atomic::*; static N: AtomicU32 = AtomicU32::new(0); pub fn f() -> u32 { N.load(Ordering::Relaxed) }",
+        "struct D; impl Drop for D { fn drop(&mut self) {} } pub fn f() { D; }",
+        "trait T { fn f(&self); } impl T for u8 { fn f(&self) {} } pub fn f() { let x: &dyn T = &1_u8; x.f(); }",
+        "pub fn part(v: &mut Vec<u32>) { v[1..].reverse(); }",
+        "pub fn halves(v: &mut Vec<u32>) { let (a, b) = v.split_at_mut(1); a[0] = b[0]; }",
+        "pub fn shared() -> u32 { let x = std::cell::RefCell::new(1); *x.borrow_mut() += 1; x.into_inner() }",
+        "pub fn copied() -> u32 { let mut n = 0; let mut f = move || { n += 1; n }; let mut g = f; f() + g() }",
+        "pub fn units(v: Vec<()>) -> usize { v.len() }",
+        "pub fn short(x: f32) -> String { x.to_string() }",
+        "pub fn closure() -> impl Fn(u32) -> u32 { |x| x }",
+        "pub fn alignment(x: u32) -> usize { std::mem::align_of_val(&x) }",
+        "pub async fn later() -> u32 { 1 }",
     ] {
         assert!(compile(bad).is_err(), "accepted {bad}");
     }
@@ -244,6 +319,22 @@ fn view_bindings_use_one_model_and_distinguish_readers_from_actions() {
     ] {
         let bindings = [["init".into(), "start".into()], [kind.into(), name.into()]];
         assert!(super::emit(source, &bindings).is_err(), "{kind} {name}");
+    }
+    // The reactive runtime sees writes to fields and to one vector.
+    for (field, value, tracked) in [
+        ("Vec<String>", "Vec::new()", true),
+        ("Option<(u32, String)>", "None", true),
+        ("Vec<Vec<u32>>", "Vec::new()", false),
+        (
+            "std::rc::Rc<std::cell::Cell<u32>>",
+            "Default::default()",
+            false,
+        ),
+    ] {
+        let model =
+            format!("pub struct A {{ x: {field} }} pub fn new() -> A {{ A {{ x: {value} }} }}");
+        let result = super::emit(&model, &[["init".into(), "new".into()]]);
+        assert_eq!(result.is_ok(), tracked, "{field}: {result:?}");
     }
     let models = "pub struct A { n:u32 } pub struct B { n:u32 } pub fn new()->A{ A { n:1 } } pub fn clear(b:&mut B){b.n=0;}";
     assert!(
