@@ -151,62 +151,115 @@ export async function buildForm(page, dir, source, sample, echo) {
     return inline(html, js, error + success);
 }
 
-// Each locator names a node in the rendered layout. The builder resolves it
-// once and emits only function references. No selectors or sample data ship.
-export async function buildReactive(page, dir, source, { init, bindings, showErrors }) {
-    const spec = [["init", init], ...bindings.flatMap(([, props]) => Object.entries(props))];
+// WebDom resolved ElementRefs on the capture mount. Validate the actual
+// controls before replacing the Rust names with small numeric binding IDs.
+export function capturePlan(root) {
+    const controls = [...root.querySelectorAll("[data-flux]")];
+    const init = controls[0]?.dataset.init;
+    if (!init || controls.some(el => el.dataset.init !== init))
+        throw new Error("expected one model initializer");
+    if (root.querySelector("[data-bind]")) throw new Error("duplicate binding target");
+
+    const valid = {
+        when: ["group"],
+        each: ["group"],
+        text: ["label", "input", "button"],
+        edit: ["input"],
+        submit: ["input"],
+        error: ["input"],
+        disabled: ["input", "button"],
+        checked: ["checkbox", "switch"],
+        toggle: ["checkbox", "switch"],
+        click: ["button"],
+        row_click: ["button"],
+        row_text: ["label"],
+        row_label: ["button"],
+    };
+    const plan = controls.map((el, id) => {
+        const props = {};
+        const type = el.dataset.rx;
+        const row = el.closest("[data-record]");
+        for (const pair of el.dataset.flux.trim().split(/\s+/)) {
+            const [kind, name, extra] = pair.split("=");
+            if (!name || extra !== undefined || kind in props) throw new Error("bad binding " + pair);
+            if (kind.startsWith("row_") !== !!row) throw new Error("wrong row scope for " + kind);
+            if (!valid[kind]?.includes(type)) throw new Error("unsupported " + kind + " on " + type);
+            props[kind] = name;
+        }
+        if (props.when && (!el.childElementCount || props.each))
+            throw new Error("show each conditional group before capture");
+        if (props.each) {
+            const sample = el.firstElementChild;
+            if (el.childElementCount !== 1 || !sample.hasAttribute("data-record"))
+                throw new Error("capture exactly one example row");
+            if (
+                sample.id ||
+                sample.querySelector(
+                    "[id], [aria-labelledby], [aria-describedby], [data-record], input, [data-rx=group]",
+                )
+            )
+                throw new Error("expected a flat row with labels and buttons");
+        }
+        if (props.disabled && !el.disabled) throw new Error("capture the disabled style");
+        if (type === "input" && !(props.text && props.edit))
+            throw new Error("expected an input reader and writer");
+        if (!!props.checked !== !!props.toggle) throw new Error("missing checkbox reader or writer");
+        if (
+            props.error &&
+            (el.nextElementSibling?.dataset.rx !== "group" || el.getAttribute("aria-invalid") === "true")
+        )
+            throw new Error("capture fields without errors");
+        if (type === "button" && !(props.click || props.row_click)) throw new Error("missing button action");
+        el.dataset.bind = id;
+        return props;
+    });
+
+    for (const row of root.querySelectorAll("[data-record]")) {
+        if (!plan[row.parentElement.dataset.bind]?.each || !row.querySelector("[data-bind]"))
+            throw new Error("missing repeated row binding");
+    }
+    const interactive = [
+        "[data-click]",
+        "[data-rx=input]",
+        "[data-rx=button]",
+        "[data-rx=checkbox]",
+        "[data-rx=switch]",
+        "[data-rx=range]",
+        "[data-rx=textarea]",
+        "[data-rx=list]",
+    ];
+    for (const el of root.querySelectorAll(interactive.join(","))) {
+        if (!el.hasAttribute("data-bind")) throw new Error("unbound control " + el.dataset.rx);
+    }
+    for (const el of controls) {
+        const props = plan[el.dataset.bind];
+        if (props.row_label) el.removeAttribute("aria-label");
+        if (props.text && el.dataset.rx === "button") el.textContent = "";
+        delete el.dataset.flux;
+        delete el.dataset.init;
+    }
+    return { init, plan };
+}
+
+export async function buildReactive(page, dir, source, showErrors) {
+    const { init, plan } = await page.locator(".rx-root").evaluate(capturePlan);
+    const spec = [["init", init], ...plan.flatMap(Object.entries)];
     actions(dir, "--view", source, JSON.stringify(spec));
     const reference = name => {
         assert(/^[A-Za-z_][A-Za-z_0-9]*$/.test(name), "invalid model export " + name);
         return "model." + name;
     };
-    const entries = [];
-    for (const [locator, props] of bindings) {
-        const kinds = Object.keys(props);
-        assert(kinds.length, "empty binding");
-        assert.equal(await locator.count(), 1, "expected one node for " + locator);
-        await locator.evaluate(
-            (el, { id, kinds }) => {
-                const type = el.dataset.rx;
-                if (el.hasAttribute("data-bind") || !el.closest(".rx-root"))
-                    throw new Error("bad binding target");
-                if (kinds.includes("when") && (type !== "group" || !el.childElementCount))
-                    throw new Error("show each conditional group before capture");
-                if (kinds.includes("disabled") && !el.disabled)
-                    throw new Error("capture the disabled style");
-                for (const kind of kinds) {
-                    if (["edit", "error", "submit"].includes(kind) && type !== "input")
-                        throw new Error("expected an input");
-                    if (kind === "click" && type !== "button") throw new Error("expected a button");
-                    if (kind === "text" && !["input", "label", "button"].includes(type))
-                        throw new Error("expected text");
-                }
-                if (kinds.includes("edit") && !kinds.includes("text"))
-                    throw new Error("missing input reader");
-                if (kinds.includes("checked") || kinds.includes("toggle")) {
-                    if (
-                        !kinds.includes("checked") ||
-                        !kinds.includes("toggle") ||
-                        !["checkbox", "switch"].includes(type)
-                    )
-                        throw new Error("expected a checkbox or switch with a reader and writer");
-                }
-                if (
-                    kinds.includes("error") &&
-                    (el.nextElementSibling?.dataset.rx !== "group" ||
-                        el.getAttribute("aria-invalid") === "true")
-                )
-                    throw new Error("capture fields without errors");
-                el.dataset.bind = id;
-            },
-            { id: entries.length, kinds },
-        );
-        entries.push("{" + kinds.map(k => k + ":" + reference(props[k])).join(",") + "}");
-    }
-
+    const entries = plan.map(
+        props =>
+            "{" +
+            Object.entries(props)
+                .map(([kind, name]) => kind + ":" + reference(name))
+                .join(",") +
+            "}",
+    );
     const html = await snapshot(page);
     let error = "";
-    if (bindings.some(([, b]) => b.error)) {
+    if (plan.some(b => b.error)) {
         assert(showErrors, "showErrors must reveal a field error for capture");
         await showErrors();
         error = await errorTemplate(page);

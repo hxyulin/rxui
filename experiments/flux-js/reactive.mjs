@@ -1,6 +1,14 @@
 // A read subscribes the current binding. An action can write many fields,
 // but each affected binding runs only once, with the final values.
-import { checked, editEvents, state, submitKey, text } from "../../crates/rxui-core/src/dom/host.js";
+import {
+    checked,
+    editEvents,
+    position,
+    set,
+    state,
+    submitKey,
+    text,
+} from "../../crates/rxui-core/src/dom/host.js";
 import { fieldError } from "./runtime.mjs";
 
 export function reactive(initial) {
@@ -81,11 +89,55 @@ export function reactive(initial) {
     return { watch, run };
 }
 
+// One effect reads the keys and all row properties. A removed key therefore
+// leaves no subscribers or event targets in the mount.
+function repeated(group, bindings, run) {
+    const sample = group.firstElementChild;
+    sample.remove();
+    const rows = new Map();
+    let record = 0;
+    function create(key) {
+        const row = sample.cloneNode(true);
+        row.dataset.record = record++;
+        const fields = [];
+        for (const el of row.querySelectorAll("[data-bind]")) {
+            const b = bindings[el.dataset.bind];
+            if (b.row_click) {
+                el.onclick = () => {
+                    if (row.isConnected) run(b.row_click, key);
+                };
+            }
+            if (b.row_text) fields.push(model => text(el, b.row_text(model, key)));
+            if (b.row_label) set(el, "aria-label", b.row_label(key));
+        }
+        const entry = { row, fields };
+        rows.set(key, entry);
+        group.append(row);
+        return entry;
+    }
+    return (model, keys) => {
+        const wanted = new Set(keys);
+        if (wanted.size !== keys.length) throw new Error("duplicate row key");
+        for (const [key, entry] of rows) {
+            if (wanted.has(key)) continue;
+            entry.row.remove();
+            rows.delete(key);
+        }
+        keys.forEach((key, index) => {
+            const { row, fields } = rows.get(key) ?? create(key);
+            position(row, index, index, 0, keys.length, false);
+            for (const render of fields) render(model);
+        });
+    };
+}
+
 export function mount(initial, bindings) {
     const { watch, run } = reactive(initial);
     const root = document.querySelector(".rx-root");
     const nodes = new Map(
-        Array.from(root.querySelectorAll("[data-bind]"), el => [el, bindings[el.dataset.bind]]),
+        [...root.querySelectorAll("[data-bind]")]
+            .filter(el => !el.closest("[data-record]"))
+            .map(el => [el, bindings[el.dataset.bind]]),
     );
     const template = document.querySelector("#error");
     // Resolve ancestors before any conditional subtree is detached.
@@ -100,6 +152,10 @@ export function mount(initial, bindings) {
             effects.push(model => {
                 if (guards.every(show => show(model))) apply(read(model));
             });
+        }
+        if (b.each) {
+            const render = repeated(el, bindings, run);
+            effects.push(model => render(model, guards.every(show => show(model)) ? b.each(model) : []));
         }
         if (b.when) {
             const children = [...el.childNodes];

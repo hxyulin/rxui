@@ -18,7 +18,7 @@ pub fn check_view(
             .copied()
             .ok_or_else(|| format!("missing exported function {name}"))
     };
-    let [kind, name] = &bindings[0];
+    let [kind, name] = bindings.first().ok_or("missing model initializer")?;
     let init = lookup(name)?;
     let model = init.locals[Body::RETURN].ty;
     if kind != "init"
@@ -37,6 +37,17 @@ pub fn check_view(
         let writes =
             matches!(first,Some(TyKind::Ref(Mutability::Mut,t)) if t==model) && output == Ty::UNIT;
         let valid = match kind.as_str() {
+            "each" => {
+                reads
+                    && matches!(output.kind(), TyKind::Adt(id,[item,alloc])
+                        if id.name.as_str() == "Vec" && stdlib::named(*item, "String")
+                            && stdlib::named(*alloc, "Global"))
+            }
+            "row_label" => {
+                matches!(first, Some(TyKind::Ref(Mutability::Not, Ty::STR))) && is_text(output)
+            }
+            "row_text" => reads && params.next().is_some_and(stdlib::string) && is_text(output),
+            "row_click" => writes && params.next().is_some_and(stdlib::string),
             "text" => reads && is_text(output),
             "error" => {
                 reads
@@ -204,4 +215,48 @@ fn field_args(call: MethodCallExpr<'_>) -> Option<(&str, &str, Expr<'_>)> {
         return None;
     }
     Some((label.syntax().text(), field.name_ref()?.text(), accept))
+}
+
+#[test]
+fn repeated_controls_require_string_keys_and_scoped_actions() {
+    let source = r#"
+        pub struct List { names: Vec<String> }
+        pub fn new() -> List { List { names: Vec::new() } }
+        pub fn names(s: &List) -> Vec<String> { s.names.clone() }
+        pub fn numbers(_s: &List) -> Vec<u32> { Vec::new() }
+        pub fn label(key: &str) -> String { key.to_string() }
+        pub fn text(_s: &List, key: &str) -> String { label(key) }
+        pub fn add(s: &mut List, key: &str) { s.names.push(key.to_string()); }
+        pub fn index(s: &mut List, i: usize) { s.names.remove(i); }
+        pub fn clear(s: &mut List) { s.names.clear(); }
+    "#;
+    let check = |kind: &str, name: &str| {
+        crate::emit(
+            source,
+            &[["init".into(), "new".into()], [kind.into(), name.into()]],
+        )
+    };
+    for (kind, name) in [
+        ("each", "names"),
+        ("row_text", "text"),
+        ("row_label", "label"),
+        ("row_click", "add"),
+    ] {
+        check(kind, name).unwrap();
+    }
+    for (kind, name) in [
+        ("each", "numbers"),
+        ("each", "label"),
+        ("row_text", "add"),
+        ("row_label", "text"),
+        ("row_click", "index"),
+        ("row_click", "clear"),
+        ("click", "add"),
+    ] {
+        let error = check(kind, name).unwrap_err();
+        assert!(
+            error.contains(&format!("wrong signature for {kind}")),
+            "{error}"
+        );
+    }
 }

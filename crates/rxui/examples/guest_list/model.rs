@@ -109,18 +109,58 @@ pub fn set_show_all(s: &mut Guests, value: bool) {
     s.show_all = value;
 }
 
-pub fn details(s: &Guests) -> String {
+// Addresses are unique. The address is the identity of a row even as its
+// position changes or the list collapses to its last item.
+pub fn visible(s: &Guests) -> Vec<String> {
     if s.show_all {
-        let mut list = String::new();
-        for guest in &s.guests {
-            if !list.is_empty() {
-                list.push('\n');
-            }
-            list.push_str(guest);
-        }
-        return list;
+        return s.guests.clone();
+    }
+    let mut rows = Vec::new();
+    if let Some(last) = s.guests.last() {
+        rows.push(last.clone());
+    }
+    rows
+}
+
+pub fn details(s: &Guests, guest: &str) -> String {
+    if s.show_all {
+        return guest.to_string();
     }
     let mut text = String::from("Last added  ·  ");
-    text.push_str(&s.guests.last().cloned().unwrap_or(String::new()));
+    text.push_str(guest);
     text
+}
+
+pub fn edit_label(guest: &str) -> String {
+    let mut text = String::from("Edit ");
+    text.push_str(guest);
+    text
+}
+
+pub fn remove_label(guest: &str) -> String {
+    let mut text = String::from("Remove ");
+    text.push_str(guest);
+    text
+}
+
+fn take_guest(s: &mut Guests, guest: &str) -> Option<String> {
+    let mut i = 0;
+    while i < s.guests.len() {
+        if s.guests[i] == guest {
+            return Some(s.guests.remove(i));
+        }
+        i += 1;
+    }
+    None
+}
+
+pub fn remove(s: &mut Guests, guest: &str) {
+    take_guest(s, guest);
+}
+
+pub fn edit_guest(s: &mut Guests, guest: &str) {
+    if let Some(address) = take_guest(s, guest) {
+        s.email = address;
+        s.confirmation.clear();
+    }
 }

@@ -131,42 +131,14 @@ function guestControls(page) {
 }
 
 async function buildGuests(page, dir) {
-    const { email, confirm, add, undo, clear } = guestControls(page);
-    // Reveal the conditional subtree for the snapshot. The offline page
-    // always starts from model::start, without the example guest.
-    const sample = "sample@example.org";
-    await email.fill(sample);
-    await confirm.fill(sample);
-    await add.click();
-    await undo.waitFor();
-    const latest = page.getByText("Last added", { exact: false });
-    const html = await buildReactive(page, dir, join(root, "crates/rxui/examples/guest_list/model.rs"), {
-        init: "start",
-        bindings: [
-            [email, { text: "email", edit: "edit_email", error: "email_error", submit: "add" }],
-            [
-                confirm,
-                {
-                    text: "confirmation",
-                    edit: "edit_confirmation",
-                    error: "confirmation_error",
-                    submit: "add",
-                },
-            ],
-            [add, { click: "add", disabled: "blocked" }],
-            [page.getByText("1 guest", { exact: true }), { text: "summary" }],
-            [page.locator("[data-rx=group]").filter({ has: undo }), { when: "has_guests" }],
-            [latest, { text: "details" }],
-            [page.locator("[data-rx=checkbox]"), { checked: "show_all", toggle: "set_show_all" }],
-            [undo, { click: "undo" }],
-            [clear, { click: "reset" }],
-        ],
-        showErrors: async () => {
-            await email.fill("x");
-            await confirm.fill("y");
-        },
+    const { email, confirm } = guestControls(page);
+    const source = join(root, "crates/rxui/examples/guest_list/model.rs");
+    const html = await buildReactive(page, dir, source, async () => {
+        await email.fill("x");
+        await confirm.fill("y");
     });
-    assert(!html.includes(sample));
+    assert(!html.includes("sample@example.org"));
+    assert(!html.includes("data-flux="));
     return html;
 }
 
@@ -174,7 +146,17 @@ async function guestList(page, capture) {
     const { email, confirm, add, undo, clear } = guestControls(page);
     const message = el => el.getAttribute("aria-description");
     const ada = "ada@example.org";
-    const other = "漢字<b>𠮷</b>@example.org";
+    const other = '漢字<b>𠮷</b>"&@example.org';
+    const action = (label, key) => page.getByRole("button", { name: label + " " + key, exact: true });
+    const rows = page.locator("[data-record]");
+    const roster = async (...keys) => {
+        assert.deepEqual(await rows.locator("[data-rx=label]").allTextContents(), keys);
+        for (const key of keys) {
+            assert.equal(await action("Edit", key).count(), 1);
+            assert.equal(await action("Remove", key).count(), 1);
+        }
+        assert.equal(await rows.locator("b").count(), 0);
+    };
     const count = async n => {
         await page.getByText(n + " guest" + (n === 1 ? "" : "s"), { exact: true }).waitFor();
         assert.equal(await undo.count(), n ? 1 : 0);
@@ -236,14 +218,62 @@ async function guestList(page, capture) {
     assert.equal(await page.locator("b").count(), 0);
     await capture("second guest");
     const all = page.getByRole("checkbox", { name: "Show all" });
+    const retained = await action("Remove", other).elementHandle();
     await all.check();
     assert.equal(await all.isChecked(), true);
-    await page.getByText(ada + " " + other, { exact: true }).waitFor();
+    await roster(ada, other);
+    assert(await retained.evaluate(el => el.isConnected));
     await capture("show all guests");
     await all.press("Space");
     assert.equal(await all.isChecked(), false);
+    assert.equal(await rows.count(), 1);
+    assert(await retained.evaluate(el => el.isConnected));
     await capture("hide earlier guests");
     await all.check();
+    const third = "third@example.org";
+    await email.fill(third);
+    await confirm.fill(third);
+    await confirm.press("Enter");
+    await count(3);
+    await roster(ada, other, third);
+    assert(await retained.evaluate(el => el.isConnected));
+    assert(await confirm.evaluate(el => el === document.activeElement));
+    await capture("insert with focused input");
+    await email.fill(ada);
+    await confirm.fill(ada);
+    assert.equal(await message(email), "Already on the guest list");
+    await capture("draft matches an earlier guest");
+    await retained.focus();
+    // Remove a sibling without transferring focus to its button.
+    await action("Remove", ada).evaluate(button => button.click());
+    await count(2);
+    await roster(other, third);
+    assert(await retained.evaluate(el => el === document.activeElement));
+    assert.equal(await message(email), "");
+    assert(await add.isEnabled());
+    await capture("remove before focused row");
+    await action("Edit", third).press("Enter");
+    await count(1);
+    await roster(other);
+    assert.equal(await email.inputValue(), third);
+    assert.equal(await confirm.inputValue(), "");
+    await capture("edit row");
+    await email.fill(ada);
+    await confirm.fill(ada);
+    await add.click();
+    await roster(other, ada);
+    await retained.press("Space");
+    await count(1);
+    await roster(ada);
+    assert.equal(await retained.evaluate(el => el.isConnected), false);
+    await capture("keyboard removal by key");
+    await email.fill(other);
+    await confirm.fill(other);
+    await add.click();
+    await roster(ada, other);
+    const replacement = await action("Remove", other).elementHandle();
+    assert(await replacement.evaluate((el, old) => el !== old, retained));
+    await capture("reinsert removed key");
     await undo.click();
     assert.equal(await email.inputValue(), other);
     await count(1);
@@ -257,6 +287,7 @@ async function guestList(page, capture) {
     await count(1);
     assert(await all.isChecked());
     await capture("restore controls");
+    const oldRow = await action("Edit", ada).elementHandle();
     await email.fill("draft");
     await clear.click();
     await count(0);
@@ -268,12 +299,18 @@ async function guestList(page, capture) {
     await confirm.fill(ada);
     await add.click();
     assert.equal(await all.isChecked(), false);
+    assert.equal(await oldRow.evaluate(el => el.isConnected), false);
     await capture("reset checkbox");
+    await action("Remove", ada).click();
+    await count(0);
+    assert.equal(await rows.count(), 0);
+    await capture("remove last row");
 }
 
 const examples = {
     guest_list: {
         viewport: { width: 380, height: 448 },
+        capture: "?capture",
         build: buildGuests,
         exercise: guestList,
     },
@@ -318,7 +355,8 @@ async function exercise(browser, url, example, offline) {
         const controls = await page.evaluate(() => ({
             focus:
                 document.activeElement.tagName === "BUTTON"
-                    ? document.activeElement.textContent
+                    ? (document.activeElement.getAttribute("aria-label") ??
+                      document.activeElement.textContent)
                     : document.activeElement.getAttribute("aria-labelledby"),
             fields: Array.from(document.querySelectorAll("input"), input => [
                 input.value,
@@ -373,7 +411,7 @@ try {
             results[name + " WebDom"] = sizes(folder, baseline.files);
             const page = await browser.newPage({ viewport: recipe.viewport });
             page.setDefaultTimeout(5000);
-            await page.goto(url);
+            await page.goto(url + (recipe.capture ?? ""));
             await page.locator("[data-rx=button]").first().waitFor();
             const html = await recipe.build(page, temp);
             await page.close();
