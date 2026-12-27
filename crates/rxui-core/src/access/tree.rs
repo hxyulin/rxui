@@ -317,9 +317,12 @@ impl Window {
         let access = self.access_of(e);
         let has_items = access.is_some_and(|a| a.items.is_some());
         let is_target = kind != Kind::Input && access.is_some_and(|a| a.text.is_some());
-        if is_target {
-            extra.extend(self.target_runs(e, &mut node, birth));
-        }
+        let mut updated = Vec::new();
+        let runs = if is_target {
+            self.target_runs(e, &mut node, birth, tree, &mut updated)
+        } else {
+            Vec::new()
+        };
         for item in &facts.items.all {
             let id = id(Mark::Item, birth, item.key);
             if !extra.iter().any(|(known, _)| *known == id) {
@@ -341,6 +344,7 @@ impl Window {
             true => self.shown_children(e),
             false => known(tree),
         };
+        shown.extend(runs);
         shown.extend(extra.iter().map(|(id, _)| *id));
         if children || has_own {
             let old = known(tree);
@@ -360,7 +364,7 @@ impl Window {
                 let changed = shown.iter().filter(|id| has_anchor_changed(id));
                 pass.work.extend(changed.map(|id| parts(*id).2));
             }
-            for (id, node) in extra {
+            for (id, node) in extra.into_iter().chain(updated) {
                 tree.nodes.entry(id).or_insert_with(empty);
                 pass.made.insert(id, node);
             }

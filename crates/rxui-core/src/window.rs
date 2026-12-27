@@ -1335,6 +1335,7 @@ impl Window {
     }
     /// Draws a canvas. After a panic, the old shapes stay.
     fn run_canvas(&mut self, text: &mut dyn TextEngine, e: u32) {
+        let has_reader = self.tree.access.queue.is_some();
         let size = self.tree.geometry[e as usize].size;
         let around = self.around().clone();
         let window = self.home;
@@ -1362,6 +1363,9 @@ impl Window {
         }
         scope.birth = birth;
         let is_new = !canvas.drawing.is_same(drawing);
+        // A blinking caret repaints the canvas without changing any text.
+        // The text context independently tracks edits and selection changes.
+        let lines_changed = is_new && has_reader && canvas.drawing.lines != drawing.lines;
         if is_new {
             **drawing = canvas.drawing;
         }
@@ -1376,7 +1380,7 @@ impl Window {
         self.tree.scene.grown.push(e);
         if is_new {
             self.tree.mark_paint(e);
-            if self.tree.access.queue.is_some() && self.tree.text_target(e).is_some() {
+            if lines_changed && self.tree.text_target(e).is_some() {
                 self.tree.note(e);
             }
         }

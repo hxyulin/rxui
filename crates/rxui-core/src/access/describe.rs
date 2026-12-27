@@ -38,6 +38,7 @@ pub(super) fn starts(text: &str) -> Vec<usize> {
 }
 
 struct Run<'a> {
+    key: usize,
     start: usize,
     text: Cow<'a, str>,
     drawn: Option<&'a DocumentLine>,
@@ -54,13 +55,16 @@ fn document_runs<'a>(
             text.to_mut().push('\n');
         }
         Run {
+            key: line.start,
             start: line.start,
             text,
             drawn: Some(line),
         }
     });
     let all = document.into_iter().flat_map(move |doc| {
-        paragraphs(doc, true).map(move |range| {
+        // Use the paragraph index so typing near the beginning does not
+        // change the ID of every later paragraph when byte offsets shift.
+        paragraphs(doc, true).enumerate().map(move |(key, range)| {
             let start = range.start;
             let index = lines.partition_point(|line| line.start < start);
             let text = &doc[range];
@@ -69,6 +73,7 @@ fn document_runs<'a>(
                 shown.get(line.start - start..line.end() - start) == Some(line.line.text())
             });
             Run {
+                key,
                 start,
                 text: Cow::Borrowed(text),
                 drawn,
@@ -437,7 +442,14 @@ impl Window {
     /// in them.
     #[cold]
     #[inline(never)]
-    pub(super) fn target_runs(&self, e: u32, node: &mut Node, birth: u32) -> Vec<(NodeId, Node)> {
+    pub(super) fn target_runs(
+        &self,
+        e: u32,
+        node: &mut Node,
+        birth: u32,
+        tree: &super::tree::AccessTree,
+        updated: &mut Vec<(NodeId, Node)>,
+    ) -> Vec<NodeId> {
         let lines = self.tree.shown_lines(e);
         let Some(state) = self.tree.target_state(e) else {
             return Vec::new();
@@ -457,7 +469,30 @@ impl Window {
             },
         };
         let ends = [state.anchor.clamp(first, last), state.caret];
-        for Run { start, text, drawn } in document_runs(&lines, document.as_deref()) {
+        for Run {
+            key,
+            start,
+            text,
+            drawn,
+        } in document_runs(&lines, document.as_deref())
+        {
+            let id = text_id(birth, key, &text);
+            if !ids.insert(id) {
+                continue;
+            }
+            // An unmeasured paragraph has no geometry. Its ID already
+            // includes its exact text. Only the selection needs offsets.
+            if drawn.is_none()
+                && !ends
+                    .iter()
+                    .any(|at| (start..=start + text.len()).contains(at))
+                && tree
+                    .node(id)
+                    .is_some_and(|old| old.role() == Native::TextRun && old.bounds().is_none())
+            {
+                runs.push(id);
+                continue;
+            }
             let starts = starts(&text);
             let lengths = starts
                 .windows(2)
@@ -466,10 +501,6 @@ impl Window {
                 // AccessKit cannot express such a long character.
                 continue;
             };
-            let id = text_id(birth, start, &text);
-            if !ids.insert(id) {
-                continue;
-            }
             let mut run = Node::new(Native::TextRun);
             run.set_character_lengths(lengths);
             if let Some(line) = drawn {
@@ -510,7 +541,8 @@ impl Window {
                 }
             }
             run.set_value(text.into_owned());
-            runs.push((id, run));
+            runs.push(id);
+            updated.push((id, run));
         }
         if let [Some(anchor), Some(focus)] = found {
             node.set_text_selection(accesskit::TextSelection { anchor, focus });
@@ -531,7 +563,7 @@ impl Window {
         let lines = self.tree.shown_lines(e);
         let mut found = [None; 2];
         for run in document_runs(&lines, document.as_deref()) {
-            let id = text_id(birth, run.start, &run.text);
+            let id = text_id(birth, run.key, &run.text);
             for (at, end) in found.iter_mut().zip([selection.anchor, selection.focus]) {
                 if id == end.node {
                     let position = run.start + starts(&run.text).get(end.character_index)?;
