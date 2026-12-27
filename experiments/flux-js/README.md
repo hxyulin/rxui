@@ -1,11 +1,11 @@
-# Rust models and event handlers as JavaScript
+# Rust views and models as JavaScript
 
-The [guest list](../../crates/rxui/examples/guest_list.rs),
-[counter](../../crates/rxui/examples/counter.rs) and
-[sign-up form](../../crates/rxui/examples/sign_up.rs) each run in one HTML file.
-WebDom builds the controls once in Chromium. Flux compiles the Rust behavior
-for the browser. All three pages run offline with WebAssembly disabled.
-The examples keep data in memory and never send it to a server.
+The [task board](../../crates/rxui/examples/board.rs) and
+[counter](../../crates/rxui/examples/counter.rs) compile directly from
+their RXUI views. The [guest list](../../crates/rxui/examples/guest_list.rs)
+and [sign-up form](../../crates/rxui/examples/sign_up.rs) use the earlier
+snapshot adapters. Each produces one offline HTML file. The examples keep
+data in memory and run with WebAssembly disabled.
 
 This experiment pins [Flux](https://github.com/hxyulin/flux-lang) at
 `fd043b23`. Building the separate Cargo workspace requires read access to that
@@ -20,25 +20,29 @@ PATH. From the RXUI root run
 node experiments/flux-js/compare.mjs
 ```
 
-Open `target/rxui-flux-js/guest_list-flux.html`, `sign_up-flux.html` or
-`flux.html` directly. The default command requires no Binaryen tools. Add `--optimize` to
+Open `board-view.html`, `view.html`, `guest_list-flux.html`, `sign_up-flux.html`
+or `flux.html` in `target/rxui-flux-js/` directly. The default command
+requires no Binaryen tools. Add `--optimize` to
 use `wasm-opt` and Bun for the WebDom comparison files. This does not change
 how Flux compiles the handlers.
 
 | Page | Raw bytes | gzip bytes | Brotli bytes |
 | --- | ---: | ---: | ---: |
 | Counter, optimized WebDom | 107,288 | 46,277 | 39,933 |
-| Counter, Flux | 7,254 | 2,208 | 1,807 |
+| Counter, compiled view | 18,735 | 6,238 | 5,510 |
+| Counter, snapshot | 7,254 | 2,208 | 1,807 |
 | Sign-up, optimized WebDom | 165,535 | 68,420 | 58,644 |
 | Sign-up, Flux | 17,792 | 5,046 | 4,377 |
 | Guest list, optimized WebDom | 239,963 | 100,019 | 84,479 |
-| Guest list, Flux | 26,912 | 7,428 | 6,489 |
+| Guest list, Flux | 27,392 | 7,661 | 6,693 |
+| Task board, optimized WebDom | 202,695 | 85,102 | 72,317 |
+| Task board, compiled view | 28,629 | 9,012 | 7,945 |
 
 The totals include all files requested, compressed separately. Measurements used
 Rust 1.100.1, wasm-bindgen 0.2.130, wasm-opt 133, Bun 1.5.0 and Node 26.15.1.
-A WebDom download includes the view builder and reactive runtime. The Flux
-download includes the rendered markup, styles, templates and only the behavior
-needed by the page. These ratios apply to these small examples.
+The two counter builds show the cost of flexibility. Compiling the view
+ships a small DOM builder and reactive runtime. The specialized snapshot
+already contains the counter's markup and needs only the actions.
 
 [The browser test](compare.mjs) opens each generated file with networking
 and WebAssembly disabled. It compares screenshots, accessibility snapshots,
@@ -47,6 +51,49 @@ page. The eight counter states cover clicks, keyboard use and resizing. The
 17 form states include rejected edits, age boundaries, overflow, Unicode
 whitespace, composition, repeated submission, literal markup in the name,
 Escape and focus restoration.
+
+## Compile a view
+
+Pass the source file, view type, zero-argument constructor and output path
+to [the builder](build-app.mjs). From the RXUI root run
+
+```sh
+node experiments/flux-js/build-app.mjs crates/rxui/examples/board.rs Board new board.html
+node experiments/flux-js/build-app.mjs crates/rxui/examples/counter.rs Counter default counter.html
+```
+
+Flux's `--app` mode compiles the constructor, `View::build`, helpers and
+callbacks together. It skips the platform `main` functions, top-level
+`#[test]` functions and RXUI imports. It checks the rest against a small
+[RXUI API](ui.rs). Keep the view in one source file. Check it with ordinary
+RXUI too, since this adapter does not enforce the full set of element types.
+
+Chromium runs a [control catalogue](../../crates/rxui/tests/browser/flux_controls.rs)
+in WebDom to collect default styles. Only this build step needs WebAssembly.
+The application itself needs no WebDom capture, binding manifest or sample rows.
+The [browser host](app.mjs) builds its DOM from the compiled Rust module.
+It shares WebDom's element, text, layout, input and row helpers.
+
+- Use rows, columns, stacks, scrolling, spacers, labels, buttons and text inputs.
+  Closures can capture values from helpers, branches and loops. Keep live
+  `Value` handles in the view model. Clones share a slot.
+- `build` runs once. Use `text`, `part` or `when` for changes after startup.
+  A part replaces its children when its reads change. Hiding a branch disposes
+  its readers. Changing the truth value of a condition mounts or removes it.
+- Use `each_by` with a `Value<Vec<T>>` and `rows.part` to nest collections.
+  Use stable string or integer keys that are unique within each list.
+  The row callback receives the item fields directly. Reordering moves the
+  existing row. Replacing an item under the same key refreshes its callbacks.
+  Moving between lists creates a new row in the destination.
+
+The ten board states cover empty lists, editing, Unicode, literal markup,
+moving tasks, reordering projects, removing siblings, clearing, repopulating
+and resizing. The comparison also checks surviving DOM nodes and detached
+buttons. Both counter builds run the same eight states.
+
+This is a subset of RXUI. It lacks the full `Cx` and `Row` APIs, virtual
+lists, custom painters, arbitrary controls and external crate loading.
+Use WebDom for applications that need those features.
 
 ## Bind a reactive model
 
@@ -90,12 +137,12 @@ by `init`. The comparison script needs no list of guest controls or action names
 
 The [runtime](reactive.mjs) tracks record fields and vectors read during
 each binding evaluation. A branch can change those dependencies. Writes in
-one action trigger each affected binding once. For `--view`, use fields with
-immutable JavaScript values, such as scalars and strings, or one vector
-of such values. The runtime cannot track nested mutations, so the compiler
-rejects fields such as `Vec<Vec<u32>>` and shared mutable state.
-A hidden group detaches its
-nodes and skips its readers until the group returns. The runtime reuses
+one action trigger each affected binding once. Nested owned records and
+vectors such as `Vec<Vec<u32>>` work in both `--view` and `--app`.
+Readers follow object identity, individual properties and array lengths.
+The compiler rejects shared mutable handles such as `Rc<Cell<T>>` even
+inside records. A hidden group detaches its nodes and skips its readers until
+the group returns. The runtime reuses
 WebDom's input, composition, checkbox, caret and disabled-state helpers.
 
 Capture the layout with all bound groups visible, disabled bindings in
@@ -104,12 +151,11 @@ their disabled state, and error slots empty. For field errors, supply a
 The builder copies the shared error style and live region. It clears bound
 label text and initializes the offline view from `init`. Use synthetic data.
 
-Each list needs unique string keys and a flat template of labels and
-buttons. The runtime moves existing rows by key and gives each action
+In the snapshot adapter, each list needs unique string keys and a flat
+template of labels and buttons. The runtime moves existing rows by key and gives each action
 the current key. The key also supplies the accessible button name.
 Nested lists, row inputs and mutually exclusive layouts that cannot be
-shown together are outside this adapter. It does not compile arbitrary
-`impl View` code. Use WebDom when the full RXUI runtime is needed.
+shown together are outside this adapter. Use the compiled view for nested lists.
 
 The 25 guest-list states cover cross-field validation, Unicode whitespace,
 IME composition, duplicate guests, keyboard toggles, editing, removing,
@@ -196,7 +242,7 @@ own MIR even if their names match a library function.
 | Signed and unsigned 64- and 128-bit integers | BigInt with explicit width. Pass BigInt values at the JS boundary. |
 | Floating point | JavaScript numbers. Formatting supports `f64`. Formatting `f32` is rejected. |
 | `char`, `&str`, `String` | Unicode scalar number or string. UTF-8 byte length, character counting, whitespace, ASCII case, substring checks, splitting, comparison, cloning, push and clear. |
-| `Vec<T>`, `&[T]` | Arrays of supported scalars or strings. Read-only UTF-8 bytes use a typed array. Supports push, pop, remove, indexing, get, last, contains, clone, clear and iteration. |
+| `Vec<T>`, `&[T]`, `&mut [T]` | Arrays of supported values, including nested records and vectors. Read-only UTF-8 bytes use a typed array. Operations include rotation, `retain_mut`, `resize_with`, range indexing and `split_at_mut`. |
 | `Option<T>`, `Result<T, E>` | Option uses a payload or `null`. Result uses `[0, value]` or `[1, error]`. |
 | Enum | A variant number or a tagged array with its fields. |
 | Closures and function pointers | JavaScript functions. Captured writes reach the original binding. |
@@ -209,8 +255,8 @@ division by zero and signed division overflow throw a JavaScript
 capacity, memory layout or pointer requirements are outside the adapter.
 The compiler rejects unsafe code, raw pointers, custom destructors, arbitrary
 trait objects, async functions, nested options, `RefCell`, atomics and unsupported
-library calls. In particular, a mutable subslice cannot be replaced by a copied
-array while preserving aliasing. The adapter rejects that operation.
+library calls. Mutable subslices use fixed-length views. Indexed writes
+reach the source array, including writes through a nested slice pattern.
 
 Panic messages can differ for indexing or slicing. If a custom `Display`
 implementation prints as a side effect, its output precedes the surrounding
@@ -226,7 +272,8 @@ signatures, invalid programs and changing reactive dependencies.
 Run the optional [survey](src/survey.rs) from this directory against the
 pinned Flux checkout. The first test counts emission without executing generated
 code. The second builds runnable fixtures with rustc and executes both versions.
-Use a trusted checkout. The tests require Node and rustc on PATH.
+Use a trusted checkout. The tests require Node and rustc on PATH. Set
+`SURVEY_JOBS` to limit concurrent rustc and Node processes.
 
 ```sh
 export FLUX_RUN_DIR=/path/to/flux-lang/tests/run
@@ -235,12 +282,12 @@ cargo test --release --locked emitted_files_print_what_rustc_builds_print -- --i
 ```
 
 At `fd043b23`, the previous emitter handled 220 of 2,947 isolated functions
-and 2 of 1,367 complete files. The current emitter handles **592 isolated
-functions and 368 complete files**. The isolated count excludes `main`.
+and 2 of 1,367 complete files. The current emitter handles **593 isolated
+functions and 373 complete files**. The isolated count excludes `main`.
 Extracting a function can remove required declarations. Flux reported
 diagnostics for 1,520 of the isolated inputs.
 
-Of the 368 complete files, 366 built with rustc. All 366 matched JavaScript
+Of the 373 complete files, 371 built with rustc. All 371 matched JavaScript
 on standard output and whether the process succeeded. The two other files,
 `str_ascii_owned.rs` and `unicode_properties.rs`, count only toward emission.
 The test does not compare stderr or require identical error messages.

@@ -12,58 +12,86 @@ import {
 import { fieldError } from "./runtime.mjs";
 
 export function reactive(initial) {
-    const fields = new Map();
-    const vectors = new WeakMap();
+    // Index subscriptions by object identity and property. Indexing by property
+    // alone conflates, for example, every item's "done" field in every list.
+    const subscriptions = new WeakMap();
+    const proxies = new WeakMap();
+    const raw = new WeakMap();
     const pending = new Set();
-    const arrays = new WeakMap();
     let active;
+    let next = 0;
 
-    function read(key) {
+    function read(target, key) {
         if (!active) return;
-        const readers = Array.isArray(key) ? vectors : fields;
-        if (!readers.has(key)) readers.set(key, new Set());
-        const set = readers.get(key);
-        set.add(active);
-        active.sources.add(set);
+        let keys = subscriptions.get(target);
+        if (!keys) subscriptions.set(target, (keys = new Map()));
+        let readers = keys.get(key);
+        if (!readers) keys.set(key, (readers = new Set()));
+        readers.add(active);
+        active.sources.add(readers);
     }
-    function write(target, key, value) {
+    function changed(target, key) {
+        for (const f of subscriptions.get(target)?.get(key) ?? []) pending.add(f);
+    }
+    function writing() {
         if (active) throw new Error("a view binding cannot edit its model");
-        if (Object.is(target[key], value)) return true;
-        target[key] = value;
-        const readers = Array.isArray(target) ? vectors.get(target) : fields.get(key);
-        for (const effect of readers ?? []) pending.add(effect);
-        return true;
     }
-    const model = new Proxy(initial, {
+    const handler = {
         get(target, key) {
-            read(key);
-            const value = target[key];
-            if (!Array.isArray(value)) return value;
-            // Vector methods update indices and length in place.
-            read(value);
-            if (!arrays.has(value))
-                arrays.set(
-                    value,
-                    new Proxy(value, {
-                        set: write,
-                        deleteProperty(target, key) {
-                            if (active) throw new Error("a view binding cannot edit its model");
-                            return Reflect.deleteProperty(target, key);
-                        },
-                    }),
-                );
-            return arrays.get(value);
+            read(target, key);
+            return observe(target[key]);
         },
-        set: write,
-    });
-
+        has(target, key) {
+            read(target, key);
+            return key in target;
+        },
+        set(target, key, value) {
+            writing();
+            // Array moves may write a previously read proxy back into its array.
+            value = raw.get(value) ?? value;
+            if (Object.hasOwn(target, key) && Object.is(target[key], value)) return true;
+            const length = Array.isArray(target) && target.length;
+            target[key] = value;
+            changed(target, key);
+            if (length !== false && target.length !== length) {
+                // push writes the new slot before setting length. Conversely, a
+                // truncation removes slots without calling deleteProperty.
+                changed(target, "length");
+                if (target.length < length) {
+                    for (const i of subscriptions.get(target)?.keys() ?? []) {
+                        if (typeof i === "string" && +i >= target.length && +i < length) changed(target, i);
+                    }
+                }
+            }
+            return true;
+        },
+        deleteProperty(target, key) {
+            writing();
+            if (!Object.hasOwn(target, key)) return true;
+            if (!Reflect.deleteProperty(target, key)) return false;
+            changed(target, key);
+            return true;
+        },
+    };
+    function observe(value) {
+        if (!value || typeof value !== "object" || raw.has(value)) return value;
+        if (!proxies.has(value)) {
+            const proxy = new Proxy(value, handler);
+            proxies.set(value, proxy);
+            raw.set(proxy, value);
+        }
+        return proxies.get(value);
+    }
+    const model = observe(initial);
     function watch(render) {
         function unsubscribe() {
             for (const set of effect.sources) set.delete(effect);
             effect.sources.clear();
         }
         function effect() {
+            if (effect.stopped) return;
             unsubscribe();
+            const previous = active;
             active = effect;
             try {
                 render(model);
@@ -71,17 +99,25 @@ export function reactive(initial) {
                 unsubscribe();
                 throw error;
             } finally {
-                active = null;
+                active = previous;
             }
         }
+        effect.order = next++;
         effect.sources = new Set();
         effect();
+        return () => {
+            effect.stopped = true;
+            unsubscribe();
+        };
     }
     function run(action, ...args) {
+        writing();
         try {
             action(model, ...args);
         } finally {
-            const effects = [...pending];
+            // Run structural parents first, even if an action wrote a child's
+            // dependency first. Disposed descendants must not read removed rows.
+            const effects = [...pending].sort((a, b) => a.order - b.order);
             pending.clear();
             for (const effect of effects) effect();
         }
@@ -89,12 +125,33 @@ export function reactive(initial) {
     return { watch, run };
 }
 
+// Each list owns its keys. Move surviving nodes without recreating their
+// bindings. Reject duplicate keys before changing the DOM.
+export function keyed(create) {
+    const rows = new Map();
+    return (keys, update) => {
+        const wanted = new Set(keys);
+        if (wanted.size !== keys.length) throw new Error("duplicate row key");
+        for (const [key, entry] of rows) {
+            if (wanted.has(key)) continue;
+            entry.dispose?.();
+            entry.row.remove();
+            rows.delete(key);
+        }
+        keys.forEach((key, index) => {
+            if (!rows.has(key)) rows.set(key, create(key));
+            const entry = rows.get(key);
+            position(entry.row, index, index, 0, keys.length, false);
+            update(entry, index);
+        });
+    };
+}
+
 // One effect reads the keys and all row properties. A removed key therefore
 // leaves no subscribers or event targets in the mount.
 function repeated(group, bindings, run) {
     const sample = group.firstElementChild;
     sample.remove();
-    const rows = new Map();
     let record = 0;
     function create(key) {
         const row = sample.cloneNode(true);
@@ -110,25 +167,14 @@ function repeated(group, bindings, run) {
             if (b.row_text) fields.push(model => text(el, b.row_text(model, key)));
             if (b.row_label) set(el, "aria-label", b.row_label(key));
         }
-        const entry = { row, fields };
-        rows.set(key, entry);
         group.append(row);
-        return entry;
+        return { row, fields };
     }
-    return (model, keys) => {
-        const wanted = new Set(keys);
-        if (wanted.size !== keys.length) throw new Error("duplicate row key");
-        for (const [key, entry] of rows) {
-            if (wanted.has(key)) continue;
-            entry.row.remove();
-            rows.delete(key);
-        }
-        keys.forEach((key, index) => {
-            const { row, fields } = rows.get(key) ?? create(key);
-            position(row, index, index, 0, keys.length, false);
+    const reconcile = keyed(create);
+    return (model, keys) =>
+        reconcile(keys, ({ fields }) => {
             for (const render of fields) render(model);
         });
-    };
 }
 
 export function mount(initial, bindings) {

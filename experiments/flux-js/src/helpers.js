@@ -249,6 +249,25 @@ function getRange(v, a, b) {
 function slice(v, a, b) {
     return getRange(v, a, b) ?? bounds(`range ${a}..${b} is out of bounds for a slice of length ${v.length}`);
 }
+// Fixed-length view. Keep Array methods such as reverse, sort and copyWithin,
+// and route their indexed writes through the original (possibly reactive) array.
+function sliceMut(v, a, b, checked = false) {
+    if (a > b || b > v.length) {
+        if (checked) return null;
+        bounds(`range ${a}..${b} is out of bounds for a slice of length ${v.length}`);
+    }
+    if (!a && b === v.length) return v;
+    const index = k => typeof k === "string" && +k >= 0 && +k < b - a;
+    return new Proxy(new Array(b - a), {
+        get(t, k) { return index(k) ? v[a + +k] : t[k]; },
+        has(t, k) { return index(k) || k in t; },
+        set(_, k, x) {
+            if (!index(k)) return false;
+            v[a + +k] = x;
+            return true;
+        },
+    });
+}
 function insert(v, i, x) {
     if (i > v.length) bounds(`insertion index (is ${i}) should be <= len (is ${v.length})`);
     v.splice(i, 0, x);
@@ -267,11 +286,17 @@ function swapRemove(v, i) {
     if (i < v.length) v[i] = last;
     return x;
 }
+function rotate(v, n) {
+    if (n < 0 || n > v.length) bounds("rotation exceeds slice length");
+    if (!n || n === v.length) return;
+    const start = v.slice(0, n);
+    v.copyWithin(0, n);
+    for (let i = 0; i < n; ++i) v[v.length - n + i] = start[i];
+}
 function retain(v, f) {
     let n = 0;
     for (let i = 0; i < v.length; ++i) {
-        const x = v[i];
-        if (f(x)) v[n++] = x;
+        if (f(v[i], i)) v[n++] = v[i];
     }
     v.length = n;
 }

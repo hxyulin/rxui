@@ -62,11 +62,13 @@ fn fixtures() -> Vec<PathBuf> {
     paths
 }
 
-/// Runs `work` on every fixture, with one thread per available core.
+/// Limit concurrent rustc and Node processes on shared machines.
 fn each(paths: &[PathBuf], work: impl Fn(&Path) + Sync) {
     let next = AtomicUsize::new(0);
+    let cores = thread::available_parallelism().map_or(1, |n| n.get());
+    let jobs = env::var("SURVEY_JOBS").map_or(cores, |n| n.parse().unwrap());
     thread::scope(|scope| {
-        for _ in 0..thread::available_parallelism().map_or(1, |n| n.get()) {
+        for _ in 0..jobs.clamp(1, cores) {
             scope.spawn(|| {
                 while let Some(path) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
                     work(path);

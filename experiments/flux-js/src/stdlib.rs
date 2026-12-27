@@ -656,13 +656,21 @@ fn list_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)]) -> 
         ("last_mut", [_]) => cells(format!("({v}.length-1)")),
         ("get", [_, k]) if index(1) => format!("({v}[{k}]??null)"),
         ("get_mut", [_, k]) if index(1) => cells((*k).into()),
-        ("get", [_, _]) => {
+        ("get" | "get_mut", [_, _]) => {
             let (r, ty) = p.view(args[1].0.clone(), args[1].1);
             let (a, b) = ends(p, &r, ty, &format!("{v}.length"))?;
-            format!("{}({v},{a},{b})", p.need("getRange"))
+            if method == "get_mut" {
+                format!("{}({v},{a},{b},true)", p.need("sliceMut"))
+            } else {
+                format!("{}({v},{a},{b})", p.need("getRange"))
+            }
         }
-        ("split_at", [_, i]) => {
-            let slice = p.need("slice");
+        ("split_at" | "split_at_mut", [_, i]) => {
+            let slice = p.need(if method == "split_at_mut" {
+                "sliceMut"
+            } else {
+                "slice"
+            });
             format!("[{slice}({v},0,{i}),{slice}({v},{i},{v}.length)]")
         }
         ("split_first", [_]) => format!("({v}.length?[{v}[0],{v}.slice(1)]:null)"),
@@ -701,6 +709,8 @@ fn list_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)]) -> 
         ("partition_point", [_, f]) => format!("{}({v},x=>{f}(x)?-1:1)[1]", p.need("search")),
         // Changes of elements.
         ("reverse", [_]) => format!("{v}.reverse()"),
+        ("rotate_left", [_, n]) => format!("{}({v},{n})", p.need("rotate")),
+        ("rotate_right", [_, n]) => format!("{}({v},{v}.length-{n})", p.need("rotate")),
         ("swap", [_, i, j]) => format!("{}({v},{i},{j})", p.need("swap")),
         ("sort" | "sort_unstable", [_]) => format!("{v}.sort((a,b)=>{})", order()?),
         ("sort_by" | "sort_unstable_by", [_, f]) => format!("{v}.sort({f})"),
@@ -728,6 +738,12 @@ fn list_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)]) -> 
             format!("{}.forEach(x=>{v}.push(x))", p.clone(&w, ty)?)
         }
         ("retain", [_, f]) => format!("{}({v},{f})", p.need("retain")),
+        ("retain_mut", [_, f]) if p.identity(item) => format!("{}({v},{f})", p.need("retain")),
+        ("retain_mut", [_, f]) => format!(
+            "{}({v},(_,i)=>{f}({}({v},i)))",
+            p.need("retain"),
+            p.need("cell")
+        ),
         ("dedup", [_]) => {
             let same = p.equal(("x", item), ("y", item))?;
             format!("{}({v},(x,y)=>{same})", p.need("dedup"))
@@ -737,6 +753,7 @@ fn list_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)]) -> 
             let (a, b) = ends(p, &r, ty, &format!("{v}.length"))?;
             format!("{}({v},{a},{b})", p.need("drain"))
         }
+        ("resize_with", [_, n, f]) => format!("{}({v},{n},{f})", p.need("resize")),
         ("resize", [_, n, _]) => {
             format!(
                 "{}({v},{n},()=>{})",
@@ -1314,6 +1331,10 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
             (Some(Kind::List(t)), Kind::Int(_)) => {
                 let helper = if p.identity(t) { "at" } else { "cellAt" };
                 format!("{}({v},{i})", p.need(helper))
+            }
+            (Some(Kind::List(_)), Kind::Range(..)) => {
+                let (a, b) = ends(p, i, views[1].1, &format!("{v}.length"))?;
+                format!("{}({v},{a},{b})", p.need("sliceMut"))
             }
             _ => return Err(String::new()),
         },

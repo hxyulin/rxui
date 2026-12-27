@@ -362,6 +362,7 @@ impl<'a> Program<'a> {
                 }
                 match self.hir.items.module_path(data.loc.module).as_str() {
                     "core::fmt" if data.name.as_str() == "Debug" => Kind::Library("dyn Debug"),
+                    "core::any" if data.name.as_str() == "Any" => Kind::Library("dyn Any"),
                     _ => Kind::Unsupported,
                 }
             }
@@ -1298,51 +1299,40 @@ impl<'a> Program<'a> {
 
     /// Whether a type can cross the boundary to JavaScript.
     pub fn exportable(&self, ty: Ty) -> bool {
-        self.boundary(ty, &mut HashSet::new())
+        self.boundary(ty, &mut HashSet::new(), false)
     }
 
-    fn boundary(&self, ty: Ty, seen: &mut HashSet<Ty>) -> bool {
+    /// The browser observes owned records and arrays recursively. Interior
+    /// mutation through a shared handle could bypass the proxy for the model.
+    pub fn tracked(&self, ty: Ty) -> bool {
+        self.boundary(ty, &mut HashSet::new(), true)
+    }
+
+    fn boundary(&self, ty: Ty, seen: &mut HashSet<Ty>, reactive: bool) -> bool {
         if !seen.insert(ty) {
             return true;
         }
         match self.kind(ty) {
             Kind::Iter(..) | Kind::Library(_) | Kind::Unsupported => false,
-            Kind::Function => matches!(ty.kind(), TyKind::FnPtr(_)),
-            Kind::Tuple(types) => types.iter().all(|&t| self.boundary(t, seen)),
+            Kind::Function => !reactive && matches!(ty.kind(), TyKind::FnPtr(_)),
+            Kind::Cell(_) | Kind::Rc(_) if reactive => false,
+            Kind::Ref(m, t) if reactive => m == Mutability::Not && t == Ty::STR,
+            Kind::Tuple(types) => types.iter().all(|&t| self.boundary(t, seen, reactive)),
             Kind::Record(id) | Kind::Enum(id) => self
                 .variants(ty, id)
                 .iter()
                 .flatten()
-                .all(|&t| self.boundary(t, seen)),
-            Kind::Result(a, b) => self.boundary(a, seen) && self.boundary(b, seen),
+                .all(|&t| self.boundary(t, seen, reactive)),
+            Kind::Result(a, b) => {
+                self.boundary(a, seen, reactive) && self.boundary(b, seen, reactive)
+            }
             Kind::List(t)
             | Kind::Option(t)
             | Kind::Ref(_, t)
             | Kind::Same(t)
             | Kind::Rc(t)
-            | Kind::Cell(t) => self.boundary(t, seen),
+            | Kind::Cell(t) => self.boundary(t, seen, reactive),
             _ => true,
-        }
-    }
-
-    /// Whether the reactive runtime sees every change to a model field:
-    /// it tracks writes of fields and of the elements of one vector.
-    pub fn tracked(&self, ty: Ty) -> bool {
-        self.exportable(ty)
-            && match self.kind(ty) {
-                Kind::List(t) => self.immutable(t) && !self.shares(t),
-                _ => self.immutable(ty) && !self.shares(ty),
-            }
-    }
-
-    /// Whether a value refers to state outside itself.
-    fn shares(&self, ty: Ty) -> bool {
-        match self.kind(ty) {
-            Kind::Rc(_) => true,
-            Kind::Ref(_, t) => t != Ty::STR,
-            Kind::Option(t) | Kind::Same(t) => self.shares(t),
-            Kind::Tuple(types) => types.iter().any(|&t| self.shares(t)),
-            _ => false,
         }
     }
 }

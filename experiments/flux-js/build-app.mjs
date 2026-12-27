@@ -1,0 +1,63 @@
+// Build a standalone HTML file from a single RXUI view.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { compile, serve } from "../../crates/rxui/tests/browser/build.mjs";
+import { domPage } from "../../crates/rxui/tests/browser/bundle.mjs";
+import { buildApp, palette } from "./snapshot.mjs";
+
+export function launch() {
+    const { chromium } = createRequire(
+        resolve(import.meta.dirname, "../../crates/rxui/tests/browser/package.json"),
+    )("playwright-core");
+    return chromium.launch({
+        channel: "chromium",
+        args: [
+            "--disable-gpu",
+            "--use-angle=swiftshader",
+            "--disable-gpu-compositing",
+            "--disable-accelerated-2d-canvas",
+        ],
+    });
+}
+
+export async function controls(browser, folder, origin) {
+    const page = await browser.newPage();
+    try {
+        writeFileSync(
+            join(folder, "controls.html"),
+            domPage("flux_controls", 'import init from "./flux_controls.js"; await init();'),
+        );
+        await page.goto(origin + "/controls.html");
+        return await palette(page);
+    } finally {
+        await page.close();
+    }
+}
+
+async function main(source, type, constructor, output) {
+    if (!output) throw new Error("expected FILE.rs TYPE CONSTRUCTOR OUTPUT.html");
+    const folder = compile(["flux_controls"], "dom", "web-small", "rxui-flux-js");
+    const dir = mkdtempSync(join(process.env.RAMTMP || tmpdir(), "flux-js-"));
+    try {
+        const browser = await launch();
+        try {
+            const host = await serve(folder);
+            try {
+                const theme = await controls(browser, folder, host.origin);
+                writeFileSync(output, buildApp(theme, dir, resolve(source), type, constructor));
+            } finally {
+                host.close();
+            }
+        } finally {
+            await browser.close();
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
+    await main(...process.argv.slice(2));

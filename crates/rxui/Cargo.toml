@@ -140,6 +140,10 @@ name = "guest_list"
 test = true
 
 [[example]]
+name = "board"
+test = true
+
+[[example]]
 name = "hud"
 required-features = ["native"]
 test = true
@@ -318,6 +322,11 @@ required-features = ["devtools", "native"]
 name = "switching"
 harness = false
 required-features = ["native"]
+
+[[example]]
+name = "flux_controls"
+path = "tests/browser/flux_controls.rs"
+required-features = ["dom"]
 
 [[example]]
 name = "dom_check"

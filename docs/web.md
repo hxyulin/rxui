@@ -288,15 +288,21 @@ Measured with Rust 1.100.1, wasm-bindgen 0.2.130, Binaryen 133, Bun 1.5.0 and No
 Use the same commands without and with `--optimize` to compare builds.
 The separate offline Scratchpad file was 89.5 KiB on disk.
 
-The [Flux experiment](../experiments/flux-js/README.md) builds the counter,
-sign-up form and [guest list](../crates/rxui/examples/guest_list.rs) as
-standalone HTML. It captures WebDom at build time. Flux compiles selected
-Rust callbacks or a small Rust model to JavaScript. The guest list rechecks
-both email fields on edits and shows conditional controls. Rust declarations
-associate the controls with their model functions through WebDom element
-references. Keyed rows reuse their buttons when other guests leave. The
-prototype supports flat rows of labels and buttons with unique string keys.
-These pages work offline with WebAssembly disabled.
+The [Flux experiment](../experiments/flux-js/README.md#compile-a-view)
+compiles a subset of RXUI views into standalone HTML and JavaScript.
+The [task board](../crates/rxui/examples/board.rs) uses nested keyed lists.
+Its view, inputs and callbacks compile from the same Rust as WebDom.
+The builder samples control styles in Chromium. The finished file runs
+offline with WebAssembly disabled. From the RXUI root, with Bun on PATH,
+try the following command.
+
+```sh
+node experiments/flux-js/build-app.mjs crates/rxui/examples/board.rs Board new board.html
+```
+
+The [guest list](../crates/rxui/examples/guest_list.rs) and sign-up form
+use separate snapshot adapters. The guest list shows how to recheck
+related fields and bind Rust model functions to captured controls.
 
 ### Compare hosts
 

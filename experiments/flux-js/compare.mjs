@@ -1,16 +1,15 @@
 // Use the same HTML, bundler and compression as the WebDom size tests.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { controls, launch } from "./build-app.mjs";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
-import { buildCounter, buildForm, buildReactive } from "./snapshot.mjs";
+import { buildApp, buildCounter, buildForm, buildReactive } from "./snapshot.mjs";
 import { compile, serve } from "../../crates/rxui/tests/browser/build.mjs";
 import { domPage, optimizeFiles, sizes } from "../../crates/rxui/tests/browser/bundle.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const { chromium } = createRequire(join(root, "crates/rxui/tests/browser/package.json"))("playwright-core");
 
 async function counter(page, capture) {
     const less = page.getByRole("button", { name: "Less" });
@@ -84,9 +83,7 @@ async function signUp(page, capture) {
         input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
         input.value = "中";
         input.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
-        input.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }),
-        );
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }));
     });
     assert.equal(await age.inputValue(), "中");
     await capture("composing");
@@ -183,9 +180,7 @@ async function guestList(page, capture) {
         input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
         input.value = "未";
         input.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
-        input.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }),
-        );
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }));
     });
     assert(await add.isEnabled());
     await count(0);
@@ -307,7 +302,64 @@ async function guestList(page, capture) {
     await capture("remove last row");
 }
 
+async function board(page, capture) {
+    const draft = page.getByRole("textbox", { name: "Task" });
+    const button = name => page.getByRole("button", { name: new RegExp("^" + name + "( |$)") });
+    const click = (name, index = 0) => button(name).nth(index).click();
+    const labels = page.locator("[data-rx=label]");
+    const check = async (step, ...titles) => {
+        assert.deepEqual(await labels.allTextContents(), ["Tasks", ...titles], step);
+        await capture(step);
+    };
+    const title = "查 <i>& 🙂";
+    await check("empty", "Personal", "No tasks", "Work", "No tasks");
+    await draft.fill("   ");
+    await draft.press("Enter");
+    assert.equal(await button("Clear all").count(), 0);
+    await draft.fill("  " + title + " ");
+    await draft.press("Enter");
+    assert.equal(await draft.inputValue(), "");
+    await check("insert", "Personal", title, "Work", "No tasks");
+    await draft.fill("Read");
+    await click("Add task");
+    await click("Finish", 1);
+    assert.equal(await button("Reopen").count(), 1);
+    await check("toggle second", "Personal", title, "Read", "Work", "No tasks");
+    await click("Move", 1);
+    await check("move", "Personal", title, "Work", "Read");
+    const work = await page.getByText("Work", { exact: true }).elementHandle();
+    const nested = await button("Reopen").elementHandle();
+    const isSame = (locator, el) => locator.evaluate((current, saved) => current === saved, el);
+    await click("Swap projects");
+    await check("reorder", "Work", "Read", "Personal", title);
+    assert(await isSame(page.getByText("Work", { exact: true }), work));
+    assert(await isSame(button("Reopen"), nested));
+    await click("Reopen");
+    const stale = await button("Remove").nth(1).elementHandle();
+    await click("Move", 1);
+    await stale.evaluate(el => el.click());
+    await check("merge", "Work", "Read", title, "Personal", "No tasks");
+    const survivor = await button("Finish").nth(1).elementHandle();
+    await click("Remove");
+    assert(await isSame(button("Finish"), survivor));
+    await click("Finish");
+    await check("shift", "Work", title, "Personal", "No tasks");
+    await click("Clear all");
+    await check("clear", "Work", "No tasks", "Personal", "No tasks");
+    await draft.fill("Again");
+    await draft.press("Enter");
+    await click("Move");
+    await check("reinsert", "Work", "No tasks", "Personal", "Again");
+    await page.setViewportSize({ width: 400, height: 520 });
+    await check("resize", "Work", "No tasks", "Personal", "Again");
+}
+
 const examples = {
+    board: {
+        viewport: { width: 520, height: 600 },
+        view: ["Board", "new"],
+        exercise: board,
+    },
     guest_list: {
         viewport: { width: 380, height: 448 },
         capture: "?capture",
@@ -317,6 +369,7 @@ const examples = {
     counter: {
         viewport: { width: 320, height: 110 },
         build: buildCounter,
+        view: ["Counter", "default"],
         exercise: counter,
     },
     sign_up: {
@@ -355,9 +408,9 @@ async function exercise(browser, url, example, offline) {
     await exercise(page, async step => {
         // Removing a focused row changes focus and layout together. Let Chromium
         // paint the new layout before comparing pixels, including hover styles.
-        await page.evaluate(() => new Promise(done =>
-            requestAnimationFrame(() => requestAnimationFrame(() => done())),
-        ));
+        await page.evaluate(
+            () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+        );
         const controls = await page.evaluate(() => ({
             focus:
                 document.activeElement.tagName === "BUTTON"
@@ -391,19 +444,12 @@ const optimize = process.argv.includes("--optimize");
 const temp = mkdtempSync(join(process.env.RAMTMP || tmpdir(), "flux-js-"));
 try {
     const names = Object.keys(examples);
-    const folder = compile(names, "dom", "web-small", "rxui-flux-js");
-    const browser = await chromium.launch({
-        channel: "chromium",
-        args: [
-            "--disable-gpu",
-            "--use-angle=swiftshader",
-            "--disable-gpu-compositing",
-            "--disable-accelerated-2d-canvas",
-        ],
-    });
+    const folder = compile([...names, "flux_controls"], "dom", "web-small", "rxui-flux-js");
+    const browser = await launch();
     const host = await serve(folder);
     try {
         const results = {};
+        const theme = await controls(browser, folder, host.origin);
         for (const [name, recipe] of Object.entries(examples)) {
             const prefix = name === "counter" ? "" : name + "-";
             const script = optimize ? optimizeFiles(folder, name) : name + ".js";
@@ -415,30 +461,38 @@ try {
             const url = host.origin + "/" + wasm;
             const baseline = await exercise(browser, url, name, false);
             results[name + " WebDom"] = sizes(folder, baseline.files);
-            const page = await browser.newPage({ viewport: recipe.viewport });
-            page.setDefaultTimeout(5000);
-            await page.goto(url + (recipe.capture ?? ""));
-            await page.locator("[data-rx=button]").first().waitFor();
-            const html = await recipe.build(page, temp);
-            await page.close();
-            const file = prefix + "flux.html";
-            writeFileSync(join(folder, file), html);
-            const { states, files } = await exercise(
-                browser,
-                pathToFileURL(join(folder, file)).href,
-                name,
-                true,
-            );
-            assert.equal(states.length, baseline.states.length);
-            for (const [i, state] of states.entries()) {
-                const reference = baseline.states[i];
-                const where = file + " at " + (state.step ?? i);
-                assert.deepEqual(state.controls, reference.controls, where + " controls");
-                assert.equal(state.tree, reference.tree, where + " accessibility");
-                assert(state.pixels.equals(reference.pixels), where + " pixels");
+            const variants = [];
+            if (recipe.view) {
+                const source = join(root, "crates/rxui/examples", name + ".rs");
+                variants.push(["View", prefix + "view.html", buildApp(theme, temp, source, ...recipe.view)]);
             }
-            results[name + " Flux"] = sizes(folder, files);
-            console.log(states.length + " matching states in " + join(folder, file));
+            if (recipe.build) {
+                const page = await browser.newPage({ viewport: recipe.viewport });
+                page.setDefaultTimeout(5000);
+                await page.goto(url + (recipe.capture ?? ""));
+                await page.locator("[data-rx=button]").first().waitFor();
+                variants.push(["Flux", prefix + "flux.html", await recipe.build(page, temp)]);
+                await page.close();
+            }
+            for (const [kind, file, html] of variants) {
+                writeFileSync(join(folder, file), html);
+                const { states, files } = await exercise(
+                    browser,
+                    pathToFileURL(join(folder, file)).href,
+                    name,
+                    true,
+                );
+                assert.equal(states.length, baseline.states.length);
+                for (const [i, state] of states.entries()) {
+                    const reference = baseline.states[i];
+                    const where = file + " at " + (state.step ?? i);
+                    assert.deepEqual(state.controls, reference.controls, where + " controls");
+                    assert.equal(state.tree, reference.tree, where + " accessibility");
+                    assert(state.pixels.equals(reference.pixels), where + " pixels");
+                }
+                results[name + " " + kind] = sizes(folder, files);
+                console.log(states.length + " matching states in " + join(folder, file));
+            }
         }
         console.table(results);
     } finally {

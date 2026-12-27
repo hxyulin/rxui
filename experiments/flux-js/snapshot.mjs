@@ -274,3 +274,33 @@ export async function buildReactive(page, dir, source, showErrors) {
     );
     return inline(html, js, error);
 }
+
+// Only capture the theme and control defaults. No application or sample rows
+// need to run in Chromium to compile a new view.
+export async function palette(page) {
+    await page.locator("[data-rx=input]").waitFor({ state: "attached" });
+    const styles = await page.evaluate(() => {
+        const root = document.querySelector(".rx-root");
+        const entries = Array.from(root.querySelectorAll("[data-rx]"), el => [
+            ["label", "button"].includes(el.dataset.rx) ? el.textContent : el.dataset.rx,
+            [el.style.cssText, el.getAttribute("aria-level")],
+        ]);
+        root.replaceChildren();
+        return Object.fromEntries(entries);
+    });
+    return { styles, html: await snapshot(page) };
+}
+
+export function buildApp({ styles, html }, dir, source, type, constructor) {
+    actions(dir, "--app", source, type, constructor);
+    const host = JSON.stringify(join(import.meta.dirname, "app.mjs"));
+    const js = bundle(
+        dir,
+        `
+        import { mountApp } from ${host};
+        import { rx_init, rx_build } from "./actions.mjs";
+        mountApp(rx_init(), rx_build, ${JSON.stringify(styles)});
+    `,
+    );
+    return inline(html.replace("RXUI · flux_controls", "RXUI · " + type), js);
+}

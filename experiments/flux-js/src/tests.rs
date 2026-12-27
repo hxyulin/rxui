@@ -11,14 +11,17 @@ mod navigation;
 mod language;
 
 fn assert_js(source: &str, assertions: &str) {
-    let module = compile(source).unwrap();
+    assert_module(&compile(source).unwrap(), assertions);
+}
+
+fn assert_module(module: &str, assertions: &str) {
     let script = format!(
         r#"import assert from "node:assert/strict";
         const m = await import("data:text/javascript," + encodeURIComponent(process.argv[1]));
         {assertions}"#
     );
     let result = Command::new("node")
-        .args(["--input-type=module", "-e", &script, &module])
+        .args(["--input-type=module", "-e", &script, module])
         .output()
         .expect("Node is required to exercise the generated module");
     assert!(
@@ -199,8 +202,6 @@ fn diagnostics_and_unsupported_input_stop_emission() {
         "use std::sync::atomic::*; static N: AtomicU32 = AtomicU32::new(0); pub fn f() -> u32 { N.load(Ordering::Relaxed) }",
         "struct D; impl Drop for D { fn drop(&mut self) {} } pub fn f() { D; }",
         "trait T { fn f(&self); } impl T for u8 { fn f(&self) {} } pub fn f() { let x: &dyn T = &1_u8; x.f(); }",
-        "pub fn part(v: &mut Vec<u32>) { v[1..].reverse(); }",
-        "pub fn halves(v: &mut Vec<u32>) { let (a, b) = v.split_at_mut(1); a[0] = b[0]; }",
         "pub fn shared() -> u32 { let x = std::cell::RefCell::new(1); *x.borrow_mut() += 1; x.into_inner() }",
         "pub fn copied() -> u32 { let mut n = 0; let mut f = move || { n += 1; n }; let mut g = f; f() + g() }",
         "pub fn units(v: Vec<()>) -> usize { v.len() }",
@@ -320,11 +321,12 @@ fn view_bindings_use_one_model_and_distinguish_readers_from_actions() {
         let bindings = [["init".into(), "start".into()], [kind.into(), name.into()]];
         assert!(super::emit(source, &bindings).is_err(), "{kind} {name}");
     }
-    // The reactive runtime sees writes to fields and to one vector.
+    // Nested containers are tracked. Shared mutable handles are not.
     for (field, value, tracked) in [
         ("Vec<String>", "Vec::new()", true),
         ("Option<(u32, String)>", "None", true),
-        ("Vec<Vec<u32>>", "Vec::new()", false),
+        ("Vec<Vec<u32>>", "Vec::new()", true),
+        ("Vec<std::cell::Cell<u32>>", "Vec::new()", false),
         (
             "std::rc::Rc<std::cell::Cell<u32>>",
             "Default::default()",
@@ -506,4 +508,142 @@ fn widths_and_runtime_checks() {
     "#,
     );
     assert_js(source, &checks);
+}
+
+#[test]
+fn build_compiles_helpers_loops_and_shared_values() {
+    let source = r#"
+        use rxui::*;
+        struct Tap { count: Value<i32>, mirror: Value<i32> }
+        impl Tap {
+            fn start() -> Self {
+                let count = Value::new(4);
+                Self { mirror: count.clone(), count }
+            }
+            fn controls(&self, ui: &mut Ui<'_, Self>) {
+                for step in [1, 3, 9] {
+                    let target = self.count.clone();
+                    ui.button("Add").on_click(move |_, _| target.update(|n| *n += step));
+                }
+            }
+        }
+        impl View for Tap {
+            fn build(&self, ui: &mut Ui<'_, Self>) {
+                self.controls(ui);
+                ui.text(|this, out| write!(out, "Total {}", this.mirror.get()));
+            }
+        }
+        fn main() { platform_entry(); }
+        #[test]
+        fn native_only() { native_test(); }
+    "#;
+    let module = super::application(source, "Tap", "start").unwrap();
+    assert_module(
+        &module,
+        r#"
+        const state = m.rx_init();
+        assert.equal(state.count, state.mirror);
+        const actions = [];
+        let label;
+        m.rx_build(state, {
+            node() {},
+            event(name, action) { actions.push(action); },
+            read(name, read) { label = read; }
+        });
+        assert.equal(actions.length, 3);
+        assert.equal(label(state), "Total 4");
+        actions[2](state);
+        actions[0](state);
+        assert.equal(label(state), "Total 14");
+    "#,
+    );
+}
+
+#[test]
+fn view_rejects_unsupported_controls_and_invalid_entry_points() {
+    let source = r#"
+        #[derive(Default)]
+        struct Panel { on: Value<bool> }
+        impl View for Panel {
+            fn build(&self, ui: &mut Ui<'_, Self>) {
+                ui.unknown_widget();
+            }
+        }
+    "#;
+    let failure = super::application(source, "Panel", "default").unwrap_err();
+    assert!(failure.contains("unknown_widget"), "{failure}");
+    assert!(super::application(source, "Panel", "new(); evil").is_err());
+    assert!(super::application(source, "Panel{}", "new").is_err());
+    assert_js(
+        "pub fn rx_share(n: u32) -> u32 { n + 1 }",
+        "assert.equal(m.rx_share(1), 2);",
+    );
+}
+
+#[test]
+fn collection_edits_preserve_mutated_items_and_check_rotation_bounds() {
+    let source = r#"
+        pub fn cycle(v: &mut Vec<u32>, n: usize, back: bool) {
+            if back { v.rotate_right(n); } else { v.rotate_left(n); }
+        }
+        pub fn edit() -> Vec<Vec<i32>> {
+            let mut grid = Vec::new();
+            grid.resize_with(4, || vec![1,2,3]);
+            grid[0].push(4);
+            grid.retain_mut(|row| {
+                row.retain_mut(|n| { *n *= 2; *n != 4 });
+                row.len() == 2
+            });
+            grid[0][1] = 7;
+            grid
+        }
+    "#;
+    assert_js(
+        source,
+        r#"
+        assert.deepEqual(m.edit(), [[2,7], [2,6], [2,6]]);
+        const v = { value: [1,2,3,4] };
+        m.cycle(v, 1, false);
+        assert.deepEqual(v.value, [2,3,4,1]);
+        m.cycle(v, 2, true);
+        m.cycle(v, 0, false);
+        m.cycle(v, 4, true);
+        assert.deepEqual(v.value, [4,1,2,3]);
+        for (const back of [false, true]) assert.throws(() => m.cycle(v, 5, back), RangeError);
+        assert.deepEqual(v.value, [4,1,2,3]);
+    "#,
+    );
+}
+
+#[test]
+fn mutable_subslices_write_back_through_nested_views() {
+    assert_js(
+        r#"
+        pub fn edit(v: &mut Vec<u32>) {
+            v[1..].reverse();
+            let (left, right) = v.split_at_mut(2);
+            left[0] = right[0];
+            right[1..=2].swap(0, 1);
+            if let Some(mid) = v.get_mut(1..4) { mid[1..].fill(9); }
+        }
+        pub fn checked(v: &mut Vec<u32>, n: usize) -> bool {
+            v.get_mut(n..3).is_some()
+        }
+        pub fn invalid(v: &mut Vec<u32>) { v[1..9].reverse(); }
+        pub fn pattern(v: &mut Vec<u32>) {
+            if let [_, ref mut tail @ ..] = v[..] { tail[0] += 10; }
+        }
+    "#,
+        r#"
+        const v = { value: [0, 1, 2, 3, 4, 5] };
+        m.edit(v);
+        assert.deepEqual(v.value, [4, 5, 9, 9, 3, 1]);
+        assert(m.checked(v, 3));
+        assert(!m.checked(v, 4));
+        assert.throws(() => m.invalid(v), RangeError);
+        assert.deepEqual(v.value, [4, 5, 9, 9, 3, 1]);
+        m.pattern(v);
+        assert.deepEqual(v.value, [4, 15, 9, 9, 3, 1]);
+    "#,
+    );
 }

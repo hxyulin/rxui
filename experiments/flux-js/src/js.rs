@@ -150,6 +150,10 @@ impl<'a, 'p> Emitter<'a, 'p> {
     /// The place, its type, and whether it is an object behind `&mut`,
     /// which an assignment overwrites instead of replacing.
     fn place(&self, place: &Place) -> Res<(Loc, Ty, bool)> {
+        self.project(place, false)
+    }
+
+    fn project(&self, place: &Place, writable: bool) -> Res<(Loc, Ty, bool)> {
         let p = self.p;
         let (mut loc, mut ty) = self.local(place.local)?;
         let mut variant = 0;
@@ -245,7 +249,13 @@ impl<'a, 'p> Emitter<'a, 'p> {
                         true => format!("{list}.length-{to}"),
                         false => to.to_string(),
                     };
-                    loc = Loc::Value(format!("{list}.slice({from},{end})"));
+                    // A pattern such as [_, ref mut tail @ ..] borrows the
+                    // original storage even though no IndexMut call is left.
+                    loc = Loc::Value(if writable {
+                        format!("{}({list},{from},{end})", p.need("sliceMut"))
+                    } else {
+                        format!("{list}.slice({from},{end})")
+                    });
                     ty = match ty.kind() {
                         TyKind::Array(item, _) => Ty::array(item, u64::from(to - from)),
                         _ => ty,
@@ -358,7 +368,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
             Rvalue::Ref {
                 raw: false, place, ..
             } => {
-                let (loc, target, _) = self.place(place)?;
+                let (loc, target, _) = self.project(place, true)?;
                 if p.identity(target) {
                     Ok(loc.read())
                 } else {
@@ -419,6 +429,13 @@ impl<'a, 'p> Emitter<'a, 'p> {
                 _ => Ok(x),
             },
             (Kind::Function, Kind::Function) => Ok(x),
+            // The host may borrow an opaque value. No downcasts or TypeId
+            // operations are available in this target.
+            (_, Kind::Library("dyn Any"))
+                if matches!(from.kind(), TyKind::Ref(Mutability::Not, _)) =>
+            {
+                Ok(x)
+            }
             (_, Kind::Library("dyn Debug")) => {
                 Ok(format!("(x=>o=>{})({x})", p.text("Debug", "x", from, "o")?))
             }
@@ -472,7 +489,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
 
     /// Stores a value that is already evaluated without side effects.
     fn assign(&self, js: &mut String, dest: &Place, value: &str) -> Res<()> {
-        let (loc, ty, through) = self.place(dest)?;
+        let (loc, ty, through) = self.project(dest, true)?;
         if ty == Ty::UNIT {
             return Ok(());
         }
