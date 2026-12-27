@@ -80,34 +80,74 @@ function bodyStart(fn) {
     return fn.findIndex((node, i) => i >= 2 && !["param", "result", "local", "type"].includes(node[0]));
 }
 
-// A Rust aggregate result is usually a hidden first argument. Summarize
-// small helpers whose only use of that argument is fixed-offset writes.
-// Keep the callee for other callers, including calls through the table.
-function writer(fn) {
-    if (fn[2]?.[0] !== "param" || fn[2][2] !== "i32" || fn.some(n => n[0] === "result")) return;
-    let safe = true,
-        count = 0;
-    const stores = [];
-    function check(node) {
-        const [op, id] = node;
-        // Limit code growth when one writer has many call sites.
-        if (
-            ++count > 128 ||
-            op === "return" ||
-            op.startsWith("return_call") ||
-            (op.startsWith("local.") && id === fn[2][1])
-        )
-            safe = false;
-        if (!safe) return false;
-        const access = memory(node);
-        if (access && !access.load && access.ptr[0] === "local.get" && access.ptr[1] === fn[2][1]) {
-            stores.push(node);
-            visit(node.at(-1), check);
+// Summarize one borrowed parameter at a time. A pointer can be forwarded
+// through several small helpers, but every use must end in a typed access.
+// Keep the original function for escaping callers and indirect calls.
+function borrowed(fn, helpers, heap) {
+    const start = bodyStart(fn);
+    if (start < 0) return;
+    let size = 0;
+    visit(fn, n => {
+        if (n[0].startsWith("return")) size = Infinity;
+        size++;
+    });
+    if (size > 128) return;
+
+    const params = new Map();
+    for (let index = 2; fn[index]?.[0] === "param"; index++) {
+        if (fn[index][2] !== "i32") continue;
+        const ptr = fn[index][1],
+            accesses = [],
+            nested = [];
+        let cost = size,
+            release;
+        function check(node) {
+            if (cost > 128) return false;
+            const [op, id] = node;
+            if (op.startsWith("local.") && id === ptr) cost = Infinity;
+            if (release) return;
+            const drop = dropLayout(node, ptr, heap);
+            if (drop && fn.includes(node)) {
+                release = drop;
+                return false;
+            }
+            const a = memory(node);
+            if (a && a.ptr[0] === "local.get" && a.ptr[1] === ptr) {
+                if (!a.load) {
+                    // A conditional write cannot initialize a caller's field.
+                    if (!fn.includes(node)) cost = Infinity;
+                    visit(node.at(-1), check);
+                }
+                accesses.push({ node, access: a });
+                return false;
+            }
+            const call = borrowCall(node, ptr, helpers);
+            if (!call) return;
+            cost += call.helper.release ? Infinity : call.helper.cost;
+            for (let i = 2; i < node.length; i++) if (i !== call.helper.index) visit(node[i], check);
+            if (cost > 128) return false;
+            const first = accesses.length;
+            for (const { access } of call.helper.accesses) {
+                if (!access.load && !fn.includes(node)) cost = Infinity;
+                accesses.push({ access: { ...access, offset: access.offset + call.offset } });
+            }
+            nested.push({ ...call, first });
             return false;
         }
+        for (let i = start; i < fn.length && cost <= 128; i++) visit(fn[i], check);
+        if (cost <= 128 && accesses.length) params.set(index, { fn, index, accesses, nested, cost, release });
     }
-    visit(fn, check);
-    if (safe && stores.length && stores.every(store => fn.includes(store))) return { fn, stores };
+    if (params.size) helpers.set(fn[1], params);
+}
+
+function borrowCall(node, base, helpers) {
+    if (node[0] !== "call") return;
+    const params = helpers.get(node[1]);
+    if (!params) return;
+    for (const [index, helper] of params) {
+        const offset = address(node[index], base);
+        if (offset !== undefined) return { node, helper, offset };
+    }
 }
 
 function address(node, base) {
@@ -122,33 +162,53 @@ function address(node, base) {
         return Number(node[2][1]);
 }
 
-// Only expand calls if their result can actually live in locals. Evaluate
-// arguments once, in order, then reset the callee's locals on every call.
-function expand({ node, helper, outputs }, local) {
-    const { fn, stores } = helper;
+// Evaluate arguments once in order. Callee locals must be zeroed again
+// when the call site executes on the next iteration of a caller's loop.
+function instantiate(fn, call, local, { skip, replacements = new Map(), ids = new Map() } = {}) {
     const start = bodyStart(fn),
-        ids = new Map(),
         init = [];
-    let arg = 3;
-    for (const [kind, id, type] of fn.slice(3, start)) {
+    for (let i = 2; i < start; i++) {
+        const [kind, id, type] = fn[i];
+        if (kind === "result" || i === skip || ids.has(id)) continue;
         const name = local(type);
         ids.set(id, name);
-        init.push(["local.set", name, kind === "param" ? node[arg++] : [type + ".const", "0"]]);
+        init.push(["local.set", name, kind === "param" ? call[i] : [type + ".const", "0"]]);
     }
     function copy(expr) {
         if (!Array.isArray(expr)) return expr;
-        const i = stores.indexOf(expr);
-        if (i !== -1) return ["local.set", outputs[i].slot, copy(expr.at(-1))];
+        if (replacements.has(expr)) return replacements.get(expr)(copy);
         const clone = expr.map(copy);
         if (clone[0].startsWith("local.")) clone[1] = ids.get(clone[1]);
         return clone;
     }
-    node.splice(0, node.length, "block", ...init, ...fn.slice(start).map(copy));
+    return [...init, ...fn.slice(start).map(copy)];
+}
+
+function expand({ node, helper, slots }, local) {
+    const { fn, index, accesses, nested } = helper;
+    const replacements = new Map();
+    if (helper.release) replacements.set(helper.release.node, () => ["nop"]);
+    accesses.forEach(({ node, access }, i) => {
+        if (node)
+            replacements.set(node, copy =>
+                access.load ? read(slots[i].slot, access) : ["local.set", slots[i].slot, copy(node.at(-1))],
+            );
+    });
+    for (const call of nested) {
+        replacements.set(call.node, copy => {
+            const args = call.node.map((arg, i) => (i === call.helper.index ? null : copy(arg)));
+            expand({ ...call, node: args, slots: slots.slice(call.first) }, local);
+            return args;
+        });
+    }
+    const body = instantiate(fn, node, local, { skip: index, replacements });
+    const result = fn.find(n => n[0] === "result");
+    node.splice(0, node.length, "block", ...(result ? [result] : []), ...body);
 }
 
 // A private Rust frame cannot alias existing pointers. Reject the whole
 // frame if a derived address is stored, returned or passed to unknown code.
-function promote(fn, sp, writers, local, stats) {
+function promote(fn, sp, helpers, local, stats) {
     const start = bodyStart(fn),
         push = fn[start];
     if (push?.[0] !== "global.set" || push[1] !== sp) return;
@@ -203,19 +263,23 @@ function promote(fn, sp, writers, local, stats) {
             return;
         }
 
-        if (op === "call" && writers.has(id)) {
-            const offset = address(node[2], base);
-            if (offset !== undefined) {
-                const helper = writers.get(id);
-                const outputs = helper.stores.map(store => {
-                    const a = memory(store);
-                    return field(offset + a.offset, a);
-                });
-                calls.push({ node, helper, outputs });
-                for (let i = 3; i < node.length; i++) analyze(node[i], initialized, node, i);
-                for (const output of outputs) initialized.add(output);
+        const call = borrowCall(node, base, helpers);
+        if (call) {
+            const { helper, offset } = call;
+            if (helper.release) {
+                escapes = true;
                 return;
             }
+            for (let i = 2; i < node.length; i++)
+                if (i !== helper.index) analyze(node[i], initialized, node, i);
+            const slots = helper.accesses.map(({ access }) => {
+                const entry = field(offset + access.offset, access);
+                if (access.load && !initialized.has(entry)) escapes = true;
+                if (!access.load) initialized.add(entry);
+                return entry;
+            });
+            calls.push({ ...call, slots });
+            return;
         }
         const a = memory(node);
         if (a && a.ptr[0] === "local.get" && a.ptr[1] === base) {
@@ -241,7 +305,7 @@ function promote(fn, sp, writers, local, stats) {
     if (!replaceFields(fields, uses, local)) return;
     for (const call of calls) {
         expand(call, local);
-        stats.replaced += call.outputs.length;
+        stats.replaced += call.slots.length;
     }
     // Calls and inlined stack observers still need the original reservation.
     let observable = false;
@@ -310,7 +374,7 @@ function heapCalls(wat, functions, symbols) {
         )
             drops.set(id, call);
     }
-    return { boxes, drops, dealloc };
+    return { boxes, drops, dealloc, factories: new Map() };
 }
 
 // The infallible helper passes (align, size) to handle_alloc_error. This
@@ -398,88 +462,268 @@ function pairRead(a, ptr, fields) {
     }
 }
 
-// One allocation and one matching drop at function scope. Only direct
-// stores establish initialization. Branches can update initialized slots.
-// Reject aliases and uses of the address outside its lifetime.
-function promoteBoxes(fn, heap, local, stats) {
+// Prove the byte offsets of a short counted traversal. Only one back edge
+// is allowed, with the increment in the branch condition itself. A select
+// reads locals without changing the order or number of loop iterations.
+function countedWords(body, index) {
+    const loop = body[index],
+        branch = loop.at(-1);
+    if (loop[0] !== "loop" || branch[0] !== "br_if" || branch.length !== 3 || branch[1] !== loop[1]) return;
+    const [comparison, update, limit] = branch[2];
+    if (comparison !== "i32.ne" || update[0] !== "local.tee" || limit[0] !== "i32.const") return;
+    const counter = update[1],
+        bytes = Number(limit[1]);
+    if (bytes < 8 || bytes > 32 || bytes % 4 || address(update[2], counter) !== 4) return;
+    for (let j = index - 1; j >= 0; j--) {
+        const [op, id, value] = body[j];
+        if (op !== "local.set" || value[0] !== "i32.const") return;
+        if (id !== counter) continue;
+        if (value[1] !== "0") return;
+        let safe = true;
+        visit(loop, n => {
+            if (n === branch) return false;
+            if (n[0].startsWith("br") || (["local.set", "local.tee"].includes(n[0]) && n[1] === counter))
+                safe = false;
+        });
+        if (safe) return { counter, bytes };
+        return;
+    }
+}
+
+function indexedRead(a, ptr, fields, range) {
+    if (!range || !a.load || a.type !== "i32" || a.bytes !== 4 || a.ptr[0] !== "i32.add") return;
+    const [, left, right] = a.ptr;
+    if (
+        left[0] !== "local.get" ||
+        right[0] !== "local.get" ||
+        ptr === range.counter ||
+        ![left[1], right[1]].includes(ptr) ||
+        ![left[1], right[1]].includes(range.counter)
+    )
+        return;
+    const words = [];
+    for (let i = 0; i < range.bytes; i += 4) {
+        const field = fields.get(a.offset + i);
+        if (field?.type !== "i32" || field.bytes !== 4) return;
+        words.push(field);
+    }
+    return () =>
+        words.reduce((value, word, i) => {
+            const get = ["local.get", word.slot];
+            return i === 0
+                ? get
+                : [
+                      "select",
+                      get,
+                      value,
+                      ["i32.eq", ["local.get", range.counter], ["i32.const", String(i * 4)]],
+                  ];
+        }, null);
+}
+
+function dropLayout(node, ptr, heap) {
+    if (node[0] !== "call" || node[2]?.[0] !== "local.get" || node[2][1] !== ptr) return;
+    const drop = node.length === 3 ? heap.drops.get(node[1]) : node;
+    if (
+        drop?.length === 5 &&
+        heap.dealloc(drop[1]) &&
+        drop[3][0] === "i32.const" &&
+        drop[4][0] === "i32.const"
+    )
+        return { node, size: Number(drop[3][1]), align: Number(drop[4][1]) };
+}
+
+// Follow cheap factories that return a fresh allocation. The only transfer
+// of ownership is the final result. Verify each consumer independently.
+function binding(node) {
+    // Only descend through the first evaluated operand. Hoisting argument
+    // evaluation through a condition or a preceding side effect is unsafe.
+    if (node[0] === "local.set" && node[2][0] === "call") return node;
+    let expr = node[0] === "local.set" ? node[2] : node;
+    for (let access; (access = memory(expr));) expr = access.ptr;
+    if (expr[0] === "local.tee" && expr[2][0] === "call") return expr;
+}
+
+function factory(fn, heap) {
+    const start = bodyStart(fn);
+    if (start < 0 || !fn.some(n => n[0] === "result" && n[1] === "i32")) return;
+    const first = fn[start],
+        last = fn.at(-1);
+    const forward = first === last && first[0] === "call";
+    const bind = binding(first);
+    if (
+        !forward &&
+        (!bind ||
+            last[0] !== "local.get" ||
+            last[1] !== bind[1] ||
+            !fn.some(n => n[0] === "local" && n[1] === bind[1]))
+    )
+        return;
+    const call = forward ? first : bind[2];
+    const parent = heap.factories.get(call[1]);
+    if (!parent && !heap.boxes.has(call[1])) return;
+    let cost = parent?.cost ?? 0;
+    visit(fn, n => {
+        cost++;
+        if (n[0].startsWith("return")) cost = Infinity;
+    });
+    if (cost <= 128) heap.factories.set(fn[1], { fn, forward, ptr: bind?.[1], cost });
+}
+
+// A local used as an argument can be reused for the returned pointer.
+// Capture arguments before its new lifetime begins, then analyze the
+// constructor's writes together with all later operations on that pointer.
+function construct(call, ptr, heap, local) {
+    const factory = heap.factories.get(call[1]);
+    if (!factory) return { alloc: call, init: [], stores: [] };
+    const { fn, forward } = factory;
+    const ids = forward ? new Map() : new Map([[factory.ptr, ptr]]);
+    const body = instantiate(fn, call, local, { ids });
+    const init = body.splice(0, body.length - (fn.length - bodyStart(fn)));
+    const bind = binding(body[0]);
+    const result = construct(forward ? body[0] : bind[2], ptr, heap, local);
+    result.init.unshift(...init);
+    if (!forward) {
+        body.pop();
+        if (bind === body[0]) body.shift();
+        else bind.splice(0, bind.length, "local.get", ptr);
+        result.stores.push(...body);
+    }
+    return result;
+}
+
+// A successful call site can be scalarized even when the factory or a
+// borrowing helper is also used elsewhere with escaping allocations.
+function promoteBoxes(fn, heap, helpers, local, locals, stats) {
     if (!heap.boxes.size) return;
     const start = bodyStart(fn);
     if (start < 0) return;
     for (let i = start; i < fn.length; i++) {
-        const first = fn[i],
-            access = memory(first);
-        const bind = first[0] === "local.set" ? first : access && !access.load && access.ptr;
-        if (!bind || (bind !== first && bind[0] !== "local.tee")) continue;
-        const [, ptr, alloc] = bind;
-        if (alloc[0] !== "call" || !heap.boxes.has(alloc[1])) continue;
-        stats.boxCandidates++;
-        if (alloc.slice(2).some(arg => arg[0] !== "i32.const")) continue;
-        const [align, size] = heap.boxes.get(alloc[1]).map(arg => {
-            if (arg[0] === "i32.const") return Number(arg[1]);
-            return Number(alloc[2 + Number(arg[1].slice(1))]?.[1]);
-        });
-        if (!(size > 0 && align > 0)) continue;
-        const fields = new Map(),
-            uses = [],
-            pairs = [];
-        let release,
-            invalid = false,
-            live = false;
-        function check(node) {
-            const [op, id] = node;
-            if (op.startsWith("local.") && id === ptr) invalid = true;
-            if (invalid || !live) return;
-            if (op.startsWith("return") || op === "unreachable") invalid = true;
-            const a = memory(node);
-            if (!a) return;
-            if (a.ptr !== bind && !(a.ptr[0] === "local.get" && a.ptr[1] === ptr)) {
-                const read = pairRead(a, ptr, fields);
-                if (!read) return;
-                pairs.push({ node, read });
-                return false;
-            }
-            if (!a.load) visit(node.at(-1), check);
-            const field = fields.get(a.offset);
-            if (
-                (!field && (a.load || !fn.includes(node))) ||
-                (field && (field.type !== a.type || field.bytes !== a.bytes)) ||
-                a.offset + a.bytes > size
-            )
-                invalid = true;
-            if (!field) fields.set(a.offset, { type: a.type, bytes: a.bytes });
-            uses.push({ node, access: a, entry: fields.get(a.offset) });
-            return false;
+        const first = fn[i];
+        const bind = binding(first);
+        // In consume(make(x), y) the first argument is evaluated before
+        // all others. A synthetic name lets the same ownership proof apply.
+        const direct = first[0] === "local.set" ? first[2] : first;
+        const consumes =
+            direct[0] === "call" &&
+            direct[2]?.[0] === "call" &&
+            (helpers.get(direct[1])?.get(2)?.release || heap.drops.has(direct[1]));
+        const call = consumes ? direct[2] : bind?.[2];
+        if (!call || (!heap.boxes.has(call[1]) && !heap.factories.has(call[1]))) continue;
+        const ptr = consumes ? "$temporary" : bind[1];
+        const checkpoint = locals.length;
+        const { init, alloc, stores } = construct(call, ptr, heap, local);
+        if (!heap.factories.has(call[1])) stats.boxCandidates++;
+        else stats.factoryCalls++;
+        if (consumes) {
+            const consumer = structuredClone(first);
+            const invocation = first === direct ? consumer : consumer[2];
+            invocation[2] = ["local.get", ptr];
+            stores.push(consumer);
+        } else if (bind !== first) {
+            const initial = structuredClone(first);
+            const tee = binding(initial);
+            tee.splice(0, tee.length, "local.get", ptr);
+            stores.push(initial);
         }
-        for (let j = start; j < fn.length && !invalid; j++) {
-            const node = fn[j];
-            if (j === i) {
-                live = true;
-                if (bind === first) continue;
-            }
-            if (live && node[0] === "call" && node[2]?.[0] === "local.get" && node[2][1] === ptr) {
-                const drop = node.length === 3 ? heap.drops.get(node[1]) : node;
-                if (
-                    drop?.length === 5 &&
-                    heap.dealloc(drop[1]) &&
-                    drop[3][0] === "i32.const" &&
-                    Number(drop[3][1]) === size &&
-                    drop[4][0] === "i32.const" &&
-                    Number(drop[4][1]) === align
-                ) {
-                    release = node;
-                    live = false;
-                    continue;
-                }
-            }
-            visit(node, check);
+        const size = promoteLifetime(
+            [...stores, ...fn.slice(i + 1)],
+            ptr,
+            alloc,
+            heap,
+            helpers,
+            local,
+            stats,
+        );
+        if (!size) {
+            locals.length = checkpoint;
+            continue;
         }
-        if (invalid || !release || !fields.size || !replaceFields(fields, uses, local)) continue;
-        for (const { node, read } of pairs) node.splice(0, node.length, ...read());
-        if (bind === first) first.splice(0, first.length, "nop");
-        release.splice(0, release.length, "nop");
+        fn.splice(i, 1, ...init, ...stores);
+        i += init.length + stores.length - 1;
         stats.elidedBoxes++;
+        if (heap.factories.has(call[1])) stats.elidedFactoryCalls++;
         stats.boxBytes += size;
     }
+}
+
+function promoteLifetime(body, ptr, alloc, heap, helpers, local, stats) {
+    if (alloc.slice(2).some(arg => arg[0] !== "i32.const")) return;
+    const [align, size] = heap.boxes.get(alloc[1]).map(arg => {
+        if (arg[0] === "i32.const") return Number(arg[1]);
+        return Number(alloc[2 + Number(arg[1].slice(1))]?.[1]);
+    });
+    if (!(size > 0 && align > 0)) return;
+    const fields = new Map(),
+        uses = [],
+        pairs = [],
+        calls = [];
+    let release,
+        invalid = false,
+        top,
+        range;
+    function slot(offset, a, direct) {
+        const field = fields.get(offset);
+        if (
+            (!field && (a.load || !direct)) ||
+            (field && (field.type !== a.type || field.bytes !== a.bytes)) ||
+            offset + a.bytes > size
+        )
+            invalid = true;
+        if (!field) fields.set(offset, { type: a.type, bytes: a.bytes });
+        return fields.get(offset);
+    }
+    function check(node) {
+        const [op, id] = node;
+        if (op.startsWith("local.") && id === ptr) invalid = true;
+        if (invalid || release) return;
+        if (op.startsWith("return") || op === "unreachable") invalid = true;
+        const call = borrowCall(node, ptr, helpers);
+        if (call) {
+            const { helper, offset } = call;
+            for (let i = 2; i < node.length; i++) if (i !== helper.index) visit(node[i], check);
+            const slots = helper.accesses.map(({ access }) =>
+                slot(offset + access.offset, access, node === top),
+            );
+            if (helper.release) {
+                const direct = node === top || (top[0] === "local.set" && top[1] !== ptr && top[2] === node);
+                if (!direct || offset || helper.release.size !== size || helper.release.align !== align)
+                    invalid = true;
+                release = helper.release;
+            }
+            calls.push({ ...call, slots });
+            return false;
+        }
+        const a = memory(node);
+        if (!a) return;
+        if (a.ptr[0] !== "local.get" || a.ptr[1] !== ptr) {
+            const read = pairRead(a, ptr, fields) ?? indexedRead(a, ptr, fields, range);
+            if (!read) return;
+            pairs.push({ node, read });
+            return false;
+        }
+        if (!a.load) visit(node.at(-1), check);
+        uses.push({ node, access: a, entry: slot(a.offset, a, node === top) });
+        return false;
+    }
+    for (let i = 0; i < body.length; i++) {
+        const node = body[i];
+        top = node;
+        range = node[0] === "loop" ? countedWords(body, i) : undefined;
+        const drop = dropLayout(node, ptr, heap);
+        if (!release && drop && drop.size === size && drop.align === align) {
+            release = drop;
+            continue;
+        }
+        visit(node, check);
+        if (invalid) return;
+    }
+    if (!release || !fields.size || !replaceFields(fields, uses, local)) return;
+    for (const { node, read } of pairs) node.splice(0, node.length, ...read());
+    for (const call of calls) expand(call, local);
+    stats.inlined += calls.length;
+    if (body.includes(release.node)) release.node.splice(0, release.node.length, "nop");
+    return size;
 }
 
 function scalarize(wat, symbols) {
@@ -495,6 +739,8 @@ function scalarize(wat, symbols) {
         inlined: 0,
         replaced: 0,
         boxCandidates: 0,
+        factoryCalls: 0,
+        elidedFactoryCalls: 0,
         elidedBoxes: 0,
         boxBytes: 0,
     };
@@ -502,7 +748,7 @@ function scalarize(wat, symbols) {
     const sp = stackPointer(wat, functions);
     const heap = heapCalls(wat, functions, symbols);
     if (!sp && !heap.boxes.size) return { wat, stats };
-    const writers = new Map();
+    const helpers = new Map();
     // Analyze callees first so a chain of small wrappers can collapse.
     // A recursive edge has no summary yet and stays an ordinary call.
     function process(record) {
@@ -518,14 +764,14 @@ function scalarize(wat, symbols) {
             locals.push(["local", id, type]);
             return id;
         }
-        promoteBoxes(fn, heap, local, stats);
-        if (sp) promote(fn, sp, writers, local, stats);
+        promoteBoxes(fn, heap, helpers, local, locals, stats);
+        if (sp) promote(fn, sp, helpers, local, stats);
         if (locals.length) {
             fn.splice(bodyStart(fn), 0, ...locals);
             record.changed = true;
         }
-        const summary = writer(fn);
-        if (summary) writers.set(fn[1], summary);
+        borrowed(fn, helpers, heap);
+        factory(fn, heap);
     }
     for (const record of functions.values()) process(record);
     let end = 0,

@@ -8,7 +8,7 @@ import { compile, serve } from "../../crates/rxui/tests/browser/build.mjs";
 import { domPage } from "../../crates/rxui/tests/browser/bundle.mjs";
 import { buildApp, palette } from "./snapshot.mjs";
 
-export function launch(engine = "chromium") {
+export function launch(engine = "chromium", chromiumArgs = []) {
     const { chromium, firefox, webkit } = createRequire(
         resolve(import.meta.dirname, "../../crates/rxui/tests/browser/package.json"),
     )("playwright-core");
@@ -22,6 +22,7 @@ export function launch(engine = "chromium") {
             "--use-angle=swiftshader",
             "--disable-gpu-compositing",
             "--disable-accelerated-2d-canvas",
+            ...chromiumArgs,
         ],
     });
 }

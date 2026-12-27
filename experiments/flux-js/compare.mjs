@@ -530,7 +530,9 @@ try {
     const requested = process.argv.slice(2).filter(a => !a.startsWith("--"));
     const names = requested.length ? requested : Object.keys(examples);
     const folder = compile([...names, "flux_controls"], "dom", "web-small", "rxui-flux-js");
-    const browser = await launch(engine);
+    // Incremental rasterization can round the same border differently when
+    // the two renderers invalidate different rectangles. Compare whole tiles.
+    const browser = await launch(engine, ["--disable-partial-raster"]);
     const host = await serve(folder);
     try {
         const results = {};

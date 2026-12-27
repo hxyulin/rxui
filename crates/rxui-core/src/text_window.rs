@@ -194,6 +194,14 @@ impl TextWindow {
     /// line and column. For the line just past the end, return the text length.
     /// Recompute after a document change, even when the visible rows stay put.
     pub fn projection(&self, offset: impl Fn(usize, usize) -> usize) -> TextProjection {
+        let mut map = TextProjection::default();
+        self.project_into(&mut map, offset);
+        map
+    }
+
+    /// Refresh an existing [projection](Self::projection), reusing the
+    /// storage for display-only breaks across edits and scrolls.
+    pub fn project_into(&self, map: &mut TextProjection, offset: impl Fn(usize, usize) -> usize) {
         let rows = &self.mounted;
         let (line, column) = self.start(rows.start);
         let start = offset(line, column);
@@ -202,18 +210,15 @@ impl TextWindow {
         let end = offset(line, column)
             - usize::from(column == 0 && rows.end < self.total_rows() && !rows.is_empty());
         let first = self.breaks.partition_point(|b| b.row <= rows.start);
-        let mut breaks = Vec::new();
+        map.breaks.clear();
         for b in &self.breaks[first..] {
             if b.row >= rows.end {
                 break;
             }
             let at = offset(b.line, self.start(b.row).1);
-            breaks.push((at, at - start + breaks.len()));
+            map.breaks.push((at, at - start + map.breaks.len()));
         }
-        TextProjection {
-            source: start..end,
-            breaks,
-        }
+        map.source = start..end;
     }
 }
 
@@ -294,6 +299,22 @@ mod tests {
         assert!(view.replace_lines(1..2, [9]));
         assert_eq!(view.total_rows(), 100_002);
         assert_eq!(view.start(3), (1, 8));
+    }
+
+    #[test]
+    fn reused_projection_forgets_old_breaks_and_retains_storage() {
+        let mut window = TextWindow::new(4);
+        window.reset([12]);
+        window.fit();
+        let mut map = window.projection(|_, col| col);
+        let capacity = map.breaks.capacity();
+        assert!(map.wrapped());
+        window.reset_unwrapped(1);
+        window.fit();
+        window.project_into(&mut map, |line, _| line * 2);
+        assert_eq!(map.source(), 0..2);
+        assert_eq!(map.breaks.capacity(), capacity);
+        assert!(!map.wrapped());
     }
 
     #[test]

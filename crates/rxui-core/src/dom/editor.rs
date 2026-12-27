@@ -31,7 +31,12 @@ pub struct TextArea(Rc<RefCell<Mount>>);
 enum Mount {
     #[default]
     Empty,
-    View(Weak<Item>),
+    // Only the view mounting path should pull in the Drop implementation of
+    // Item and its entire reactive graph. External editors never own an Item.
+    View {
+        item: Weak<Item>,
+        element: fn(&Weak<Item>) -> Option<web_sys::Element>,
+    },
     External(web_sys::HtmlTextAreaElement),
 }
 
@@ -71,7 +76,7 @@ impl TextArea {
     pub fn element(&self) -> Option<web_sys::Element> {
         match &*self.0.borrow() {
             Mount::Empty => None,
-            Mount::View(item) => item.upgrade().map(|item| item.el.clone().unchecked_into()),
+            Mount::View { item, element } => element(item),
             Mount::External(el) => Some(el.clone().into()),
         }
     }
@@ -107,7 +112,10 @@ pub(crate) trait Editor {
 
 impl Editor for Document {
     fn mount(&self, item: &Rc<Item>) {
-        *self.area.0.borrow_mut() = Mount::View(Rc::downgrade(item));
+        *self.area.0.borrow_mut() = Mount::View {
+            item: Rc::downgrade(item),
+            element: |weak| weak.upgrade().map(|item| item.el.clone().unchecked_into()),
+        };
         text(&item.el, &(self.read)());
     }
     fn edit(&self, el: &JsValue, edit: TextEdit) {

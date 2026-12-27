@@ -188,6 +188,10 @@ let (local, clipped) = map.selection([anchor, head]);
 area.show_window(&window, caret_row, local, reveal);
 ```
 
+After a scroll or edit, call `window.project_into(&mut map, offset)` to refresh
+an existing projection. This reuses the storage for display-only line breaks.
+Supply the same document offset function as for `projection`.
+
 Here `document.lines()` includes the final empty line and excludes LF from
 each length. `display_rows` is an application method. It inserts a display-only
 LF between adjacent rows, including continuations of a single long line.

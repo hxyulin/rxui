@@ -183,6 +183,8 @@ function box({
     prefix = "",
     suffix = "",
     destructor = "",
+    helpers = "",
+    program,
     names = symbols,
     size = 8,
     align = 4,
@@ -203,7 +205,11 @@ function box({
                 (local.get $p))
             (func $free (param i32 i32 i32) (nop))
             (func $drop (param i32) ${destructor} (call $free (local.get 0) (i32.const ${size}) (i32.const ${align})))
-            (func (export "run") (param $x i32) (result i32) (local $ptr i32) (local $value i32)
+            ${helpers}
+            (func (export "run") (param $x i32) (result i32) (local $ptr i32) (local $value i32) (local $tail i32)
+                ${
+                    program ??
+                    `
                 ${init ?? "(local.set $ptr (call $box (i32.const 4) (i32.const 8)))"}
                 ${prefix}
                 (i32.store8 (local.get $ptr) (local.get $x))
@@ -212,7 +218,8 @@ function box({
                 (local.set $value (i32.load offset=4 (local.get $ptr)))
                 (call $drop (local.get $ptr))
                 ${suffix}
-                (local.get $value)))`;
+                (local.get $value)`
+                }))`;
         execFileSync("wasm-as", ["-", "-o", input], { input: wat });
         const stats = scalarizeModule(input, output, names);
         const load = file =>
@@ -279,6 +286,142 @@ scalarTest("only folds bounded pair reads from initialized packed or separate wo
     }
 });
 
+scalarTest("specializes a factory at the consuming call without changing the escaping caller", () => {
+    const { stats, before, after } = box({
+        helpers: `
+        (func $make (param $a i32) (param $b i32) (result i32) (local $p i32)
+            (i32.store (local.tee $p (call $box (i32.const 4) (i32.const 8))) (local.get $a))
+            (i32.store offset=4 (local.get $p) (local.get $b))
+            (local.get $p))
+        (func $forward (param i32 i32) (result i32) (call $make (local.get 0) (local.get 1)))
+        (func (export "escape") (param i32) (result i32) (call $make (local.get 0) (i32.const 9)))
+        (func $read (param $bias i32) (param $p i32) (result i32)
+            (i32.add (local.get $bias) (i32.load (local.get $p))))
+        (func $relay (param $p i32) (result i32)
+            (call $read (i32.load (local.get $p)) (i32.add (local.get $p) (i32.const 4))))
+        (func $bump (param $p i32)
+            (i32.store (local.get $p) (i32.add (i32.load (local.get $p)) (i32.const 1))))
+        (func $finish (param $p i32) (result i32) (local $v i32)
+            (local.set $v (i32.load offset=4 (local.get $p)))
+            (call $drop (local.get $p))
+            (local.get $v))`,
+        program: `
+            (local.set $ptr (i32.const 7))
+            (local.set $value (i32.load (local.tee $ptr (call $forward
+                (local.tee $x (i32.add (local.get $x) (local.get $ptr))) (local.get $x)))))
+            (call $bump (local.get $ptr))
+            (local.set $x (call $relay (local.get $ptr)))
+            (local.set $tail (call $finish (local.get $ptr)))
+            (i32.add (i32.add (local.get $value) (local.get $x)) (local.get $tail))`,
+    });
+    assert.equal(stats.elidedFactoryCalls, 1);
+    assert.equal(stats.elidedBoxes, 1);
+    assert.equal(stats.inlined, 3);
+    for (const x of [-1, 0, 10, 2147483647]) assert.equal(after.run(x), before.run(x));
+    const words = new Int32Array(after.memory.buffer);
+    assert.equal(words[16], 0);
+    assert.equal(after.escape(28), 64);
+    assert.equal(words[16], 28);
+    assert.equal(words[17], 9);
+});
+
+scalarTest("fuses a direct producer and consumer without reordering side effects", () => {
+    const { stats, before, after } = box({
+        helpers: `
+        (func $make (param $x i32) (result i32) (local $p i32)
+            (i32.store (local.tee $p (call $box (i32.const 4) (i32.const 8))) (local.get $x))
+            (i32.store (i32.const 32) (local.get $x))
+            (local.get $p))
+        (func $consume (param $p i32) (param $x i32) (result i32) (local $v i32)
+            (local.set $v (i32.load (local.get $p)))
+            (call $drop (local.get $p))
+            (i32.add (local.get $v) (local.get $x)))`,
+        program: `(call $consume (call $make (local.get $x)) (i32.load (i32.const 32)))`,
+    });
+    assert.equal(stats.elidedFactoryCalls, 1);
+    for (const x of [5, 19, -1, 2147483647]) assert.equal(after.run(x), before.run(x));
+    assert.equal(new Int32Array(after.memory.buffer)[8], 2147483647);
+    assert.equal(new Int32Array(after.memory.buffer)[16], 0);
+});
+
+scalarTest("does not inline when ownership, initialization or a matching drop cannot be proved", () => {
+    const helpers = `
+        (func $make (param i32) (result i32) (local $p i32)
+            (i32.store (local.tee $p (call $box (i32.const 4) (i32.const 8))) (local.get 0))
+            (local.get $p))
+        (func $alias (param i32) (result i32) (local.get 0))
+        (func $capture (param i32) (call $observe (local.get 0)))
+        (func $conditional (param i32) (if (i32.load (local.get 0)) (then (call $drop (local.get 0)))))
+        (func $recursive (param i32) (call $recursive (local.get 0)))
+        (func $release (param i32)
+            (drop (i32.load (local.get 0))) (call $free (local.get 0) (i32.const 4) (i32.const 4)))
+        (func $bad (param i32) (result i32) (i32.load offset=4 (local.get 0)))`;
+    for (const action of [
+        "(drop (call $alias (local.get $ptr)))",
+        "(call $capture (local.get $ptr))",
+        "(call $conditional (local.get $ptr))",
+        "(call $recursive (local.get $ptr))",
+        "(drop (call $bad (local.get $ptr)))",
+        "(local.set $ptr (i32.const 12))",
+    ]) {
+        const { stats } = box({
+            helpers,
+            program: `
+            (local.set $ptr (call $make (local.get $x))) ${action}
+            (call $drop (local.get $ptr)) (i32.const 9)`,
+        });
+        assert.equal(stats.elidedBoxes, 0, action);
+    }
+    const bad = box({
+        helpers,
+        program: `(local.set $ptr (call $make (local.get $x)))
+        (call $release (local.get $ptr)) (i32.const 0)`,
+    });
+    assert.equal(bad.stats.elidedBoxes, 0);
+});
+
+scalarTest("only converts counted reads with a unique induction and a bounded initialized range", () => {
+    function traversal(limit, extra = "", start = 0) {
+        return box({
+            program: `
+            (i32.store (local.tee $ptr (call $box (i32.const 4) (i32.const 8))) (local.get $x))
+            (i32.store offset=4 (local.get $ptr) (i32.const 17))
+            (local.set $x (i32.const ${start}))
+            (loop $again
+                ${extra}
+                (local.set $value (i32.add (local.get $value) (i32.load (i32.add (local.get $x) (local.get $ptr)))))
+                (br_if $again (i32.ne (local.tee $x (i32.add (local.get $x) (i32.const 4))) (i32.const ${limit}))))
+            (call $drop (local.get $ptr))
+            (local.get $value)`,
+        });
+    }
+    const { before, after, stats } = traversal(8);
+    assert.equal(stats.elidedBoxes, 1);
+    for (const x of [0, 1, -1, 2147483647]) assert.equal(after.run(x), before.run(x));
+    for (const test of [
+        traversal(12),
+        traversal(8, "", 4),
+        traversal(8, "(local.set $x (i32.const 4))"),
+        traversal(8, "(br_if $again (local.get $value))"),
+    ])
+        assert.equal(test.stats.elidedBoxes, 0);
+});
+
+scalarTest("propagates stack borrows through nested calls with returned scalars", () => {
+    const fixture = compile(
+        direct +
+            `
+        (local.set $result (call $outer (local.get $base) (local.get $result)))`,
+        `
+        (func $outer (param $p i32) (param $x i32) (result i32)
+            (call $inner (local.get $x) (local.get $p)))
+        (func $inner (param $x i32) (param $p i32) (result i32)
+            (i32.add (i32.load (local.get $p)) (local.get $x)))`,
+    );
+    assert.equal(fixture.stats.removedFrames, 1);
+    compare(fixture);
+});
+
 // Exercise the real compiler ABI as well as the synthetic rejection cases.
 // The direct Flux backend doesn't otherwise require a wasm32 toolchain.
 scalarTest("optimized Rust boxes and vectors still agree after translation to JavaScript", async t => {
@@ -335,7 +478,13 @@ scalarTest("optimized Rust boxes and vectors still agree after translation to Ja
     );
     const before = join(cwd, "before.wasm");
     const stats = scalarizeModule(before, join(cwd, "after.wasm"), map);
-    t.diagnostic("Elided " + stats.elidedBoxes + " of " + stats.boxCandidates + " recognized allocations");
+    t.diagnostic(
+        "Elided " +
+            stats.elidedBoxes +
+            " allocations, including " +
+            stats.elidedFactoryCalls +
+            " through helpers",
+    );
     // Rust versions can fold some or all allocations themselves.
     if (stats.boxCandidates >= 4) assert(stats.elidedBoxes > 0);
     execFileSync("wasm2js", ["after.wasm", "--pedantic", "-Os", "-o", "after.mjs"], { cwd });
@@ -344,6 +493,12 @@ scalarTest("optimized Rust boxes and vectors still agree after translation to Ja
     for (const key of ["pair", "index", "reverse", "sum", "returned"]) {
         for (const x of [-2147483648, -1, 0, 1, 2147483647]) {
             for (const i of [0, 1, -1, 2]) assert.equal(js[key](x, ~x, i), rust[key](x, ~x, i), key);
+        }
+        // Distinct operands exercise both indices and wrapping arithmetic.
+        for (let i = 0; i < 32768; i++) {
+            const x = Math.imul(i, 2654435769) ^ 0x98765432;
+            const y = (Math.imul(x, 1103515245) + 12345) | 0;
+            assert.equal(js[key](x, y, i), rust[key](x, y, i), key + " at " + i);
         }
     }
 });

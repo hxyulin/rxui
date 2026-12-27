@@ -223,28 +223,45 @@ translation. It needs Binaryen 133's `wasm-dis`, `wasm-as` and `wasm-opt`.
 Run `node --test experiments/flux-js/scalar.test.mjs` from the RXUI root.
 
 The pass follows the Rust stack pointer through the generated bindings.
-It analyzes callees first. A small helper can write a struct to its first
-argument without retaining that address. Inlining this case lets the caller
-keep the struct's integer fields in locals, including narrow signed and
-unsigned values. An unknown pointer use, an overlapping field or a read
-without a proven initialization rules out the whole frame. Calls and stack
-observers keep the stack reservation even when its fields move to locals.
+It analyzes callees first. For each pointer argument it records which integer
+fields the callee reads or writes, including accesses through other small
+helpers. It specializes a call only if the caller can keep the object private.
+Other callers still use the original function. A summary covers at most 128
+expression nodes including nested calls. Recursive edges have no summary.
 
-The pass also recognizes Rust's infallible `box_new_uninit` helper, which
-some fixed-length `vec!` expressions use too. Binaryen preserves names up to
-the function map for the optimized module. The shipped code omits the names.
-The pass checks the helper's failure path for the layout and requires a
-matching `__rust_dealloc` or a wrapper containing only that call. Allocation
-and release must be at function scope. A field must have a definite first
-write. A masked index into two initialized 32-bit words can become a select
-or a shift, even if Rust stored both words together.
+The caller must initialize each field before a read. Narrow loads preserve
+sign extension and truncation. An unknown pointer use or overlapping fields
+rule out promotion. Calls and stack observers can keep the stack reservation
+even when the fields move to locals.
 
-An escaping address, unknown layout, arbitrary index or custom destructor
-keeps the allocation. Missing function names disable heap promotion.
-Missing stack metadata disables stack promotion. The build reports static
-counts before dead-code removal. `boxCandidates` counts recognized bindings,
-`elidedBoxes` counts eliminated allocation sites and `boxBytes` sums their
-layouts once each. These counts do not measure runtime allocation frequency.
+For heap storage, the pass recognizes Rust's infallible `box_new_uninit`
+helper, which some fixed-length `vec!` expressions use too. Binaryen supplies
+function names in a separate map. The pass checks the allocation failure path
+for the layout. It follows fresh results through small constructors and
+forwarders to the caller. A consumer can read the fields and release the
+object in the same call. The release must match the layout and call
+`__rust_dealloc` directly or through a recognized wrapper.
+
+A masked index into two initialized 32-bit words can become a select or a
+shift. A counted traversal can select among up to eight initialized words
+when the loop starts at zero and advances four bytes at its only back edge.
+Arbitrary indexing, escaping pointers and unknown destructors keep storage.
+Missing function names disable heap promotion. Missing stack metadata
+disables stack promotion.
+
+The counts describe static sites before dead-code removal. `boxCandidates`
+counts direct bindings and `factoryCalls` counts additional constructor calls.
+`elidedBoxes` includes `elidedFactoryCalls`. One constructor can have several
+callers. `boxBytes` adds the layout size once per eliminated site.
+These totals do not measure runtime allocation frequency.
+
+The optimized Rust fixture in [scalar.test.mjs](scalar.test.mjs) exercises
+five allocations. With Rust 1.100.1 and Binaryen 133 the pass eliminated all
+five, including the iterator sum and the returned box. The previous pass
+eliminated three. After `wasm2js --pedantic -Os`, Bun minification and Brotli
+compression, the module shrank from 6,694 to 1,388 bytes. Removing the last
+allocator use accounts for much of that result. Applications with persistent
+heap objects, including Velk, still carry the allocator.
 
 Use this only with trusted single-threaded Rust components and the standard
 Rust allocation contract. The pass assumes valid stack bounds, private
