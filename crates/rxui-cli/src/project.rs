@@ -1,25 +1,41 @@
 //! Create a standalone application and build a local release with Cargo.
 use serde_json::Value;
 use std::{
-    env, fs,
+    env, fs, io,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
+#[cfg(not(unix))]
 pub(crate) const HELP: &str = "rxui new <directory> [--path <rxui crate>]\nrxui bundle";
+const NEW_HELP: &str = "Usage: rxui new <directory> [--path <rxui crate>]\n\
+    Create a desktop application in a new directory. For a development checkout,\n\
+    pass --path with the path to its crates/rxui directory.";
+const BUNDLE_HELP: &str = "Usage: rxui bundle\n\
+    Build a local release from the application's Cargo package directory or a subdirectory.\n\
+    Set package.metadata.rxui.id in Cargo.toml to the ID passed to App::new.\n\
+    The binary target must have the package name.";
 
 pub(crate) fn run() -> Option<ExitCode> {
     let mut args = env::args_os().skip(1);
     let command = args.next()?;
-    if command != "new" && command != "bundle" {
+    let help = if command == "new" {
+        NEW_HELP
+    } else if command == "bundle" {
+        BUNDLE_HELP
+    } else {
         return None;
-    }
+    };
     let args = args.collect::<Vec<_>>();
     let result = match args.as_slice() {
-        [help] if help == "--help" || help == "-h" => {
-            println!("{HELP}");
+        [flag] if flag == "--help" || flag == "-h" => {
+            println!("{help}");
             return Some(ExitCode::SUCCESS);
+        }
+        [flag] | [_, flag] if command == "new" && flag == "--path" => {
+            eprintln!("rxui: --path needs a directory\n{help}");
+            return Some(ExitCode::from(2));
         }
         [dir] if command == "new" => new(dir.as_ref(), None),
         [dir, flag, path] if command == "new" && flag == "--path" => {
@@ -27,7 +43,7 @@ pub(crate) fn run() -> Option<ExitCode> {
         }
         [] if command == "bundle" => bundle(),
         _ => {
-            eprintln!("{HELP}");
+            eprintln!("{help}");
             return Some(ExitCode::from(2));
         }
     };
@@ -52,12 +68,15 @@ fn name(path: &Path) -> Result<&str, Failure> {
         || !name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-        || matches!(name, "deps" | "examples" | "build" | "incremental" | "rxui")
     {
-        return Err(
-            "choose a project name starting with a letter, using ASCII letters, digits, - or _"
-                .into(),
-        );
+        return Err(format!(
+            "invalid project name in `{}`; use ASCII letters, digits, - or _, starting with a letter",
+            path.display()
+        )
+        .into());
+    }
+    if matches!(name, "deps" | "examples" | "build" | "incremental" | "rxui") {
+        return Err(format!("`{name}` is a reserved project name; choose another name").into());
     }
     Ok(name)
 }
@@ -71,7 +90,7 @@ fn new(dir: &Path, library: Option<&Path>) -> Result<PathBuf, Failure> {
         Some(path) => {
             let path = path
                 .canonicalize()
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+                .map_err(|e| format!("cannot resolve --path `{}`: {e}", path.display()))?;
             let manifest = path.join("Cargo.toml");
             if !manifest.is_file()
                 || !packages(&metadata_in(&path)?).any(|p| {
@@ -79,7 +98,8 @@ fn new(dir: &Path, library: Option<&Path>) -> Result<PathBuf, Failure> {
                 })
             {
                 return Err(format!(
-                    "--path needs the rxui {version} crate directory, usually crates/rxui"
+                    "--path needs the rxui {version} crate directory, usually crates/rxui; got `{}`",
+                    path.display()
                 )
                 .into());
             }
@@ -114,8 +134,18 @@ strip = "symbols"
 [workspace]
 "#
     );
-    // Never put template files into a directory that already exists.
-    fs::create_dir(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    if let Some(parent) = dir.parent().filter(|path| !path.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create parent directory `{}`: {e}", parent.display()))?;
+    }
+    // Create the destination separately so concurrent commands never reuse it.
+    fs::create_dir(dir).map_err(|e| {
+        if e.kind() == io::ErrorKind::AlreadyExists {
+            format!("`{}` already exists; choose a new directory", dir.display())
+        } else {
+            format!("cannot create `{}`: {e}", dir.display())
+        }
+    })?;
     fs::create_dir(dir.join("src"))?;
     fs::write(dir.join("Cargo.toml"), manifest)?;
     fs::write(dir.join(".gitignore"), "/target\n")?;
@@ -160,11 +190,16 @@ fn is_manifest(package: &Value, path: &Path) -> bool {
 }
 
 fn bundle() -> Result<PathBuf, Failure> {
+    let directory = env::current_dir()?;
+    let manifest = directory
+        .ancestors()
+        .map(|path| path.join("Cargo.toml"))
+        .find(|path| path.is_file())
+        .ok_or("no Cargo.toml found; run rxui bundle inside the application's Cargo package")?;
     let data = metadata()?;
-    let manifest = env::current_dir()?.join("Cargo.toml");
     let package = packages(&data)
         .find(|p| is_manifest(p, &manifest))
-        .ok_or("run rxui bundle in the application's package directory")?;
+        .ok_or("run rxui bundle inside the application's Cargo package")?;
     let id = package["metadata"]["rxui"]["id"]
         .as_str()
         .ok_or("set package.metadata.rxui.id in Cargo.toml to the ID passed to App::new")?;
@@ -177,6 +212,20 @@ fn bundle() -> Result<PathBuf, Failure> {
     let name = name(Path::new(
         package["name"].as_str().ok_or("missing package name")?,
     ))?;
+    let has_binary = package["targets"].as_array().is_some_and(|targets| {
+        targets.iter().any(|target| {
+            target["name"] == name
+                && target["kind"]
+                    .as_array()
+                    .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
+        })
+    });
+    if !has_binary {
+        return Err(format!(
+            "package `{name}` needs a binary target named `{name}`; set the binary name in Cargo.toml"
+        )
+        .into());
+    }
     let version = package["version"]
         .as_str()
         .ok_or("missing package version")?;
@@ -189,7 +238,8 @@ fn bundle() -> Result<PathBuf, Failure> {
             "--message-format=json-render-diagnostics",
         ])
         .stderr(Stdio::inherit())
-        .output()?;
+        .output()
+        .map_err(|error| format!("cannot run cargo build: {error}"))?;
     if !output.status.success() {
         return Err("the release build failed".into());
     }

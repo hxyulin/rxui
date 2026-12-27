@@ -2,65 +2,119 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
 };
 
-fn create(dir: &Path) -> bool {
+fn rxui() -> Command {
     Command::new(env!("CARGO_BIN_EXE_rxui"))
+}
+
+fn create(dir: &Path) -> Output {
+    rxui()
         .arg("new")
         .arg(dir)
         .arg("--path")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../rxui"))
-        .status()
+        .output()
         .unwrap()
-        .success()
 }
 
 #[test]
 fn the_starter_has_an_app_id_and_never_replaces_files() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("my_notes");
-    assert!(create(&dir));
+    let dir = tmp.path().join("desktop apps/notes/my_notes-app");
+    let created = create(&dir);
+    assert!(created.status.success(), "{created:?}");
     let manifest = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("name = \"my_notes-app\""));
     let main = dir.join("src/main.rs");
     for text in [manifest, fs::read_to_string(&main).unwrap()] {
-        assert!(text.contains("org.example.my-notes"));
+        assert!(text.contains("org.example.my-notes-app"));
     }
     fs::write(&main, "my work").unwrap();
-    assert!(!create(&dir));
+    let existing = create(&dir);
+    assert!(!existing.status.success());
+    assert!(String::from_utf8_lossy(&existing.stderr).contains("already exists"));
     assert_eq!(fs::read_to_string(main).unwrap(), "my work");
-    let bad = tmp.path().join("invalid name");
-    assert!(!create(&bad));
-    assert!(!bad.exists());
-    let wrong = tmp.path().join("wrong");
-    assert!(
-        !Command::new(env!("CARGO_BIN_EXE_rxui"))
-            .arg("new")
-            .arg(&wrong)
-            .arg("--path")
-            .arg(env!("CARGO_MANIFEST_DIR"))
-            .status()
-            .unwrap()
-            .success()
-    );
-    assert!(!wrong.exists());
+}
+
+#[test]
+fn new_explains_invalid_arguments_before_creating_directories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bad = create(&tmp.path().join("nested/invalid name"));
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("invalid name"));
+    assert!(!tmp.path().join("nested").exists());
+
+    let wrong = rxui()
+        .args(["new", "nested/app", "--path", env!("CARGO_MANIFEST_DIR")])
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(!wrong.status.success());
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("crates/rxui"));
+    assert!(!tmp.path().join("nested").exists());
+
+    let missing = rxui()
+        .args(["new", "app", "--path"])
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--path needs a directory"));
+}
+
+#[test]
+fn bundle_explains_missing_manifest_settings_and_binary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("main.rs"), "fn main() {}\n").unwrap();
+    let bundle = || rxui().arg("bundle").current_dir(&src).output().unwrap();
+
+    let outside = bundle();
+    assert!(!outside.status.success());
+    assert!(String::from_utf8_lossy(&outside.stderr).contains("Cargo.toml"));
+
+    let manifest = tmp.path().join("Cargo.toml");
+    let package = "[package]\nname = \"my-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    fs::write(&manifest, package).unwrap();
+    let no_id = bundle();
+    assert!(!no_id.status.success());
+    assert!(String::from_utf8_lossy(&no_id.stderr).contains("package.metadata.rxui.id"));
+
+    fs::write(
+        manifest,
+        format!(
+            "{package}\n[package.metadata.rxui]\nid = \"org.example.my-app\"\n\n\
+             [[bin]]\nname = \"other-bin\"\npath = \"src/main.rs\"\n"
+        ),
+    )
+    .unwrap();
+    let no_binary = bundle();
+    assert!(!no_binary.status.success());
+    assert!(String::from_utf8_lossy(&no_binary.stderr).contains("binary target named `my-app`"));
 }
 
 #[test]
 #[ignore = "compiles a standalone application in test and release profiles"]
 fn a_standalone_project_tests_and_bundles() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("counter");
-    assert!(create(&dir));
+    let dir = tmp.path().join("desktop apps/my-counter");
+    let created = create(&dir);
+    assert!(created.status.success(), "{created:?}");
+    let target = tmp.path().join("custom target");
     let tests = Command::new("cargo")
         .arg("test")
         .current_dir(&dir)
+        .env("CARGO_TARGET_DIR", &target)
         .status()
         .unwrap();
     assert!(tests.success());
-    let bundle = Command::new(env!("CARGO_BIN_EXE_rxui"))
+    let bundle = rxui()
         .arg("bundle")
-        .current_dir(&dir)
+        .current_dir(dir.join("src"))
+        .env("CARGO_TARGET_DIR", &target)
         .output()
         .unwrap();
     assert!(
@@ -69,8 +123,14 @@ fn a_standalone_project_tests_and_bundles() {
         String::from_utf8_lossy(&bundle.stderr)
     );
     let output = PathBuf::from(String::from_utf8(bundle.stdout).unwrap().trim());
+    assert!(
+        output
+            .canonicalize()
+            .unwrap()
+            .starts_with(target.canonicalize().unwrap())
+    );
     if cfg!(target_os = "macos") {
-        assert!(output.join("Contents/MacOS/counter").is_file());
+        assert!(output.join("Contents/MacOS/my-counter").is_file());
         assert!(
             Command::new("codesign")
                 .args(["--verify", "--strict"])
@@ -80,12 +140,12 @@ fn a_standalone_project_tests_and_bundles() {
                 .success()
         );
     } else if cfg!(target_os = "linux") {
-        assert!(output.join("bin/counter").is_file());
+        assert!(output.join("bin/my-counter").is_file());
         let desktop =
-            fs::read_to_string(output.join("share/applications/org.example.counter.desktop"))
+            fs::read_to_string(output.join("share/applications/org.example.my-counter.desktop"))
                 .unwrap();
-        assert!(desktop.contains("Exec=counter\n"));
+        assert!(desktop.contains("Exec=my-counter\n"));
     } else if cfg!(windows) {
-        assert!(output.ends_with("counter.exe") && output.is_file());
+        assert!(output.ends_with("my-counter.exe") && output.is_file());
     }
 }

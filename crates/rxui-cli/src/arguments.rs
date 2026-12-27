@@ -5,7 +5,7 @@ use std::path::PathBuf;
 pub(crate) const HELP: &str = r#"Creates, builds and inspects RXUI applications.
 
   rxui new <directory> [--path <rxui crate>]    Create a desktop application
-  rxui bundle                                  Build a local release for this system
+  rxui bundle                                  Build a local release from the application package
 
 For inspection the application needs the `devtools` feature of rxui, and RXUI_DEVTOOLS=1 when it starts.
 

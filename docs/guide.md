@@ -18,7 +18,10 @@ cargo run
 
 Click More and Less. Close the window and run the application again to check its saved size.
 The test in `src/main.rs` clicks the same buttons without opening a window.
-The generated project uses an absolute path to this checkout. On a second machine, point that dependency
+`--path` points to `crates/rxui` inside the checkout and is relative to where you run `rxui new`.
+The command creates missing parent directories. Choose a destination that does not exist yet.
+The last directory becomes the package and executable name, so names such as `my-counter` work.
+The generated `Cargo.toml` records an absolute path to RXUI. On a second machine, point that dependency
 at its checkout. Once 0.3 is published, use `rxui = "0.3"` instead.
 
 For an existing Cargo project, run `cargo add rxui --path /path/to/rxui/crates/rxui`.
@@ -66,21 +69,21 @@ warning when they find such a label.
 
 ## Build a local release
 
-Run `rxui bundle` from the directory containing the application's `Cargo.toml`. It builds the release
-binary with Cargo and prints the path to the result. The binary must have the package name.
-The starter already includes the following setting. For your own application, give it a stable ID
-and pass the same string to `App::new`. Changing the ID also changes where the application looks for saved windows.
+Run `rxui bundle` from the application directory or one of its subdirectories. It builds the release
+binary with Cargo and prints the path to the result. The binary target must have the package name.
+The starter already sets the ID in `Cargo.toml` and passes it to `App::new`. When you choose an ID for your
+own application, update both places. Changing the ID also changes where the application looks for saved windows.
 
 ```toml
 [package.metadata.rxui]
 id = "org.example.counter"
 ```
 
-| Build on | Result |
+| Build on | Default output for `counter` |
 | --- | --- |
-| macOS | `bundle/counter.app` next to the release binary. Open it with Finder. It has an ad hoc signature for local use |
-| Linux | `bundle/counter/` with `bin/counter` and `share/applications/org.example.counter.desktop`. Install both under the same prefix with its `bin` on the user's PATH |
-| Windows | The release `counter.exe`. The starter hides the console in release builds |
+| macOS | `target/release/bundle/counter.app`. Open it with Finder. It has an ad hoc signature for local use |
+| Linux | `target/release/bundle/counter/` with `bin/counter` and `share/applications/org.example.counter.desktop`. Install both under the same prefix with its `bin` on the user's PATH |
+| Windows | `target/release/counter.exe`. The starter hides the console in release builds |
 
 Use `cargo build --release` if all you need is the binary. Keep `devtools` and `hot-reload` out of release builds.
 Before distributing an application, include any assets it loads from disk and test it on a clean machine.
