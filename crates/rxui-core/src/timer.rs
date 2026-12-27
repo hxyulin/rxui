@@ -117,6 +117,10 @@ pub(crate) fn set_now(now: Duration) {
     START.set(Some(start));
     ELAPSED.set(ELAPSED.get().max(now.saturating_sub(start)));
 }
+/// The time used for timer deadlines, relative to the first host tick.
+pub(crate) fn elapsed() -> Duration {
+    ELAPSED.get()
+}
 /// The last time that the clock got.
 pub(crate) fn now() -> Duration {
     START.get().unwrap_or_default() + ELAPSED.get()

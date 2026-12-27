@@ -79,6 +79,22 @@ fn page() -> (TestUi<Page>, Log) {
 }
 
 #[test]
+fn callbacks_read_the_same_clock_that_schedules_them() {
+    let (mut t, _) = page();
+    let elapsed = Value::new(Duration::ZERO);
+    t.update(|_, cx| {
+        let start = cx.now();
+        let elapsed = elapsed.clone();
+        cx.after(Duration::from_millis(25), move |_, cx| {
+            elapsed.set(cx.now() - start)
+        })
+        .detach();
+    });
+    t.advance(Duration::from_millis(80));
+    assert_eq!(elapsed.get(), Duration::from_millis(25));
+}
+
+#[test]
 fn a_renderer_request_answers_after_the_listener_and_keeps_the_window() {
     use crate::{Rendering, RenderingError};
     let (mut t, log) = page();

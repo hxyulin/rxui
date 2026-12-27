@@ -514,6 +514,14 @@ impl<V: 'static> Cx<'_, V> {
         self.entity.attach(end);
         reaction
     }
+    /// The current reading of the clock used by [`Self::after`].
+    ///
+    /// Subtract two readings to account for a late callback. The clock starts at
+    /// zero when the host first advances it. It moves with the host, including
+    /// [`TestUi::advance`](crate::TestUi::advance) in a test.
+    pub fn now(&self) -> Duration {
+        timer::elapsed()
+    }
     /// Runs `f` once after some time, before the bindings of a frame. Dropping the [`Task`] cancels it.
     /// It also ends with the entity.
     ///

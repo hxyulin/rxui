@@ -49,7 +49,9 @@ to the entity, even if several windows show it. Use `ui.on_mount` for work that 
 - **Dropping a `Task` cancels it.** `done` then does not run. So a new task in the same field replaces the old one.
   A blocking job that already runs goes on, but nobody gets its result.
 - **`task.detach()`** leaves the task to the entity. It ends with the entity.
-- **To repeat a timer,** call `cx.after` again in its function.
+- **To repeat a timer,** call `cx.after` again in its function. For a simulation or replay,
+  subtract successive `cx.now()` readings to find how much time actually passed.
+  The same clock drives timers on desktop, in a browser and in `TestUi::advance`.
 - **Futures of a runtime** such as Tokio need that runtime for sockets and timers. Start them there, and wait for
   the handle: `cx.spawn(runtime.spawn(future), ..)`.
 
