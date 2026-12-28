@@ -33,6 +33,7 @@ native = [
     "dep:smithay-clipboard",
     "dep:softbuffer",
     "dep:windows-sys",
+    "dep:uds_windows",
     "dep:wayland-backend",
     "dep:wayland-client",
     "dep:wayland-protocols",
@@ -209,6 +210,7 @@ x11rb = { version = "0.14.0", default-features = false, features = ["xinput"], o
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+uds_windows = { version = "1.2.1", optional = true }
 # Finds the window below a drag.
 draglet = { workspace = true, features = ["win32"], optional = true }
 # Copies pictures to windows, hears messages that winit keeps, and reads settings. draglet has the same version.

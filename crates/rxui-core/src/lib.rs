@@ -144,7 +144,7 @@ pub use heights::RowHeight;
     any(target_os = "macos", target_os = "linux", windows),
     feature = "native"
 ))]
-pub use host::{App, AppError};
+pub use host::{App, AppError, Launch};
 pub use icon::{Icon, IconError};
 pub use image::{Image, ImageError, ImageFit};
 pub use input::{

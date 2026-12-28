@@ -2530,6 +2530,7 @@ dependencies = [
  "subsecond",
  "swash",
  "taffy",
+ "uds_windows",
  "unicode-linebreak",
  "unicode-segmentation",
  "wasm-bindgen",

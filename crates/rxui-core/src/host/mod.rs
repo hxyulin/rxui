@@ -45,6 +45,7 @@ mod hardware;
 #[cfg(all(feature = "hot-reload", unix))]
 mod hot_reload;
 mod input;
+mod instance;
 mod keyboard;
 mod life;
 mod places;
@@ -77,6 +78,7 @@ pub use graphics::{GraphicsError, Target};
 pub use hardware::{VideoBuffer, VideoError};
 use input::Input;
 pub use input::TestInput;
+pub use instance::Launch;
 pub use renderer::{Renderer, WindowCanvas};
 use std::{
     fmt,
@@ -109,6 +111,8 @@ pub enum AppError {
     /// RXUI needs macOS 14, Windows 10, or Linux with Wayland or X11. On macOS, it also needs the main
     /// thread.
     Unsupported,
+    /// Starting or contacting the single instance failed.
+    Instance(std::io::Error),
     /// The event loop failed.
     EventLoop(SystemError),
     /// The system could not create a window.
@@ -125,6 +129,9 @@ impl fmt::Display for AppError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unsupported => f.write_str("this system or thread cannot show windows"),
+            Self::Instance(error) => {
+                write!(f, "could not start or contact the application: {error}")
+            }
             Self::EventLoop(error) => write!(f, "the event loop failed: {error}"),
             Self::Window(error) => write!(f, "no window: {error}"),
             Self::Graphics(error) => write!(f, "drawing failed: {error}"),
@@ -137,6 +144,7 @@ impl std::error::Error for AppError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::EventLoop(error) | Self::Window(error) => Some(&**error),
+            Self::Instance(error) => Some(error),
             Self::Graphics(error) => Some(error),
             Self::Unsupported | Self::NoSurface | Self::InvalidFont(_) => None,
         }

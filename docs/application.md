@@ -210,6 +210,25 @@ document_types = ["public.plain-text", "net.daringfireball.markdown"]
 
 The bundle offers the app as an alternate viewer. Other desktops pass paths as arguments.
 
+## One running instance
+
+Use `App::run_single` in place of `App::run` to forward additional launches to the UI thread.
+The first invocation has `launch.first == true`. Each invocation includes the caller's working
+directory and arguments after the executable name. Resolve relative paths against that directory.
+
+```rust,ignore
+App::new("org.example.notes").run_single(|launch, cx| {
+    for name in launch.arguments {
+        open_document(launch.directory.join(name), cx);
+    }
+})?;
+```
+
+The primary process holds a lock in its state directory and listens on a local socket.
+A secondary process returns when its arguments are queued. A missing state directory,
+an unsupported or overly long socket path, a full queue or a message over 1 MiB can give
+`AppError::Instance`. On macOS, also handle Finder documents with `on_open_files`.
+
 ## Menus
 
 `cx.set_menus(MenuBar::new().menu(file).menu(Menu::edit()).menu(Menu::window()))` sets the menus of the application.
@@ -237,5 +256,5 @@ code. The sizes of the theme follow the last one, which only Windows has.
 
 - Nobody has tried RXUI on Microsoft Windows yet. [Its page](design-0.3-windows.md) says what is not certain.
 - On Windows, hot reload and the `rxui` command do not work, and a video cannot use the memory of a decoder.
-- There are no icons in the system tray, no notifications, and no way to allow only one running process.
+- System tray icons and notifications are still missing.
 - On Linux, dialogs for files need the portal of the desktop or the program `zenity`.
