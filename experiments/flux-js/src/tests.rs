@@ -1786,3 +1786,34 @@ fn character_properties_use_the_flux_unicode_version() {
     "#,
     );
 }
+
+#[test]
+fn app_root_resolves_view_modules_and_reports_their_errors() {
+    let dir = std::env::temp_dir().join(format!("flux-app-root-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let compile = || {
+        super::app_in(
+            "#[derive(Default)] struct Page { count: Value<u32> } mod panel;",
+            &dir.join("root.rs"),
+            "Page",
+            "default",
+            true,
+        )
+    };
+    let source = r#"use super::*;
+        impl View for Page {
+            fn build(&self, ui: &mut Ui<'_, Self>) { ui.label("ready"); }
+        }"#;
+    let panel = dir.join("panel.rs");
+    std::fs::write(&panel, source).unwrap();
+    let ok = compile();
+    std::fs::write(&panel, source.replace("ui.label", "ui.unknown_widget")).unwrap();
+    let bad = compile();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(ok.unwrap().contains("rx_build"));
+    let error = bad.unwrap_err();
+    assert!(
+        error.contains("panel.rs:3:") && error.contains("unknown_widget"),
+        "{error}"
+    );
+}

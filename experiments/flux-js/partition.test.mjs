@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { dirname } from "node:path";
 import test from "node:test";
-import { dependencies, importGraph, moduleImports, sidecarImports, ropey } from "./partition.mjs";
+import {
+    dependencies,
+    directModule,
+    importGraph,
+    moduleImports,
+    sidecarImports,
+    ropey,
+} from "./partition.mjs";
 
 function graph() {
     const packages = [],
@@ -212,4 +219,61 @@ test("adapters can import selected registry libraries through their own Cargo ed
     dep.targets.push({ kind: ["custom-build"] });
     for (const args of [moduleImports(g), sidecarImports(g, [spec])])
         assert.deepEqual(JSON.parse(args[1])[root], {});
+});
+
+test("Flux links complete library graphs without selected source rewrites", () => {
+    const g = graph();
+    const source = g.packages[0].targets[0].src_path;
+    const root = g.resolve.nodes[0];
+    root.deps = root.deps.filter(e => e.pkg !== "wasm-bindgen@1");
+    assert.equal(directModule(g, source), false); // Procedural macro.
+    root.deps = root.deps.filter(e => e.pkg !== "derive");
+    const leaf = g.packages.find(p => p.id === "model@1");
+    leaf.source = "registry+https://github.com/rust-lang/crates.io-index";
+    g.packages.find(p => p.id === "test").targets.push({ kind: ["custom-build"] });
+    assert.equal(directModule(g, source), true); // Dev dependency is irrelevant.
+    assert.equal(directModule(g, "/app/fragment.rs"), false);
+    leaf.targets.push({ kind: ["custom-build"] });
+    assert.equal(directModule(g, source), false);
+    leaf.targets.pop();
+    leaf.name = "ropey";
+    leaf.version = ropey.version;
+    const resolved = g.resolve.nodes.find(n => n.id === leaf.id);
+    resolved.features = ["simd"];
+    assert.equal(directModule(g, source), true);
+    resolved.features = ["simd", "default", "cr_lines", "unicode_lines"];
+    assert.equal(directModule(g, source), true);
+    resolved.features = ["simd", "small_chunks"];
+    for (const name of ["ropey", "unicode-ident"]) {
+        leaf.name = name;
+        assert.equal(directModule(g, source), false);
+    }
+});
+
+test("Direct Cargo builds apply Unicode policies independently of the reference linker", () => {
+    const g = graph();
+    const source = g.packages[0].targets[0].src_path;
+    const root = g.resolve.nodes[0];
+    root.deps = root.deps.filter(d => d.pkg === "wasm-bindgen@1");
+    const pkg = g.packages.find(p => p.id === root.deps[0].pkg);
+    const node = g.resolve.nodes.find(n => n.id === pkg.id);
+    pkg.source = "registry+https://github.com/rust-lang/crates.io-index";
+    for (const name of ["memchr", "smallvec"]) {
+        Object.assign(pkg, { name, version: "0.0.1" });
+        node.features = ["extra"];
+        assert.equal(directModule(g, source), true);
+    }
+    for (const [name, version, features] of [
+        ["unicode-ident", "1.0.27", []],
+        ["unicode-properties", "0.1.5", ["emoji"]],
+    ]) {
+        Object.assign(pkg, { name, version });
+        node.features = features;
+        assert.equal(directModule(g, source), true);
+        node.features = [...features, "extra"];
+        assert.equal(directModule(g, source), false);
+        node.features = features;
+        pkg.version = "0.0.1";
+        assert.equal(directModule(g, source), false);
+    }
 });

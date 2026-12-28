@@ -12,6 +12,9 @@ const root = mkdtempSync(join(process.env.RAMTMP || tmpdir(), "flux-lexer-test-"
 const write = (name, source) => writeFileSync(join(root, name), source);
 const version = process.argv.includes("--previous-memchr") ? "2.8.3" : "2.8.4";
 const cargo = process.env.RXUI_CARGO ?? "cargo";
+
+const direct = !!process.env.RXUI_FLUXC;
+
 try {
     write(
         "Cargo.toml",
@@ -22,7 +25,7 @@ edition="2024"
 [workspace]
 [lib]
 path="lib.rs"
-[[bin]]
+[[example]]
 name="oracle"
 path="main.rs"
 [dependencies]
@@ -30,6 +33,7 @@ rustc_lexer={package="ra-ap-rustc_lexer",version="=0.186.0"}
 unicode-ident="=1.0.27"
 unicode-properties={version="=0.1.5",default-features=false,features=["emoji"]}
 memchr="=${version}"
+[dev-dependencies]
 serde_json="1"
 `,
     );
@@ -40,6 +44,14 @@ pub fn search(s:&[u8],a:u8,b:u8,c:u8)->[Option<usize>;6] {
     use memchr::{memchr,memchr2,memchr3,memrchr,memrchr2,memrchr3};
     [memchr(a,s),memchr2(a,b,s),memchr3(a,b,c,s),
      memrchr(a,s),memrchr2(a,b,s),memrchr3(a,b,c,s)]
+}
+${
+    direct
+        ? `pub fn positions(s:&[u8],a:u8,b:u8)->(usize,[Option<usize>;3]){
+    let mut matches=memchr::memchr2_iter(a,b,s);
+    (memchr::memchr_iter(a,s).count(),[matches.next(),matches.next_back(),matches.next()])
+}`
+        : ""
 }
 pub fn properties(c:char)->u8 {
     use unicode_properties::UnicodeEmoji;
@@ -71,6 +83,12 @@ pub fn extras(s:&str)->((u8,u8,u8),Option<usize>,bool,bool,bool){
     let (cases, searches):(Vec<(String,bool)>,Vec<(Vec<u8>,u8,u8,u8)>)=serde_json::from_reader(std::io::stdin()).unwrap();
     let hits:Vec<_>=searches.iter().map(|(s,a,b,c)| lexer_probe::search(s,*a,*b,*c)).collect();
     std::fs::write("searches.json",serde_json::to_vec(&hits).unwrap()).unwrap();
+    ${
+        direct
+            ? `let positions:Vec<_>=searches.iter().map(|(s,a,b,_)| lexer_probe::positions(s,*a,*b)).collect();
+    std::fs::write("positions.json",serde_json::to_vec(&positions).unwrap()).unwrap();`
+            : ""
+    }
     for (text,front) in cases{
         println!("{}",serde_json::to_string(&(lexer_probe::lex(&text,front),lexer_probe::extras(&text))).unwrap());
     }
@@ -176,7 +194,7 @@ pub fn extras(s:&str)->((u8,u8,u8),Option<usize>,bool,bool,bool){
     }
     const output = execFileSync(
         cargo,
-        ["run", "--offline", "--release", "--target-dir", join(root, "target")],
+        ["run", "--example", "oracle", "--offline", "--release", "--target-dir", join(root, "target")],
         {
             cwd: root,
             input: JSON.stringify([cases, searches]),
@@ -188,13 +206,30 @@ pub fn extras(s:&str)->((u8,u8,u8),Option<usize>,bool,bool,bool){
         .split("\n");
     assert.equal(output.length, cases.length);
     const module = join(root, "compiled.mjs");
-    compileModule(join(root, "lib.rs"), module, join(root, "Cargo.toml"));
+    const route = compileModule(join(root, "lib.rs"), module, join(root, "Cargo.toml"));
+    assert.equal(route, process.env.RXUI_FLUXC ? "cargo" : "linked");
     globalThis.WebAssembly = undefined;
-    const { lex, extras, properties, search } = await import(pathToFileURL(module));
+    const { lex, extras, properties, search, positions } = await import(pathToFileURL(module));
+    const results = JSON.parse(readFileSync(join(root, "searches.json"), "utf8"));
     assert.deepEqual(
         searches.map(args => search(...args)),
-        JSON.parse(readFileSync(join(root, "searches.json"), "utf8")),
+        results,
     );
+    if (direct) {
+        const expected = JSON.parse(readFileSync(join(root, "positions.json"), "utf8"));
+        for (const [i, [bytes, a, b, c]] of searches.entries()) {
+            const offset = i % 8;
+            const storage = new Uint8Array(bytes.length + offset + 1).fill(a);
+            storage.set(bytes, offset);
+            const view = storage.subarray(offset, offset + bytes.length);
+            assert.deepEqual(search(view, a, b, c), results[i]);
+            assert.deepEqual(positions(view, a, b), expected[i]);
+        }
+        console.log(
+            searches.length,
+            "offset views matched native memchr searches, counts and iterator positions",
+        );
+    }
     console.log(searches.length * 6, "forward and reverse byte searches matched native memchr", version);
     const expected = readFileSync(join(root, "properties.bin"));
     let scalar = 0;

@@ -119,10 +119,10 @@ fn run() -> Result<String, String> {
             let sources = source::Sources::linked(&input, path.as_ref(), &graph, false)?;
             return emit_program(&sources.text, Some(&sources), Target::Module(&[]));
         }
-        [flag, path, view, constructor] if flag == "--app" => {
+        [flag, path, view, constructor] if flag == "--app" || flag == "--app-root" => {
             let path = std::path::Path::new(path);
             let input = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            return app_in(&input, path, view, constructor);
+            return app_in(&input, path, view, constructor, flag == "--app-root");
         }
         [flag, path, spec] if flag == "--view" => {
             let bindings: Vec<[String; 2]> =
@@ -139,7 +139,7 @@ fn run() -> Result<String, String> {
         [path] => read(path)?,
         _ => {
             return Err(
-                "expected FILE.rs, --bin FILE.rs, --expand-sidecar LIB.rs ADAPTER.rs, --module FILE.rs, --native FILE.rs, --candidates DIR, --partition LIB.rs..., --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
+                "expected FILE.rs, --bin FILE.rs, --expand-sidecar LIB.rs ADAPTER.rs, --module FILE.rs, --native FILE.rs, --candidates DIR, --partition LIB.rs..., --app VIEW.rs TYPE CONSTRUCTOR, --app-root ROOT.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
             );
         }
     };
@@ -150,7 +150,13 @@ fn run() -> Result<String, String> {
 /// RXUI imports and native tests. Flux checks the remaining items.
 #[cfg(test)]
 fn application(source: &str, view: &str, constructor: &str) -> Result<String, String> {
-    app_in(source, std::path::Path::new("view.rs"), view, constructor)
+    app_in(
+        source,
+        std::path::Path::new("view.rs"),
+        view,
+        constructor,
+        false,
+    )
 }
 
 fn app_in(
@@ -158,6 +164,7 @@ fn app_in(
     path: &std::path::Path,
     view: &str,
     constructor: &str,
+    direct: bool,
 ) -> Result<String, String> {
     let identifier = |s: &str| {
         s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
@@ -166,8 +173,15 @@ fn app_in(
     if !identifier(view) || !identifier(constructor) {
         return Err("expected a view type and a zero-argument constructor name".into());
     }
-    let sources = source::Sources::prepare(source, path)?;
-    let mut program = sources.text.clone();
+    // A root written against the embedded UI API can let Flux resolve
+    // local modules itself. Other apps still need RXUI import rewriting.
+    let sources = (!direct)
+        .then(|| source::Sources::prepare(source, path))
+        .transpose()?;
+    let mut program = sources
+        .as_ref()
+        .map_or(source, |s| s.text.as_str())
+        .to_owned();
     writeln!(program, "\n{}", include_str!("../ui.rs")).unwrap();
     writeln!(
         program,
@@ -179,11 +193,13 @@ fn app_in(
         "pub fn rx_build(v: &{view}, ui: &mut Ui<'_, {view}>) {{ v.build(ui) }}"
     )
     .unwrap();
-    emit_program(
-        &program,
-        Some(&sources),
-        Target::App(&[["init".into(), "rx_init".into()]]),
-    )
+    let bindings = [["init".into(), "rx_init".into()]];
+    let target = Target::App(&bindings);
+    if let Some(sources) = &sources {
+        emit_program(&program, Some(sources), target)
+    } else {
+        emit_files(&program, path, target)
+    }
     .map_err(|error| {
         format!(
             "building {view}::{constructor}() from {}: {error}",
@@ -230,11 +246,62 @@ enum Target<'a> {
     Native,
 }
 
+// Flux owns standalone code generation. Keep linking and RXUI view bindings here.
+fn flux_module(
+    compiler: &std::ffi::OsStr,
+    source: &str,
+    sources: Option<&source::Sources>,
+) -> Result<String, String> {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let mut cmd = Command::new(compiler);
+    cmd.args([
+        "build",
+        "--emit",
+        "js",
+        "--crate-type",
+        "lib",
+        "-o",
+        "-",
+        "-",
+    ]);
+    if let Some(sources) = sources {
+        let editions = sources.edition_changes();
+        if !editions.is_empty() {
+            cmd.arg("--pattern-editions").arg(editions.join(","));
+        }
+    }
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start {compiler:?}: {e}"))?;
+    let written = child.stdin.take().unwrap().write_all(source.as_bytes());
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "fluxc failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    written.map_err(|e| e.to_string())?;
+    String::from_utf8(output.stdout).map_err(|e| e.to_string())
+}
+
 fn emit_program(
     source: &str,
     sources: Option<&source::Sources>,
     target: Target<'_>,
 ) -> Result<String, String> {
+    if matches!(target, Target::Module([]))
+        && let Some(compiler) = env::var_os("RXUI_FLUXC")
+    {
+        return flux_module(&compiler, source, sources);
+    }
     let parsed = flux_syntax::parse_source_file(source);
     if let Some(error) = parsed.errors().first() {
         return Err(format!("{error:?}"));
@@ -248,22 +315,63 @@ fn emit_program(
     };
     let aligned = align::check(&parsed)?;
     check_syntax(&parsed, sources.is_some())?;
-    let (db, _, mut hir) = flux_hir::lower_text("input.rs", source);
+    let (db, _, hir) = flux_hir::lower_text("input.rs", source);
     check(&db.syntax_errors(), sources)?;
-    check(&hir.diagnostics, sources)?;
+    emit_hir(hir, sources, target, aligned, |errors| {
+        check(errors, sources)
+    })
+}
+
+fn emit_files(source: &str, path: &std::path::Path, target: Target<'_>) -> Result<String, String> {
+    let (db, root, hir) = flux_hir::lower_text(path, source);
+    let diagnose = |errors: &[Diagnostic]| {
+        if let Some(d) = errors.first() {
+            if let Some((_, file)) = db.files().find(|(id, _)| *id == d.file) {
+                let (line, column) = file.text_position(d.range.start());
+                return Err(format!(
+                    "{}:{line}:{column}: {}",
+                    file.path.display(),
+                    d.message
+                ));
+            }
+            return Err(format!("at {:?}: {}", d.range, d.message));
+        }
+        Ok(())
+    };
+    diagnose(&db.syntax_errors())?;
+    let mut aligned = false;
+    // The database starts with Flux's embedded libraries. Check each
+    // physical application file once, starting at the supplied root.
+    for (_, file) in db
+        .files()
+        .skip_while(|(id, _)| *id != root)
+        .filter(|(_, f)| f.expansion_of.is_none())
+    {
+        check_syntax(&file.parse, true)?;
+        aligned |= align::check(&file.parse)?;
+    }
+    emit_hir(hir, None, target, aligned, diagnose)
+}
+
+fn emit_hir(
+    mut hir: Hir,
+    sources: Option<&source::Sources>,
+    target: Target<'_>,
+    aligned: bool,
+    diagnose: impl Fn(&[Diagnostic]) -> Result<(), String>,
+) -> Result<String, String> {
+    diagnose(&hir.diagnostics)?;
     if let Some(sources) = sources {
         sources.pattern_editions(&mut hir)?;
     }
     let typed = flux_mir::check_file(&hir);
-    check(&typed.diagnostics, sources)?;
+    diagnose(&typed.diagnostics)?;
     let mir = flux_mir::build_file(&hir, &typed);
-    check(&mir.diagnostics, sources)?;
+    diagnose(&mir.diagnostics)?;
     check_items(&hir)?;
 
     let mut program = types::Program::new(&hir, &typed.sigs, &mir);
-    if source.contains("unsafe") {
-        align::pointer::check_unsafe(&program, &typed)?;
-    }
+    align::pointer::check_unsafe(&program, &typed)?;
     program.align = aligned;
     emit_checked(program, target)
 }

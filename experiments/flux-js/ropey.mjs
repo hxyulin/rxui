@@ -1,12 +1,15 @@
 // Compare the same Rust callers with stock Ropey and its automatically linked module tree.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { compileModule } from "./snapshot.mjs";
 
+const direct = !!process.env.RXUI_FLUXC;
+const defaults = process.argv.includes("--defaults");
+if (defaults && !direct) throw new Error("--defaults requires RXUI_FLUXC");
 const root = mkdtempSync(join(process.env.RAMTMP || tmpdir(), "flux-ropey-test-"));
 const write = (name, source) => writeFileSync(join(root, name), source);
 const cargo = process.env.RXUI_CARGO ?? "cargo";
@@ -20,13 +23,18 @@ edition="2024"
 [workspace]
 [lib]
 path="lib.rs"
-[[bin]]
+[[example]]
 name="oracle"
 path="main.rs"
+[[example]]
+name="layout"
+path="layout.rs"
+crate-type=["cdylib"]
 [dependencies]
-document={package="ropey",version="=1.6.1",default-features=false,features=["simd"]}
-serde_json="1"
+document={package="ropey",version="=1.6.1"${defaults ? "" : ',default-features=false,features=["simd"]'}}
 ${process.argv.includes("--union") ? 'smallvec={version="1",features=["union"]}' : ""}
+[dev-dependencies]
+serde_json="1"
 `,
     );
     write(
@@ -157,7 +165,7 @@ fn main(){
         else if (mode === 7) len++;
         else if (mode !== 2) len -= end - start + Number(mode === 6);
     }
-    const line = "中🙂𠮷ab\r\né\n";
+    const line = "中🙂𠮷ab\r\né\n" + (defaults ? "\r\v\f\u0085\u2028\u2029" : "");
     for (const size of [983, 984, 985, 29000, 130000]) {
         op(0, len, 8, "x".repeat(size) + "\r\n" + line.repeat(31));
         op(0, len, 1);
@@ -180,9 +188,24 @@ fn main(){
         }
         op(start, end, mode, fragments[random(fragments.length)]);
     }
+    // Capacity depends on pointer width. Use the same locked crate sources
+    // with Rust's 32-bit target solely for these layout-dependent assertions.
+    const samples = cases.filter(c => c[2] === 8).map(c => c[3]);
+    write(
+        "layout.rs",
+        `use rope_probe::*;
+#[unsafe(no_mangle)]
+pub extern "C" fn dimension(i:usize)->usize { dimensions()[i] }
+#[unsafe(no_mangle)]
+pub extern "C" fn capacity(i:usize)->u64 {
+    let samples=[${samples.map(s => JSON.stringify(s).replaceAll("\\u000b", "\\x0b").replaceAll("\\f", "\\x0c")).join(",")}];
+    let (a,b)=compact(&create(samples[i]));
+    ((a as u64)<<32) | b as u64
+}`,
+    );
     const output = execFileSync(
         cargo,
-        ["run", "--release", "--offline", "--target-dir", join(root, "target")],
+        ["run", "--example", "oracle", "--release", "--offline", "--target-dir", join(root, "target")],
         {
             cwd: root,
             input: JSON.stringify(cases),
@@ -196,13 +219,44 @@ fn main(){
     const traits = output.splice(0, 3).map(s => JSON.parse(s));
     assert.equal(output.length, cases.length);
     const file = join(root, "compiled.mjs");
-    compileModule(join(root, "lib.rs"), file, join(root, "Cargo.toml"));
+    const route = compileModule(join(root, "lib.rs"), file, join(root, "Cargo.toml"));
+    assert.equal(route, direct ? "cargo" : "linked");
+    const capacities = [];
+    if (direct) {
+        const target = "wasm32-unknown-unknown";
+        execFileSync(
+            cargo,
+            [
+                "build",
+                "--locked",
+                "--offline",
+                "--release",
+                "--example",
+                "layout",
+                "--target",
+                target,
+                "--target-dir",
+                join(root, "target"),
+            ],
+            { cwd: root },
+        );
+        const wasm = readFileSync(join(root, "target", target, "release", "examples", "layout.wasm"));
+        const { instance } = await WebAssembly.instantiate(wasm);
+        for (let i = 0; i < dimensions.length; i++) dimensions[i] = instance.exports.dimension(i);
+        for (let i = 0; i < samples.length; i++) {
+            const n = instance.exports.capacity(i);
+            capacities.push([Number(n >> 32n), Number(n & 0xffffffffn)]);
+        }
+    }
     globalThis.WebAssembly = undefined;
     const js = await import(pathToFileURL(file));
     for (const [i, s] of ["", "é🙂中", "abcd中".repeat(700)].entries())
         assert.deepEqual(js.traits(s), traits[i], "automatic traits " + i);
-    assert.deepEqual(js.dimensions(), dimensions, "native tree layout");
-    console.log("Native and JS leaf and child limits", dimensions);
+    assert.deepEqual(js.dimensions(), dimensions, "Rust tree layout");
+    console.log(
+        direct ? "Direct Flux and Rust wasm32 layout" : "Linked JS and native Rust layout",
+        dimensions,
+    );
     const r = js.create("");
     let previous = "";
     for (const [i, [start, end, mode, text, at]] of cases.entries()) {
@@ -213,7 +267,7 @@ fn main(){
         assert.deepEqual(js.inspect(saved, at), old, "snapshot coordinates at " + i);
         assert.deepEqual(js.sample(r, at), slice, "slice at " + i);
         assert.deepEqual(js.line_info(r, at), lines, "lines at " + i);
-        if (sizes) assert.deepEqual(js.compact(r), sizes, "capacity at " + i);
+        if (sizes) assert.deepEqual(js.compact(r), direct ? capacities.shift() : sizes, "capacity at " + i);
         assert.equal(js.read(r), contents, "edited text at " + i);
         assert.equal(js.read(saved), previous, "snapshot at " + i);
         previous = contents;

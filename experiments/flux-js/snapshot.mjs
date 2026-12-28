@@ -5,7 +5,8 @@ import { execFileSync } from "node:child_process";
 import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { cargoImports } from "./partition.mjs";
+import { emitCargoModule } from "./cargo-module.mjs";
+import { cargoImports, modulePlan } from "./partition.mjs";
 import { inlineModule } from "../../crates/rxui/web/standalone.mjs";
 
 const runtime = JSON.stringify(join(import.meta.dirname, "runtime.mjs"));
@@ -55,14 +56,20 @@ export function compileNativeModule(source, output, manifest, args, sidecars) {
 }
 
 export function compileModule(source, output, manifest, args, sidecars) {
-    emit(output, [...cargoImports(manifest, args, sidecars, true), "--module", resolve(source)]);
+    const plan = modulePlan(source, manifest, args, sidecars);
+    if (plan.metadata) {
+        emitCargoModule(source, output, plan.metadata);
+        return "cargo";
+    }
+    emit(output, [...plan.args, "--module", resolve(source)]);
+    return "linked";
 }
 
 function actions(dir, ...args) {
     const file = join(dir, "actions.mjs");
     emit(file, args);
     const code = readFileSync(file);
-    if (args[0] === "--app" || args[0] === "--view") {
+    if (["--app", "--app-root", "--view"].includes(args[0])) {
         const header = code.toString("utf8", 0, code.indexOf(10));
         assert(header.startsWith("// rxui "), "missing Flux feature list");
         return new Set(JSON.parse(header.slice(8)));
@@ -372,7 +379,10 @@ export function compileApp(
     components,
     autoStart = false,
 ) {
-    const features = actions(dir, "--app", source, type, constructor);
+    const features =
+        typeof source === "string"
+            ? actions(dir, "--app", source, type, constructor)
+            : actions(dir, "--app-root", source.root, type, constructor);
     const has = name => features.has(name);
     const flags = {
         MAPS: has("rx_maps"),

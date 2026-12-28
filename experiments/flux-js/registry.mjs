@@ -8,6 +8,29 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { compileModule } from "./snapshot.mjs";
 
+const direct = !!process.env.RXUI_FLUXC;
+const smallvec = `pub fn small(n:usize)->Vec<usize>{
+    let mut x=compact::SmallVec::<[u16;3]>::new();
+    for i in 0..n { x.push(i as u16); }
+    let start=x.spilled();
+    x.truncate(2);
+    let short=x.spilled();
+    x.shrink_to_fit();
+    let back=x.spilled();
+    x.insert_from_slice(0,&[5,9]);
+    let mut y=x.clone();
+    y[0]=12;
+    let mut z=compact::SmallVec::<[u16;3]>::with_capacity(n);
+    let initial=z.capacity();
+    for i in 0..n { z.push(i as u16); }
+    z.reserve_exact(8);
+    let reserved=z.capacity();
+    z.insert(0,80);
+    let removed=z.remove(n);
+    z.shrink_to_fit();
+    vec![x.inline_size(), start as usize, short as usize, back as usize,
+         x.len(), x[0] as usize, y[0] as usize, initial, reserved, z.capacity(), removed as usize]
+}`;
 const root = mkdtempSync(join(process.env.RAMTMP || tmpdir(), "flux-registry-"));
 const write = (name, source) => writeFileSync(join(root, name), source);
 try {
@@ -26,12 +49,14 @@ path="main.rs"
 [dependencies]
 distance={package="strsim",version="=0.11.1"}
 indices={package="str_indices",version="=0.4.4"}
+${direct ? 'compact={package="smallvec",version="1"}' : ""}
 `,
     );
     write(
         "lib.rs",
         `use distance::{levenshtein,osa_distance};
 use indices::{chars,utf16};
+${direct ? smallvec : ""}
 pub fn indexes(s:&str,i:usize)->Vec<usize> {
     let lines=indices::lines_lf::count_breaks(s);
     let before=indices::lines_lf::from_byte_idx(s,i);
@@ -68,6 +93,7 @@ pub fn compare(a:&str,b:&str)->(usize,usize,f64){
     write(
         "main.rs",
         `fn main(){
+    ${direct ? 'for n in 0..=64 { println!("{:?}",registry_probe::small(n)); }' : ""}
     let words = ${JSON.stringify(words)};
     for a in words { for b in words {
         let (x,y,z) = registry_probe::compare(a,b);
@@ -88,7 +114,8 @@ pub fn compare(a:&str,b:&str)->(usize,usize,f64){
         .trim()
         .split("\n");
     const path = join(root, "distance.mjs");
-    compileModule(join(root, "lib.rs"), path, join(root, "Cargo.toml"));
+    const route = compileModule(join(root, "lib.rs"), path, join(root, "Cargo.toml"));
+    assert.equal(route, direct ? "cargo" : "linked");
     // Correct output alone would also pass if every counter fell back.
     const js = readFileSync(path, "utf8");
     for (const expression of [
@@ -99,6 +126,12 @@ pub fn compare(a:&str,b:&str)->(usize,usize,f64){
         assert(js.includes("return " + expression + "}"), "missing reduction " + expression);
     globalThis.WebAssembly = undefined;
     const m = await import(pathToFileURL(path));
+    if (direct) {
+        for (let n = 0; n <= 64; ++n) assert.deepEqual(m.small(n), JSON.parse(output.shift()));
+        console.log(
+            "SmallVec capacity, reserve, insert, remove, spill, re-inline and clone checks matched native Rust",
+        );
+    }
     let i = 0;
     for (const a of words)
         for (const b of words) assert.deepEqual(m.compare(a, b), output[i++].split(" ").map(Number));

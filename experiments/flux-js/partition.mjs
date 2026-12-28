@@ -13,40 +13,10 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
+import { cargo, featureArgs, library, metadata, target } from "./cargo-module.mjs";
+
 const cratesIO = "registry+https://github.com/rust-lang/crates.io-index";
-const library = pkg => pkg.targets.find(t => t.kind.includes("lib") || t.kind.includes("rlib"));
 const normal = edge => edge.dep_kinds.some(k => k.kind === null);
-const target = "wasm32-unknown-unknown";
-const cargo = () => process.env.RXUI_CARGO ?? "cargo";
-
-function featureArgs(args) {
-    const flags = [];
-    for (let i = 0; i < args.length; i++) {
-        const arg = args[i];
-        if (arg === "--features" || arg === "-F") flags.push(arg, args[++i]);
-        else if (["--all-features", "--no-default-features"].includes(arg) || arg.startsWith("--features="))
-            flags.push(arg);
-    }
-    return flags;
-}
-
-function metadata(root, manifest, args, locked) {
-    const result = execFileSync(
-        cargo(),
-        [
-            "metadata",
-            "--format-version=1",
-            "--filter-platform",
-            target,
-            "--manifest-path",
-            manifest,
-            locked ? "--locked" : "--offline",
-            ...featureArgs(args),
-        ],
-        { cwd: root, maxBuffer: 64 * 1024 * 1024 },
-    );
-    return JSON.parse(result);
-}
 
 // Pass local libraries and explicitly selected sidecars to Flux. Cargo has already selected the
 // target, feature set and extern name for each renamed dependency.
@@ -164,10 +134,15 @@ export function sidecarImports(graph, adapters) {
     ];
 }
 
-const policies = [
-    ropey,
+const unicodePolicies = [
     { name: "unicode-ident", version: "1.0.27", features: [], moduleTree: true },
     { name: "unicode-properties", version: "0.1.5", features: ["emoji"], moduleTree: true },
+];
+
+// Only the older source linker discovers reference functions from these versions.
+const policies = [
+    ropey,
+    ...unicodePolicies,
     ...["2.8.3", "2.8.4"].map(version => ({
         name: "memchr",
         version,
@@ -244,13 +219,64 @@ export function moduleImports(graph) {
     ];
 }
 
-export function cargoImports(manifest, args = [], adapters = [], automatic = false) {
+// A real library target can use Flux's crate graph directly. Continue to
+// preprocess partial source trees and dependencies with a storage policy.
+export function directModule(graph, source) {
+    const root = graph.packages.find(p => p.id === graph.resolve.root);
+    if (!root || library(root)?.src_path !== source) return false;
+    const packages = new Map(graph.packages.map(p => [p.id, p]));
+    const nodes = new Map(graph.resolve.nodes.map(n => [n.id, n]));
+    const pending = new Set([root.id]);
+    for (const id of pending) {
+        const pkg = packages.get(id),
+            node = nodes.get(id);
+        if (
+            !node ||
+            !pkg ||
+            !library(pkg) ||
+            pkg.targets.some(t => t.kind.includes("custom-build") || t.kind.includes("proc-macro"))
+        )
+            return false;
+        if (pkg.source) {
+            if (pkg.source !== cratesIO) return false;
+            if (pkg.name === ropey.name) {
+                const features = (node.features ?? []).toSorted().join(",");
+                if (
+                    pkg.version !== ropey.version ||
+                    !["simd", "cr_lines,default,simd,unicode_lines"].includes(features)
+                )
+                    return false;
+            } else {
+                const choices = unicodePolicies.filter(p => p.name === pkg.name);
+                if (
+                    choices.length &&
+                    !choices.some(
+                        p =>
+                            p.version === pkg.version &&
+                            p.features.join(",") === (node.features ?? []).toSorted().join(","),
+                    )
+                )
+                    return false;
+            }
+        }
+        for (const edge of node.deps) if (normal(edge)) pending.add(edge.pkg);
+    }
+    return true;
+}
+
+export function modulePlan(source, manifest, args = [], adapters = []) {
+    if (!manifest || adapters.length) return { args: cargoImports(manifest, args, adapters) };
+    const graph = metadata(dirname(manifest), resolve(manifest), args, true);
+    if (process.env.RXUI_FLUXC && directModule(graph, resolve(source))) return { metadata: graph };
+    return { args: moduleImports(graph) };
+}
+
+export function cargoImports(manifest, args = [], adapters = []) {
     if (!manifest) {
         if (adapters.length) throw new Error("Sidecars require a package manifest");
         return [];
     }
     const graph = metadata(dirname(manifest), resolve(manifest), args, true);
-    if (automatic && !adapters.length) return moduleImports(graph);
     if (adapters.length || featureArgs(args).length) return sidecarImports(graph, adapters);
     const edges = importGraph(graph);
     return ["--imports", JSON.stringify(edges), ...patternEditions(graph, edges)];

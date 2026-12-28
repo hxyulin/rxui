@@ -8,6 +8,40 @@ This experiment pins [Flux](https://github.com/hxyulin/flux-lang) at
 `fd043b23`. Building the separate Cargo workspace requires read access to that
 repository. RXUI applications have no dependency on Flux.
 
+### Testing the Flux JavaScript backend
+
+Set `RXUI_FLUXC` to a compiler with `build --emit js --cargo-metadata`
+support. The [direct Cargo helper](cargo-module.mjs) passes a locked
+package graph to Flux. It takes the library entry point from Cargo and
+has no source-linker fallback. Velk uses this path for every portable
+editor configuration. It also works with `fluxc` on `PATH`.
+
+With `RXUI_FLUXC` set, the general `compileModule` harness selects this
+path for eligible library targets. The tests cover Ropey 1.6.1 with
+either its defaults or just `simd`, the Rust lexer, and renamed registry
+dependencies. Flux compiles SmallVec’s capacity, growth, indexing and
+clone methods directly. It loads the enum or union storage layout selected
+by Cargo. Partial source trees and explicit adapters still use the
+experiment’s linker. A compiler error stops the build. Leave the variable
+unset to test the pinned emitter and original linker in this harness.
+RXUI still compiles the DOM view and provides the host bindings.
+
+```sh
+export RXUI_FLUXC=/path/to/flux-lang/target/debug/fluxc
+node ropey.mjs
+node ropey.mjs --union
+node ropey.mjs --defaults
+node ropey.mjs --defaults --union
+node lexer.mjs
+node registry.mjs
+```
+
+The direct Ropey tests require the Rust `wasm32-unknown-unknown` target.
+They check editing against native Rust. They also compile a separate
+32-bit Rust reference for tree dimensions and compaction capacity, which
+depend on pointer width. They disable WebAssembly before importing the
+generated JavaScript module.
+
 ## Build and compare
 
 Follow the [browser setup](../../docs/web.md#try-the-examples) and put Bun on
@@ -88,6 +122,13 @@ RXUI imports, and skips tests. A type error in a module reports its source
 file, line and column. Check the application with ordinary RXUI too.
 The small [builder API](ui.rs) accepts fewer controls and enforces fewer
 element type constraints than the library.
+
+For a dedicated view root, pass `{ root: path }` as the source to
+`compileApp`. This selects `--app-root`. Flux loads file modules relative
+to that root. The root uses the embedded builder names directly, without
+an RXUI import or a platform entry point. This path skips source
+linking and browser-specific source rewriting. It still uses the
+experiment’s RXUI code generator for the view and callbacks.
 
 Chromium runs a [control catalogue](../../crates/rxui/tests/browser/flux_controls.rs)
 in WebDom to collect default styles. By default only the build step needs WebAssembly.
@@ -740,6 +781,10 @@ table implementations.
 
 ## Link a dependency as a module tree
 
+This section describes the source linker used for partial roots and
+the pinned emitter. See [the Flux backend](#testing-the-flux-javascript-backend)
+for complete library targets that can skip this pass.
+
 For Ropey, pin `ropey = { version = "=1.6.1", default-features = false, features = ["simd"] }`.
 Import its public items normally, including nested paths such as
 `use ropey::iter::Chars;`. The [Cargo resolver](partition.mjs) checks
@@ -912,7 +957,12 @@ pairs. Sorted, disjoint inclusive ranges use gaps, widths and payloads.
 The [runtime](src/helpers.js) reconstructs the original arrays, including
 gaps in the character space.
 
-`memchr` 2.8.3 and 2.8.4 with the default std features opt into
+On the Cargo path, Flux compiles the portable Rust search loops from
+`memchr`, including their closures, word reads and byte tails. This
+path has no version or feature filter for byte search. The comparison
+covers 2.8.3 and 2.8.4.
+
+On the older linker path, those versions with the default std features opt into
 [reference discovery](src/sidecar/automatic/reference.rs). The compiler
 follows the crate's declared unit-test modules to find a unique helper
 for the public re-exports. It checks signatures and compares the helper
@@ -939,10 +989,13 @@ results consistent with `char::UNICODE_VERSION` across JavaScript engines.
 Signature checks detect source drift. They cannot establish semantic
 equivalence. Run the [Ropey](ropey.mjs) and [lexer](lexer.mjs) comparisons
 from this directory with the pinned dependencies and serde_json in the
-Cargo cache. Each compares native Rust against Node with WebAssembly
-disabled. The lexer comparison covers five Unicode predicates on every
+Cargo cache. Each runs the generated JavaScript with WebAssembly disabled.
+The lexer comparison covers five Unicode predicates on every
 Unicode scalar and all six byte searches. It runs against memchr 2.8.4
-by default. Use `--previous-memchr` to check 2.8.3. Check the expanded
+by default. With `RXUI_FLUXC`, it also checks all six searches, iterator
+counts and alternating forward and reverse iterator positions on subviews
+at eight offsets. The older linker uses the portable reference implementation.
+Use `--previous-memchr` to check 2.8.3. Check the expanded
 source to investigate diagnostics.
 
 ```sh

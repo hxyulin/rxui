@@ -307,6 +307,27 @@ impl Sources {
         Ok(range)
     }
 
+    // Coalesce adjacent spans in the same edition for fluxc.
+    pub fn edition_changes(&self) -> Vec<String> {
+        let mut changes = Vec::new();
+        let mut previous = "2024";
+        for (i, (at, file, _)) in self.offsets.iter().enumerate() {
+            if self.offsets.get(i + 1).is_some_and(|next| next.0 == *at) {
+                continue;
+            }
+            let edition = self
+                .linker
+                .owner(&file.path)
+                .and_then(|(root, _)| self.linker.graph.editions.get(root))
+                .map_or("2024", String::as_str);
+            if edition != previous {
+                changes.push(format!("{at}={edition}"));
+                previous = edition;
+            }
+        }
+        changes
+    }
+
     // Linked libraries share a synthetic source file. Restore Cargo's
     // match ergonomics per function before Flux infers its binding modes.
     pub fn pattern_editions(&self, hir: &mut flux_hir::Hir) -> Result<(), String> {
