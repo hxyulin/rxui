@@ -543,11 +543,8 @@ impl Sources {
                 }
                 if !self.linker.graph.registry.is_empty() && !matches!(item, Item::Use(_)) {
                     for path in node.descendants().filter_map(flux_syntax::ast::Path::cast) {
-                        if let Some(head) = path.qualifier()
-                            && head.qualifier().is_none()
-                        {
-                            let pos = head.syntax().raw_range().start() as usize - start;
-                            if !text[pos..].starts_with(head.syntax().text()) {
+                        let (head, child) = if let Some(head) = path.qualifier() {
+                            if head.qualifier().is_some() {
                                 continue;
                             }
                             let child = path
@@ -558,8 +555,28 @@ impl Sources {
                                 .filter(|segment| segment.generic_arg_list().is_none())
                                 .and_then(|segment| segment.name_ref())
                                 .map(|member| (member.text(), path.syntax().text().len()));
+                            (head, child)
+                        } else if let Some(tree) = path
+                            .syntax()
+                            .parent()
+                            .and_then(flux_syntax::ast::UseTree::cast)
+                            && tree
+                                .syntax()
+                                .parent()
+                                .and_then(flux_syntax::ast::Use::cast)
+                                .is_some()
+                            && (tree.use_tree_list().is_some() || tree.star_token().is_some())
+                        {
+                            // In a block-local use dep::{A, B}, dep is a complete path.
+                            (path, None)
+                        } else {
+                            continue;
+                        };
+                        let pos = head.syntax().raw_range().start() as usize - start;
+                        let name = head.syntax().text();
+                        if text[pos..].starts_with(name) {
                             externs
-                                .entry((head.syntax().text(), child))
+                                .entry((name, child))
                                 .or_default()
                                 .push(self.text.len() + pos);
                         }

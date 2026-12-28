@@ -15,6 +15,7 @@ pub struct Graph {
     pub edges: BTreeMap<String, BTreeMap<String, String>>,
     /// Cargo roots linked as one module tree, with the original impls.
     pub module_trees: std::collections::BTreeSet<PathBuf>,
+    pub references: BTreeMap<PathBuf, PathBuf>,
     pub sidecars: BTreeMap<PathBuf, PathBuf>,
     /// An unsupported adapter is reported only if the program imports it.
     pub registry: BTreeMap<PathBuf, Option<String>>,
@@ -530,6 +531,15 @@ impl Number {
     pub fn pointer(_: *const u8){}
 }
 pub fn fail()->u32 { missing() }
+pub trait Extension {
+    fn available(&self)->u32 {self.base()}
+    fn base(&self)->u32;
+    fn platform(&self);
+}
+impl Extension for Number {
+    fn base(&self)->u32 {Number::value()}
+    fn platform(&self){blocked::call()}
+}
 "#,
         )
         .unwrap();
@@ -562,6 +572,18 @@ pub fn fail()->u32 { missing() }
         assert_eq!(sources.linked_files(), [dep.clone(), leaf]);
         assert!(!sources.text.contains("blocked"));
         assert!(!sources.text.contains("invalid"));
+        assert!(!sources.text.contains("platform"));
+        let selected =
+            link("pub fn check()->u32{use renamed::{Number,Extension};Number.available()}")
+                .unwrap();
+        let js = crate::emit_program(&selected.text, &[], Some(&selected), false).unwrap();
+        crate::tests::assert_module(&js, "assert.equal(m.check(),21)");
+        assert_eq!(
+            link("use renamed::{Number,Extension};fn check(){Number.platform()}")
+                .err()
+                .unwrap(),
+            "incompatible dependency"
+        );
         assert!(sources.text.contains("fn value"));
         let js = crate::emit_program(&sources.text, &[], Some(&sources), false).unwrap();
         crate::tests::assert_module(&js, "assert.equal(m.check(),42)");

@@ -11,7 +11,7 @@ use syn::{
 fn source(path: &Path) -> Res<syn::File> {
     let mut file = read(path)?;
     for a in &file.attrs {
-        if !["allow", "warn", "deny", "forbid", "doc"]
+        if !["allow", "warn", "deny", "forbid", "doc", "no_std"]
             .iter()
             .any(|id| a.path().is_ident(id))
         {
@@ -47,6 +47,8 @@ fn load(items: &mut Vec<Item>, dir: &Path, features: &[String], depth: usize) ->
                 if !enabled(&m.attrs, features)? {
                     continue;
                 }
+                let skip: syn::Attribute = syn::parse_quote!(#[rustfmt::skip]);
+                m.attrs.retain(|a| a != &skip);
                 let name = m.ident.to_string();
                 if m.content.is_none() {
                     let path = crate::link::child(dir, &name)?;
@@ -280,6 +282,89 @@ fn prepare(
     Ok(())
 }
 
+// A locked package can ship a portable reference implementation separately
+// from its platform-specific API. Only expose functions with an unconditional
+// public re-export and the same Rust signature in the production module.
+pub(super) fn reference(lib: &Path, path: &Path) -> Res {
+    let dir = lib.parent().ok_or("missing package source directory")?;
+    if !path
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err("expected a relative reference path".into());
+    }
+    let mut file = read(&dir.join(path))?;
+    if !file.attrs.is_empty() || file.items.is_empty() {
+        return Err("expected a plain reference file".into());
+    }
+    let root = read(lib)?;
+    let mut sources = super::Sources::default();
+    for item in &mut file.items {
+        let Item::Fn(f) = item else {
+            return Err("expected only reference functions".into());
+        };
+        let name = &f.sig.ident;
+        let module = super::unique(
+            root.items.iter().filter_map(|i| {
+                let Item::Use(u) = i else { return None };
+                if !matches!(u.vis, syn::Visibility::Public(_))
+                    || !u.attrs.is_empty()
+                    || u.leading_colon.is_some()
+                {
+                    return None;
+                }
+                let UseTree::Path(base) = &u.tree else {
+                    return None;
+                };
+                let UseTree::Path(module) = &*base.tree else {
+                    return None;
+                };
+                let UseTree::Group(group) = &*module.tree else {
+                    return None;
+                };
+                (base.ident == "crate"
+                    && group
+                        .items
+                        .iter()
+                        .any(|entry| matches!(entry, UseTree::Name(n) if n.ident == *name)))
+                .then_some(&module.ident)
+            }),
+            name,
+        )?;
+        let declared = root.items.iter().any(|i| {
+            matches!(i, Item::Mod(m) if m.ident == *module && m.content.is_none() && m.attrs.is_empty())
+        });
+        if !declared {
+            return Err(format!("missing unconditional module {module}"));
+        }
+        let path = crate::link::child(dir, &module.to_string())?;
+        let api = sources.file(path)?;
+        let original = super::unique(
+            api.iter().filter_map(|i| match i {
+                Item::Fn(g)
+                    if g.sig.ident == *name
+                        && matches!(g.vis, syn::Visibility::Public(_))
+                        && g.attrs
+                            .iter()
+                            .all(|a| a.path().is_ident("doc") || a.path().is_ident("inline")) =>
+                {
+                    Some(g)
+                }
+                _ => None,
+            }),
+            name,
+        )?;
+        if !f.attrs.is_empty()
+            || f.sig.unsafety.is_some()
+            || super::signature(f.sig.clone()) != super::signature(original.sig.clone())
+        {
+            return Err(format!("reference signature mismatch for {name}"));
+        }
+        f.vis = original.vis.clone();
+    }
+    Ok(prettyplease::unparse(&file))
+}
+
 pub(super) fn expand(lib: &Path, features: &[String], union: bool) -> Res {
     let mut file = source(lib)?;
     load(
@@ -297,6 +382,34 @@ pub(super) fn expand(lib: &Path, features: &[String], union: bool) -> Res {
 mod tests {
     use crate::{link::Graph, source::Sources, tests::assert_module};
     use std::{collections::BTreeMap, fs, path::Path};
+
+    #[test]
+    fn reference_source_must_match_the_public_api() {
+        let dir = std::env::temp_dir().join(format!("flux-reference-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let lib = dir.join("lib.rs");
+        let reference = Path::new("scalar.rs");
+        let api = dir.join("api.rs");
+        fs::write(&lib, "pub use crate::api::{read}; mod api;").unwrap();
+        fs::write(dir.join(reference), "pub(crate) fn read(x:u8)->u8{x}").unwrap();
+        fs::write(&api, "pub fn read(byte:u8)->u8{byte}").unwrap();
+        let output = super::reference(&lib, reference).unwrap();
+        assert!(output.contains("pub fn read(x: u8)"));
+        for invalid in [
+            "pub fn read(x:u16)->u8{0}",
+            "pub unsafe fn read(x:u8)->u8{x}",
+            "fn read(x:u8)->u8{x}",
+            "#[cfg(test)] pub fn read(x:u8)->u8{x}",
+            "pub fn other(x:u8)->u8{x}",
+        ] {
+            fs::write(&api, invalid).unwrap();
+            assert!(super::reference(&lib, reference).is_err(), "{invalid}");
+        }
+        fs::write(&api, "pub fn read(x:u8)->u8{x}").unwrap();
+        fs::write(&lib, "use crate::api::{read}; mod api;").unwrap();
+        assert!(super::reference(&lib, reference).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn cargo_tree_selects_active_modules_and_resolves_traits_in_place() {

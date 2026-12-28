@@ -240,6 +240,9 @@ fn integer_method(p: &Program, ty: Ty, method: &str, x: &[&str], ret: Ty) -> Res
         _ => "%",
     };
     Ok(match (method, x) {
+        ("wrapping_shr" | "wrapping_shl", [a, b]) => {
+            crate::types::shift(ty, a, b, Ty::int(IntTy::U32), method == "wrapping_shl")?
+        }
         ("wrapping_add" | "wrapping_sub" | "wrapping_mul", [a, b]) => {
             arithmetic(p, sign(&method[9..]), ty, a, b)?
         }
@@ -706,6 +709,7 @@ fn list_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)]) -> 
         ("last", [_]) if p.nonnull(item) => format!("({v}.at(-1)??null)"),
         ("first_mut", [_]) => cells("0".into()),
         ("last_mut", [_]) => cells(format!("({v}.length-1)")),
+        ("get_unchecked", [_, k]) if index(1) => format!("{}({v},{k})", p.need("at")),
         ("get", [_, k]) if index(1) => format!("({v}[{k}]??null)"),
         ("get_mut", [_, k]) if index(1) => cells((*k).into()),
         ("get" | "get_mut", [_, _]) => {
@@ -1064,6 +1068,10 @@ fn iterator_method(p: &Program, method: &str, args: &[(String, Ty)], x: &[&str],
         ("find", [_, f]) => with("find", &[f]),
         ("find_map", [_, f]) => format!("({}.n()??null)", with("filterMap", &[f])),
         ("position", [_, f]) => with("position", &[f]),
+        ("rposition", [_, f]) if p.exact(ty) => {
+            back()?;
+            with("rposition", &[f])
+        }
         ("last", [_]) => with("reduce", &["(a,b)=>b"]),
         ("nth", [_, n]) => with("nth", &[n]),
         ("min", [_]) => with("best", &[&format!("(a,b)=>{}", order("a", "b", item)?)]),

@@ -605,17 +605,30 @@ without adapters.
 
 [Dependency reachability](src/reach.rs) runs after configuration and before
 type checking. It follows references from the application and local libraries
-through registry functions and inherent methods, including those supplied by
-adapters. A qualified path inside a discarded function does not load another
-crate. Loading a new library can make earlier functions live, so the linker
-repeats the analysis until the dependency set stops growing. Set
-`RXUI_FLUX_REACH=1` to print the number of functions discarded.
+through registry functions, inherent methods and methods on traits declared
+in the dependency. This includes code supplied by adapters. A qualified
+path or grouped import such as `use dep::{A, B};` inside a discarded
+function does not load another crate. Loading a new library can make
+earlier functions live. The linker repeats the analysis until the
+dependency set stops growing. Set
+`RXUI_FLUX_REACH=1` to print the number of discarded functions and the
+subset that are trait declarations or implementations.
 
 This pass uses identifiers so that function values and macro arguments count
 as references. A reference in a dependency keeps same-named functions in
 that package and its transitive dependencies. Application references can
-reach every linked package. Explicit imports, trait implementations and
-non-function items remain roots.
+reach every linked package. Module-level imports and non-function items
+remain roots.
+
+A trait method can be removed together with its declaration, default body
+and overrides. The pass pairs a bare trait name with its declaration in
+the same module. It keeps all matching trait members across packages when
+a live reference uses the method name. A declaration outside that group,
+including an implementation through an alias or qualified path, also keeps
+the matching members. This can retain unrelated methods with the same
+name. Implementations of external traits stay live because the compiler
+can insert calls such as operators, conversions and destructors.
+
 An unused function may contain unsupported operations, but the file still
 has to parse and expand. All retained code goes through the usual checks.
 For example, adding a call to an unsafe helper fails the build.
@@ -706,10 +719,10 @@ opening their files. Ambiguous files, redirected modules and unsupported
 inner attributes produce diagnostics. The linker preserves separate
 namespaces and rebases paths and crate visibility within the dependency.
 
-All active trait implementations remain available during type checking.
-Flux resolves the implementation for the actual receiver and type arguments.
-Only reachable specializations enter the JS output. This also handles
-implicit calls such as operators. Unused impls still have to type check.
+The linker keeps trait implementation headers and associated types.
+Flux checks the retained methods and resolves implementations for the
+actual receiver and type arguments. Only reachable specializations enter
+the JS output.
 A custom iterator that inherits `ExactSizeIterator::len` uses its own
 `size_hint` and must return identical lower and upper bounds.
 
@@ -771,7 +784,6 @@ the resulting module before emitting the reachable code.
 | `#[flux_replace(...)]` | Each replacement must match the original inherent method signature, including the receiver, safety and bounds. Parameter bindings can differ. |
 | `#[flux_pattern(...)]`, `#[flux_omit_import(...)]` | Each selected method must contain exactly one occurrence of the specified pattern or top-level import. |
 | `flux_storage!` | Check the private storage module and the bodies of its methods before deriving a safe representation. |
-| `flux_unicode!` | Generate identifier and emoji predicates from the pinned Unicode data. |
 
 ### Selecting individual files
 
@@ -845,13 +857,29 @@ The [lexer comparison](lexer.mjs) uses
 Flux imports the crate's original root module, including the cursor,
 token rules and Unicode version check. There is no lexer adapter.
 
-Three smaller dependencies have adapters. [unicode-ident](sidecars/unicode-ident.rs)
-1.0.27 and [unicode-properties](sidecars/unicode-properties.rs) 0.1.5
-with the emoji feature supply pinned Unicode tables. [memchr](sidecars/memchr.rs)
-2.8.3 or 2.8.4 with default std features uses a scalar byte search. These
-adapters cover only the operations used here. Flux clones `Chars` at its
-current position and tracks the UTF-8 length of the remaining slice as
-it advances from either end.
+The [Cargo policy](partition.mjs) selects the original Rust modules from
+`unicode-ident` 1.0.27 and `unicode-properties` 0.1.5 with the emoji
+feature. Flux compiles their lookup logic and tables directly. The
+compiler has no built-in Unicode predicate generator. A single tail
+call such as `unsafe { table.get_unchecked(index) }` on a slice with a
+`usize` index uses a bounds-checked read in JavaScript. Mutable access
+and unchecked ranges remain unsupported.
+
+[Constant emission](src/types.rs) stores large shared lookup tables once
+per module. Owned arrays keep independent storage. Byte tables use hex
+pairs. Sorted, disjoint inclusive ranges use gaps, widths and payloads.
+The [runtime](src/helpers.js) reconstructs the original arrays, including
+gaps in the character space.
+
+`memchr` 2.8.3 and 2.8.4 with the default std features use the scalar
+reference functions distributed in the crate's `src/tests/memchr/naive.rs`.
+Its production paths require raw pointers. The explicit `reference`
+setting selects this file relative to the library root. Flux never
+searches test code for alternatives. It checks each function against an
+unconditional public re-export of the form `pub use crate::module::{name};`
+and the original signature. Only the six single-shot forward and reverse
+searches are available. The lexer needs just `memchr`. There are no
+handwritten Rust sidecar files in the automatic dependency graph.
 
 ### Checking dependency updates
 
@@ -859,13 +887,17 @@ Signature checks detect source drift. They cannot establish semantic
 equivalence. Run the [Ropey](ropey.mjs) and [lexer](lexer.mjs) comparisons
 from this directory with the pinned dependencies and serde_json in the
 Cargo cache. Each compares native Rust against Node with WebAssembly
-disabled. Check the expanded source to investigate diagnostics.
+disabled. The lexer comparison covers five Unicode predicates on every
+Unicode scalar and all six byte searches. It runs against memchr 2.8.4
+by default. Use `--previous-memchr` to check 2.8.3. Check the expanded
+source to investigate diagnostics.
 
 ```sh
 node registry.mjs
 node ropey.mjs
 node ropey.mjs --union
 node lexer.mjs
+node lexer.mjs --previous-memchr
 cargo run --release --locked -- --expand-crate /path/to/ropey/src/lib.rs
 ```
 
@@ -912,7 +944,7 @@ division by zero and signed division overflow throw a JavaScript
 `RangeError`. There is no Rust unwinder. Library calls with observable
 capacity, memory layout or pointer requirements are outside the adapter.
 A vector splice consumes the owned replacement immediately. A lazy replacement iterator is unsupported.
-Outside the storage patterns and scalar alignment described above, the
+Outside the storage patterns and immutable slice operations above, the
 compiler rejects unsafe code and raw pointers. It also rejects custom destructors, arbitrary
 trait objects, async functions, nested options, construction of `RefCell`, atomics and unsupported
 library calls. Mutable subslices use fixed-length views. Indexed writes
@@ -955,10 +987,10 @@ cargo test --release --locked emitted_files_print_what_rustc_builds_print -- --i
 ```
 
 At `fd043b23`, the previous emitter handled 220 of 2,947 isolated functions
-and 2 of 1,367 complete files. The current emitter handles **593 isolated
+and 2 of 1,367 complete files. The current emitter handles **594 isolated
 functions and 396 complete files**. The isolated count excludes `main`.
 Extracting a function can remove required declarations. Flux reported
-diagnostics for 1,520 of the isolated inputs.
+diagnostics for 1,521 of the isolated inputs.
 
 Of the 396 complete files, 394 built with rustc. All 394 matched JavaScript
 on standard output and whether the process succeeded. The two other files,

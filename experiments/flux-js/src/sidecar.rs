@@ -47,7 +47,10 @@ struct Sources {
 
 impl Sources {
     fn items(&mut self, root: &Path, selection: &Selection) -> Res<&[Item]> {
-        let path = root.join(&selection.path);
+        self.file(root.join(&selection.path))
+    }
+
+    fn file(&mut self, path: PathBuf) -> Res<&[Item]> {
         let file = match self.files.entry(path) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
@@ -628,6 +631,10 @@ fn configuration<'a>(lib: &Path, graph: &'a crate::link::Graph) -> Res<(&'a [Str
 
 pub fn module_tree(lib: &Path, graph: &crate::link::Graph) -> Res {
     let (features, union) = configuration(lib, graph)?;
+    if let Some(path) = graph.references.get(lib) {
+        return automatic::reference(lib, path)
+            .map_err(|e| format!("{} ({}): {e}", lib.display(), path.display()));
+    }
     automatic::expand(lib, features, union).map_err(|e| format!("{}: {e}", lib.display()))
 }
 
@@ -647,12 +654,6 @@ pub fn expand(lib: &Path, adapter: &Path, graph: &crate::link::Graph) -> Res {
         }
     }
     for mut item in std::mem::take(&mut output.items) {
-        if let Item::Macro(m) = &item
-            && m.mac.path.is_ident("flux_unicode")
-        {
-            output.items.push(crate::unicode::expand(m)?);
-            continue;
-        }
         if let Item::Macro(m) = &item
             && m.mac
                 .path

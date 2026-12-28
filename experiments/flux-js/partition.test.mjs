@@ -143,6 +143,28 @@ test("automatic adapters use exact features and reject incompatible imports lazi
     assert.match(plan()[3][path], /ropey@2.0.0/);
 });
 
+test("automatic lexer dependencies select shipped Cargo sources with no sidecar files", () => {
+    const g = graph();
+    const pkg = g.packages.find(p => p.id === "model@1");
+    pkg.source = "registry+https://github.com/rust-lang/crates.io-index";
+    const node = g.resolve.nodes.find(n => n.id === pkg.id);
+    const path = pkg.targets[0].src_path;
+    for (const [name, version, features, reference] of [
+        ["unicode-ident", "1.0.27", []],
+        ["unicode-properties", "0.1.5", ["emoji"]],
+        ["memchr", "2.8.3", ["std", "default", "alloc"], "tests/memchr/naive.rs"],
+        ["memchr", "2.8.4", ["std", "default", "alloc"], "tests/memchr/naive.rs"],
+    ]) {
+        Object.assign(pkg, { name, version });
+        node.features = features;
+        const args = moduleImports(g);
+        const option = key => JSON.parse(args[args.indexOf(key) + 1]);
+        assert.deepEqual(option("--sidecars"), {});
+        assert.deepEqual(option("--module-trees"), [path]);
+        assert.deepEqual(option("--references"), reference ? { [path]: reference } : {});
+    }
+});
+
 test("adapters can import selected registry libraries through their own Cargo edges", () => {
     const g = graph();
     const pkg = g.packages.find(p => p.id === "facade");

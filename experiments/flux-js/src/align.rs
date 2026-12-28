@@ -1,4 +1,4 @@
-//! Web target word layout and the narrow syntax boundary for slice alignment.
+//! Web target word layout and the narrow syntax boundary for unsafe slice operations.
 use crate::types::Res;
 use flux_syntax::{
     Parse, SyntaxKind,
@@ -16,20 +16,26 @@ pub fn check(parsed: &Parse) -> Res<bool> {
     if remaining == 0 {
         return Ok(false);
     }
+    let mut aligned = false;
     for block in root.descendants().filter_map(BlockExpr::cast) {
         if block.unsafe_token().is_some()
             && block.stmts().next().is_none()
             && let Some(Expr::MethodCallExpr(call)) = block.tail_expr()
-            && call.name_ref().is_some_and(|n| n.text() == "align_to")
-            && call.arg_list().is_some_and(|a| a.args().next().is_none())
+            && let Some(name) = call.name_ref()
+            && let Some(args) = call.arg_list()
         {
+            match (name.text(), args.args().count()) {
+                ("align_to", 0) => aligned = true,
+                ("get_unchecked", 1) => {}
+                _ => continue,
+            }
             remaining -= 1;
         }
     }
     if remaining != 0 {
         return Err("unsafe code".into());
     }
-    Ok(true)
+    Ok(aligned)
 }
 
 // Flux evaluates constants for its 64-bit host. The JS target uses 32-bit
@@ -134,6 +140,32 @@ mod tests {
             assert.equal(m.layout(),4+0x01010101);
         "#,
         );
+    }
+
+    #[test]
+    fn unchecked_slice_reads_still_check_bounds_and_shift_width() {
+        assert_js(
+            r#"
+            pub fn read(bytes:&[u8],i:usize,n:u32)->u8 {
+                unsafe { bytes.get_unchecked(i) }.wrapping_shr(n)
+            }
+            pub fn signed(x:i16,n:u32)->i16{x.wrapping_shl(n).wrapping_shr(n)}
+            pub fn high(x:u64,n:u32)->u64{x.wrapping_shr(n)}
+        "#,
+            r#"
+            assert.equal(m.read([3,132],1,9),66);
+            assert.throws(()=>m.read([3],1,0),/bounds/);
+            assert.equal(m.signed(-7,17),-7);
+            assert.equal(m.high(1n<<63n,127),1n);
+        "#,
+        );
+        for code in [
+            "pub fn bad(s:&mut [u8]) {unsafe {s.get_unchecked_mut(0)};}",
+            "pub fn bad(s:&[u8]) {unsafe {s.get_unchecked(1..)};}",
+            "pub fn bad(s:&[u8]) {unsafe {let n=0; s.get_unchecked(n)};}",
+        ] {
+            assert!(compile(code).is_err(), "{code}");
+        }
     }
 
     #[test]

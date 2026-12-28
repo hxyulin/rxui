@@ -187,6 +187,7 @@ const LIBRARY: &[(&str, &str)] = &[
 struct State {
     names: HashMap<Instance, String>,
     queue: VecDeque<(Instance, String)>,
+    tables: Vec<String>,
     helpers: BTreeSet<&'static str>,
     library: HashMap<StructId, Option<&'static str>>,
     supported: HashMap<Ty, bool>,
@@ -247,6 +248,25 @@ pub fn limits(ty: IntTy) -> (String, String) {
     } else {
         (integer(0, ty), integer(u128::MAX, ty))
     }
+}
+
+pub fn shift(ty: Ty, a: &str, b: &str, amount: Ty, left: bool) -> Res {
+    let int = ty.as_int().ok_or("shift of a non-integer")?;
+    let mask = width(int) - 1;
+    let b = match (wide(ty), wide(amount)) {
+        (true, _) => format!("(BigInt({b})&{mask}n)"),
+        (false, true) => format!("Number({b}&{mask}n)"),
+        (false, false) if mask < 31 => format!("({b}&{mask})"),
+        _ => b.to_owned(),
+    };
+    let op = if left {
+        "<<"
+    } else if matches!(int, IntTy::U32 | IntTy::Usize) {
+        ">>>"
+    } else {
+        ">>"
+    };
+    convert(format!("{a}{op}{b}"), ty)
 }
 
 // Round at each Rust operation, including unsigned shifts and casts.
@@ -856,6 +876,87 @@ impl<'a> Program<'a> {
         }
     }
 
+    // A shared borrow of a constant table can reuse the same data for
+    // every lookup. Keep owned constants fresh for moves and mutation.
+    pub fn borrow_table(&self, expr: String, inner: Ty) -> String {
+        if expr.len() < 256 {
+            return expr;
+        }
+        // Include transparent alignment wrappers, but never pool a cell or
+        // another object with interior mutability.
+        let data = match self.kind(inner) {
+            Kind::Record(id) if self.hir.items.structs[id].fields.len() == 1 => {
+                self.field(inner, 0, 0)
+            }
+            _ => inner,
+        };
+        if !matches!(data.kind(), TyKind::Slice(_) | TyKind::Array(..))
+            || !matches!(self.kind(data), Kind::List(t) if self.immutable(t))
+        {
+            return expr;
+        }
+        let mut state = self.state.borrow_mut();
+        let id = state
+            .tables
+            .iter()
+            .position(|old| old == &expr)
+            .unwrap_or_else(|| {
+                state.tables.push(expr);
+                state.tables.len() - 1
+            });
+        format!("table{id}")
+    }
+
+    pub fn emit_tables(&self, js: &mut String) {
+        for (id, expr) in self.state.borrow().tables.iter().enumerate() {
+            writeln!(js, "const table{id}={expr};").unwrap();
+        }
+    }
+
+    // Delta encode disjoint inclusive ranges. Store the gap explicitly
+    // because even a complete character table skips the surrogate range.
+    fn packed_ranges(&self, items: &[Value], item: Ty) -> Res<Option<String>> {
+        let Kind::Tuple(&[low, high, payload]) = self.kind(item) else {
+            return Ok(None);
+        };
+        if low != high
+            || !matches!(
+                self.kind(low),
+                Kind::Char | Kind::Int(IntTy::U32 | IntTy::U16 | IntTy::U8)
+            )
+        {
+            return Ok(None);
+        }
+        let mut next = 0;
+        let mut data = String::new();
+        for row in items {
+            let Value::Aggregate(fields) = row else {
+                return Ok(None);
+            };
+            let [
+                Value::Int { bits: a, .. },
+                Value::Int { bits: b, .. },
+                value,
+            ] = fields.as_ref()
+            else {
+                return Ok(None);
+            };
+            if *a < next || a > b || *b > u128::from(u32::MAX) {
+                return Ok(None);
+            }
+            write!(
+                data,
+                "{},{},{},",
+                a - next,
+                b - a,
+                self.constant(value, payload)?
+            )
+            .unwrap();
+            next = b + 1;
+        }
+        Ok(Some(format!("{}([{data}])", self.need("rangeTable"))))
+    }
+
     /// A constant that Flux evaluated.
     pub fn item_constant(&self, id: flux_hir::ConstId, args: GenericArgs, ty: Ty) -> Res {
         if let Some(value) = self.mir.const_values.get(id, args) {
@@ -906,6 +1007,21 @@ impl<'a> Program<'a> {
             (Value::Aggregate(items), Kind::List(item))
                 if matches!(ty.kind(), TyKind::Array(..) | TyKind::Slice(_)) =>
             {
+                if items.len() >= 128 {
+                    if item.as_int() == Some(IntTy::U8) {
+                        let mut hex = String::with_capacity(items.len() * 2);
+                        for value in items.iter() {
+                            let Value::Int { bits, .. } = value else {
+                                return Err(fail());
+                            };
+                            write!(hex, "{bits:02x}").unwrap();
+                        }
+                        return Ok(format!("{}(\"{hex}\")", self.need("byteTable")));
+                    }
+                    if let Some(ranges) = self.packed_ranges(items, item)? {
+                        return Ok(ranges);
+                    }
+                }
                 Ok(format!("[{}]", self.constants(items, |_| item)?.join(",")))
             }
             (Value::Aggregate(items), Kind::Tuple(types)) if items.len() == types.len() => Ok(

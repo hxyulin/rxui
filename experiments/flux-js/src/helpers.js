@@ -635,6 +635,20 @@ function chunks(v, n) {
     for (let i = 0; i < v.length; i += n) list.push(v.subarray ? v.subarray(i, i + n) : v.slice(i, i + n));
     return list;
 }
+function byteTable(hex) {
+    const data = new Array(hex.length / 2);
+    for (let i = 0; i < hex.length; i += 2) data[i / 2] = parseInt(hex.slice(i, i + 2), 16);
+    return data;
+}
+function rangeTable(data) {
+    const rows = [];
+    for (let i = 0, next = 0; i < data.length; i += 3) {
+        const start = next + data[i], end = start + data[i + 1];
+        rows.push([start, end, data[i + 2]]);
+        next = end + 1;
+    }
+    return rows;
+}
 // The steps of the standard library, which decide between equal items.
 function search(v, f) {
     let a = 0, c = -1;
@@ -947,6 +961,10 @@ function some(t, f) {
 }
 function position(t, f) {
     for (let x, i = 0; (x = t.n()) !== undefined; ++i) if (f(x)) return i;
+    return null;
+}
+function rposition(t, f) {
+    for (let x; (x = t.b()) !== undefined;) if (f(x)) return t.l();
     return null;
 }
 function nth(t, n) {

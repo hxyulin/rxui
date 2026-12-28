@@ -50,6 +50,34 @@ fn navigation_agrees_with_native_rust() {
 }
 
 #[test]
+fn large_tables_share_borrows_and_preserve_owned_values_and_range_gaps() {
+    let rows = (0..128)
+        .map(|i| format!("({},{},{i}),", i * 4, i * 4 + 1))
+        .collect::<String>();
+    let js = compile(&format!(
+        r#"
+        const DATA:[u8;128]=[42;128];
+        const ROWS:&[(u32,u32,u32)]=&[{rows}];
+        pub fn at_row(i:usize)->(u32,u32,u32){{ROWS[i]}}
+        pub fn last()->u32{{ROWS[127].1}}
+        pub fn owned()->u8{{let mut a=DATA;let x=a[0];a[0]=1;x}}
+    "#
+    ))
+    .unwrap();
+    assert_eq!(js.matches("=rangeTable(").count(), 1);
+    assert!(js.contains("byteTable("));
+    assert_module(
+        &js,
+        r#"
+        for(let i=0;i<128;i++)assert.deepEqual(m.at_row(i),[4*i,4*i+1,i]);
+        assert.equal(m.last(),509);
+        assert.equal(m.owned(),42);
+        assert.equal(m.owned(),42);
+    "#,
+    );
+}
+
+#[test]
 fn integers_wrap_and_compare_like_rust() {
     let source = r#"
         pub fn mix(a: u32, b: u32) -> u32 { (a*b) ^ ((a>>b) + (b<<a)) }

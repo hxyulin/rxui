@@ -15,31 +15,73 @@ fn ident(s: &str) -> &str {
     s.strip_prefix("r#").unwrap_or(s)
 }
 
-// Only free functions and inherent methods are candidates. In particular,
-// trait implementations (including implicit Drop and operator calls) are roots.
-fn collect<'a>(
-    items: impl Iterator<Item = Item<'a>>,
-    functions: &mut Vec<(&'a str, Range<usize>)>,
-) {
+struct Candidate<'a> {
+    name: &'a str,
+    range: Range<usize>,
+    trait_method: bool,
+}
+
+// Implicit calls (Drop, operators, conversions, iteration, ...) target
+// external traits. Only pair a bare trait name with its own module's
+// declaration. A qualified or renamed impl pins its methods below.
+fn collect<'a>(items: impl Iterator<Item = Item<'a>>, functions: &mut Vec<Candidate<'a>>) {
+    let items: Vec<_> = items.collect();
+    let local: HashSet<_> = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Trait(t) => Some(t.name()?.text()),
+            _ => None,
+        })
+        .collect();
+    let add = |functions: &mut Vec<Candidate<'a>>, f: ast::Fn<'a>, trait_method| {
+        if let Some(name) = f.name() {
+            let r = f.syntax().raw_range();
+            functions.push(Candidate {
+                name: ident(name.text()),
+                range: r.start() as usize..r.end() as usize,
+                trait_method,
+            });
+        }
+    };
     for item in items {
-        match item {
+        let (body, trait_method) = match item {
             Item::Fn(f) => {
-                if let Some(name) = f.name() {
-                    let r = f.syntax().raw_range();
-                    functions.push((ident(name.text()), r.start() as usize..r.end() as usize));
-                }
+                add(functions, f, false);
+                continue;
             }
             Item::Module(m) => {
                 if let Some(body) = m.item_list() {
                     collect(body.items(), functions);
                 }
+                continue;
             }
-            Item::Impl(i) if i.trait_ty().is_none() => {
-                if let Some(body) = i.assoc_item_list() {
-                    collect(body.items(), functions);
+            Item::Trait(t) => (t.assoc_item_list(), true),
+            Item::Impl(i) => {
+                if let Some(ty) = i.trait_ty() {
+                    let ast::Type::PathType(path) = ty else {
+                        continue;
+                    };
+                    let Some(p) = path.path() else { continue };
+                    if p.qualifier().is_some()
+                        || p.colon2_token().is_some()
+                        || !p
+                            .segment()
+                            .and_then(|s| s.name_ref())
+                            .is_some_and(|n| local.contains(n.text()))
+                    {
+                        continue;
+                    }
+                }
+                (i.assoc_item_list(), i.trait_ty().is_some())
+            }
+            _ => continue,
+        };
+        if let Some(body) = body {
+            for member in body.items() {
+                if let Item::Fn(f) = member {
+                    add(functions, f, trait_method);
                 }
             }
-            _ => {}
         }
     }
 }
@@ -48,6 +90,8 @@ fn collect<'a>(
 pub struct Slice {
     dead: Vec<Range<usize>>,
     total: usize,
+    trait_methods: usize,
+    dead_methods: usize,
 }
 
 impl Slice {
@@ -60,9 +104,11 @@ impl Slice {
     pub fn prune(self, source: &mut String) {
         if self.total != 0 && std::env::var_os("RXUI_FLUX_REACH").is_some() {
             eprintln!(
-                "flux reach: pruned {}/{} dependency functions",
+                "flux reach: pruned {}/{} dependency functions (including {}/{} local trait members)",
                 self.dead.len(),
-                self.total
+                self.total,
+                self.dead_methods,
+                self.trait_methods
             );
         }
         for range in self.dead {
@@ -107,26 +153,39 @@ pub fn analyze(source: &str, deps: &[Dependency], graph: &Graph) -> Slice {
     let scopes: Vec<_> = deps.iter().map(|d| visible(&d.package, graph)).collect();
     let mut functions = Vec::new();
     collect(parsed.source_file().items(), &mut functions);
-    functions.retain(|(_, r)| scope(r.start).is_some_and(|i| r.end <= deps[i].range.end));
+    functions.retain(|f| scope(f.range.start).is_some_and(|i| f.range.end <= deps[i].range.end));
     let mut definitions = HashMap::new();
-    for (id, (name, r)) in functions.iter().enumerate() {
-        let package = &deps[scope(r.start).unwrap()].package;
+    for (id, f) in functions.iter().enumerate() {
+        let package = &deps[scope(f.range.start).unwrap()].package;
         definitions
-            .entry(*name)
+            .entry(f.name)
             .or_insert_with(Vec::new)
-            .push((id, package.as_str()));
+            .push((id, (!f.trait_method).then_some(package.as_str())));
     }
     let mut edges = vec![Vec::new(); functions.len()];
-    // Declaring an app function called 'run' is not a reference to every
-    // dependency's 'run'. Macro token trees still contribute all identifiers.
-    let declarations: HashSet<_> = parsed
-        .root()
-        .descendants()
-        .filter_map(ast::Fn::cast)
-        .filter_map(|f| f.name())
-        .map(|name| name.syntax().raw_range().start())
+    // A trait signature, its default body and every override must be
+    // retained together. Use global name matching for these members. Even
+    // an impl outside the sliced packages can depend on the signature.
+    let members: HashSet<_> = functions
+        .iter()
+        .filter(|f| f.trait_method)
+        .map(|f| f.range.start)
         .collect();
     let mut pending = Vec::new();
+    let mut declarations = HashSet::new();
+    for f in parsed.root().descendants().filter_map(ast::Fn::cast) {
+        let Some(name) = f.name() else { continue };
+        declarations.insert(name.syntax().raw_range().start());
+        if !members.contains(&(f.syntax().raw_range().start() as usize))
+            && let Some(targets) = definitions.get(ident(name.text()))
+        {
+            pending.extend(
+                targets
+                    .iter()
+                    .filter_map(|&(id, package)| package.is_none().then_some(id)),
+            );
+        }
+    }
     let mut next = 0;
     for token in parsed
         .root()
@@ -140,17 +199,17 @@ pub fn analyze(source: &str, deps: &[Dependency], graph: &Graph) -> Slice {
             continue;
         }
         let at = token.raw_range().start() as usize;
-        while next < functions.len() && functions[next].1.end <= at {
+        while next < functions.len() && functions[next].range.end <= at {
             next += 1;
         }
-        let references = if next < functions.len() && functions[next].1.contains(&at) {
+        let references = if next < functions.len() && functions[next].range.contains(&at) {
             &mut edges[next]
         } else {
             &mut pending
         };
         let caller = scope(at);
         for &(id, package) in targets {
-            if caller.is_none_or(|i| scopes[i].contains(package)) {
+            if package.is_none_or(|p| caller.is_none_or(|i| scopes[i].contains(p))) {
                 references.push(id);
             }
         }
@@ -164,10 +223,16 @@ pub fn analyze(source: &str, deps: &[Dependency], graph: &Graph) -> Slice {
     }
     Slice {
         total: functions.len(),
+        trait_methods: members.len(),
+        dead_methods: functions
+            .iter()
+            .zip(&live)
+            .filter(|(f, used)| f.trait_method && !**used)
+            .count(),
         dead: functions
             .into_iter()
             .zip(live)
-            .filter_map(|((_, r), used)| (!used).then_some(r))
+            .filter_map(|(f, used)| (!used).then_some(f.range))
             .collect(),
     }
 }
@@ -217,7 +282,7 @@ mod tests {
     #[test]
     fn preserves_implicit_calls_values_and_ambiguous_names() {
         let out = slice(
-            "fn app(){let f = lib::callback; vec![lib::nested::entry()];}",
+            "fn app(){let f = lib::callback; vec![lib::nested::entry()]; lib::A::draw();}",
             r#"
             pub fn callback(){}
             pub mod nested {pub fn entry(){super::A.step();}}
@@ -238,6 +303,42 @@ mod tests {
         }
         assert_eq!(out.matches("fn step").count(), 2);
         assert!(!out.contains("abandoned") && !out.contains("unused"));
+    }
+
+    #[test]
+    fn slices_local_trait_members_and_their_helpers_together() {
+        let dep = r#"
+            pub trait Read<T> {
+                fn read(&self)->T;
+                fn convert(&self)->T {self.read()}
+                fn discard(&self){unavailable()}
+            }
+            pub struct A;
+            impl Read<u8> for A {
+                fn read(&self)->u8{42}
+                fn discard(&self){unavailable()}
+            }
+            unsafe fn unavailable(){}
+            fn dead(){A.discard()}
+        "#;
+        let out = slice("fn app(){lib::A.convert();}", dep);
+        assert_eq!(out.matches("fn read").count(), 2);
+        assert!(out.contains("fn convert"));
+        assert!(!out.contains("discard") && !out.contains("unavailable"));
+        let out = slice("fn app(){let _=<lib::A as lib::Read<u8>>::discard;}", dep);
+        assert_eq!(out.matches("fn discard").count(), 2);
+        assert!(out.contains("unavailable"));
+    }
+
+    #[test]
+    fn unpaired_implementations_pin_signatures() {
+        let dep = "pub trait Hook {fn handle();} pub struct A;";
+        for src in [
+            "use lib::Hook as Alias; impl Alias for B{fn handle(){}}",
+            "impl lib::Hook for B{fn handle(){}}",
+        ] {
+            assert!(slice(src, dep).contains("fn handle();"));
+        }
     }
 
     #[test]

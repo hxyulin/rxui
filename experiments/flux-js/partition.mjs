@@ -98,6 +98,7 @@ export function sidecarImports(graph, adapters) {
     const approved = new Set();
     const registry = Object.create(null);
     const trees = [];
+    const references = Object.create(null);
     const files = Object.create(null),
         features = Object.create(null);
     const nodes = new Map(graph.resolve.nodes.map(n => [n.id, n]));
@@ -137,6 +138,7 @@ export function sidecarImports(graph, adapters) {
         if (adapter.moduleTree) {
             if (adapter.path) throw new Error("Cannot combine a module tree and a sidecar for " + pkg.name);
             trees.push(root);
+            if (adapter.reference) references[root] = adapter.reference;
             registry[root] = null;
         } else files[root] = resolve(adapter.path);
     }
@@ -157,15 +159,22 @@ export function sidecarImports(graph, adapters) {
         ...patternEditions(graph, edges),
         "--module-trees",
         JSON.stringify(trees),
+        "--references",
+        JSON.stringify(references),
     ];
 }
 
 const policies = [
     ropey,
-    { name: "unicode-ident", version: "1.0.27", features: [] },
-    { name: "unicode-properties", version: "0.1.5", features: ["emoji"] },
-    { name: "memchr", version: "2.8.3", features: ["alloc", "default", "std"] },
-    { name: "memchr", version: "2.8.4", features: ["alloc", "default", "std"] },
+    { name: "unicode-ident", version: "1.0.27", features: [], moduleTree: true },
+    { name: "unicode-properties", version: "0.1.5", features: ["emoji"], moduleTree: true },
+    ...["2.8.3", "2.8.4"].map(version => ({
+        name: "memchr",
+        version,
+        features: ["alloc", "default", "std"],
+        moduleTree: true,
+        reference: "tests/memchr/naive.rs",
+    })),
 ];
 
 // Follow normal library edges from this manifest. The linker opens a file only
@@ -176,8 +185,8 @@ export function moduleImports(graph) {
     const roots = new Map();
     const registry = Object.create(null);
     const trees = [];
-    const files = Object.create(null),
-        features = Object.create(null);
+    const references = Object.create(null);
+    const features = Object.create(null);
     function visit(id) {
         if (roots.has(id)) return;
         const pkg = packages.get(id),
@@ -201,10 +210,8 @@ export function moduleImports(graph) {
                 );
                 if (adapter) {
                     imports = adapter.imports ?? [];
-                    if (adapter.moduleTree) trees.push(src);
-                    else
-                        files[src] =
-                            adapter.path ?? join(import.meta.dirname, "sidecars", adapter.name + ".rs");
+                    trees.push(src);
+                    if (adapter.reference) references[src] = adapter.reference;
                 } else {
                     registry[src] =
                         `Unsupported version or features for ${pkg.name}@${pkg.version} [${flags.join(", ")}]`;
@@ -224,7 +231,7 @@ export function moduleImports(graph) {
         "--imports",
         JSON.stringify(edges),
         "--sidecars",
-        JSON.stringify(files),
+        "{}",
         "--features",
         JSON.stringify(features),
         "--registry",
@@ -232,6 +239,8 @@ export function moduleImports(graph) {
         ...patternEditions(graph, edges),
         "--module-trees",
         JSON.stringify(trees),
+        "--references",
+        JSON.stringify(references),
     ];
 }
 

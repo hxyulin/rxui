@@ -14,7 +14,6 @@ mod source;
 mod stdlib;
 mod storage;
 mod types;
-mod unicode;
 mod words;
 
 #[cfg(test)]
@@ -84,6 +83,19 @@ fn run() -> Result<String, String> {
             .any(|path| graph.sidecars.contains_key(path))
         {
             return Err("cannot combine a module tree and a sidecar for the same library".into());
+        }
+        args = rest;
+    }
+    if let [flag, json, rest @ ..] = args
+        && flag == "--references"
+    {
+        graph.references = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        if !graph
+            .references
+            .keys()
+            .all(|lib| graph.module_trees.contains(lib))
+        {
+            return Err("reference sources require a module tree".into());
         }
         args = rest;
     }
@@ -386,6 +398,7 @@ fn emit_program(
             render(instance, &symbol, &mut js)?;
         }
     }
+    program.emit_tables(&mut js);
     js.push_str(&stdlib::helpers(&program.helpers()));
     if app || !bindings.is_empty() {
         if program.maps.get() {

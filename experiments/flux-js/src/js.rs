@@ -387,6 +387,11 @@ impl<'a, 'p> Emitter<'a, 'p> {
                     }
                     _ => return Err(format!("unsupported operand {value:?}")),
                 };
+                let expr = if let TyKind::Ref(Mutability::Not, inner) = ty.kind() {
+                    p.borrow_table(expr, inner)
+                } else {
+                    expr
+                };
                 Ok((expr, ty))
             }
         }
@@ -500,21 +505,14 @@ impl<'a, 'p> Emitter<'a, 'p> {
 
     fn binary(&self, op: BinOp, a: &Operand, b: &Operand, ty: Ty) -> Res {
         use BinOp::*;
-        let ((a, operand), (mut b, amount)) = (self.operand(a)?, self.operand(b)?);
+        let ((a, operand), (b, amount)) = (self.operand(a)?, self.operand(b)?);
         // Pointers and function addresses have no JavaScript value.
         match self.p.kind(operand) {
             Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => {}
             _ => return Err(format!("unsupported operator on {operand}")),
         }
         if matches!(op, Shl | Shr) {
-            let int = ty.as_int().ok_or("shift of a non-integer")?;
-            let mask = crate::types::width(int) - 1;
-            b = match (wide(ty), wide(amount)) {
-                (true, _) => format!("(BigInt({b})&{mask}n)"),
-                (false, true) => format!("Number({b}&{mask}n)"),
-                (false, false) if mask < 31 => format!("({b}&{mask})"),
-                _ => b,
-            };
+            return crate::types::shift(ty, &a, &b, amount, op == Shl);
         }
         let op = match op {
             Add => "+",
@@ -523,9 +521,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
                 return convert(format!("Math.imul({a},{b})"), ty);
             }
             Mul => "*",
-            Shl => "<<",
-            Shr if matches!(ty.as_int(), Some(IntTy::U32 | IntTy::Usize)) => ">>>",
-            Shr => ">>",
+            Shl | Shr => unreachable!(),
             BitAnd => "&",
             BitOr => "|",
             BitXor => "^",

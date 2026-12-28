@@ -2,7 +2,7 @@
 // same Rust caller with the original dependency, including malformed input.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,6 +10,7 @@ import { compileModule } from "./snapshot.mjs";
 
 const root = mkdtempSync(join(process.env.RAMTMP || tmpdir(), "flux-lexer-test-"));
 const write = (name, source) => writeFileSync(join(root, name), source);
+const version = process.argv.includes("--previous-memchr") ? "2.8.3" : "2.8.4";
 const cargo = process.env.RXUI_CARGO ?? "cargo";
 try {
     write(
@@ -28,12 +29,26 @@ path="main.rs"
 rustc_lexer={package="ra-ap-rustc_lexer",version="=0.186.0"}
 unicode-ident="=1.0.27"
 unicode-properties={version="=0.1.5",default-features=false,features=["emoji"]}
+memchr="=${version}"
 serde_json="1"
 `,
     );
     write(
         "lib.rs",
         `use rustc_lexer::{UNICODE_VERSION,tokenize,FrontmatterAllowed,Cursor,strip_shebang,is_ident,validate_raw_str};
+pub fn search(s:&[u8],a:u8,b:u8,c:u8)->[Option<usize>;6] {
+    use memchr::{memchr,memchr2,memchr3,memrchr,memrchr2,memrchr3};
+    [memchr(a,s),memchr2(a,b,s),memchr3(a,b,c,s),
+     memrchr(a,s),memrchr2(a,b,s),memrchr3(a,b,c,s)]
+}
+pub fn properties(c:char)->u8 {
+    use unicode_properties::UnicodeEmoji;
+    (unicode_ident::is_xid_start(c) as u8)
+        | ((unicode_ident::is_xid_continue(c) as u8)<<1)
+        | ((c.is_emoji_char() as u8)<<2)
+        | ((c.is_emoji_component() as u8)<<3)
+        | ((c.is_emoji_char_or_emoji_component() as u8)<<4)
+}
 pub fn lex(s:&str,front:bool)->Vec<(String,u32)>{
     let policy=if front{ FrontmatterAllowed::Yes }else{ FrontmatterAllowed::No };
     let mut out=Vec::new();
@@ -51,7 +66,11 @@ pub fn extras(s:&str)->((u8,u8,u8),Option<usize>,bool,bool,bool){
     write(
         "main.rs",
         `fn main(){
-    let cases:Vec<(String,bool)>=serde_json::from_reader(std::io::stdin()).unwrap();
+    let properties:Vec<u8>=(char::MIN..=char::MAX).map(lexer_probe::properties).collect();
+    std::fs::write("properties.bin",properties).unwrap();
+    let (cases, searches):(Vec<(String,bool)>,Vec<(Vec<u8>,u8,u8,u8)>)=serde_json::from_reader(std::io::stdin()).unwrap();
+    let hits:Vec<_>=searches.iter().map(|(s,a,b,c)| lexer_probe::search(s,*a,*b,*c)).collect();
+    std::fs::write("searches.json",serde_json::to_vec(&hits).unwrap()).unwrap();
     for (text,front) in cases{
         println!("{}",serde_json::to_string(&(lexer_probe::lex(&text,front),lexer_probe::extras(&text))).unwrap());
     }
@@ -150,12 +169,17 @@ pub fn extras(s:&str)->((u8,u8,u8),Option<usize>,bool,bool,bool){
         }
         cases.push([source, i % 5 === 0]);
     }
+    const searches = [];
+    for (let a = 0; a < 256; a++) {
+        const bytes = Array.from({ length: a * 2 }, (_, i) => (29 * i + 113) & 255);
+        searches.push([bytes, a, 0, 255], [bytes, a, a, a], [[a, 0, a, 255], a, 255, 0]);
+    }
     const output = execFileSync(
         cargo,
         ["run", "--offline", "--release", "--target-dir", join(root, "target")],
         {
             cwd: root,
-            input: JSON.stringify(cases),
+            input: JSON.stringify([cases, searches]),
             encoding: "utf8",
             maxBuffer: 32 * 1024 * 1024,
         },
@@ -166,7 +190,22 @@ pub fn extras(s:&str)->((u8,u8,u8),Option<usize>,bool,bool,bool){
     const module = join(root, "compiled.mjs");
     compileModule(join(root, "lib.rs"), module, join(root, "Cargo.toml"));
     globalThis.WebAssembly = undefined;
-    const { lex, extras } = await import(pathToFileURL(module));
+    const { lex, extras, properties, search } = await import(pathToFileURL(module));
+    assert.deepEqual(
+        searches.map(args => search(...args)),
+        JSON.parse(readFileSync(join(root, "searches.json"), "utf8")),
+    );
+    console.log(searches.length * 6, "forward and reverse byte searches matched native memchr", version);
+    const expected = readFileSync(join(root, "properties.bin"));
+    let scalar = 0;
+    for (let c = 0; c <= 0x10ffff; c++) {
+        if (c >= 0xd800 && c <= 0xdfff) continue;
+        const actual = properties(c);
+        if (actual !== expected[scalar]) assert.equal(actual, expected[scalar], "U+" + c.toString(16));
+        scalar++;
+    }
+    assert.equal(scalar, expected.length);
+    console.log("Five Unicode predicates matched native Rust for", scalar, "scalars");
     let n = 0;
     for (const [i, [source, front]] of cases.entries()) {
         const tokens = lex(source, front);
