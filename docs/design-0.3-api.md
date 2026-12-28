@@ -584,6 +584,8 @@ Labels, buttons, inputs, lists and dialogs are known to screen readers without w
 | Entry | Meaning |
 | --- | --- |
 | `App::new(id).run(\|cx\| ..)` | Starts the application |
+| `App::run_single(\|launch, cx\| ..)` | Receives the initial and subsequent launches on the UI thread |
+| `App::on_open_files(\|paths, cx\| ..)` | Receives document paths from Finder and the Dock |
 | `.icon`, `.font`, `.font_file`, `.font_family`, `.system_fonts`, `.closing_shortcuts`, `.texts`, `.themes`, `.theme_mode`, `.density`, `.rendering`, `.keep_running` | Settings of `App`. See [Application](design-0.3-app.md#what-belongs-to-app) |
 | `cx.open_window(options, &entity)` | Opens a window. Returns a `WindowHandle` |
 | `WindowOptions::new(title)` | The title can be a `&Value`. `size`, `min_size`, `max_size`, `background`, `fullscreen`, `resizable`, `frame`, `always_on_top`, `saved_as(name)`, `commands_from(&element)`, `theme`, `video` |
@@ -595,6 +597,8 @@ Labels, buttons, inputs, lists and dialogs are known to screen readers without w
 | `unlock_pointer()` | A free function, for a panic hook |
 | `cx.request_quit()`, `cx.quit()` | With and without asking the windows |
 | `cx.write_clipboard(&text)`, `cx.read_clipboard(\|this, text: Option<String>, cx\| ..)` | |
+| `cx.write_clipboard_image(&image)`, `cx.read_clipboard_image()` | Desktop images |
+| `cx.write_clipboard_files(&paths)`, `cx.read_clipboard_files()` | Desktop file references |
 | `ui.system()`, `cx.system()` | Values such as `color_scheme` and `reduce_motion` |
 | `cx.capture_pointer()`, `cx.element_rect()` | In a listener: keeps the pointer, and the place of the element |
 

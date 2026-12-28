@@ -214,6 +214,9 @@ the event loop starts. It forwards file URLs through the event loop and queues e
 until the startup callback has run. [Register document types](application.md#files-the-clipboard-and-other-programs)
 when bundling an application.
 
+For one process per application ID, [`App::run_single`](application.md#one-running-instance)
+forwards each additional invocation to the first process. Finder events arrive separately.
+
 ## Shortcuts
 
 | | macOS | Linux |
@@ -244,7 +247,9 @@ cx.read_clipboard(|this, text, cx| this.import(text));
   the user may have to agree.
 - In a browser, writing works only inside of a listener for a click or a key.
 - `TestUi` has a clipboard of its own.
-- Pictures and files are left out.
+- On desktop, `read_clipboard_image` and `read_clipboard_files` return an optional image or list of paths
+  immediately. The matching write methods replace the current clipboard. [Application](application.md#files-the-clipboard-and-other-programs)
+  describes the Wayland requirements.
 
 ## Dialogs for files
 

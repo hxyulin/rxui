@@ -41,6 +41,11 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Added
 
+- [Desktop applications](docs/application.md) can copy images and file paths, handle Finder document
+  opens with `on_open_files`, and use `run_single` to forward later launches to the first process.
+  `rxui bundle` reads `package.metadata.rxui.document_types` for macOS.
+- Live renderer switches prepare GPU pipelines on a worker. Wayland windows can draw the first
+  frame of the new renderer even if the compositor withheld the previous frame callback.
 - Handle [trackpad zoom](docs/interaction.md#pinch-to-zoom) with `on_pinch` on macOS and WebCanvas.
   Embedded hosts can forward gestures and tests can send them with `TestUi::pinch`.
 - The experimental [HTML host](docs/web.md#html) runs the counter, sign-up form, task list and
