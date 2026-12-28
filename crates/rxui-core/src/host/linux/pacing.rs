@@ -53,6 +53,14 @@ impl Pace {
             last: 0.,
         }
     }
+    /// A compositor can withhold the callback for the old output indefinitely.
+    /// Allow one frame on its replacement, then wait for callbacks as usual.
+    pub fn replaced_output(&mut self) {
+        if let Signal::Callback { is_due } = &mut self.signal {
+            *is_due = false;
+            self.call = None;
+        }
+    }
     /// The compositor told the time between two refreshes.
     pub fn set_interval(&mut self, seconds: f64) {
         self.interval = seconds;
@@ -124,6 +132,18 @@ mod tests {
         // A change after a pause does not belong to an old refresh.
         assert_eq!(pace.refresh(101.), None);
     }
+    #[test]
+    fn a_replacement_draws_once_without_a_callback_for_the_old_output() {
+        let mut pace = Pace::with_callbacks(STEP);
+        pace.drew(1.);
+        assert_eq!(pace.start(2.), Start::Later);
+        pace.replaced_output();
+        assert_eq!(pace.start(2.), Start::Now);
+        assert_eq!(pace.refresh(2.), None);
+        pace.drew(2.);
+        assert_eq!(pace.start(3.), Start::Later);
+    }
+
     #[test]
     fn a_timer_keeps_the_rate_although_the_thread_wakes_late() {
         let mut pace = Pace::with_timer(STEP);

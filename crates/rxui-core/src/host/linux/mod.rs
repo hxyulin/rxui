@@ -456,6 +456,7 @@ impl State {
         }
         for (shown, output) in self.windows.iter_mut().zip(outputs) {
             shown.output = output;
+            shown.pace.replaced_output();
             shown.canvas.start_again();
         }
         Ok(())
