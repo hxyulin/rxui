@@ -29,7 +29,7 @@ struct Layout<'a> {
     new: &'a Ident,
 }
 
-fn wrapped<'a>(ty: &'a Type, wrapper: &str) -> Option<&'a Type> {
+pub(crate) fn wrapped<'a>(ty: &'a Type, wrapper: &str) -> Option<&'a Type> {
     let Type::Path(t) = ty else { return None };
     let path = &t.path;
     if t.qself.is_some()
@@ -50,7 +50,7 @@ fn wrapped<'a>(ty: &'a Type, wrapper: &str) -> Option<&'a Type> {
 
 // Limit bitwise copies to primitives, transparent aliases of primitives and
 // records that derive both Copy and Clone over primitive fields.
-fn primitive(ty: &Type, context: &[Item]) -> bool {
+pub(crate) fn primitive(ty: &Type, context: &[Item]) -> bool {
     let Type::Path(t) = ty else { return false };
     let Some(id) = t.path.get_ident() else {
         return false;

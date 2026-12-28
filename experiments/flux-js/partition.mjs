@@ -78,7 +78,7 @@ export const ropey = {
     version: "1.6.1",
     features: ["simd"],
     path: join(import.meta.dirname, "sidecars/ropey.rs"),
-    imports: ["str_indices"],
+    imports: ["str_indices", "smallvec"],
 };
 
 // Only a locked crates.io package with the expected build configuration can

@@ -140,6 +140,19 @@ pub fn call(
     if p.hir.is_program(found.function) {
         let mut args = values();
         if pass_cache {
+            if p.align
+                && !p.app
+                && args.len() == 1
+                && ret == Ty::int(IntTy::Usize)
+                && crate::measure::reusable(p, found)
+            {
+                return Ok(format!(
+                    "{}({},{},textCache)",
+                    p.need("measureText"),
+                    p.name(found),
+                    args[0]
+                ));
+            }
             args.push("textCache".into());
         }
         return Ok(format!("{}({})", p.name(found), args.join(",")));

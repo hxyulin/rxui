@@ -244,6 +244,38 @@ function cachedBytes(s, cache) {
     cache.encoded = encoded;
     return encoded;
 }
+// Keep at most 32 short keys for the duration of a single exported call.
+// A nested host callback gets its own scope. Never retain document strings
+// after a return or a throw.
+let measurements;
+function beginMeasurements() {
+    const outer = measurements;
+    measurements = { rows: new Map(), misses: 0 };
+    return outer;
+}
+function measureText(fn, s, cache) {
+    if (!measurements || s.length < 128 || s.length > 4096 ||
+        (cache.text === s && cache.encoded?.byteOffset)) return fn(s, cache);
+    // Look up each input once even when several functions measure it.
+    // Stop hashing when the caller is streaming distinct strings.
+    if (measurements.misses >= 32) return fn(s, cache);
+    if (cache.key !== s) {
+        const rows = measurements.rows;
+        let row = rows.get(s);
+        if (!row) {
+            ++measurements.misses;
+            if (rows.size === 32) rows.clear();
+            rows.set(s, row = new Map());
+        } else measurements.misses = 0;
+        cache.key = s;
+        cache.row = row;
+    }
+    const row = cache.row;
+    if (row.has(fn)) return row.get(fn);
+    const value = fn(s, cache);
+    row.set(fn, value);
+    return value;
+}
 function cachedSuffix(s, from, cache) {
     const rest = cache.text === s && cache.bytes === s.length && from <= s.length
         ? s.slice(from) : sliceText(s, from);
@@ -573,14 +605,14 @@ function alignBytes(v, width, signed) {
     }
     return [start ? bytes.subarray(0, start) : [], words, end < bytes.length ? bytes.subarray(end) : []];
 }
+function chunkTail(v, n) {
+    const end = v.length - v.length % n;
+    return v.subarray ? v.subarray(end) : v.slice(end);
+}
 function chunksExact(v, n) {
     if (!n) fail("chunk size must be non-zero");
     const end = v.length - v.length % n;
-    // Fixed-size groups of four words are common in unrolled reductions.
-    // A small array lets the engine scalar-replace each indexed read.
-    const part = n === 4 && v instanceof Uint32Array
-        ? a => [v[a], v[a + 1], v[a + 2], v[a + 3]]
-        : a => v.subarray ? v.subarray(a, a + n) : v.slice(a, a + n);
+    const part = a => v.subarray ? v.subarray(a, a + n) : v.slice(a, a + n);
     let i = 0, j = end;
     return {
         n() {

@@ -26,11 +26,15 @@ path="main.rs"
 [dependencies]
 document={package="ropey",version="=1.6.1",default-features=false,features=["simd"]}
 serde_json="1"
+${process.argv.includes("--union") ? 'smallvec={version="1",features=["union"]}' : ""}
 `,
     );
     write(
         "lib.rs",
-        `use document::{Rope,RopeBuilder};
+        `use document::{Rope,RopeBuilder,MAX_BYTES,MIN_BYTES,MAX_CHILDREN,MIN_CHILDREN};
+pub fn dimensions()->Vec<usize>{
+    vec![MAX_BYTES,MIN_BYTES,MAX_CHILDREN,MIN_CHILDREN]
+}
 pub fn create(s:&str)->Rope{Rope::from_str(s)}
 pub fn snapshot(r:&Rope)->Rope{r.clone()}
 pub fn apply(r:&mut Rope, start:usize, end:usize, text:&str, mode:usize){
@@ -116,6 +120,7 @@ pub fn read(r:&Rope)->String{
         "main.rs",
         `use rope_probe::*;
 fn main(){
+    println!("{:?}",dimensions());
     let cases:Vec<(usize,usize,usize,String,usize)>=serde_json::from_reader(std::io::stdin()).unwrap();
     let mut r=create("");
     for (start,end,mode,text,seed) in cases{
@@ -175,11 +180,14 @@ fn main(){
     )
         .trim()
         .split("\n");
+    const dimensions = JSON.parse(output.shift());
     assert.equal(output.length, cases.length);
     const file = join(root, "compiled.mjs");
     compileModule(join(root, "lib.rs"), file, join(root, "Cargo.toml"));
     globalThis.WebAssembly = undefined;
     const js = await import(pathToFileURL(file));
+    assert.deepEqual(js.dimensions(), dimensions, "native tree layout");
+    console.log("Native and JS leaf and child limits", dimensions);
     const r = js.create("");
     let previous = "";
     for (const [i, [start, end, mode, text, at]] of cases.entries()) {

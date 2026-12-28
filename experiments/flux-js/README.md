@@ -746,11 +746,34 @@ For a field of type `module::Type`, Flux looks up the inline module in
 the wrapper's defining file. This distinguishes Ropey's two modules named
 `inner`. Flux checks the representation against the selected parent types
 and constants before exposing it to the wrapper. An unknown operation in
-one of these storage modules fails the build. The adapter
-also supplies the 64-bit tree constants, a vector for the builder stack,
-LF-only indexing and a few import and pattern adjustments. The comparisons
-cover in-memory editing with LF line endings. They do not establish support
-for I/O, debug integrity checks or alternate newline features.
+one of these storage modules fails the build. The adapter still selects
+files and trait implementations and adjusts a few imports and patterns.
+The comparisons cover in-memory editing with LF line endings. I/O,
+debug integrity checks and alternate newline features are outside the pilot.
+
+[Layout inference](src/sidecar/layout.rs) finds groups of public `usize`
+constants re-exported from inline modules in a selected `mod.rs`.
+Flux evaluates the original formulas in a separate 64-bit context before
+checking the storage. Only the resulting capacities enter the JS program.
+The pass supports primitive aliases and records of primitive fields. It
+models the inline and heap representations of SmallVec using Cargo's
+resolved `union` feature. A standalone expansion without Cargo metadata
+uses the default representation. A private `SmallVec<[T; N]>` field with
+a literal capacity and a direct SmallVec import becomes a `Vec<T>`.
+The browser program cannot observe the inline capacity.
+
+| Ropey 1.6.1 configuration | Maximum leaf bytes | Minimum leaf bytes | Maximum children | Minimum children |
+| --- | ---: | ---: | ---: | ---: |
+| Default SmallVec layout | 984 | 462 | 24 | 12 |
+| SmallVec with `union` | 992 | 465 | 24 | 12 |
+
+### Word loops and text measurements
+
+In modules using alignment, [iterator analysis](src/words.rs) follows
+single-use integer slice cursors through moves and reborrows. It reads
+fixed-width groups directly from the backing slice when the loop only
+indexes or measures each group. Bounds checks still apply. A group saved
+for later use keeps the ordinary slice representation.
 
 The [text pass](src/fusion.rs) shares UTF-8 measurements across direct
 calls that take and return borrowed strings. In programs using alignment,
@@ -763,6 +786,14 @@ is ASCII, so prefix and suffix slices can use checked offsets directly.
 Each use checks the actual string. The cache lives for one call chain.
 `char::encode_utf8` writes into the caller's buffer and returns a view of
 the initialized bytes.
+
+For direct modules, [measurement analysis](src/measure.rs) checks specialized
+calls and iterator closures before reusing a result from an aligned
+`fn(&str) -> usize`. Indirect calls, printing and unknown operations disable
+reuse. Each synchronous export gets a fresh cache. It holds up to 32 input
+strings of 128–4,096 UTF-16 units and stops looking up values after 32
+consecutive misses. Returning or throwing releases the cache. Repetition
+in the input can therefore have a large effect on open time.
 
 ### Compiling the Rust lexer
 
@@ -790,6 +821,7 @@ disabled. Check the expanded source to investigate diagnostics.
 ```sh
 node registry.mjs
 node ropey.mjs
+node ropey.mjs --union
 node lexer.mjs
 cargo run --release --locked -- --expand-sidecar /path/to/ropey/src/lib.rs sidecars/ropey.rs
 ```

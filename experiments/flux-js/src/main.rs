@@ -5,6 +5,7 @@ mod flow;
 mod fusion;
 mod js;
 mod link;
+mod measure;
 mod native;
 mod reach;
 mod sidecar;
@@ -13,6 +14,7 @@ mod stdlib;
 mod storage;
 mod types;
 mod unicode;
+mod words;
 
 #[cfg(test)]
 mod survey;
@@ -68,7 +70,7 @@ fn run() -> Result<String, String> {
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
     let source = match args {
         [flag, lib, adapter] if flag == "--expand-sidecar" => {
-            return sidecar::expand(lib.as_ref(), adapter.as_ref());
+            return sidecar::expand(lib.as_ref(), adapter.as_ref(), &graph);
         }
         [flag, paths @ ..] if flag == "--partition" => return native::partition(paths, &graph),
         [flag, path] if flag == "--native" => return native::compile(path.as_ref(), &graph),

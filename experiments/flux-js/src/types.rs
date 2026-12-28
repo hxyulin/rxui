@@ -365,7 +365,7 @@ impl<'a> Program<'a> {
         id.index() >= self.hir.items.core.structs as usize
     }
 
-    fn library(&self, id: StructId) -> Option<&'static str> {
+    pub(crate) fn library(&self, id: StructId) -> Option<&'static str> {
         *self
             .state
             .borrow_mut()
@@ -766,8 +766,7 @@ impl<'a> Program<'a> {
         })
     }
 
-    /// A closure over the captured values.
-    pub fn closure(&self, ty: Ty, captures: &[String]) -> Res {
+    pub fn closure_instance(&self, ty: Ty) -> Res<Instance> {
         let TyKind::Closure(_, args) = ty.kind() else {
             return Err("expected a closure".into());
         };
@@ -787,10 +786,15 @@ impl<'a> Program<'a> {
             .find(|(id, _)| flux_ty::fn_trait_kind(&self.hir.items, *id) == Some(kind))
             .and_then(|(_, t)| self.member(&t.functions, method))
             .ok_or_else(|| format!("missing library trait {path}"))?;
-        let name = self.name(Instance {
+        Ok(Instance {
             function,
             args: Ty::list(&[ty]),
-        });
+        })
+    }
+
+    /// A closure over the captured values.
+    pub fn closure(&self, ty: Ty, captures: &[String]) -> Res {
+        let name = self.name(self.closure_instance(ty)?);
         Ok(if captures.is_empty() {
             name
         } else {

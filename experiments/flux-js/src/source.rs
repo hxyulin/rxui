@@ -82,7 +82,7 @@ fn attribute(a: Attr<'_>) -> Result<Option<Meta>, String> {
         .map(Some)
         .map_err(|e| format!("invalid attribute {raw}: {e}"))
 }
-fn cfg(meta: &Meta, strict: bool, features: Option<&[String]>) -> Result<bool, String> {
+pub(crate) fn cfg(meta: &Meta, strict: bool, features: Option<&[String]>) -> Result<bool, String> {
     let Meta::List(list) = meta else {
         return Err("expected cfg(predicate)".into());
     };
@@ -287,7 +287,7 @@ impl Sources {
         }
         let sidecar = self.linker.graph.sidecars.get(&path).cloned();
         let input = if let Some(adapter) = &sidecar {
-            crate::sidecar::expand(&path, adapter)?
+            crate::sidecar::expand(&path, adapter, &self.linker.graph)?
         } else {
             fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
         };

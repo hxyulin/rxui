@@ -72,6 +72,7 @@ pub struct Emitter<'a, 'p> {
     /// Single uses of a temporary in the block that sets it.
     moves: HashSet<Local>,
     fused: HashMap<BasicBlock, crate::fusion::Step>,
+    groups: HashMap<Local, usize>,
     cells: HashSet<usize>,
     aliases: RefCell<HashMap<Local, String>>,
     /// The number of edges into each reachable block.
@@ -119,6 +120,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
             p,
             moves,
             fused: HashMap::new(),
+            groups: HashMap::new(),
             aliases: RefCell::default(),
             body,
             used: RefCell::default(),
@@ -139,6 +141,11 @@ impl<'a, 'p> Emitter<'a, 'p> {
             }
         }
         emitter.fused = crate::fusion::text(p, &emitter.body, &once, &emitter.edges);
+        for step in emitter.fused.values() {
+            if let crate::fusion::Step::NextGroup(width, local) = *step {
+                emitter.groups.insert(local, width);
+            }
+        }
         Ok(emitter)
     }
 
@@ -263,7 +270,13 @@ impl<'a, 'p> Emitter<'a, 'p> {
                     let Kind::List(item) = kind else {
                         return unsupported();
                     };
-                    loc = Loc::Prop(loc.read(), format!("[{}]", self.local(i)?.0.read()));
+                    let key = self.local(i)?.0.read();
+                    loc = if let Some(width) = self.groups.get(&place.local) {
+                        let list = loc.read();
+                        Loc::Prop(format!("{list}.v"), format!("[{list}.i-{width}+{key}]"))
+                    } else {
+                        Loc::Prop(loc.read(), format!("[{key}]"))
+                    };
                     ty = item;
                     through = false;
                 }
@@ -388,6 +401,9 @@ impl<'a, 'p> Emitter<'a, 'p> {
         match rhs {
             Rvalue::Use(x) => Ok(self.operand(x)?.0),
             Rvalue::Len { place, .. } => {
+                if let Some(width) = self.groups.get(&place.local) {
+                    return Ok(width.to_string());
+                }
                 let (loc, list, _) = self.place(place)?;
                 match p.kind(list) {
                     Kind::List(_) => Ok(format!("{}.length", loc.read())),
@@ -729,6 +745,19 @@ impl<'a, 'p> Emitter<'a, 'p> {
             };
             Ok(integer(bits, int))
         };
+        // An Option has exactly two valid tags. The synthetic default
+        // is unreachable, so a loop can branch straight to its exit.
+        if self.p.align
+            && let Some(id) = variants
+            && !p.is_program_type(id)
+            && p.library(id) == Some("Option")
+            && let [(0, none), (1, some)] = targets
+        {
+            write!(js, "if(!{discr}){{").unwrap();
+            self.goto(js, *none, depth + 1)?;
+            js.push_str("}\n");
+            return self.goto(js, *some, depth + 1);
+        }
         if let [(bits, target)] = targets {
             match (ty == Ty::BOOL, bits) {
                 (true, 0) => write!(js, "if(!{discr}){{"),
@@ -841,7 +870,14 @@ impl<'a, 'p> Emitter<'a, 'p> {
         {
             js.push_str("const textCache={};\n");
         }
-        flow::emit(js, &chunks, start);
+        if exported && self.p.align && !self.p.app {
+            self.p.need("beginMeasurements");
+            js.push_str("const outer=beginMeasurements();try{\n");
+            flow::emit(js, &chunks, start);
+            js.push_str("}finally{measurements=outer}\n");
+        } else {
+            flow::emit(js, &chunks, start);
+        }
         js.push_str("}\n");
         Ok(())
     }

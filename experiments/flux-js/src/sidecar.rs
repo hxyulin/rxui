@@ -1,5 +1,6 @@
 //! Assemble a safe Rust module from reviewed upstream items and local
 //! replacements. The ordinary Flux syntax and type checks run afterwards.
+mod layout;
 use crate::types::Res;
 use std::{
     collections::BTreeMap,
@@ -264,6 +265,11 @@ fn select_file(
     let mut out = Vec::new();
     let mut traits = vec![false; selection.names.len()];
     let mut records = 0;
+    let import: Item = syn::parse_quote!(
+        use smallvec::SmallVec;
+    );
+    let smallvec = items.contains(&import);
+    let mut inline_stack = false;
     for item in items {
         let mut copy = item.clone();
         match &mut copy {
@@ -271,6 +277,19 @@ fn select_file(
             Item::Struct(s) => {
                 records += 1;
                 adapt_struct(s, &directive.attrs)?;
+                if smallvec {
+                    for field in &mut s.fields {
+                        if matches!(field.vis, syn::Visibility::Inherited)
+                            && let Some(Type::Array(array)) =
+                                crate::storage::wrapped(&field.ty, "SmallVec")
+                            && matches!(&array.len,syn::Expr::Lit(l) if matches!(l.lit,syn::Lit::Int(_)))
+                        {
+                            let elem = &array.elem;
+                            field.ty = syn::parse_quote!(Vec<#elem>);
+                            inline_stack = true;
+                        }
+                    }
+                }
             }
             Item::Enum(e) => e.attrs.extend(
                 directive
@@ -302,6 +321,13 @@ fn select_file(
             _ => return Err("unsupported top-level item in flux_file".into()),
         }
         out.push(copy);
+    }
+    if inline_stack {
+        // Use the same resizable sequence for direct constructors. A
+        // SmallVec-only operation must still fail during type checking.
+        out.push(syn::parse_quote!(
+            use std::vec::Vec as SmallVec;
+        ));
     }
     if records != 1
         && directive
@@ -496,7 +522,19 @@ fn private_storage(
     Ok(())
 }
 
-pub fn expand(lib: &Path, adapter: &Path) -> Res {
+pub fn expand(lib: &Path, adapter: &Path, graph: &crate::link::Graph) -> Res {
+    let key = lib.to_str().ok_or("invalid package path")?;
+    let features = graph
+        .features
+        .get(key)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let union = graph
+        .edges
+        .get(key)
+        .and_then(|edges| edges.get("smallvec"))
+        .and_then(|dep| graph.features.get(dep))
+        .is_some_and(|flags| flags.iter().any(|f| f == "union"));
     let root = lib.parent().ok_or("missing package source directory")?;
     let mut output = read(adapter)?;
     let mut sources = Sources::default();
@@ -571,6 +609,7 @@ pub fn expand(lib: &Path, adapter: &Path) -> Res {
         }
         output.items.push(item);
     }
+    layout::infer(&sources, &mut output.items, features, union)?;
     private_storage(&sources, &wrappers, &mut output.items)?;
     Ok(prettyplease::unparse(&output))
 }
@@ -607,7 +646,7 @@ mod tests {
             flux_methods!("lib.rs",Buffer,read);
         "#;
         fs::write(&adapter, desc).unwrap();
-        let text = expand(&lib, &adapter).unwrap();
+        let text = expand(&lib, &adapter, &Default::default()).unwrap();
         assert_eq!(text.matches("fn read(").count(), 1);
         assert_eq!(text.matches("Read for").count(), 2);
         assert!(text.contains("Drop for") && text.contains("fn second("));
@@ -627,7 +666,11 @@ mod tests {
             (format!("{src} generate!();"), "unsupported top-level"),
         ] {
             fs::write(&lib, edited).unwrap();
-            assert!(expand(&lib, &adapter).unwrap_err().contains(reason));
+            assert!(
+                expand(&lib, &adapter, &Default::default())
+                    .unwrap_err()
+                    .contains(reason)
+            );
         }
         fs::remove_dir_all(root).unwrap();
     }
@@ -710,7 +753,7 @@ mod tests {
         )
         .unwrap();
         fs::write(&lib, src).unwrap();
-        let generated = expand(&lib, &adapter).unwrap();
+        let generated = expand(&lib, &adapter, &Default::default()).unwrap();
         assert!(generated.contains("slots: Vec<u32>"));
         assert!(!generated.contains("unsafe"));
         assert!(generated.contains("let (x, y)"));
@@ -725,7 +768,7 @@ mod tests {
             ("fn push", "fn push(){} fn push", "ambiguous"),
         ] {
             fs::write(&lib, src.replace(old, new)).unwrap();
-            let error = expand(&lib, &adapter).unwrap_err();
+            let error = expand(&lib, &adapter, &Default::default()).unwrap_err();
             assert!(error.contains(reason), "{error}");
         }
         fs::remove_dir_all(root).unwrap();

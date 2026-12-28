@@ -7,6 +7,10 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone, Copy)]
 pub enum Step {
     Forward,
+    WordCursor,
+    NextWord,
+    NextGroup(usize, Local),
+    Tail(usize),
     FirstChar,
     RemainingBytes,
     FirstByte,
@@ -35,6 +39,10 @@ impl Step {
                 args[1].0
             ),
             Self::RemainingBytes => format!("{s}.remainingBytes()"),
+            Self::WordCursor => format!("({{v:{s},i:0}})"),
+            Self::NextWord => format!("({s}.i<{s}.v.length?{s}.v[{s}.i++]:null)"),
+            Self::NextGroup(n, _) => format!("({s}.i+{n}<={s}.v.length?({s}.i+={n},{s}):null)"),
+            Self::Tail(n) => format!("{}({s},{n})", p.need("chunkTail")),
             Self::Forward => s.clone(),
             Self::FirstChar => format!("({s}.codePointAt(0)??null)"),
             Self::FirstByte => format!("{}({s})", p.need("firstByte")),
@@ -97,7 +105,10 @@ fn consumer(
         return None;
     }
     let method = stdlib::path(p, *func);
-    if method == "str::len" && first == dest && data.statements.is_empty() {
+    if matches!(method.as_str(), "str::len" | "IntoIterator::into_iter")
+        && first == dest
+        && data.statements.is_empty()
+    {
         return Some((*next, method));
     }
     let mut forwarded = false;
@@ -124,6 +135,7 @@ fn consumer(
                     | "Iterator::all"
                     | "ExactSizeIterator::len"
                     | "str::len"
+                    | "ChunksExact::remainder"
             ) =>
             {
                 place
@@ -177,6 +189,63 @@ pub fn text(
             continue;
         }
         let method = p.hir.items.functions[func].name.as_str();
+        // Index non-escaping word groups directly in the source slice.
+        if p.align
+            && matches!(method, "iter" | "chunks_exact" | "into_iter")
+            && let Some(Operand::Copy(src) | Operand::Move(src)) = args.first()
+            && let crate::types::Kind::Ref(flux_ty::Mutability::Not, t) =
+                p.kind(p.normalize(body.place_ty(src, p.sigs)))
+            && let flux_ty::TyKind::Slice(elem) = t.kind()
+            && let Some(int) = elem.as_int()
+        {
+            let path = stdlib::path(p, func);
+            let width = match (path.as_str(), args.as_slice()) {
+                ("slice::iter" | "IntoIterator::into_iter", [_]) => 0,
+                (
+                    "slice::chunks_exact",
+                    [
+                        _,
+                        Operand::Const(Constant::Int {
+                            bits: n @ 1..=4_294_967_295,
+                            ..
+                        }),
+                    ],
+                ) if crate::types::width(int) >= 16 => *n as usize,
+                _ => continue,
+            };
+            let cursor = if path == "IntoIterator::into_iter" {
+                dest
+            } else if let Some((end, op)) = next(block) {
+                if width != 0 && op == "ChunksExact::remainder" {
+                    steps.insert(block, Step::Forward);
+                    steps.insert(end, Step::Tail(width));
+                    continue;
+                }
+                if op != "IntoIterator::into_iter" {
+                    continue;
+                }
+                let TerminatorKind::Call { dest, .. } = &body.blocks[end].terminator.kind else {
+                    continue;
+                };
+                dest
+            } else {
+                continue;
+            };
+            if cursor.projection.is_empty()
+                && let Some(step) = crate::words::next(p, body, once, cursor.local)
+            {
+                let op = if width == 0 {
+                    Step::NextWord
+                } else if let Some(group) = crate::words::indexed_group(body, step) {
+                    Step::NextGroup(width, group)
+                } else {
+                    continue;
+                };
+                steps.insert(block, Step::WordCursor);
+                steps.insert(step, op);
+            }
+            continue;
+        }
         // Group byte counts and bounded slices of the same borrowed
         // string. Check the actual string at runtime too, since a local
         // may be assigned again in a loop or reached along another edge.
@@ -313,7 +382,7 @@ pub fn text(
         steps.insert(end, step);
     }
     // Several scalar measurements of one string can share its encoded bytes.
-    // Callees still run each time, including all user code and side effects.
+    // Only calls proven pure by the measurement pass can skip execution.
     let scalar = p.align
         && body.param_count == 1
         && p.normalize(body.locals[Body::RETURN].ty) == flux_ty::Ty::int(flux_ty::IntTy::Usize)
