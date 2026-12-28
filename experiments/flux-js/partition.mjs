@@ -138,7 +138,7 @@ export function sidecarImports(graph, adapters) {
         if (adapter.moduleTree) {
             if (adapter.path) throw new Error("Cannot combine a module tree and a sidecar for " + pkg.name);
             trees.push(root);
-            if (adapter.reference) references[root] = adapter.reference;
+            if (adapter.discoverReference) references[root] = dirname(pkg.manifest_path);
             registry[root] = null;
         } else files[root] = resolve(adapter.path);
     }
@@ -173,7 +173,7 @@ const policies = [
         version,
         features: ["alloc", "default", "std"],
         moduleTree: true,
-        reference: "tests/memchr/naive.rs",
+        discoverReference: true,
     })),
 ];
 
@@ -211,7 +211,7 @@ export function moduleImports(graph) {
                 if (adapter) {
                     imports = adapter.imports ?? [];
                     trees.push(src);
-                    if (adapter.reference) references[src] = adapter.reference;
+                    if (adapter.discoverReference) references[src] = dirname(pkg.manifest_path);
                 } else {
                     registry[src] =
                         `Unsupported version or features for ${pkg.name}@${pkg.version} [${flags.join(", ")}]`;

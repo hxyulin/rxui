@@ -419,7 +419,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(sources.linked_files(), [dep, leaf]);
-        let js = crate::emit_program(&sources.text, &[], Some(&sources), false).unwrap();
+        let js =
+            crate::emit_program(&sources.text, Some(&sources), crate::Target::Module(&[])).unwrap();
         crate::tests::assert_module(&js, "assert.equal(m.check(),42)");
         for s in ["use bad::f;", "fn f(){bad::call();}"] {
             assert_eq!(link(s).err().unwrap(), "bad features");
@@ -449,7 +450,7 @@ mod tests {
         };
         let run = |input: &str, graph: &Graph| {
             let sources = Sources::linked(input, &app, graph, false)?;
-            crate::emit_program(&sources.text, &[], Some(&sources), false)
+            crate::emit_program(&sources.text, Some(&sources), crate::Target::Module(&[]))
         };
         let input = "use dep::legacy as from_dep;pub fn check()->u32{from_dep()}";
         crate::tests::assert_module(&run(input, &graph).unwrap(), "assert.equal(m.check(),3)");
@@ -498,7 +499,8 @@ mod tests {
             sources.location(sources.text.find('+').unwrap()),
             format!("{}:1:{}", app.display(), input.find('+').unwrap() + 1)
         );
-        let js = crate::emit_program(&sources.text, &[], Some(&sources), false).unwrap();
+        let js =
+            crate::emit_program(&sources.text, Some(&sources), crate::Target::Module(&[])).unwrap();
         crate::tests::assert_module(&js, "assert.equal(m.check(),42)");
         assert!(
             Sources::linked("fn check(){a::sibling::value();}", &app, &graph, false)
@@ -576,7 +578,8 @@ impl Extension for Number {
         let selected =
             link("pub fn check()->u32{use renamed::{Number,Extension};Number.available()}")
                 .unwrap();
-        let js = crate::emit_program(&selected.text, &[], Some(&selected), false).unwrap();
+        let js = crate::emit_program(&selected.text, Some(&selected), crate::Target::Module(&[]))
+            .unwrap();
         crate::tests::assert_module(&js, "assert.equal(m.check(),21)");
         assert_eq!(
             link("use renamed::{Number,Extension};fn check(){Number.platform()}")
@@ -585,7 +588,8 @@ impl Extension for Number {
             "incompatible dependency"
         );
         assert!(sources.text.contains("fn value"));
-        let js = crate::emit_program(&sources.text, &[], Some(&sources), false).unwrap();
+        let js =
+            crate::emit_program(&sources.text, Some(&sources), crate::Target::Module(&[])).unwrap();
         crate::tests::assert_module(&js, "assert.equal(m.check(),42)");
         assert_eq!(
             link("fn check(){renamed::unused()}").err().unwrap(),
@@ -601,7 +605,9 @@ impl Extension for Number {
             ),
         ] {
             let sources = link(src).unwrap();
-            let error = crate::emit_program(&sources.text, &[], Some(&sources), false).unwrap_err();
+            let error =
+                crate::emit_program(&sources.text, Some(&sources), crate::Target::Module(&[]))
+                    .unwrap_err();
             assert!(error.contains(expected), "{error}");
         }
         fs::remove_dir_all(root).unwrap();

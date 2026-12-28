@@ -568,6 +568,18 @@ cargo test --locked
 node --test reactive.test.mjs view.test.mjs
 ```
 
+Use `--bin FILE.rs` to compile a standalone program with a top-level
+`fn main()` returning `()`. Run the emitted module with Node. This mode
+selects the checked entry point and follows its calls. It needs no RXUI
+imports or browser runtime. Generic entry points, arguments, other return
+types and native operating system APIs are unsupported.
+
+```sh
+export FLUX_RUN_DIR=/path/to/flux-lang/tests/run
+cargo run --locked -- --bin "$FLUX_RUN_DIR/unicode_properties.rs" > /tmp/properties.mjs
+node /tmp/properties.mjs
+```
+
 Use `--module FILE.rs` for a source tree. This follows local `mod` and
 `#[path]` declarations, selects the same browser configuration as `--app`,
 and skips test modules. It exports public functions at the root. It preserves
@@ -620,14 +632,14 @@ that package and its transitive dependencies. Application references can
 reach every linked package. Module-level imports and non-function items
 remain roots.
 
-A trait method can be removed together with its declaration, default body
-and overrides. The pass pairs a bare trait name with its declaration in
-the same module. It keeps all matching trait members across packages when
-a live reference uses the method name. A declaration outside that group,
-including an implementation through an alias or qualified path, also keeps
-the matching members. This can retain unrelated methods with the same
-name. Implementations of external traits stay live because the compiler
-can insert calls such as operators, conversions and destructors.
+The [trait resolver](src/reach/traits.rs) groups a method's declaration,
+default body and overrides. It follows explicit module paths, grouped
+imports and renamed imports. For example, `<T as api::Read>::read` can
+keep one trait's group while dropping a same-named method on another
+trait. A method call on an inferred receiver, shadowed name or unresolved
+path keeps every possible group. Implementations of external traits stay
+live because the compiler can insert calls to operators, conversions
+and destructors.
 
 An unused function may contain unsupported operations, but the file still
 has to parse and expand. All retained code goes through the usual checks.
@@ -642,6 +654,12 @@ automatic partitioning retain their local import rules. The optional `--imports`
 produced by [importGraph](partition.mjs) before the command flag.
 
 [The driver](src/main.rs) asks Flux to parse, type check and build MIR.
+It passes checked HIR, signatures and MIR to `emit_checked`. A future
+JavaScript backend in Flux could accept these inputs and a set of entry
+points. The web target still needs a 32-bit layout for constant evaluation.
+RXUI would supply its view bindings, DOM runtime and package selection
+policy separately.
+
 [The emitter](src/js.rs) specializes internal generic functions for the types
 used by the program. It compiles closures with captures, function pointers,
 selected trait methods, enum matches and the `?` operator. Use concrete
@@ -652,6 +670,29 @@ can be used internally but cannot be exported directly.
 early exit, collecting into strings, options and results, and formatting with
 width, precision, radix, derived `Debug` and custom `Display`. They run the same
 inputs through Rust and JavaScript.
+
+## Read through an immutable slice pointer
+
+[Slice cursors](src/align/pointer.rs) support reads like this one.
+
+```rust
+pub fn read(bytes: &[u8], index: usize) -> u8 {
+    assert!(index < bytes.len());
+    unsafe { *bytes.as_ptr().add(index) }
+}
+```
+
+The compiler traces a shared slice back to a borrowed input. This includes
+subslice views and bytes borrowed from a string. A cursor can be copied or
+advanced in a loop. JavaScript stores the slice, its original length and
+the element index in locals. Addition permits the one-past-end position.
+A read there throws a bounds error. The target never materializes a
+machine address.
+
+This supports scalar elements with a known width. Mutable storage, casts,
+pointer arguments or returns, writes, constant evaluation and pointers that
+escape the function are outside this subset. Native Rust still requires
+the caller to uphold every safety condition of the original operation.
 
 ## Read aligned integer slices
 
@@ -666,7 +707,7 @@ The byte allocation starts at offset zero. Subslice offsets determine the
 prefix, aligned words and trailing bytes. The runtime reads little-endian
 words through typed arrays or a scalar `DataView` fallback. This models a
 virtual alignment boundary. It cannot reproduce the address of a native
-allocation. Mutable alignment, pointers and types with invalid bit patterns
+allocation. Mutable alignment and types with invalid bit patterns
 are unsupported. `chunks_exact` supports iteration from both ends, `len`
 and `remainder`.
 
@@ -871,15 +912,27 @@ pairs. Sorted, disjoint inclusive ranges use gaps, widths and payloads.
 The [runtime](src/helpers.js) reconstructs the original arrays, including
 gaps in the character space.
 
-`memchr` 2.8.3 and 2.8.4 with the default std features use the scalar
-reference functions distributed in the crate's `src/tests/memchr/naive.rs`.
-Its production paths require raw pointers. The explicit `reference`
-setting selects this file relative to the library root. Flux never
-searches test code for alternatives. It checks each function against an
-unconditional public re-export of the form `pub use crate::module::{name};`
-and the original signature. Only the six single-shot forward and reverse
-searches are available. The lexer needs just `memchr`. There are no
-handwritten Rust sidecar files in the automatic dependency graph.
+`memchr` 2.8.3 and 2.8.4 with the default std features opt into
+[reference discovery](src/sidecar/automatic/reference.rs). The compiler
+follows the crate's declared unit-test modules to find a unique helper
+for the public re-exports. It checks signatures and compares the helper
+bodies to the scalar Rust expressions in the public API documentation.
+Renaming arguments or the closure parameter is allowed. Changing the
+predicate or search direction fails the comparison. Matching requires
+a closed comparison expression over a scalar slice using `position`,
+`rposition`, `any` or `all`. Missing evidence or duplicate matches stop
+the build.
+
+This selects the six single-shot byte searches shipped in the crate's
+reference module. The production implementation passes pointers across
+functions and uses platform-specific loads. The lexer needs only
+`memchr`. There are no handwritten Rust sidecar files in the automatic
+dependency graph.
+
+Flux's own `char` predicates for alphabetic, alphanumeric, numeric, lowercase
+and uppercase characters use the tables from its embedded core library.
+The compiler emits only the tables those calls need. This keeps the
+results consistent with `char::UNICODE_VERSION` across JavaScript engines.
 
 ### Checking dependency updates
 
@@ -987,15 +1040,15 @@ cargo test --release --locked emitted_files_print_what_rustc_builds_print -- --i
 ```
 
 At `fd043b23`, the previous emitter handled 220 of 2,947 isolated functions
-and 2 of 1,367 complete files. The current emitter handles **594 isolated
+and 2 of 1,367 complete files. The current emitter handles **595 isolated
 functions and 396 complete files**. The isolated count excludes `main`.
 Extracting a function can remove required declarations. Flux reported
 diagnostics for 1,521 of the isolated inputs.
 
-Of the 396 complete files, 394 built with rustc. All 394 matched JavaScript
-on standard output and whether the process succeeded. The two other files,
-`str_ascii_owned.rs` and `unicode_properties.rs`, count only toward emission.
+All 396 emitted programs matched rustc on standard output and whether
+the process succeeded. The survey uses `--bin` semantics for complete
+files. It does not rewrite `main` or rely on its position in the file.
 The test does not compare stderr or require identical error messages.
-The largest file exclusions were unsafe code (410) and custom destructors
+The largest file exclusions were unsafe code (408) and custom destructors
 (111). These tests measure coverage of compiler fixtures. Application
 coverage depends on which language and library features the application uses.

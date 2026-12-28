@@ -157,7 +157,23 @@ pub fn call(
         }
         return Ok(format!("{}({})", p.name(found), args.join(",")));
     }
-    library(p, &path(p, function), generics, args, ret).map_err(|e| {
+    // JavaScript property escapes follow the engine's Unicode version.
+    // Compile these predicates and their immutable tables from Flux core
+    // so they agree with char::UNICODE_VERSION in this program.
+    let name = path(p, function);
+    if matches!(
+        name.as_str(),
+        "char::is_alphabetic"
+            | "char::is_alphanumeric"
+            | "char::is_numeric"
+            | "char::is_uppercase"
+            | "char::is_lowercase"
+            | "core::char_properties::has_property"
+            | "core::char_properties::has_case_property"
+    ) {
+        return Ok(format!("{}({})", p.name(found), values().join(",")));
+    }
+    library(p, &name, generics, args, ret).map_err(|e| {
         if e.is_empty() {
             unsupported(p, function, generics)
         } else {
@@ -336,11 +352,6 @@ fn char_method(p: &Program, method: &str, x: &[&str]) -> Res {
         ("is_ascii_punctuation", [c]) => test("[!-\\/:-@[-`{-~]", c),
         ("is_ascii_whitespace", [c]) => format!("({c}===32||({c}-9>>>0)<5&&{c}!==11)"),
         ("is_whitespace", [c]) => test("\\p{White_Space}", c),
-        ("is_alphabetic", [c]) => test("\\p{Alphabetic}", c),
-        ("is_numeric", [c]) => test("\\p{N}", c),
-        ("is_alphanumeric", [c]) => test("[\\p{Alphabetic}\\p{N}]", c),
-        ("is_uppercase", [c]) => test("\\p{Uppercase}", c),
-        ("is_lowercase", [c]) => test("\\p{Lowercase}", c),
         ("is_control", [c]) => test("\\p{Cc}", c),
         ("to_ascii_lowercase", [c]) => format!("({c}>=65&&{c}<=90?{c}+32:{c})"),
         ("to_ascii_uppercase", [c]) => format!("({c}>=97&&{c}<=122?{c}-32:{c})"),

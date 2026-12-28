@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { dirname } from "node:path";
 import test from "node:test";
 import { dependencies, importGraph, moduleImports, sidecarImports, ropey } from "./partition.mjs";
 
@@ -152,8 +153,8 @@ test("automatic lexer dependencies select shipped Cargo sources with no sidecar 
     for (const [name, version, features, reference] of [
         ["unicode-ident", "1.0.27", []],
         ["unicode-properties", "0.1.5", ["emoji"]],
-        ["memchr", "2.8.3", ["std", "default", "alloc"], "tests/memchr/naive.rs"],
-        ["memchr", "2.8.4", ["std", "default", "alloc"], "tests/memchr/naive.rs"],
+        ["memchr", "2.8.3", ["std", "default", "alloc"], true],
+        ["memchr", "2.8.4", ["std", "default", "alloc"], true],
     ]) {
         Object.assign(pkg, { name, version });
         node.features = features;
@@ -161,7 +162,15 @@ test("automatic lexer dependencies select shipped Cargo sources with no sidecar 
         const option = key => JSON.parse(args[args.indexOf(key) + 1]);
         assert.deepEqual(option("--sidecars"), {});
         assert.deepEqual(option("--module-trees"), [path]);
-        assert.deepEqual(option("--references"), reference ? { [path]: reference } : {});
+        assert.deepEqual(option("--references"), reference ? { [path]: dirname(pkg.manifest_path) } : {});
+        if (reference) {
+            node.features = [];
+            const denied = moduleImports(g);
+            const value = key => JSON.parse(denied[denied.indexOf(key) + 1]);
+            assert.deepEqual(value("--module-trees"), []);
+            assert.deepEqual(value("--references"), {});
+            assert.match(value("--registry")[path], /Unsupported version or features/);
+        }
     }
 });
 

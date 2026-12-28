@@ -110,13 +110,14 @@ fn run() -> Result<String, String> {
         [flag, paths @ ..] if flag == "--partition" => return native::partition(paths, &graph),
         [flag, path] if flag == "--native" => return native::compile(path.as_ref(), &graph),
         [flag, root] if flag == "--candidates" => return native::candidates(root.as_ref(), &graph),
+        [flag, path] if flag == "--bin" => return binary(&read(path)?),
         [flag, path] if flag == "--module" => {
             let input = read(path)?;
             if graph.edges.is_empty() {
                 return module(&input, path.as_ref());
             }
             let sources = source::Sources::linked(&input, path.as_ref(), &graph, false)?;
-            return emit_program(&sources.text, &[], Some(&sources), false);
+            return emit_program(&sources.text, Some(&sources), Target::Module(&[]));
         }
         [flag, path, view, constructor] if flag == "--app" => {
             let path = std::path::Path::new(path);
@@ -138,7 +139,7 @@ fn run() -> Result<String, String> {
         [path] => read(path)?,
         _ => {
             return Err(
-                "expected FILE.rs, --expand-sidecar LIB.rs ADAPTER.rs, --module FILE.rs, --native FILE.rs, --candidates DIR, --partition LIB.rs..., --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
+                "expected FILE.rs, --bin FILE.rs, --expand-sidecar LIB.rs ADAPTER.rs, --module FILE.rs, --native FILE.rs, --candidates DIR, --partition LIB.rs..., --app VIEW.rs TYPE CONSTRUCTOR, --view MODEL.rs BINDINGS, --form VIEW.rs or --counter".into(),
             );
         }
     };
@@ -180,9 +181,8 @@ fn app_in(
     .unwrap();
     emit_program(
         &program,
-        &[["init".into(), "rx_init".into()]],
         Some(&sources),
-        false,
+        Target::App(&[["init".into(), "rx_init".into()]]),
     )
     .map_err(|error| {
         format!(
@@ -208,7 +208,7 @@ fn check(errors: &[Diagnostic], sources: Option<&source::Sources>) -> Result<(),
 
 fn module(input: &str, path: &std::path::Path) -> Result<String, String> {
     let sources = source::Sources::module(input, path)?;
-    emit_program(&sources.text, &[], Some(&sources), false)
+    emit_program(&sources.text, Some(&sources), Target::Module(&[]))
 }
 
 fn compile(source: &str) -> Result<String, String> {
@@ -216,17 +216,25 @@ fn compile(source: &str) -> Result<String, String> {
 }
 
 fn emit(source: &str, bindings: &[[String; 2]]) -> Result<String, String> {
-    emit_program(source, bindings, None, false)
+    emit_program(source, None, Target::Module(bindings))
+}
+
+fn binary(source: &str) -> Result<String, String> {
+    emit_program(source, None, Target::Binary)
+}
+
+enum Target<'a> {
+    Binary,
+    Module(&'a [[String; 2]]),
+    App(&'a [[String; 2]]),
+    Native,
 }
 
 fn emit_program(
     source: &str,
-    bindings: &[[String; 2]],
     sources: Option<&source::Sources>,
-    native: bool,
+    target: Target<'_>,
 ) -> Result<String, String> {
-    let mut bridge = native.then(native::Bindings::default);
-    let app = sources.is_some_and(|s| s.view);
     let parsed = flux_syntax::parse_source_file(source);
     if let Some(error) = parsed.errors().first() {
         return Err(format!("{error:?}"));
@@ -253,6 +261,25 @@ fn emit_program(
     check_items(&hir)?;
 
     let mut program = types::Program::new(&hir, &typed.sigs, &mir);
+    if source.contains("unsafe") {
+        align::pointer::check_unsafe(&program, &typed)?;
+    }
+    program.align = aligned;
+    emit_checked(program, target)
+}
+
+// Both standalone programs and the RXUI adapters start with the same
+// checked Flux MIR. Select roots here without rewriting Rust visibility.
+fn emit_checked(mut program: types::Program<'_>, target: Target<'_>) -> Result<String, String> {
+    let hir = program.hir;
+    let mir = program.mir;
+    let mut bridge = matches!(target, Target::Native).then(native::Bindings::default);
+    let app = matches!(target, Target::App(_));
+    let binary = matches!(target, Target::Binary);
+    let bindings = match target {
+        Target::Module(bindings) | Target::App(bindings) => bindings,
+        _ => &[],
+    };
     program.app = app;
     let top = |id: FunctionId| {
         let module = &hir.items.modules[hir.items.functions[id].loc.module];
@@ -261,7 +288,6 @@ fn emit_program(
             && module.parent.is_none()
             && module.block.is_none()
     };
-    program.align = aligned;
     let public = |id: FunctionId| matches!(hir.items.functions[id].loc.vis, Visibility::Public);
     let functions: Vec<_> = hir
         .items
@@ -300,12 +326,22 @@ fn emit_program(
 
     let mut js = String::new();
     let mut entries = Vec::new();
+    let mut entry = None;
     // Generic functions are compiled where a call gives them types.
     for id in functions {
         let f = &hir.items.functions[id];
-        let sig = &typed.sigs.fns[id];
+        let sig = &program.sigs.fns[id];
         let generic =
             !f.generics.is_empty() || sig.params.iter().chain([&sig.ret]).any(|t| t.has_params());
+        if binary {
+            if f.name.as_str() == "main" {
+                if generic || !sig.params.is_empty() || sig.ret != flux_ty::Ty::UNIT {
+                    return Err("expected a non-generic fn main() returning ()".into());
+                }
+                entry = Some(program.name(instance(id)));
+            }
+            continue;
+        }
         if !public(id) {
             if !generic {
                 program.name(instance(id));
@@ -336,6 +372,9 @@ fn emit_program(
             writeln!(js, "export{{{symbol} as {name}}};").unwrap();
         }
     }
+    if binary && entry.is_none() {
+        return Err("missing fn main()".into());
+    }
     let render =
         |instance: flux_ty::Instance, symbol: &str, out: &mut String| -> Result<(), String> {
             let f = &hir.items.functions[instance.function];
@@ -353,8 +392,10 @@ fn emit_program(
                     return Ok(());
                 }
             }
-            let exported =
-                instance.args.is_empty() && top(instance.function) && public(instance.function);
+            let exported = !binary
+                && instance.args.is_empty()
+                && top(instance.function)
+                && public(instance.function);
             if let Some(count) = classify::emit(&program, instance) {
                 writeln!(out, "function {symbol}(v1){{return {count}}}").unwrap();
                 return Ok(());
@@ -400,6 +441,9 @@ fn emit_program(
     }
     program.emit_tables(&mut js);
     js.push_str(&stdlib::helpers(&program.helpers()));
+    if let Some(symbol) = entry {
+        writeln!(js, "{symbol}();").unwrap();
+    }
     if app || !bindings.is_empty() {
         if program.maps.get() {
             features.insert("rx_maps");

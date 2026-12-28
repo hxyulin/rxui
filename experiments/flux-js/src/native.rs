@@ -266,7 +266,7 @@ fn plain(p: &Program, ty: Ty) -> Res {
 pub fn compile(path: &std::path::Path, graph: &crate::link::Graph) -> Res {
     let input = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let sources = crate::source::Sources::linked(&input, path, graph, false)?;
-    crate::emit_program(&sources.text, &[], Some(&sources), true)
+    crate::emit_program(&sources.text, Some(&sources), crate::Target::Native)
 }
 
 /// Probe each file as a module root. This tests the same bindings as a build
@@ -344,7 +344,7 @@ fn standalone(
         return Err("no public functions".into());
     }
     let sources = crate::source::Sources::linked(input, path, graph, true)?;
-    let bindings = crate::emit_program(&sources.text, &[], Some(&sources), true)?;
+    let bindings = crate::emit_program(&sources.text, Some(&sources), crate::Target::Native)?;
     Ok((bindings, sources.linked_files().to_vec()))
 }
 

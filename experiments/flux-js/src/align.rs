@@ -1,41 +1,85 @@
 //! Web target word layout and the narrow syntax boundary for unsafe slice operations.
+pub(crate) mod pointer;
+
 use crate::types::Res;
 use flux_syntax::{
     Parse, SyntaxKind,
-    ast::{AstNode, BlockExpr, CallExpr, Expr, Name, PathExpr},
+    ast::{ArrayExpr, AstNode, BlockExpr, CallExpr, Expr, Fn, Name, PathExpr, UnaryOp},
 };
 
-// Keep the original unsafe block for Flux to resolve and type check. Only
-// the built-in slice method receives special handling during emission.
+// Keep the original unsafe blocks for Flux to resolve and type check.
 pub fn check(parsed: &Parse) -> Res<bool> {
     let root = parsed.root();
     let mut remaining = root
         .tokens()
         .filter(|t| t.kind() == SyntaxKind::UNSAFE_KW)
         .count();
-    if remaining == 0 {
-        return Ok(false);
-    }
     let mut aligned = false;
+    if remaining == 0 {
+        return Ok(aligned);
+    }
     for block in root.descendants().filter_map(BlockExpr::cast) {
-        if block.unsafe_token().is_some()
-            && block.stmts().next().is_none()
-            && let Some(Expr::MethodCallExpr(call)) = block.tail_expr()
-            && let Some(name) = call.name_ref()
-            && let Some(args) = call.arg_list()
-        {
-            match (name.text(), args.args().count()) {
-                ("align_to", 0) => aligned = true,
-                ("get_unchecked", 1) => {}
-                _ => continue,
-            }
-            remaining -= 1;
+        if block.unsafe_token().is_none() || block.stmts().next().is_some() {
+            continue;
         }
+        let mut tail = block.tail_expr();
+        while let Some(Expr::ParenExpr(paren)) = tail {
+            tail = paren.expr();
+        }
+        match tail {
+            Some(Expr::MethodCallExpr(call)) => {
+                let Some(name) = call.name_ref() else {
+                    continue;
+                };
+                let Some(args) = call.arg_list() else {
+                    continue;
+                };
+                match (name.text(), args.args().count()) {
+                    ("align_to", 0) => aligned = true,
+                    ("get_unchecked", 1) => {}
+                    ("add", 1) if runtime_block(block) => {}
+                    _ => continue,
+                }
+            }
+            Some(Expr::PrefixExpr(expr))
+                if expr.op_kind() == Some(UnaryOp::Deref) && runtime_block(block) => {}
+            _ => continue,
+        }
+        remaining -= 1;
     }
     if remaining != 0 {
         return Err("unsafe code".into());
     }
     Ok(aligned)
+}
+
+// Constant evaluation cannot use the JavaScript cursor checks.
+fn runtime_block(block: BlockExpr<'_>) -> bool {
+    let offset = block.syntax().raw_range().start();
+    let mut child = block.syntax();
+    while let Some(node) = child.parent() {
+        if let Some(f) = Fn::cast(node) {
+            return f.const_token().is_none()
+                && f.body().is_some_and(|body| body.syntax() == child);
+        }
+        if matches!(
+            node.kind(),
+            SyntaxKind::CONST
+                | SyntaxKind::STATIC
+                | SyntaxKind::CONST_ARG
+                | SyntaxKind::CONST_PARAM
+                | SyntaxKind::ARRAY_TYPE
+                | SyntaxKind::VARIANT
+        ) || BlockExpr::cast(node).is_some_and(|b| b.const_token().is_some())
+            || ArrayExpr::cast(node)
+                .and_then(|a| a.semicolon_token())
+                .is_some_and(|t| t.raw_range().end() <= offset)
+        {
+            return false;
+        }
+        child = node;
+    }
+    false
 }
 
 // Flux evaluates constants for its 64-bit host. The JS target uses 32-bit

@@ -1,5 +1,5 @@
 //! Measure the boundary on a local Flux checkout.
-use crate::compile;
+use crate::{binary, compile};
 use flux_syntax::ast::{AstNode, Item};
 use std::{
     collections::BTreeMap,
@@ -86,7 +86,7 @@ fn survey() {
     let functions = Mutex::new(Counts::default());
     each(&fixtures(), |path| {
         let source = fs::read_to_string(path).unwrap();
-        let result = compile(&source).map(|_| ());
+        let result = binary(&source).map(|_| ());
         {
             let mut files = files.lock().unwrap();
             if result.is_ok() {
@@ -126,8 +126,7 @@ fn emitted_files_print_what_rustc_builds_print() {
     let different = Mutex::new(Vec::new());
     each(&fixtures(), |path| {
         let source = fs::read_to_string(path).unwrap();
-        let source = source.replacen("\nfn main()", "\npub fn main()", 1);
-        let Ok(module) = compile(&source) else { return };
+        let Ok(module) = binary(&source) else { return };
         let name = path.file_stem().unwrap().to_str().unwrap();
         let native = temp.join(name);
         let built = Command::new("rustc")
@@ -137,18 +136,17 @@ fn emitted_files_print_what_rustc_builds_print() {
             .args([&native, path])
             .output()
             .expect("rustc");
-        if !built.status.success() || !module.contains(" as main}") {
-            skipped.lock().unwrap().push(name.to_owned());
+        if !built.status.success() {
+            skipped.lock().unwrap().push(format!(
+                "{name}: {}",
+                String::from_utf8_lossy(&built.stderr)
+            ));
             return;
         }
         let expected = Command::new(&native).output().unwrap();
         let script = temp.join(format!("{name}.mjs"));
         fs::write(&script, module).unwrap();
-        let run = format!("(await import('{}')).main()", script.display());
-        let actual = Command::new("node")
-            .args(["--input-type=module", "-e", &run])
-            .output()
-            .expect("node");
+        let actual = Command::new("node").arg(&script).output().expect("node");
         let same = |a: &Output, b: &Output| {
             a.stdout == b.stdout && a.status.success() == b.status.success()
         };
@@ -170,8 +168,15 @@ fn emitted_files_print_what_rustc_builds_print() {
         }
     });
     fs::remove_dir_all(&temp).unwrap();
-    println!("{} files agree", agreed.into_inner());
-    println!("not built by rustc: {:?}", skipped.into_inner().unwrap());
+    let agreed = agreed.into_inner();
+    println!("{agreed} files agree");
+    assert!(agreed > 0, "no runnable fixtures");
+    let skipped = skipped.into_inner().unwrap();
+    assert!(
+        skipped.is_empty(),
+        "rustc build failed for {}",
+        skipped.join("\n")
+    );
     let different = different.into_inner().unwrap();
     assert!(different.is_empty(), "{}", different.join("\n\n"));
 }

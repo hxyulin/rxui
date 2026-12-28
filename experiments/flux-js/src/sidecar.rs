@@ -631,9 +631,9 @@ fn configuration<'a>(lib: &Path, graph: &'a crate::link::Graph) -> Res<(&'a [Str
 
 pub fn module_tree(lib: &Path, graph: &crate::link::Graph) -> Res {
     let (features, union) = configuration(lib, graph)?;
-    if let Some(path) = graph.references.get(lib) {
-        return automatic::reference(lib, path)
-            .map_err(|e| format!("{} ({}): {e}", lib.display(), path.display()));
+    if let Some(package) = graph.references.get(lib) {
+        return automatic::reference::discover(lib, package)
+            .map_err(|e| format!("{}: {e}", lib.display()));
     }
     automatic::expand(lib, features, union).map_err(|e| format!("{}: {e}", lib.display()))
 }

@@ -484,6 +484,14 @@ function at(v, i) {
     if (i >= v.length) bounds(`index out of bounds: the len is ${v.length} but the index is ${i}`);
     return v[i];
 }
+function sliceOffset(len, i, n, limit) {
+    if (!Number.isInteger(n) || n < 0 || n > limit || n > len - i) bounds("slice pointer add out of bounds");
+    return i + n;
+}
+function sliceRead(v, i, len) {
+    if (i >= len) bounds("slice pointer read out of bounds");
+    return at(v, i);
+}
 function cellAt(v, i) {
     at(v, i);
     return cell(v, i);

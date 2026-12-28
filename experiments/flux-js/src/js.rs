@@ -1,5 +1,6 @@
 //! Emit the JavaScript for one function from its MIR.
 use crate::{
+    align::pointer,
     flow::{self, Chunk, Jump},
     stdlib,
     types::{Kind, Program, Res, convert, integer, property, wide},
@@ -69,6 +70,8 @@ pub struct Emitter<'a, 'p> {
     p: &'a Program<'p>,
     body: Body,
     used: RefCell<BTreeSet<usize>>,
+    pointer_locals: RefCell<BTreeSet<usize>>,
+    pointer_sources: pointer::Sources,
     /// Single uses of a temporary in the block that sets it.
     moves: HashSet<Local>,
     fused: HashMap<BasicBlock, crate::fusion::Step>,
@@ -122,6 +125,8 @@ impl<'a, 'p> Emitter<'a, 'p> {
             fused: HashMap::new(),
             groups: HashMap::new(),
             aliases: RefCell::default(),
+            pointer_sources: pointer::Sources::new(p, &body),
+            pointer_locals: RefCell::default(),
             body,
             used: RefCell::default(),
             edges: HashMap::new(),
@@ -191,6 +196,71 @@ impl<'a, 'p> Emitter<'a, 'p> {
         } else {
             Ok((Loc::Var(name), ty))
         }
+    }
+
+    /// A cursor slot is only exposed to the dedicated pointer operations.
+    fn pointer_local(&self, local: Local, item: Ty) -> Res<usize> {
+        let ty = self.p.normalize(self.body.locals[local].ty);
+        if local == Body::RETURN || self.body.is_param(local) || pointer::element(ty) != Some(item)
+        {
+            return Err(pointer::UNSUPPORTED.into());
+        }
+        let i = local.index();
+        self.pointer_locals.borrow_mut().insert(i);
+        Ok(i)
+    }
+
+    fn pointer_operand(&self, operand: &Operand, item: Ty) -> Res<usize> {
+        if let Operand::Copy(place) | Operand::Move(place) = operand
+            && place.projection.is_empty()
+        {
+            return self.pointer_local(place.local, item);
+        }
+        Err(pointer::UNSUPPORTED.into())
+    }
+
+    fn pointer_call(
+        &self,
+        js: &mut String,
+        function: flux_hir::FunctionId,
+        args: &[Operand],
+        dest: &Place,
+        item: Ty,
+    ) -> Res<()> {
+        let p = self.p;
+        if !dest.projection.is_empty() {
+            return Err(pointer::UNSUPPORTED.into());
+        }
+        let to = self.pointer_local(dest.local, item)?;
+        match args {
+            [slice]
+                if self
+                    .pointer_sources
+                    .is_base(p, &self.body, function, slice, item) =>
+            {
+                let (value, _) = self.operand(slice)?;
+                writeln!(js, "v{to}={value};v{to}l=v{to}.length;v{to}i=0;").unwrap();
+            }
+            [base, offset]
+                if pointer::is_add(
+                    p,
+                    function,
+                    p.normalize(self.body.operand_ty(offset, p.sigs)),
+                ) =>
+            {
+                let base = self.pointer_operand(base, item)?;
+                let (offset, _) = self.operand(offset)?;
+                let limit = i32::MAX as u32 / pointer::width(item);
+                let add = p.need("sliceOffset");
+                writeln!(
+                    js,
+                    "v{to}i={add}(v{base}l,v{base}i,{offset},{limit});v{to}=v{base};v{to}l=v{base}l;"
+                )
+                .unwrap();
+            }
+            _ => return Err(pointer::UNSUPPORTED.into()),
+        }
+        Ok(())
     }
 
     /// The place, its type, and whether it is an object behind `&mut`,
@@ -329,6 +399,13 @@ impl<'a, 'p> Emitter<'a, 'p> {
         let p = self.p;
         match value {
             Operand::Copy(place) | Operand::Move(place) => {
+                if matches!(&*place.projection, [ProjectionElem::Deref])
+                    && let Some(item) =
+                        pointer::element(p.normalize(self.body.locals[place.local].ty))
+                {
+                    let i = self.pointer_local(place.local, item)?;
+                    return Ok((format!("{}(v{i},v{i}i,v{i}l)", p.need("sliceRead")), item));
+                }
                 let (loc, ty, _) = self.place(place)?;
                 if ty == Ty::UNIT {
                     return Ok(("undefined".into(), ty));
@@ -569,6 +646,18 @@ impl<'a, 'p> Emitter<'a, 'p> {
         }
         if let StatementKind::Assign(dest, rhs) = &statement.kind {
             let ty = self.p.normalize(self.body.place_ty(dest, self.p.sigs));
+            if let Some(item) = pointer::element(ty) {
+                if !dest.projection.is_empty() {
+                    return Err(pointer::UNSUPPORTED.into());
+                }
+                let Rvalue::Use(from) = rhs else {
+                    return Err(pointer::UNSUPPORTED.into());
+                };
+                let from = self.pointer_operand(from, item)?;
+                let to = self.pointer_local(dest.local, item)?;
+                writeln!(js, "v{to}=v{from};v{to}l=v{from}l;v{to}i=v{from}i;").unwrap();
+                return Ok(());
+            }
             let value = self.expression(rhs, ty)?;
             // The destination has exactly one read in this block. Forward a
             // plain variable only after its final assignment here. Never delay
@@ -677,16 +766,20 @@ impl<'a, 'p> Emitter<'a, 'p> {
                     target,
                     generic_args,
                 } => {
-                    let args = self.operands(args)?;
                     let ret = self.p.normalize(self.body.place_ty(dest, self.p.sigs));
-                    let call = match self.fused.get(&block) {
-                        Some(crate::fusion::Step::PassCache) => {
-                            stdlib::call(self.p, *func, generic_args, &args, ret, true)?
-                        }
-                        Some(step) => step.emit(self.p, &args),
-                        None => stdlib::call(self.p, *func, generic_args, &args, ret, false)?,
-                    };
-                    self.call(js, call, dest, target.is_none())?;
+                    if let Some(item) = pointer::element(ret) {
+                        self.pointer_call(js, *func, args, dest, item)?;
+                    } else {
+                        let args = self.operands(args)?;
+                        let call = match self.fused.get(&block) {
+                            Some(crate::fusion::Step::PassCache) => {
+                                stdlib::call(self.p, *func, generic_args, &args, ret, true)?
+                            }
+                            Some(step) => step.emit(self.p, &args),
+                            None => stdlib::call(self.p, *func, generic_args, &args, ret, false)?,
+                        };
+                        self.call(js, call, dest, target.is_none())?;
+                    }
                     let Some(target) = target else { return Ok(()) };
                     *target
                 }
@@ -852,6 +945,12 @@ impl<'a, 'p> Emitter<'a, 'p> {
                     format!("v{i}")
                 }
             })
+            .chain(
+                self.pointer_locals
+                    .borrow()
+                    .iter()
+                    .map(|i| format!("v{i},v{i}l,v{i}i")),
+            )
             .collect();
         if !locals.is_empty() {
             writeln!(js, "let {};", locals.join(",")).unwrap();

@@ -921,7 +921,7 @@ fn native_collections_preserve_shared_snapshots_across_calls() {
     )
     .unwrap();
     assert_js(source, &assertions);
-    let bridge = super::emit_program(source, &[], None, true).unwrap();
+    let bridge = super::emit_program(source, None, crate::Target::Native).unwrap();
     assert!(bridge.contains("pub struct Log(JsValue)"));
     assert!(bridge.contains("fn push(a0: &mut Log,a1: u32)"));
     assert!(bridge.contains("new Map()"));
@@ -1024,7 +1024,7 @@ fn unsupported_ownership_and_keys_fail_at_compile_time() {
     ] {
         assert!(compile(source).is_ok(), "{source}");
         assert!(
-            super::emit_program(source, &[], None, true).is_err(),
+            super::emit_program(source, None, crate::Target::Native).is_err(),
             "{source}"
         );
     }
@@ -1065,7 +1065,7 @@ fn native_modules_reject_unrepresentable_boundaries() {
         "pub fn names()->Vec<String>{Vec::new()}",
         "pub fn handle()->std::rc::Rc<u32>{std::rc::Rc::new(1)}",
     ] {
-        let error = super::emit_program(source, &[], None, true).unwrap_err();
+        let error = super::emit_program(source, None, crate::Target::Native).unwrap_err();
         assert!(error.contains("unsupported native JS boundary"), "{error}");
     }
 }
@@ -1364,9 +1364,8 @@ fn partition_preserves_optional_small_arrays() {
         pub fn pair() -> Option<[u8; 2]> { Some([18,52]) }
         pub fn byte() -> Option<[u8; 1]> { Some([0]) }
         "#,
-        &[],
         None,
-        true,
+        crate::Target::Native,
     )
     .unwrap();
     let inline = bridge
@@ -1425,7 +1424,7 @@ fn native_words_roundtrip_tags_signed_values_slices_and_wide_bits() {
         }
         pub fn read(bytes:&[u8],words:&[u32])->u32{words[0]+bytes[0] as u32}
         pub fn color(x:Option<[u8;4]>)->Option<[u8;4]>{x}
-    "#,&[],None,true).unwrap();
+    "#,None,crate::Target::Native).unwrap();
     let inline = bridge
         .split_once("inline_js = ")
         .unwrap()
@@ -1730,5 +1729,60 @@ fn custom_exact_size_iterator_checks_both_bounds_and_honours_overrides() {
     assert_module(
         &js,
         "assert.equal(m.remaining(3),3);assert.throws(()=>m.remaining(2));assert.equal(m.explicit(),7)",
+    );
+}
+
+#[test]
+fn binary_runs_only_the_checked_main_and_its_dependencies() {
+    for main in ["fn main()", " /* fn main() */ pub fn main ( )"] {
+        let source = format!(
+            r#"{main} {{ println!("{{}}", twice(21)); }}
+            fn twice(v:i32)->i32 {{ v * 2 }}
+            pub fn unused<T>(value:T)->T {{value}}
+        "#
+        );
+        let js = super::binary(&source).unwrap();
+        assert!(!js.contains("export{"));
+        let output = Command::new("node")
+            .args(["--input-type=module", "-e", &js])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"42\n");
+    }
+    for source in [
+        "fn helper() {}",
+        "fn main(x:u8) {}",
+        "fn main()->i32 { 1 }",
+        "fn main<T>(){}",
+    ] {
+        assert!(super::binary(source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn character_properties_use_the_flux_unicode_version() {
+    let js = compile(
+        r#"
+        pub fn classes(c:char)->(bool,bool,bool,bool,bool) {
+            let alphabetic:fn(char)->bool = char::is_alphabetic;
+            (alphabetic(c), c.is_alphanumeric(), c.is_numeric(), c.is_lowercase(), c.is_uppercase())
+        }
+    "#,
+    )
+    .unwrap();
+    assert_eq!(js.matches("=rangeTable(").count(), 2);
+    assert_module(
+        &js,
+        r#"
+        assert.deepEqual(m.classes(0x558), [true,true,false,true,false]);
+        assert.deepEqual(m.classes(0xa7dd), [true,true,false,false,true]);
+        assert.deepEqual(m.classes(0xb2), [false,true,true,false,false]);
+        assert.deepEqual(m.classes(0x10ffff), [false,false,false,false,false]);
+    "#,
     );
 }
