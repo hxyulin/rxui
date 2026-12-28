@@ -63,3 +63,27 @@ impl Clipboard for Desktop {
         self.open().and_then(|b| b.set().file_list(files)).is_ok()
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+#[ignore = "run on a disposable X11 display with RXUI_TEST_CLIPBOARD=1"]
+fn desktop_clipboard_round_trip() {
+    if std::env::var("RXUI_TEST_CLIPBOARD").as_deref() != Ok("1") {
+        return;
+    }
+    let mut board = Desktop::new(None);
+    let pixels = vec![255, 0, 0, 255, 0, 255, 0, 128];
+    let image = Image::from_rgba([2, 1], pixels.clone()).unwrap();
+    assert!(board.write_image(&image));
+    let pasted = board.read_image().unwrap();
+    assert_eq!(pasted.size(), [2, 1]);
+    assert_eq!(pasted.straight_pixels(), pixels);
+    let paths = [
+        std::env::current_exe().unwrap(),
+        std::env::current_dir().unwrap(),
+    ];
+    assert!(board.write_files(&paths));
+    assert_eq!(board.read_files().unwrap(), paths);
+    assert!(board.write("hello"));
+    assert_eq!(board.read().as_deref(), Some("hello"));
+}
