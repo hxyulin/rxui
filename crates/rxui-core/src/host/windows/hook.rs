@@ -23,13 +23,33 @@ use windows_sys::Win32::{
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            DefWindowProcW, DispatchMessageW, KillTimer, MSG, MWMO_INPUTAVAILABLE,
-            MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SetTimer,
+            DefWindowProcW, DispatchMessageW, GetQueueStatus, KillTimer, MSG, MWMO_INPUTAVAILABLE,
+            MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, QS_ALLINPUT, QS_PAINT, SetTimer,
             TranslateMessage, WM_NCDESTROY, WM_TIMER,
         },
     },
 };
-use winit::event_loop::EventLoopProxy;
+use winit::event_loop::{ControlFlow, EventLoopProxy};
+
+/// Wine can keep QS_PAINT set when PeekMessage finds no message. winit waits
+/// with MWMO_INPUTAVAILABLE, so that stale flag wakes it immediately. After
+/// an empty turn, wait for new input only, without consuming it.
+pub(super) fn wait_for_new_input(flow: ControlFlow) {
+    let limit = Duration::from_millis(250);
+    let delay = match flow {
+        ControlFlow::WaitUntil(end) => end.saturating_duration_since(Instant::now()).min(limit),
+        ControlFlow::Wait => limit,
+        ControlFlow::Poll => return,
+    };
+    // SAFETY: Only inspect paint notifications on this thread. A fresh one
+    // (low word) belongs to winit. Only an old one (high word alone) can spin.
+    if !delay.is_zero() && unsafe { GetQueueStatus(QS_PAINT) } == QS_PAINT << 16 {
+        // Wine can round the timeout down by a tick, making 1 ms a poll.
+        let millis = rules::timer(delay).max(2);
+        // SAFETY: No handles are supplied. This only waits on the current thread's queue.
+        unsafe { MsgWaitForMultipleObjectsEx(0, ptr::null(), millis, QS_ALLINPUT, 0) };
+    }
+}
 
 /// A number for the timer that nobody else in the process uses.
 const TIMER: usize = 0x5258_5549;

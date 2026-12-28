@@ -277,6 +277,11 @@ impl<B: Backend> Embedded<B> {
     pub fn wheel_in(&mut self, phase: WheelPhase, delta: [f32; 2]) -> bool {
         self.window.wheel_in(phase, delta)
     }
+    /// Deliver a trackpad pinch at the last pointer position. Returns whether the
+    /// view prevented the host's default action.
+    pub fn pinch(&mut self, phase: crate::PinchPhase, delta: f64) -> bool {
+        self.window.pinch(phase, delta)
+    }
     /// A key went down. Returns whether the view used it. If not, a key that writes something also
     /// needs [`Self::write`].
     pub fn key(&mut self, key: impl Into<KeyEvent>) -> bool {

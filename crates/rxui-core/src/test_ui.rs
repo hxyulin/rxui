@@ -1395,6 +1395,18 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.settle();
         self.release()
     }
+    /// Sends one step of a trackpad pinch at the middle of an element. Returns
+    /// whether a listener prevented the default action.
+    ///
+    /// # Panics
+    /// As [`Self::click`].
+    #[track_caller]
+    pub fn pinch(&mut self, what: impl Into<Find>, phase: crate::PinchPhase, delta: f64) -> bool {
+        self.hover(what);
+        let used = self.window().pinch(phase, delta);
+        self.settle();
+        used
+    }
     /// Moves the wheel above an element, by logical pixels to the right and down. Returns whether
     /// an area or a listener used it. Each call is a gesture of its own; see [`Window::wheel`].
     ///

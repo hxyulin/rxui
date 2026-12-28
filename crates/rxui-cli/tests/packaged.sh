@@ -1,0 +1,32 @@
+#!/bin/sh
+# Run from the workspace root. Pass --allow-dirty to try local changes.
+set -eu
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+cargo package --locked "$@" -p rxui-text -p rxui-core -p rxui -p rxui-cli
+metadata=$(cargo metadata --no-deps --locked --format-version 1)
+packages=$(printf '%s' "$metadata" | jq -er .target_directory)/package
+version=$(printf '%s' "$metadata" | jq -er '.packages[] | select(.name == "rxui") | .version')
+for crate in rxui rxui-core rxui-text rxui-cli; do
+    tar -xzf "$packages/$crate-$version.crate" -C "$scratch"
+done
+
+cd "$scratch"
+cargo install --debug --locked --path "rxui-cli-$version" --root "$scratch"
+bin="$scratch/bin/rxui"
+"$bin" new counter --path "rxui-$version"
+cd counter
+# The exact library dependencies are not on crates.io yet.
+cat >>Cargo.toml <<PATCH
+
+[patch.crates-io]
+rxui-core = { path = "../rxui-core-$version" }
+rxui-text = { path = "../rxui-text-$version" }
+PATCH
+cargo test
+bundle=$("$bin" bundle)
+case $(uname -s) in
+    Darwin) codesign --verify --strict "$bundle" ;;
+    Linux) test -x "$bundle/bin/counter" ;;
+esac

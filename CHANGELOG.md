@@ -11,6 +11,8 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Changed
 
+- On Windows, the event loop waits for new input when Wine repeatedly signals an old paint request.
+- `rxui new` rejects Windows device names such as `AUX` and `COM1` on every platform.
 - The [default themes](docs/style.md) distinguish hover, focus, selection and disabled controls.
   The gallery shows a responsive grid, reorderable table columns and a vertical toolbar.
 
@@ -39,6 +41,8 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Added
 
+- Handle [trackpad zoom](docs/interaction.md#pinch-to-zoom) with `on_pinch` on macOS and WebCanvas.
+  Embedded hosts can forward gestures and tests can send them with `TestUi::pinch`.
 - The experimental [HTML host](docs/web.md#html) runs the counter, sign-up form, task list and
   [Scratchpad editor](docs/web.md#edit-a-text-file) with the same Rust views as on desktop.
   It follows the browser's color scheme at startup and uses RXUI's colors, control sizes and built-in icons.

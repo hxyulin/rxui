@@ -238,8 +238,7 @@ row.on_double_click(|this, cx| this.open(cx))
 
 **Cost.** Bits of a number that each style has already. Equal elements share a style.
 
-**Left out:** cursors from images. Assistive technology cannot open a context menu yet. Pinch comes when an
-application needs it.
+**Left out:** cursors from images. Assistive technology cannot open a context menu yet.
 
 ## The place of an element
 

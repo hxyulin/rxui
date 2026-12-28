@@ -122,10 +122,30 @@ were in the lock file before. `rfd`, `accesskit_winit` and `winit` are the same 
 | Under Wine 11, the tests of `rxui-core`, `rxui` and `draglet` | All pass |
 | Under Wine 11, with the CPU and without a screen | A program that sends messages and mouse input to a window and reads its pixels: first picture, small changes, lost pictures, sizes, keys, fullscreen, minimizing, another scale, the clipboard, 20 windows that open and close, the end of a session |
 | Under Wine, in the loops of the system | While the edge was dragged, the right edge had its color in 99.9% of all looks. While the title bar was held, an animation had 120 frames in 2 s |
+| Under Wine 11.23 and Xvfb, CPU | 30 and 29 wakes in two separate two-second idle samples. 44 frames during 40 label changes. Both windows kept drawing on the CPU when the requested GPU was unavailable |
 | Under Wine, not possible | Direct3D 12. RXUI logged it and drew with the CPU |
 | On Windows | Nothing |
 
-Wine has no window manager, so this says nothing about tearing or about what a person sees while resizing.
+### Repeat the Wine checks
+
+Build with a Windows GNU toolchain. Pass the two executable paths Cargo prints to the script on a
+Linux machine with Wine, Xvfb, `xvfb-run` and `timeout`, in the order shown.
+
+```sh
+cargo test --locked -p rxui --target x86_64-pc-windows-gnu --features wgpu --test wakes --test switching --no-run
+crates/rxui/tests/in_wine.sh path/to/wakes-HASH.exe path/to/switching-HASH.exe
+```
+
+The script creates a disposable Wine prefix and installs the repository's copy of Noto Sans there.
+Without a font the label can change without drawing any glyphs. The test counts wakes, frames and
+process CPU time. Each two-second idle sample allows up to 60 wakes and 100 ms of CPU time.
+Wine can leave an old paint notification in the queue after an empty poll. RXUI waits for fresh
+input in that case so the old notification cannot keep the loop busy.
+
+The switching check requests an unavailable adapter to exercise CPU fallback. This setup has no
+window manager and cannot validate Direct3D 12, tearing or visible resize behavior.
+
+### Deferred to a Windows machine
 
 Not certain, and to look at first:
 

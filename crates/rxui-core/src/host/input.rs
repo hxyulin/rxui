@@ -91,6 +91,7 @@ impl Input {
             | WindowEvent::CursorEntered { .. }
             | WindowEvent::CursorLeft { .. }
             | WindowEvent::MouseInput { .. }
+            | WindowEvent::PinchGesture { .. }
             | WindowEvent::MouseWheel { .. } => {
                 self.since = self.since.or_else(time);
                 self.pointer(window, event, scale);
@@ -178,6 +179,16 @@ impl Input {
                     window.pointer_left();
                 }
             }
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                use crate::PinchPhase;
+                let phase = match phase {
+                    TouchPhase::Started => PinchPhase::Began,
+                    TouchPhase::Moved => PinchPhase::Changed,
+                    TouchPhase::Ended => PinchPhase::Ended,
+                    TouchPhase::Cancelled => PinchPhase::Cancelled,
+                };
+                window.pinch(phase, *delta);
+            }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let has_notches = matches!(delta, MouseScrollDelta::LineDelta(..));
                 let delta = match delta {
@@ -202,6 +213,51 @@ impl Input {
 mod tests {
     use super::*;
     use crate::{Entity, ScrollHandle, Ui, View, engine::tests::engine};
+
+    #[test]
+    fn trackpad_pinch_preserves_phases_and_is_independent_of_display_scale() {
+        use crate::PinchPhase::{Began, Cancelled, Changed, Ended};
+        struct Zoom(Vec<(crate::PinchPhase, f64)>);
+        impl View for Zoom {
+            fn build(&self, ui: &mut Ui<'_, Self>) {
+                ui.block()
+                    .width(100.)
+                    .height(100.)
+                    .on_pinch(|this, event, _| {
+                        this.0.push((event.phase, event.delta));
+                    });
+            }
+        }
+        let page = Entity::new(Zoom(Vec::new()));
+        let mut window = Window::new(&page, [200., 200.], 2.);
+        window.frame(&mut engine());
+        window.pointer_moved([20., 20.]);
+        let mut input = Input::new(false);
+        for (phase, delta) in [
+            (TouchPhase::Started, 0.),
+            (TouchPhase::Moved, 0.25),
+            (TouchPhase::Ended, 0.),
+            (TouchPhase::Started, 0.),
+            (TouchPhase::Cancelled, 0.),
+        ] {
+            let event = WindowEvent::PinchGesture {
+                device_id: winit::event::DeviceId::dummy(),
+                phase,
+                delta,
+            };
+            input.pointer(&mut window, &event, 2.);
+        }
+        assert_eq!(
+            page.borrow().0,
+            [
+                (Began, 0.),
+                (Changed, 0.25),
+                (Ended, 0.),
+                (Began, 0.),
+                (Cancelled, 0.)
+            ]
+        );
+    }
 
     /// An area of 100 pixels with more below it, in one that moves too.
     #[derive(Default)]

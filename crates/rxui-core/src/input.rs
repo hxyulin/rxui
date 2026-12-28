@@ -118,6 +118,33 @@ pub struct WheelEvent {
     pub modifiers: Modifiers,
 }
 
+/// The part of a magnification gesture delivered to a pinch listener.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinchPhase {
+    /// The fingers touched the trackpad.
+    Began,
+    /// The distance between the fingers changed.
+    Changed,
+    /// The fingers left the trackpad.
+    Ended,
+    /// The system interrupted the gesture.
+    Cancelled,
+}
+
+/// A trackpad pinch at the current pointer position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct PinchEvent {
+    /// Logical pixels from the top left of the window.
+    pub position: [f32; 2],
+    /// Incremental magnification. Positive values zoom in. Zero can mark a phase boundary.
+    pub delta: f64,
+    /// Where this step is in the gesture.
+    pub phase: PinchPhase,
+    /// Keys held during the step.
+    pub modifiers: Modifiers,
+}
+
 /// The shape of the pointer. See [`crate::Element::cursor`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -170,6 +197,7 @@ pub(crate) enum On {
     Move,
     Up,
     Wheel,
+    Pinch,
     Hover,
     Key,
     RawKey,
@@ -220,6 +248,7 @@ pub(crate) enum Data {
     /// Each element gets it with its own [`PointerEvent::local`].
     Pointer(Cell<PointerEvent>),
     Wheel(WheelEvent),
+    Pinch(PinchEvent),
     Key(KeyEvent),
     RawKey(RawKeyEvent),
     Link(u32),
@@ -273,6 +302,12 @@ impl EventState {
         match &self.data {
             Data::Pointer(event) => event.get(),
             other => unreachable!("a pointer listener got {other:?}"),
+        }
+    }
+    pub(crate) fn pinch(&self) -> PinchEvent {
+        match self.data {
+            Data::Pinch(event) => event,
+            ref other => unreachable!("a pinch listener got {other:?}"),
         }
     }
     pub(crate) fn wheel(&self) -> WheelEvent {
@@ -608,6 +643,35 @@ impl Tree {
 }
 
 impl Window {
+    /// Deliver a trackpad pinch to the elements under the pointer. Returns whether
+    /// a listener prevented the host's default action. Pinches never scroll a list.
+    pub fn pinch(&mut self, phase: PinchPhase, delta: f64) -> bool {
+        self.pinch_with(phase, delta, self.modifiers)
+    }
+    pub(crate) fn pinch_with(
+        &mut self,
+        phase: PinchPhase,
+        delta: f64,
+        modifiers: Modifiers,
+    ) -> bool {
+        let Some(position) = self.pointer.position else {
+            return false;
+        };
+        if !delta.is_finite() {
+            return false;
+        }
+        self.alt.is_used();
+        self.dismiss_tooltip();
+        let path = self.pointer.hovered.clone();
+        let event = EventState::new(Data::Pinch(PinchEvent {
+            position,
+            delta,
+            phase,
+            modifiers,
+        }));
+        self.dispatch(&path, On::Pinch, &event)
+    }
+
     /// Gives an event the position in one element.
     fn localize(&self, e: u32, event: &EventState) {
         let pointer = match &event.data {

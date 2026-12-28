@@ -38,7 +38,7 @@ both crates or beside the others of its topic. "Missing" is described below the 
 | Elements and drawing | 103 | Covered, with other tests for pixels | Opacity goes to each element, not to a group. [Custom GPU work](images.md#a-wgpu-viewport-inside-a-desktop-window) renders offscreen | A press on an element that goes | |
 | Tasks | 33 | Covered | One queue with a limit of time | | |
 | Layout and containers | 64 | Covered where it is not flexbox | No flexbox, no borders in the layout | Equal-column grids and dividers | |
-| Pointer, focus and dragging | 63 | Covered | A click ends at its control. A disabled element can keep the focus. No pinch | The other buttons, double clicks, order of the focus, rings, held keys | |
+| Pointer, focus and dragging | 63 | Covered | A click ends at its control. A disabled element can keep the focus. Pinch on macOS and WebCanvas | The other buttons, double clicks, order of the focus, rings, held keys | |
 | Text input | 53 | Covered | `Movable` keeps the state of an input in another window. A composition goes on if the text changes elsewhere | Pasting, Enter during a composition, characters of several parts, [editors of the application](editors.md) | |
 | Text | 26 | Covered for one line, wrapping and links | | | |
 | Scrolling and lists | 49 | Covered | A gesture stays in its area. No smooth steps of the wheel | Content that gets smaller, areas in areas, `on_wheel` | |

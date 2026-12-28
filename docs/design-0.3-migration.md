@@ -60,7 +60,7 @@ are rounded, first the dashboard and then the HUD.
 | Elements, layout, style | 9,920 | 7,700 / 490 | Built, including equal-column grids | Nothing |
 | Text and fonts | 1,470 | 850 / 130 | Built | Type definitions |
 | Text editing | 1,250 | 380 / 0 | Built, also for [editors of an application](editors.md) | Editing and undo |
-| Pointer, keys, focus | 2,220 | 1,550 / 410 | Built, without pinch | Nothing |
+| Pointer, keys, focus | 2,220 | 1,550 / 410 | Built. Pinch on macOS and WebCanvas | Nothing |
 | Drag and drop | 630 | 40 / 0 | Built. Files not on Wayland | Nothing |
 | Scrolling and lists | 1,770 | 240 / 0 | Built | Table of row heights |
 | Tree | 630 | 240 / 0 | Built | Expansion and keys, about half |

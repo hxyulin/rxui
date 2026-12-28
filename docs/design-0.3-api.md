@@ -324,6 +324,7 @@ Each listener gets `this` first and `cx` last. In a row, `row` comes second: `|t
 | `on_context_menu` | `\|this, e: &PointerEvent, cx\|` | The second button, or the key for it |
 | `on_pointer_down`, `on_pointer_move`, `on_pointer_up` | `\|this, e: &PointerEvent, cx\|` | `position`, `local` (in the element), `drag`, `button`, `target` (in a canvas) |
 | `on_wheel` | `\|this, e: &WheelEvent, cx\|` | `position`, `delta`, `phase` |
+| `on_pinch` | `\|this, e: &PinchEvent, cx\|` | `position`, `delta`, `phase`, `modifiers` |
 | `on_hover` | `\|this, is_over: bool, cx\|` | The pointer comes or goes |
 | `on_focus` | `\|this, is_focused: bool, cx\|` | The focus comes or goes |
 | `on_key` | `\|this, e: &KeyEvent, cx\|` | A key, with `key`, `modifiers`, `is_repeat` |
@@ -340,7 +341,7 @@ Each listener gets `this` first and `cx` last. In a row, `row` comes second: `|t
 | `on_drag_over::<T>`, `on_drop::<T>`, `on_drag_leave` | `\|this, e: &DragEvent<T>, cx\|`, the last one `\|this, cx\|` | Dragging with data, also files. See [Interaction](design-0.3-interaction.md#dragging-with-data) |
 | `on_drop_outside::<T>` | `\|this, e: &DragEvent<T>, cx\|` | At the source: a release outside of all windows |
 
-`on_click`, `on_pointer_down`, `on_wheel` and `on_key` also exist as `on_x_capture`. These run from the outside inwards,
+`on_click`, `on_pointer_down`, `on_wheel`, `on_pinch` and `on_key` also exist as `on_x_capture`. These run from the outside inwards,
 before the others.
 
 **Events go from the inside outwards.** `cx.stop_propagation()` ends this. `cx.prevent_default()` stops what RXUI itself

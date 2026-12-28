@@ -80,6 +80,13 @@ fn new_explains_invalid_arguments_before_creating_directories() {
     assert!(String::from_utf8_lossy(&bad.stderr).contains("invalid name"));
     assert!(!tmp.path().join("nested").exists());
 
+    for name in ["Con", "pRn", "aux", "NUL", "com1", "Lpt9"] {
+        let bad = create(&tmp.path().join("nested").join(name));
+        assert!(!bad.status.success());
+        assert!(String::from_utf8_lossy(&bad.stderr).contains("reserved project name"));
+        assert!(!tmp.path().join("nested").exists());
+    }
+    assert!(create(&tmp.path().join("com10")).status.success());
     let wrong = rxui()
         .args(["new", "nested/app", "--path", env!("CARGO_MANIFEST_DIR")])
         .current_dir(tmp.path())

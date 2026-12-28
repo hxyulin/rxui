@@ -70,6 +70,8 @@ jobs:
       - run: cargo doc --workspace --all-features --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: Install the packaged CLI and build a starter bundle
+        run: crates/rxui-cli/tests/packaged.sh
       - name: Verify standalone draglet package
         run: cargo package -p draglet --locked
 

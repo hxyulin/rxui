@@ -283,7 +283,8 @@ The CPU page has 2656 KB before compression:
   a short trial. Firefox is untested: the installed one did not run even an empty page with this
   Playwright.
 - No phone, no real touch screen and no real input method was used. The events came from the check.
-- Scrolling with a finger has no momentum, and there is no pinch.
+- Touchscreen scrolling has no momentum. WebCanvas handles trackpad pinch through Ctrl+wheel.
+  It does not recognize a two-finger touchscreen pinch.
 - One canvas with one font set for each host. A `Movable` cannot go to another canvas. Fonts have to be in the program or loaded by it.
 - The page sets the size of the canvas with CSS, without border and padding.
 - No screen reader was used with a page. The check reads the accessibility tree of Chromium and acts on

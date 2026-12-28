@@ -147,7 +147,9 @@ pub use heights::RowHeight;
 pub use host::{App, AppError};
 pub use icon::{Icon, IconError};
 pub use image::{Image, ImageError, ImageFit};
-pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent, WheelPhase};
+pub use input::{
+    Cursor, PinchEvent, PinchPhase, PointerButton, PointerEvent, WheelEvent, WheelPhase,
+};
 pub use list::{DerivedList, ListValue, Row, RowId, StoredList};
 pub use menu::{Menu, MenuBar, MenuEntry, MenuItem, MenuRole};
 pub use menu_keys::MenuKey;

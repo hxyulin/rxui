@@ -12,7 +12,7 @@ use crate::{
     hot,
     icon::Icon,
     image::{Image, ImageFit},
-    input::{Cursor, EventState, On, PointerEvent, WheelEvent},
+    input::{Cursor, EventState, On, PinchEvent, PointerEvent, WheelEvent},
     key::KeyId,
     list::{Row, StoredList, derive_rows},
     menu_keys::MenuKey,
@@ -1964,6 +1964,12 @@ listeners! {
     on_wheel WheelEvent, Wheel false wheel;
     /// Like [`Self::on_wheel`], before the elements inside get the event.
     on_wheel_capture WheelEvent, Wheel true wheel;
+    /// A pinch over this element on macOS, in WebCanvas or in an embedding host.
+    /// WebCanvas sends Ctrl-wheel as a pinch. Call `cx.prevent_default()` to
+    /// consume it instead of zooming the browser page.
+    on_pinch PinchEvent, Pinch false pinch;
+    /// Like [`Self::on_pinch`], before the elements inside get the event.
+    on_pinch_capture PinchEvent, Pinch true pinch;
     /// A key was pressed while the element, or one inside it, has the focus.
     /// `cx.prevent_default()` stops what the key usually does.
     on_key KeyEvent, Key false key;

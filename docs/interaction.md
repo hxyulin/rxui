@@ -48,6 +48,7 @@ impl View for Pad {
 | `on_pointer_down`, `on_pointer_move`, `on_pointer_up` | `position` is in the window, and `local` is in the element. `cx.element_rect()` is the place of the element in the window |
 | `on_hover` | When the pointer comes and goes |
 | `on_wheel` | For each step of a wheel or a touchpad |
+| `on_pinch`, `on_pinch_capture` | A magnification gesture at the pointer |
 
 - **Events go from the inside outwards.** `cx.stop_propagation()` ends this. `cx.prevent_default()` stops what RXUI
   itself would do.
@@ -58,6 +59,22 @@ impl View for Pad {
 - `disabled(..)` takes all input from an element and its content, and makes it paler. `inert(..)` does the same
   without the look.
 - `tooltip("..")` shows a text after a short time. `ui.hover_card(..)` shows content for the element before it.
+
+## Pinch to zoom
+
+A pinch reaches the elements under the pointer. `event.position` is in logical pixels from the top left of
+the window. Apply each `event.delta` once. For example, a delta of 0.25 increases the current scale by 25%.
+
+```rust,ignore
+ui.block().on_pinch(|this, event, cx| {
+    this.scale.update(|scale| *scale = (*scale * (1. + event.delta)).clamp(0.1, 10.));
+    cx.prevent_default();
+});
+```
+
+macOS reports `PinchPhase::Began`, `Changed`, `Ended` and `Cancelled`. An embedded host can call
+`pointer_moved` and then `pinch(phase, delta)`. WebCanvas receives Ctrl+wheel as `Changed` alone.
+Call `cx.prevent_default()` when the view handles zoom so the browser leaves the page scale alone.
 
 ## The focus and keys
 

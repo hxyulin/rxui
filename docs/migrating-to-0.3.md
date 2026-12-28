@@ -15,7 +15,7 @@ stay.
 | Drawing | GPU | CPU by default. `App::rendering(Rendering::Gpu)` asks for the GPU |
 | `grid()` | Yes | [`ui.grid(columns)`](layout.md) uses equal columns |
 | A theme for a part of a window | Yes | Only for a whole window |
-| Pinch gestures | Yes | No |
+| Pinch gestures | Yes | [`on_pinch`](interaction.md#pinch-to-zoom) on macOS and WebCanvas. Embedded hosts can forward gestures |
 | Files with keymaps | Yes | Read the file yourself, and call `Command::set_shortcut` |
 | An editor of the application with an input method | Yes | Yes, with `on_text` on a [canvas](editors.md) |
 | Rust | 1.98.1 | 1.98.1 |
@@ -127,15 +127,19 @@ Each of them shows it with `ui.view(&entity)`.
 | `variable_list` | `ui.list` with `RowHeight::measured(40.)` |
 | `input.local_position`, `input.bounds` | `e.local`, `cx.element_rect()` |
 | `on_pointer_cancel` | `on_pointer_up`. It runs after a cancelled press too |
+| `DeviceEvent::MouseMotion` | Ask for `window.lock_pointer()` in a click handler and read `event.delta` in `on_raw_motion` |
+| `WheelInput` | `on_wheel` receives a `WheelEvent`. Handle magnification separately with `on_pinch` |
 | `WindowOptions::icon` | `App::icon(image)`, with an `Image` |
 | `Image::from_rgba8(width, height, pixels)` | `Image::from_rgba([width, height], pixels)` |
 | `KeyboardKey::ArrowLeft`, `KeyCode::F2` | `Key::Left`, `KeyCode::F(2)` |
 | `cx.set_keymap`, `Keymap` | `Command::new(..).with_shortcut(..)` |
 | `cx.request_animation_frame()` | An [animation](animation.md), or `cx.after` for a part that counts time |
 | `cx.request_wakeup_at(..)` | `cx.after(time, \|this, cx\| ..)`. Keep its `Task`, because dropping it cancels it |
+| `ApplicationWakeHandle::wake` | Create `value.writer()` on the UI thread and call `writer.set(next)` on the worker. For ordered messages use [`cx.sender`](tasks.md) and handle a full queue |
 | `FileDropEvent` | `on_drop` and `on_drag_over` with `DragEvent<Files>` |
 | `t.click("save")?`, with a key | `t.click(Find::key("save"))` |
 | `TestUi::render` | `TestUi::picture` |
+| Tests that construct a `Runtime`, a `Ui` and a `TextMeasure` | [`TestUi::new(view, size)`](testing.md) uses fixed character widths. Use `TestUi::with_engine` for real font measurements |
 
 `cx.spawn` and `cx.spawn_blocking` work as before, and dropping a `Task` still cancels it.
 
@@ -181,6 +185,11 @@ impl View for Items {
 | A software raster or a decoded RGBA frame | Create `let writer = photo.writer()` on the UI thread. On the worker call `Image::from_rgba` and `writer.set(image)` |
 | A 3D scene with its own depth buffer and shader | Resolve the color target and [show a wgpu snapshot](images.md#a-wgpu-viewport-inside-a-desktop-window) |
 | An engine that already presents the window | [`embed::Painter::wgpu`](embedding.md) on the engine device |
+
+If you used `prepare_graphics` and `render_graphics` to draw a viewport, keep the pipeline and render
+target in your renderer. Submit the commands on its queue. Publish each changed frame with
+`Image::from_wgpu` and `writer.set(Some(image))`. This waits for a GPU copy, so do it on a worker for
+live scenes. For an engine on a different major version of wgpu, send packed RGBA pixels instead.
 
 The `wgpu` feature enables the texture API. Loading a texture keeps the window renderer unchanged.
 For a decoder that supplies NV12, see the [video path](images.md#video) before converting each frame to RGBA.

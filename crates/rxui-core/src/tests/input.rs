@@ -351,3 +351,69 @@ fn a_capture_ends_with_its_own_button() {
         assert_eq!(take(&log), "up Secondary move true up Primary");
     }
 }
+
+#[test]
+fn a_pinch_uses_the_pointer_path_without_sending_a_wheel_event() {
+    use crate::{Modifiers, PinchPhase::*};
+    struct Zoom(Log);
+    impl View for Zoom {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column()
+                .on_pinch_capture(|this, _, _| this.0.borrow_mut().push("capture".into()))
+                .on_pinch(|this, _, _| this.0.borrow_mut().push("bubble".into()))
+                .on_wheel(|_, _, _| panic!("unexpected wheel"))
+                .show(|ui| {
+                    ui.block().width(80.).height(80.).on_pinch(|this, e, cx| {
+                        assert_eq!(e.position, [13., 17.]);
+                        assert!(e.modifiers.shift);
+                        this.0
+                            .borrow_mut()
+                            .push(format!("{:?} {}", e.phase, e.delta));
+                        if e.phase == Changed {
+                            cx.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    });
+                });
+        }
+    }
+    let log = Log::default();
+    let mut t = Test::new(Zoom(log.clone()));
+    let w = &mut t.window;
+    assert!(!w.pinch(Began, 0.));
+    w.pointer_moved([13., 17.]);
+    w.set_modifiers(Modifiers {
+        shift: true,
+        ..Default::default()
+    });
+    assert!(!w.pinch(Began, 0.));
+    assert!(!w.pinch(Changed, f64::NAN));
+    assert!(!w.pinch(Changed, f64::INFINITY));
+    assert!(w.pinch(Changed, -0.25));
+    assert!(!w.pinch(Ended, 0.));
+    w.pointer_left();
+    assert!(!w.pinch(Changed, 0.1));
+    assert_eq!(
+        take(&log),
+        "capture Began 0 bubble capture Changed -0.25 capture Ended 0 bubble"
+    );
+}
+
+#[test]
+fn a_test_can_zoom_a_named_element_and_observe_the_new_label() {
+    use crate::{Find, PinchPhase, TestUi};
+    struct Page(Value<f64>);
+    impl View for Page {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.text(|this, out| write!(out, "{}%", this.0.get()))
+                .key("scale")
+                .on_pinch(|this, event, cx| {
+                    this.0.update(|scale| *scale *= 1. + event.delta);
+                    cx.prevent_default();
+                });
+        }
+    }
+    let mut ui = TestUi::new(Page(Value::new(100.)), [200., 100.]);
+    assert!(ui.pinch(Find::key("scale"), PinchPhase::Changed, 0.25));
+    assert!(ui.has("125%"));
+}

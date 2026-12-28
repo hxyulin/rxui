@@ -66,6 +66,10 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry", "NSString"] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice", "MTLTexture"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+# Process CPU time in the native idle test.
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Gets the pictures of a decoder in another program.
 rustix = { version = "1.1.7", default-features = false, features = ["std", "net", "time"] }

@@ -54,7 +54,12 @@ impl View for Form {
                     ui.text(|_, row, out| out.push(row));
                 });
             })
-            .reference(&self.list);
+            .reference(&self.list)
+            .on_pinch(|_, event, cx| {
+                if event.delta > 0. && event.modifiers.control {
+                    cx.prevent_default();
+                }
+            });
         });
     }
 }

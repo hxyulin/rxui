@@ -966,18 +966,26 @@ impl Host {
         Ok(())
     }
     fn wheel(&self, event: &WheelEvent) -> Result<(), WebError> {
-        // A pinch on a touchpad, or the zoom of the page.
-        if event.ctrl_key() {
-            return Ok(());
-        }
         let at = [event.offset_x() as f32, event.offset_y() as f32];
         let was_used = self.with(|state| {
-            state.content.set_modifiers(held_keys(event));
+            if !event.ctrl_key() {
+                state.content.set_modifiers(held_keys(event));
+            }
             let delta = [event.delta_x(), event.delta_y()];
             if !state.input.capture.lock().is_active() {
                 state.content.pointer_moved(at);
             }
-            (state.content).wheel(wheel_distance(delta, event.delta_mode(), state.css))
+            let [x, y] = wheel_distance(delta, event.delta_mode(), state.css);
+            if event.ctrl_key() {
+                // Browsers synthesize Ctrl for trackpad pinches. Keep it local to this
+                // event and leave page zoom alone unless the view prevents it.
+                let zoom = (-f64::from(y).clamp(-25., 25.) / 100.).exp_m1();
+                state
+                    .content
+                    .pinch_with(crate::PinchPhase::Changed, zoom, held_keys(event))
+            } else {
+                state.content.wheel([x, y])
+            }
         });
         if was_used == Some(true) {
             event.prevent_default();

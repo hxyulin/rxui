@@ -130,7 +130,14 @@ fn name(path: &Path) -> Result<&str, Failure> {
         )
         .into());
     }
-    if matches!(name, "deps" | "examples" | "build" | "incremental" | "rxui") {
+    // A project created on another system should still build on Windows.
+    let upper = name.to_ascii_uppercase();
+    let device = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(
+            upper.as_bytes(),
+            [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']
+        );
+    if device || matches!(name, "deps" | "examples" | "build" | "incremental" | "rxui") {
         return Err(format!("`{name}` is a reserved project name; choose another name").into());
     }
     Ok(name)

@@ -238,6 +238,8 @@ pub(super) struct State {
     is_asked: bool,
     /// When a waiting change can be drawn, if nothing wakes the thread before.
     next_start: Option<f64>,
+    /// The wait was interrupted without a window, user or device event.
+    empty_wake: bool,
 }
 impl State {
     /// Changes what winit does by default.
@@ -256,6 +258,7 @@ impl State {
             hears_motion: false,
             is_asked: false,
             next_start: None,
+            empty_wake: false,
         })
     }
     /// Makes videos, which are a part of the content.
@@ -632,7 +635,8 @@ impl Screens for State {
     }
 }
 impl ApplicationHandler<Message> for State {
-    fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
+    fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
+        self.empty_wake = matches!(cause, StartCause::WaitCancelled { .. });
         guarded(self, Self::let_go, |state| {
             crate::timer::set_now(time());
             state.shell.report(Report::Wake);
@@ -642,6 +646,7 @@ impl ApplicationHandler<Message> for State {
         guarded(self, Self::let_go, |state| state.start(event_loop));
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, message: Message) {
+        self.empty_wake = false;
         guarded(self, Self::let_go, |state| {
             state.begin_in_loop();
             state.message(event_loop, message);
@@ -649,6 +654,7 @@ impl ApplicationHandler<Message> for State {
         });
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        self.empty_wake = false;
         guarded(self, Self::let_go, |state| {
             state.begin_in_loop();
             state.event(id, &event);
@@ -656,6 +662,7 @@ impl ApplicationHandler<Message> for State {
         });
     }
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        self.empty_wake = false;
         if let DeviceEvent::MouseMotion { delta } = event {
             guarded(self, Self::let_go, |state| {
                 let motion = MotionEvent {
@@ -672,6 +679,9 @@ impl ApplicationHandler<Message> for State {
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         guarded(self, Self::let_go, |state| state.finish(event_loop));
+        if self.empty_wake && !event_loop.exiting() {
+            hook::wait_for_new_input(event_loop.control_flow());
+        }
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
         guarded(self, Self::let_go, |state| {

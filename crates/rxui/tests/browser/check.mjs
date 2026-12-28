@@ -289,6 +289,19 @@ const cases = [
     const [area] = (await t.tree()).filter((node) => node.role === "textbox");
     equal("name", area.name, "Code");
   }, { view: "code" }],
+  ["a pinch leaves page zoom available unless the view claims it", async (t) => {
+    const pinch = (y, deltaY) => t.run(([y, deltaY]) => {
+      const canvas = document.querySelector("#rxui");
+      const box = canvas.getBoundingClientRect();
+      return canvas.dispatchEvent(new WheelEvent("wheel", {
+        clientX: box.left + 40, clientY: box.top + y, deltaY,
+        bubbles: true, cancelable: true, ctrlKey: true,
+      }));
+    }, [y, deltaY]);
+    equal("zoom in over the list", await pinch(LIST, -10), false);
+    equal("zoom out over the list", await pinch(LIST, 10), true);
+    equal("zoom in above the list", await pinch(BUTTON, -10), true);
+  }],
   ["the wheel scrolls the list, and then the page", async (t) => {
     await t.move(LIST);
     const list = { x: 10, y: 140, width: 300, height: 140 };

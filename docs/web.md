@@ -414,6 +414,7 @@ For a small download, build with `opt-level = "s"`, `lto = "fat"` and `codegen-u
 | Leaving the page | The browser asks its own question if a view [refuses to close](application.md#closing) |
 | Tab | Leaves the canvas at both ends |
 | The wheel | Scrolls the page if nothing in the canvas scrolls |
+| Ctrl+wheel, including trackpad pinch | Sends [`on_pinch`](interaction.md#pinch-to-zoom) with `PinchPhase::Changed`. Page zoom stays available unless a listener calls `cx.prevent_default()` |
 | Screen readers | RXUI keeps invisible elements in the page for them. `accessibility(false)` turns this off |
 | Video | Put a `<video>` below the canvas, and call `above_page()` |
 

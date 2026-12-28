@@ -3,10 +3,16 @@
 //! This opens a window and needs the main thread, so it only runs with
 //! `RXUI_TEST_NATIVE_WINDOW=1`. On Linux, `tests/in_kwin.sh` starts a Wayland session with
 //! input methods and without a screen.
-#[cfg(not(all(any(target_os = "linux", target_os = "macos"), feature = "native")))]
+#[cfg(not(all(
+    any(target_os = "linux", target_os = "macos", windows),
+    feature = "native"
+)))]
 fn main() {}
 
-#[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "native"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos", windows),
+    feature = "native"
+))]
 fn main() {
     if std::env::var("RXUI_TEST_NATIVE_WINDOW").as_deref() != Ok("1") {
         println!("skipped, set RXUI_TEST_NATIVE_WINDOW=1 to run");
@@ -16,7 +22,10 @@ fn main() {
     println!("ok");
 }
 
-#[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "native"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos", windows),
+    feature = "native"
+))]
 mod window {
     use rxui::{App, Cx, ElementRef, Entity, Task, Ui, Value, View, WindowOptions, embed::Report};
     use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -32,7 +41,7 @@ mod window {
     struct Used {
         wakes: u32,
         frames: u32,
-        /// Of the main thread on Linux and of the process on macOS, in milliseconds.
+        /// Of the main thread on Linux and of the process on macOS and Windows, in milliseconds.
         cpu: u64,
     }
     impl Used {
@@ -55,6 +64,28 @@ mod window {
         let (minutes, seconds) = text.trim().rsplit_once(':').unwrap();
         let seconds = seconds.parse::<f64>().unwrap();
         minutes.parse::<u64>().unwrap() * 60_000 + (seconds * 1e3) as u64
+    }
+    #[cfg(windows)]
+    #[allow(unsafe_code)]
+    fn cpu() -> u64 {
+        use windows_sys::Win32::{
+            Foundation::FILETIME,
+            System::Threading::{GetCurrentProcess, GetProcessTimes},
+        };
+        let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+        // SAFETY: the pseudo-handle is valid for this process and all four outputs are distinct.
+        let ok = unsafe {
+            GetProcessTimes(
+                GetCurrentProcess(),
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+        let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+        (ticks(kernel) + ticks(user)) / 10_000
     }
     #[cfg(target_os = "linux")]
     fn cpu() -> u64 {
