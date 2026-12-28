@@ -127,6 +127,8 @@ Each of them shows it with `ui.view(&entity)`.
 | `variable_list` | `ui.list` with `RowHeight::measured(40.)` |
 | `input.local_position`, `input.bounds` | `e.local`, `cx.element_rect()` |
 | `on_pointer_cancel` | `on_pointer_up`. It runs after a cancelled press too |
+| `raw_keyboard(true)`, `PhysicalKey::KeyW` | `on_raw_key`, `KeyCode::Char('W')`. Call `cx.prevent_default()` while handling the key |
+| `set_pointer_lock(true)` | `window.lock_pointer()` requests a lock. Wait for `WindowEvent::Lock(lock)` with `lock.is_active()` before accepting input |
 | `DeviceEvent::MouseMotion` | Ask for `window.lock_pointer()` in a click handler and read `event.delta` in `on_raw_motion` |
 | `WheelInput` | `on_wheel` receives a `WheelEvent`. Handle magnification separately with `on_pinch` |
 | `WindowOptions::icon` | `App::icon(image)`, with an `Image` |
@@ -201,6 +203,23 @@ For a decoder that supplies NV12, see the [video path](images.md#video) before c
   but its samples are at equal steps.
 - **The CPU draws now.** A chart that changes in each frame costs more time of the CPU than before, and one that stands
   still costs nothing. Measure large ones with both kinds of `Rendering`.
+
+### Check a live viewport
+
+A small pilot can use the existing simulation, decoder or renderer with a new window.
+Keep the two applications in separate binaries. Exercise one interaction all the way
+from input to pixels with [`TestUi`](testing.md).
+
+| What to try | What to check |
+| --- | --- |
+| Step, play, pause, then `t.advance(duration)` | The simulation stops at the expected tick. Dropping the timer on pause cancels its next callback. |
+| Pick a surface after resizing | With `ImageFit::Contain`, subtract the centered margins from `e.local` before dividing by the image scale. Ignore clicks in the margins. |
+| Change the camera twice while a worker renders | Keep one job in flight and remember the newest request. Publish each image and its projected labels together. After `t.finish_tasks()`, compare the viewport pixels alone so a changed caption cannot make the test pass. |
+| Decode a burst before the UI runs | Keep only the newest frame. If a mailbox uses a pending flag, clear it before taking the frame so a concurrent arrival can wake the UI again. |
+| Lose focus while holding a key | Send `t.window_event(WindowEvent::Focus(false))`. Check that the application's held keys, buttons and accumulated motion are clear. Also test `WindowEvent::LockRefused`. |
+
+`TestUi` draws on the CPU. A test that creates a wgpu texture still needs a GPU adapter.
+Check native input capture and presentation separately on the target desktop.
 
 ## Layout
 
