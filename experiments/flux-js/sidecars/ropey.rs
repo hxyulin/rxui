@@ -1,104 +1,33 @@
 // Ropey 1.6.1 with LF line endings. All selected methods come from the
 // resolved Cargo package. The browser uses a Vec stack and native strings.
+use std::iter::Zip;
 use std::ops::{Add, AddAssign, Bound, Deref, RangeBounds, Sub, SubAssign};
+use std::slice;
 use std::sync::Arc;
 use std::vec::Vec as SmallVec;
 
 #[derive(Debug)]
-flux_items!("lib.rs", Error);
-flux_items!("lib.rs", Result, start_bound_to_num, end_bound_to_num);
-flux_traits!("lib.rs", Error, std::fmt::Display);
-flux_items!("rope.rs", Rope);
-flux_traits!("rope.rs", Rope, std::fmt::Display, std::default::Default);
-flux_traits!("slice.rs", RopeSlice, std::fmt::Display, From<&'a str>);
-flux_impl!(
-    "rope.rs",
-    Rope,
-    from_reader,
-    write_to,
-    assert_integrity,
-    assert_invariants,
-    assert_crlf_seams,
-    get_line
-);
+flux_file!("lib.rs", std::fmt::Display);
+flux_file!("rope.rs", std::fmt::Display, std::default::Default);
 #[flux_omit_import(crate::slice::RSEnum)]
 #[flux_omit_import(crate::str_utils::{count_chars, count_utf16_surrogates})]
 flux_methods!("rope.rs", Rope, get_line);
 
-flux_items!("slice.rs", RopeSlice, RSEnum);
-flux_impl!("slice.rs", RopeSlice);
-flux_items!("iter.rs", Bytes, Chars);
-flux_impl!("iter.rs", Bytes);
-flux_impl!("iter.rs", Chars);
-flux_traits!("iter.rs", Bytes, Iterator);
-flux_traits!("iter.rs", Chars, Iterator);
-flux_items!("iter.rs", Lines, LinesEnum);
-flux_impl!("iter.rs", Lines, from_str_pt);
-flux_traits!("iter.rs", Lines, Iterator);
-flux_items!(
-    "str_utils.rs",
-    last_line_start_byte_idx,
-    trim_line_break,
-    ends_with_line_break
-);
-flux_items!("iter.rs", Chunks, ChunksEnum);
-flux_impl!("iter.rs", Chunks, next_impl, prev_impl);
+flux_file!("slice.rs", std::fmt::Display, From<&'a str>);
+flux_file!("iter.rs", Iterator);
 #[flux_pattern((node, ref mut child_i) => (node, child_i))]
 flux_methods!("iter.rs", Chunks, next_impl, prev_impl);
-flux_traits!("iter.rs", Chunks, Iterator);
-flux_items!("rope_builder.rs", NextText);
 #[flux_field(stack, SmallVec<[Arc<Node>; 4]> => Vec<Arc<Node>>)]
-flux_items!("rope_builder.rs", RopeBuilder);
-flux_impl!(
-    "rope_builder.rs",
-    RopeBuilder,
-    _append_chunk,
-    _finish_no_fix
-);
-
-flux_items!("tree/mod.rs", Count);
-flux_items!("tree/text_info.rs", TextInfo);
-flux_impl!("tree/text_info.rs", TextInfo);
-flux_traits!(
-    "tree/text_info.rs",
-    TextInfo,
-    Add,
-    AddAssign,
-    Sub,
-    SubAssign
-);
-flux_items!("tree/node.rs", Node);
-flux_impl!(
-    "tree/node.rs",
-    Node,
-    is_crlf_split,
-    assert_integrity,
-    assert_balance,
-    assert_node_size
-);
+flux_file!("rope_builder.rs");
+flux_file!("str_utils.rs");
+flux_file!("tree/mod.rs");
+flux_file!("tree/text_info.rs", Add, AddAssign, Sub, SubAssign);
+flux_file!("tree/node.rs");
 #[derive(Debug)]
-flux_items!("tree/node_children.rs", NodeChildren);
-flux_items!("tree/node_children.rs", MAX_LEN);
-flux_impl!("tree/node_children.rs", NodeChildren, iter);
+flux_file!("tree/node_children.rs");
 #[derive(Debug)]
-flux_items!("tree/node_text.rs", NodeText);
-flux_items!("tree/node_text.rs", fix_segment_seam);
-flux_impl!("tree/node_text.rs", NodeText);
-flux_traits!("tree/node_text.rs", NodeText, Deref);
-flux_items!(
-    "crlf.rs",
-    is_break,
-    seam_is_break,
-    prev_break,
-    next_break,
-    nearest_internal_break,
-    find_good_split
-);
-mod crlf {
-    pub use super::{
-        find_good_split, is_break, nearest_internal_break, next_break, prev_break, seam_is_break,
-    };
-}
+flux_file!("tree/node_text.rs", Deref);
+mod crlf;
 
 // Match the native 64-bit layout's fanout and leaf budget. No JS storage
 // layout depends on Rust's allocation size or alignment.
@@ -117,67 +46,57 @@ fn count_chars(t: &str) -> usize {
 fn count_line_breaks(t: &str) -> usize {
     t.split('\n').count() - 1
 }
-fn count_utf16_surrogates(t: &str) -> usize {
+pub(crate) fn count_utf16_surrogates(t: &str) -> usize {
     t.encode_utf16().count() - count_chars(t)
 }
-fn char_to_byte_idx(t: &str, i: usize) -> usize {
+pub(crate) fn char_to_byte_idx(t: &str, i: usize) -> usize {
     if t.is_ascii() {
         return i.min(t.encode_utf16().count());
     }
     t.char_indices().nth(i).map_or_else(|| t.len(), |p| p.0)
 }
-fn byte_to_char_idx(t: &str, mut i: usize) -> usize {
-    if t.is_ascii() {
-        return i;
+fn prefix(t: &str, i: usize) -> &str {
+    let mut end = i.min(t.len());
+    while !t.is_char_boundary(end) {
+        end -= 1;
     }
-    while !t.is_char_boundary(i) {
-        i -= 1;
-    }
-    count_chars(&t[..i])
+    &t[..end]
 }
-fn byte_to_line_idx(t: &str, mut i: usize) -> usize {
-    while !t.is_char_boundary(i) {
-        i -= 1;
+pub(crate) fn byte_to_char_idx(t: &str, i: usize) -> usize {
+    if t.is_ascii() {
+        return i.min(t.encode_utf16().count());
     }
-    count_line_breaks(&t[..i])
+    count_chars(prefix(t, i))
+}
+fn byte_to_line_idx(t: &str, i: usize) -> usize {
+    count_line_breaks(prefix(t, i))
 }
 fn line_to_byte_idx(t: &str, i: usize) -> usize {
-    if i == 0 {
-        return 0;
-    }
-    let mut n = 0;
-    for line in t.split_inclusive('\n').take(i) {
-        n += line.len();
-    }
-    n
+    t.split_inclusive('\n').take(i).map(|line| line.len()).sum()
 }
-fn line_to_char_idx(t: &str, i: usize) -> usize {
-    byte_to_char_idx(t, line_to_byte_idx(t, i))
+mod lines {
+    pub(super) use super::{byte_to_line_idx as from_byte_idx, line_to_byte_idx as to_byte_idx};
 }
-fn char_to_line_idx(t: &str, i: usize) -> usize {
-    byte_to_line_idx(t, char_to_byte_idx(t, i))
-}
-fn byte_to_utf16_surrogate_idx(t: &str, mut i: usize) -> usize {
-    if t.is_ascii() {
-        return 0;
+mod str_indices {
+    pub mod chars {
+        pub(crate) use super::super::{
+            byte_to_char_idx as from_byte_idx, char_to_byte_idx as to_byte_idx,
+        };
     }
-    while !t.is_char_boundary(i) {
-        i -= 1;
-    }
-    count_utf16_surrogates(&t[..i])
-}
-fn utf16_code_unit_to_char_idx(t: &str, i: usize) -> usize {
-    if t.is_ascii() {
-        return i;
-    }
-    let mut n = 0;
-    let mut c = 0;
-    for x in t.chars() {
-        n += x.len_utf16();
-        if n > i {
-            break;
+    pub mod utf16 {
+        pub(crate) use super::super::count_utf16_surrogates as count_surrogates;
+        pub fn to_byte_idx(t: &str, i: usize) -> usize {
+            if t.is_ascii() {
+                return i.min(t.len());
+            }
+            let mut n = 0;
+            for (b, x) in t.char_indices() {
+                n += x.len_utf16();
+                if n > i {
+                    return b;
+                }
+            }
+            t.len()
         }
-        c += 1;
     }
-    c
 }

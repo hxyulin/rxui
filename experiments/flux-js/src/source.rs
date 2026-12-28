@@ -132,12 +132,22 @@ impl File {
     }
 }
 
+// A qualified path can occur only in functions that will be discarded.
+// Delay both loading the crate and inserting its alias until a use is live.
+struct Qualified {
+    path: PathBuf,
+    name: String,
+    uses: Vec<usize>,
+    insert: usize,
+}
+
 // Keep byte offsets within each file. An origin is needed only where a
 // module or import changes length, even for very large generated views.
 #[derive(Default)]
 pub struct Sources {
     pub text: String,
     linker: Linker,
+    qualified: Vec<Qualified>,
     pub view: bool,
     offsets: Vec<(usize, Rc<File>, usize)>,
 }
@@ -186,30 +196,77 @@ impl Sources {
         out.expand(&file, 0, input.len(), &out.linker.module_dir(path), 0)?;
         // Imported files can themselves refer to other workspace libraries.
         // One module per source path preserves type and function identity.
+        let mut deps = Vec::new();
         let mut i = 0;
-        while let Some(path) = out.linker.files.get(i).cloned() {
-            if let Some(Some(reason)) = out.linker.graph.registry.get(&path) {
-                return Err(reason.clone());
+        let mut aliases = Vec::new();
+        loop {
+            while let Some(path) = out.linker.files.get(i).cloned() {
+                let dependency = out.linker.dependency(&path);
+                let range = out.expand_library(path, i)?;
+                if !out.linker.strict
+                    && let Some(package) = dependency
+                {
+                    deps.push(crate::reach::Dependency { package, range });
+                }
+                i += 1;
             }
-            let sidecar = out.linker.graph.sidecars.get(&path).cloned();
-            let input = if let Some(adapter) = &sidecar {
-                crate::sidecar::expand(&path, adapter)?
-            } else {
-                fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
-            };
-            let dir = out.linker.module_dir(&path);
-            let file = Rc::new(File {
-                path,
-                input,
-                sidecar,
+            // A newly loaded dependency can reference an earlier one. Recompute
+            // the closure before committing any deletions.
+            let slice = crate::reach::analyze(&out.text, &deps, &out.linker.graph);
+            out.qualified.retain(|q| {
+                if !q.uses.iter().any(|&at| slice.live(at)) {
+                    return true;
+                }
+                let i = out.linker.register(q.path.clone());
+                aliases.push((
+                    q.insert,
+                    format!("\nuse crate::__flux_dep{i} as {};\n", q.name),
+                ));
+                false
             });
-            out.text.push_str(&format!("\nmod __flux_dep{i}{{\n"));
-            out.expand(&file, 0, file.input.len(), &dir, 1)?;
-            out.text.push_str("\n}\n");
-            i += 1;
+            if out.linker.files.len() == i {
+                slice.prune(&mut out.text);
+                break;
+            }
+        }
+        aliases.sort_by_key(|(at, _)| *at);
+        for (at, alias) in aliases.into_iter().rev() {
+            let first = out.offsets.partition_point(|(base, ..)| *base < at);
+            for (base, ..) in &mut out.offsets[first..] {
+                *base += alias.len();
+            }
+            out.text.insert_str(at, &alias);
         }
         Ok(out)
     }
+    fn expand_library(
+        &mut self,
+        path: PathBuf,
+        i: usize,
+    ) -> Result<std::ops::Range<usize>, String> {
+        if let Some(Some(reason)) = self.linker.graph.registry.get(&path) {
+            return Err(reason.clone());
+        }
+        let sidecar = self.linker.graph.sidecars.get(&path).cloned();
+        let input = if let Some(adapter) = &sidecar {
+            crate::sidecar::expand(&path, adapter)?
+        } else {
+            fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
+        };
+        let dir = self.linker.module_dir(&path);
+        let file = Rc::new(File {
+            path,
+            input,
+            sidecar,
+        });
+        self.text.push_str(&format!("\nmod __flux_dep{i}{{\n"));
+        let start = self.text.len();
+        self.expand(&file, 0, file.input.len(), &dir, 1)?;
+        let range = start..self.text.len();
+        self.text.push_str("\n}\n");
+        Ok(range)
+    }
+
     pub fn location(&self, at: usize) -> String {
         if at >= self.text.len() {
             return if self.view {
@@ -254,7 +311,7 @@ impl Sources {
             ));
         }
         let mut cursor = 0;
-        let mut externs = std::collections::BTreeSet::new();
+        let mut externs = std::collections::BTreeMap::<_, Vec<usize>>::new();
         let mut bound = std::collections::BTreeSet::new();
         for item in parsed.source_file().items() {
             let node = item.syntax();
@@ -413,7 +470,10 @@ impl Sources {
                             if !text[pos..].starts_with(head.syntax().text()) {
                                 continue;
                             }
-                            externs.insert(head.syntax().text());
+                            externs
+                                .entry(head.syntax().text())
+                                .or_default()
+                                .push(self.text.len() + pos);
                         }
                     }
                 }
@@ -424,12 +484,16 @@ impl Sources {
                 .push((self.text.len(), file.clone(), offset + end));
         }
         self.text.push_str(&source[cursor..]);
-        for name in externs {
+        for (name, uses) in externs {
             if !bound.contains(name)
-                && let Some(index) = self.linker.qualify(&file.path, name)
+                && let Some(path) = self.linker.qualify(&file.path, name)
             {
-                self.text
-                    .push_str(&format!("\nuse crate::__flux_dep{index} as {name};\n"));
+                self.qualified.push(Qualified {
+                    path,
+                    name: name.to_owned(),
+                    uses,
+                    insert: self.text.len(),
+                });
             }
         }
         Ok(())

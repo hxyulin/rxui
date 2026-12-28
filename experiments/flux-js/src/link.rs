@@ -94,6 +94,17 @@ impl Linker {
         self.graph.features.get(root).map(Vec::as_slice)
     }
 
+    pub fn dependency(&self, file: &Path) -> Option<String> {
+        if self.graph.sidecars.contains_key(file) {
+            return Some(file.to_str()?.to_owned());
+        }
+        let (root, _) = self.owner(file)?;
+        self.graph
+            .registry
+            .contains_key(Path::new(root))
+            .then(|| root.clone())
+    }
+
     fn owner(&self, file: &Path) -> Option<(&String, &BTreeMap<String, String>)> {
         self.graph
             .edges
@@ -106,7 +117,7 @@ impl Linker {
             .max_by_key(|(p, _)| Path::new(p).components().count())
     }
 
-    fn register(&mut self, path: PathBuf) -> usize {
+    pub fn register(&mut self, path: PathBuf) -> usize {
         self.files
             .iter()
             .position(|p| p == &path)
@@ -117,13 +128,10 @@ impl Linker {
     }
 
     // Rust 2018 permits qualified extern paths without a use declaration.
-    pub fn qualify(&mut self, file: &Path, name: &str) -> Option<usize> {
+    pub fn qualify(&self, file: &Path, name: &str) -> Option<PathBuf> {
         let (_, deps) = self.owner(file)?;
         let dep = PathBuf::from(deps.get(name)?);
-        self.graph
-            .registry
-            .contains_key(&dep)
-            .then(|| self.register(dep))
+        self.graph.registry.contains_key(&dep).then_some(dep)
     }
 
     pub fn rewrite(&mut self, file: &Path, item: Use<'_>) -> Res<Option<String>> {
@@ -396,6 +404,83 @@ mod tests {
         }
         let local = link("mod bad{pub fn f(){}} fn run(){bad::f()}").unwrap();
         assert!(local.linked_files().is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn dependency_closure_defers_transitive_imports_and_checks_live_code() {
+        let root = std::env::temp_dir().join(format!("flux-reach-{}", std::process::id()));
+        let app = root.join("app/lib.rs");
+        let dep = root.join("dep/lib.rs");
+        let leaf = root.join("leaf/lib.rs");
+        let blocked = root.join("blocked/lib.rs");
+        let key = |p: &Path| p.to_str().unwrap().to_owned();
+        for path in [&dep, &leaf] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+        }
+        fs::write(
+            &dep,
+            r#"pub fn run()->u32{logic::answer()}
+pub fn unused(){blocked::call()}
+pub unsafe fn invalid(){}
+pub struct Number;
+impl Number {
+    pub fn value()->u32 {21}
+    pub fn pointer(_: *const u8){}
+}
+pub fn fail()->u32 { missing() }
+"#,
+        )
+        .unwrap();
+        fs::write(
+            &leaf,
+            "use parent::Number; pub fn answer()->u32{Number::value()*2}",
+        )
+        .unwrap();
+        let graph = Graph {
+            edges: BTreeMap::from([
+                (key(&app), BTreeMap::from([("renamed".into(), key(&dep))])),
+                (
+                    key(&dep),
+                    BTreeMap::from([
+                        ("logic".into(), key(&leaf)),
+                        ("blocked".into(), key(&blocked)),
+                    ]),
+                ),
+                (key(&leaf), BTreeMap::from([("parent".into(), key(&dep))])),
+            ]),
+            registry: BTreeMap::from([
+                (dep.clone(), None),
+                (leaf.clone(), None),
+                (blocked, Some("incompatible dependency".into())),
+            ]),
+            ..Graph::default()
+        };
+        let link = |s: &str| Sources::linked(s, &app, &graph, false);
+        let sources = link("use renamed::run as invoke; pub fn check()->u32{invoke()}").unwrap();
+        assert_eq!(sources.linked_files(), [dep.clone(), leaf]);
+        assert!(!sources.text.contains("blocked"));
+        assert!(!sources.text.contains("invalid"));
+        assert!(sources.text.contains("fn value"));
+        let js = crate::emit_program(&sources.text, &[], Some(&sources), false).unwrap();
+        crate::tests::assert_module(&js, "assert.equal(m.check(),42)");
+        assert_eq!(
+            link("fn check(){renamed::unused()}").err().unwrap(),
+            "incompatible dependency"
+        );
+        for (src, expected) in [
+            ("fn check(){renamed::invalid()}", "unsafe code"),
+            ("fn check(){renamed::Number::pointer()}", "raw pointer type"),
+            ("fn check(){renamed::fail()}", ":9:"),
+            (
+                "pub unsafe fn local(){} fn check(){renamed::run();}",
+                "unsafe code",
+            ),
+        ] {
+            let sources = link(src).unwrap();
+            let error = crate::emit_program(&sources.text, &[], Some(&sources), false).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -252,6 +252,74 @@ fn simple(path: &syn::Path) -> Res<&Ident> {
         .ok_or_else(|| "expected an unqualified item name".into())
 }
 
+// Flatten a reviewed file into the adapter's namespace. Imports and child
+// modules are supplied by the adapter. Keep inherent implementations intact
+// except for methods already selected for checked edits from this same file.
+fn select_file(
+    items: &[Item],
+    directive: &syn::ItemMacro,
+    selection: &Selection,
+    edits: &[Selection],
+) -> Res<Vec<Item>> {
+    let mut out = Vec::new();
+    let mut traits = vec![false; selection.names.len()];
+    let mut records = 0;
+    for item in items {
+        let mut copy = item.clone();
+        match &mut copy {
+            Item::Mod(_) | Item::Use(_) | Item::ExternCrate(_) => continue,
+            Item::Struct(s) => {
+                records += 1;
+                adapt_struct(s, &directive.attrs)?;
+            }
+            Item::Enum(e) => e.attrs.extend(
+                directive
+                    .attrs
+                    .iter()
+                    .filter(|a| !a.path().is_ident("flux_field"))
+                    .cloned(),
+            ),
+            Item::Impl(block) => {
+                if let Some((_, path, _)) = &block.trait_ {
+                    if let Some(i) = selection.names.iter().position(|p| p == path) {
+                        traits[i] = true;
+                    } else if !path.segments.last().is_some_and(|s| s.ident == "Drop") {
+                        continue;
+                    }
+                } else if let Type::Path(ty) = &*block.self_ty
+                    && ty.path.segments.len() == 1
+                {
+                    let name = &ty.path.segments[0].ident;
+                    for edit in edits.iter().filter(|e| {
+                        e.path == selection.path
+                            && e.names.first().is_some_and(|p| p.is_ident(name))
+                    }) {
+                        block.items.retain(|i| !matches!(i, ImplItem::Fn(f) if edit.names[1..].iter().any(|p|p.is_ident(&f.sig.ident))));
+                    }
+                }
+            }
+            Item::Fn(_) | Item::Type(_) | Item::Const(_) | Item::Static(_) => {}
+            _ => return Err("unsupported top-level item in flux_file".into()),
+        }
+        out.push(copy);
+    }
+    if records != 1
+        && directive
+            .attrs
+            .iter()
+            .any(|a| a.path().is_ident("flux_field"))
+    {
+        return Err("flux_field requires exactly one struct".into());
+    }
+    if let Some(i) = traits.iter().position(|found| !*found) {
+        return Err(format!(
+            "missing requested trait {}",
+            selection.names[i].segments.last().unwrap().ident
+        ));
+    }
+    Ok(out)
+}
+
 fn select(items: &[Item], directive: &syn::ItemMacro, selection: &Selection) -> Res<Vec<Item>> {
     if selection.names.is_empty() {
         return Err("expected at least one selected item".into());
@@ -433,6 +501,14 @@ pub fn expand(lib: &Path, adapter: &Path) -> Res {
     let mut output = read(adapter)?;
     let mut sources = Sources::default();
     let mut wrappers = Vec::new();
+    let mut edits = Vec::new();
+    for item in &output.items {
+        if let Item::Macro(m) = item
+            && m.mac.path.is_ident("flux_methods")
+        {
+            edits.push(m.mac.parse_body::<Selection>().map_err(|e| e.to_string())?);
+        }
+    }
     for mut item in std::mem::take(&mut output.items) {
         if let Item::Macro(m) = &item
             && m.mac.path.is_ident("flux_unicode")
@@ -464,8 +540,12 @@ pub fn expand(lib: &Path, adapter: &Path) -> Res {
                 output.items.extend(lowered);
                 continue;
             }
-            let selected =
-                select(items, m, &selection).map_err(|e| format!("{}: {e}", selection.path))?;
+            let selected = if m.mac.path.is_ident("flux_file") {
+                select_file(items, m, &selection, &edits)
+            } else {
+                select(items, m, &selection)
+            }
+            .map_err(|e| format!("{}: {e}", selection.path))?;
             for item in selected {
                 if matches!(item, Item::Struct(_)) {
                     wrappers.push((root.join(&selection.path), output.items.len()));
@@ -498,6 +578,59 @@ pub fn expand(lib: &Path, adapter: &Path) -> Res {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_selection_keeps_checked_edits_and_required_traits() {
+        let root = std::env::temp_dir().join(format!("flux-file-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let lib = root.join("lib.rs");
+        let adapter = root.join("adapter.rs");
+        let src = r#"
+            use super::helpers;
+            mod private;
+            struct Buffer<T> { value:T }
+            struct Cursor;
+            impl<T:Copy> Buffer<T> {
+                fn read(&self)->T {use crate::helpers::Value; self.value}
+                fn second(&self)->T {self.read()}
+            }
+            impl Read for Cursor {}
+            impl<T> Read for Buffer<T> {}
+            impl<T> Drop for Buffer<T> {fn drop(&mut self) {}}
+            impl<T> Ignore for Buffer<T> {}
+            pub unsafe fn unused(){}
+        "#;
+        fs::write(&lib, src).unwrap();
+        let desc = r#"
+            flux_file!("lib.rs", Read);
+            #[flux_omit_import(crate::helpers::Value)]
+            flux_methods!("lib.rs",Buffer,read);
+        "#;
+        fs::write(&adapter, desc).unwrap();
+        let text = expand(&lib, &adapter).unwrap();
+        assert_eq!(text.matches("fn read(").count(), 1);
+        assert_eq!(text.matches("Read for").count(), 2);
+        assert!(text.contains("Drop for") && text.contains("fn second("));
+        assert!(text.contains("unsafe fn unused"));
+        assert!(
+            !text.contains("Ignore") && !text.contains("helpers") && !text.contains("mod private")
+        );
+        for (edited, reason) in [
+            (
+                src.replace("Read for", "Renamed for"),
+                "missing requested trait",
+            ),
+            (
+                src.replace("helpers::Value", "helpers::Item"),
+                "matching import",
+            ),
+            (format!("{src} generate!();"), "unsupported top-level"),
+        ] {
+            fs::write(&lib, edited).unwrap();
+            assert!(expand(&lib, &adapter).unwrap_err().contains(reason));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn selecting_inherent_methods_preserves_bounds_and_checks_each_exclusion() {

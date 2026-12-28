@@ -5,6 +5,7 @@ mod fusion;
 mod js;
 mod link;
 mod native;
+mod reach;
 mod sidecar;
 mod source;
 mod stdlib;

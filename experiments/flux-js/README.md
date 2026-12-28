@@ -601,10 +601,26 @@ paths such as `distance::levenshtein` request modules. A disabled import
 does not activate an adapter. [The registry comparison](registry.mjs) runs
 three string metrics from a renamed `strsim` 0.11.1 with no adapter.
 
+[Dependency reachability](src/reach.rs) runs after configuration and before
+type checking. It follows references from the application and local libraries
+through registry functions and inherent methods, including those supplied by
+adapters. A qualified path inside a discarded function does not load another
+crate. Loading a new library can make earlier functions live, so the linker
+repeats the analysis until the dependency set stops growing. Set
+`RXUI_FLUX_REACH=1` to print the number of functions discarded.
+
+This pass uses identifiers so that function values and macro arguments count
+as references. A reference in a dependency keeps same-named functions in
+that package and its transitive dependencies. Application references can
+reach every linked package. Explicit imports, trait implementations and
+non-function items remain roots.
+An unused function may contain unsupported operations, but the file still
+has to parse and expand. All retained code goes through the usual checks.
+For example, adding a call to an unsafe helper fails the build.
+
 This is a subset of Rust name resolution. Prefer explicit imports. Multiple
 wildcard re-exports, arbitrary parent paths and macro expansion can require
-an adapter. A selected file still has to pass Flux checks, including its
-private items. Direct selection skips registry build scripts, procedural
+an adapter. Direct selection skips registry build scripts, procedural
 macros, alternate registries and Git dependencies. Native bindings and
 automatic partitioning retain their local import rules. The optional `--imports` argument for
 `--module`, `--native`, `--partition` and `--candidates` takes the JSON graph
@@ -673,6 +689,7 @@ compileModule("src/document.rs", "/tmp/document.mjs", "Cargo.toml");
 | Directive | What it checks |
 | --- | --- |
 | `flux_items!`, `flux_methods!`, `flux_traits!` | Each requested item, inherent method or trait implementation must resolve uniquely in the named source file. |
+| `flux_file!("file.rs", Trait, ...)` | Include direct data declarations, free functions, inherent implementations and every implementation of the requested traits. Each trait must match. |
 | `flux_impl!("file.rs", Type, skip, ...)` | Copy all inherent implementations with their bounds. Each optional exclusion must name a unique method. |
 | `#[flux_field(...)]` | The named field must have the expected Rust type before it can change. |
 | `#[flux_replace(...)]` | Each replacement must match the original inherent method signature, including the receiver, safety and bounds. Parameter bindings can differ. |
@@ -680,18 +697,29 @@ compileModule("src/document.rs", "/tmp/document.mjs", "Cargo.toml");
 | `flux_storage!` | Check the private storage module and the bodies of its methods before deriving a safe representation. |
 | `flux_unicode!` | Generate identifier and emoji predicates from the pinned Unicode data. |
 
-### Inferring private storage
+### Selecting files and inferring private storage
 
-The Ropey adapter selects whole implementations, including `RopeSlice`,
-line iterators, `capacity` and `shrink_to_fit`. Both `Rope::try_insert_char`
-and `RopeBuilder::build_at_once` use their original bodies. No method
-replacements are needed.
+Use `flux_file!` when a reviewed source file can share the adapter's
+namespace. Supply imports and child modules separately. A requested trait
+path must match its spelling and type arguments in that file. The adapter
+keeps explicit `Drop` implementations for the destructor check. Unsupported
+top-level items such as macro invocations stop expansion. For files with more
+than one struct, use `flux_items!` to target a field edit.
+
+The Ropey adapter takes all four iterator implementations from one file.
+A separate `flux_methods!` directive applies a checked pattern edit to two
+methods in that file. Each method appears once in the expanded module.
 
 ```rust
-flux_impl!("slice.rs", RopeSlice);
-flux_items!("tree/node_children.rs", NodeChildren);
-flux_items!("tree/node_text.rs", NodeText);
+flux_file!("iter.rs", Iterator);
+#[flux_pattern((node, ref mut child_i) => (node, child_i))]
+flux_methods!("iter.rs", Chunks, next_impl, prev_impl);
 ```
+
+Ropey's original `str_utils.rs` handles conversions between lines, characters
+and UTF-16 offsets. The adapter supplies scalar indexing primitives for
+`str_indices`. The linker expands `mod crlf;` from the package source.
+No method replacements or lists of unused methods are needed.
 
 For a field of type `module::Type`, Flux looks up the inline module in
 the wrapper's defining file. This distinguishes Ropey's two modules named
@@ -699,8 +727,9 @@ the wrapper's defining file. This distinguishes Ropey's two modules named
 and constants before exposing it to the wrapper. An unknown operation in
 one of these storage modules fails the build. The adapter
 also supplies the 64-bit tree constants, a vector for the builder stack,
-LF-only index helpers and a few import and pattern adjustments. I/O,
-debug integrity checks and alternate newline features remain out of scope.
+LF-only indexing and a few import and pattern adjustments. The comparisons
+cover in-memory editing with LF line endings. They do not establish support
+for I/O, debug integrity checks or alternate newline features.
 
 The [text pass](src/fusion.rs) shares UTF-8 measurements across direct
 calls that take and return borrowed strings. As the builder consumes the
