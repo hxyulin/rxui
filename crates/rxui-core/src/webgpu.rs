@@ -297,11 +297,10 @@ pub struct WebGpuScene {
     rounds: Option<RoundTable>,
 }
 
-/// Draws frames with wgpu.
+/// Device resources can cross threads. The per-scene caches and browser
+/// error scopes in a running backend stay on the UI thread.
 #[derive(Debug)]
-pub struct WebGpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+pub(crate) struct Resources {
     shader: wgpu::ShaderModule,
     /// The first frame with a round clip creates it.
     round: Option<RoundShader>,
@@ -312,11 +311,19 @@ pub struct WebGpu {
     pipelines: Vec<Pipelines>,
     sampler: wgpu::Sampler,
     reports: Arc<Reports>,
+    /// In place of a texture that has no content yet.
+    blank: wgpu::Texture,
+}
+
+/// Draws frames with wgpu.
+#[derive(Debug)]
+pub struct WebGpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    resources: Resources,
     glyphs: [Option<wgpu::Texture>; 2],
     glyph_size: u32,
     glyph_group: Option<wgpu::BindGroup>,
-    /// In place of a texture that has no content yet.
-    blank: wgpu::Texture,
     videos: FxHashMap<VideoId, Video>,
     images: Textures<wgpu::BindGroup>,
     /// Frames that have not ended and read the memory of somebody else.
@@ -391,7 +398,7 @@ impl WebGpu {
         let mut scopes = Scopes::default();
         let open = Scopes::begin(device);
         let mut backend = Self::create(device, queue, Arc::default());
-        scopes.end(open, &backend.reports);
+        scopes.end(open, &backend.resources.reports);
         backend.scopes = Some(scopes);
         backend
     }
@@ -406,7 +413,7 @@ impl WebGpu {
         let open = Scopes::begin(&self.device);
         let result = call(self);
         if let Some(scopes) = &mut self.scopes {
-            scopes.end(open, &self.reports);
+            scopes.end(open, &self.resources.reports);
         }
         let value = result?;
         self.check()?;
@@ -472,7 +479,7 @@ impl WebGpu {
             bind_group_layouts: &[Some(&layouts[0]), Some(&layouts[1])],
             immediate_size: 0,
         });
-        Self {
+        let resources = Resources {
             shader,
             round: None,
             pipeline_layout,
@@ -488,10 +495,21 @@ impl WebGpu {
                 ..Default::default()
             }),
             reports,
+            blank: create_texture(device, wgpu::TextureFormat::R8Unorm, [1, 1]),
+        };
+        Self::from_resources(device, queue, resources)
+    }
+
+    pub(crate) fn from_resources(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        resources: Resources,
+    ) -> Self {
+        Self {
+            resources,
             glyphs: [None, None],
             glyph_size: 0,
             glyph_group: None,
-            blank: create_texture(device, wgpu::TextureFormat::R8Unorm, [1, 1]),
             videos: FxHashMap::default(),
             images: Textures::default(),
             lent: Arc::default(),
@@ -501,6 +519,31 @@ impl WebGpu {
             queue: queue.clone(),
         }
     }
+    #[cfg(all(
+        feature = "native",
+        any(target_os = "linux", windows, all(test, target_os = "macos"))
+    ))]
+    pub(crate) fn into_resources(self) -> Resources {
+        self.resources
+    }
+
+    /// Before the windows are attached we cannot ask for their format. Prepare
+    /// both formats that a desktop surface can select.
+    #[cfg(all(
+        feature = "native",
+        any(target_os = "linux", windows, all(test, target_os = "macos"))
+    ))]
+    pub(crate) fn prepare_switch(&mut self, rounds: bool) -> Result<(), WebGpuError> {
+        use wgpu::TextureFormat::{Bgra8UnormSrgb, Rgba8UnormSrgb};
+        for format in [Bgra8UnormSrgb, Rgba8UnormSrgb] {
+            self.prepare(format)?;
+            if rounds {
+                self.pipelines(format, false, true)?;
+            }
+        }
+        self.check()
+    }
+
     /// Creates the pipeline for a format, which the first frame would do otherwise. The first
     /// frame with a video creates another one, and so does the first one with a round clip.
     ///
@@ -513,12 +556,12 @@ impl WebGpu {
     /// Waits for all frames. Tests and measurements need it, a window does not.
     pub fn wait(&mut self) {
         if let Err(error) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
-            report(&self.reports, WebGpuError::Gpu(error.to_string()));
+            report(&self.resources.reports, WebGpuError::Gpu(error.to_string()));
         }
     }
 
-    fn check(&self) -> Result<(), WebGpuError> {
-        let mut error = self.reports.error.lock().expect("lock poisoned");
+    pub(crate) fn check(&self) -> Result<(), WebGpuError> {
+        let mut error = self.resources.reports.error.lock().expect("lock poisoned");
         match &*error {
             // A lost device does not come back.
             Some(WebGpuError::DeviceLost(_)) => Err(error.clone().expect("matched above")),
@@ -531,8 +574,12 @@ impl WebGpu {
         has_video: bool,
         has_rounds: bool,
     ) -> Result<usize, WebGpuError> {
-        let known = self.pipelines.iter().position(|p| p.format == format);
-        let is_complete = |i: &usize| match (&self.pipelines[*i], has_rounds) {
+        let known = self
+            .resources
+            .pipelines
+            .iter()
+            .position(|p| p.format == format);
+        let is_complete = |i: &usize| match (&self.resources.pipelines[*i], has_rounds) {
             (Pipelines { video, .. }, false) => !has_video || video.is_some(),
             (Pipelines { round, .. }, true) => {
                 round[0].is_some() && (!has_video || round[1].is_some())
@@ -547,12 +594,12 @@ impl WebGpu {
         ) {
             return Err(WebGpuError::InvalidTarget);
         }
-        if has_rounds && self.round.is_none() {
-            self.round = Some(self.round_shader());
+        if has_rounds && self.resources.round.is_none() {
+            self.resources.round = Some(self.round_shader());
         }
         let device = &self.device;
         type Program<'a> = (&'a wgpu::ShaderModule, &'a wgpu::PipelineLayout);
-        let plain: Program<'_> = (&self.shader, &self.pipeline_layout);
+        let plain: Program<'_> = (&self.resources.shader, &self.resources.pipeline_layout);
         let create = |(module, layout): Program<'_>, vertex, fragment, is_video: bool| {
             let instance = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4,
                 2 => Uint32x2, 3 => Float32, 4 => Uint32];
@@ -595,16 +642,16 @@ impl WebGpu {
             })
         };
         let index = known.unwrap_or_else(|| {
-            self.pipelines.push(Pipelines {
+            self.resources.pipelines.push(Pipelines {
                 format,
                 instances: create(plain, "instance_vertex", "instance_fragment", false),
                 video: None,
                 round: [None, None],
             });
-            self.pipelines.len() - 1
+            self.resources.pipelines.len() - 1
         });
-        let pipelines = &mut self.pipelines[index];
-        if let Some(round) = self.round.as_ref().filter(|_| has_rounds) {
+        let pipelines = &mut self.resources.pipelines[index];
+        if let Some(round) = self.resources.round.as_ref().filter(|_| has_rounds) {
             let program = (&round.module, &round.layout);
             let [instances, video] = &mut pipelines.round;
             instances
@@ -635,7 +682,7 @@ impl WebGpu {
                 count: None,
             }],
         });
-        let [tables, textures] = &self.layouts;
+        let [tables, textures] = &self.resources.layouts;
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("RXUI round clips"),
             bind_group_layouts: &[Some(tables), Some(textures), Some(&group)],
@@ -644,7 +691,7 @@ impl WebGpu {
         RoundShader {
             module: shader(
                 device,
-                self.has_table_textures,
+                self.resources.has_table_textures,
                 include_str!("webgpu_rounds.wgsl"),
             ),
             group,
@@ -659,7 +706,7 @@ impl WebGpu {
         writer: &mut Writer<'_>,
         counts: &mut Counts,
     ) {
-        let (Some(rounds), Some(shader)) = (frame.rounds, &self.round) else {
+        let (Some(rounds), Some(shader)) = (frame.rounds, &self.resources.round) else {
             scene.rounds = None;
             return;
         };
@@ -734,7 +781,7 @@ impl WebGpu {
             encoder: &mut encoder,
         };
         self.write_instances(scene, frame, writer, &mut counts);
-        if self.has_table_textures {
+        if self.resources.has_table_textures {
             self.write_numbers(scene, frame);
         }
         self.write_tables(scene, frame, writer, &mut counts);
@@ -760,7 +807,7 @@ impl WebGpu {
             // Room for half as much again, as in the Metal backend.
             let room = (size / 2 * 3).next_multiple_of(INSTANCE);
             let mut usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC;
-            if !self.has_table_textures {
+            if !self.resources.has_table_textures {
                 usage |= wgpu::BufferUsages::STORAGE;
             }
             let buffer = create_buffer(&self.device, needed.max(room), usage);
@@ -841,7 +888,11 @@ impl WebGpu {
         let size = needed
             .max((size / 2 * 3).next_multiple_of(SPACE))
             .max(SPACE);
-        *table = Some(Table::new(&self.device, size, self.has_table_textures));
+        *table = Some(Table::new(
+            &self.device,
+            size,
+            self.resources.has_table_textures,
+        ));
         *group = None;
         true
     }
@@ -917,9 +968,9 @@ impl WebGpu {
             let blank;
             let points = match &scene.numbers {
                 Some(numbers) => wgpu::BindingResource::TextureView(&numbers.view),
-                None if self.has_table_textures => {
+                None if self.resources.has_table_textures => {
                     // No shape reads it.
-                    blank = self.blank.create_view(&Default::default());
+                    blank = self.resources.blank.create_view(&Default::default());
                     wgpu::BindingResource::TextureView(&blank)
                 }
                 None => instances.as_entire_binding(),
@@ -928,12 +979,12 @@ impl WebGpu {
                 entry(0, uniforms.as_entire_binding()),
                 entry(1, spaces.resource()),
                 entry(2, colors.resource()),
-                entry(3, wgpu::BindingResource::Sampler(&self.sampler)),
+                entry(3, wgpu::BindingResource::Sampler(&self.resources.sampler)),
                 entry(4, points),
             ];
             scene.tables = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("RXUI tables"),
-                layout: &self.layouts[0],
+                layout: &self.resources.layouts[0],
                 entries: &entries,
             }));
         }
@@ -981,8 +1032,8 @@ impl WebGpu {
             {
                 return Ok(bind_textures(
                     device,
-                    &self.layouts[1],
-                    [&self.blank, texture],
+                    &self.resources.layouts[1],
+                    [&self.resources.blank, texture],
                 ));
             }
             let ([width, height], _) = image.level(first);
@@ -997,8 +1048,8 @@ impl WebGpu {
             }
             Ok(bind_textures(
                 device,
-                &self.layouts[1],
-                [&self.blank, &texture],
+                &self.resources.layouts[1],
+                [&self.resources.blank, &texture],
             ))
         };
         (self.images).follow(frame.draws, &mut scene.images, limit, make)
@@ -1047,10 +1098,15 @@ impl WebGpu {
         counts: &mut Counts,
     ) {
         if self.glyph_group.is_none() {
-            let textures = (self.glyphs.each_ref()).map(|t| t.as_ref().unwrap_or(&self.blank));
-            self.glyph_group = Some(bind_textures(&self.device, &self.layouts[1], textures));
+            let textures =
+                (self.glyphs.each_ref()).map(|t| t.as_ref().unwrap_or(&self.resources.blank));
+            self.glyph_group = Some(bind_textures(
+                &self.device,
+                &self.resources.layouts[1],
+                textures,
+            ));
         }
-        let pipelines = &self.pipelines[pipelines];
+        let pipelines = &self.resources.pipelines[pipelines];
         let (instances_pipeline, video_pipeline) = match (&scene.rounds, &pipelines.round) {
             (Some(_), [Some(instances), video]) => (instances, video),
             _ => (&pipelines.instances, &pipelines.video),
@@ -1165,7 +1221,7 @@ impl WebGpu {
         planes: [wgpu::Texture; 2],
         keep: Arc<dyn std::any::Any + Send + Sync>,
     ) {
-        let group = bind_textures(&self.device, &self.layouts[1], planes.each_ref());
+        let group = bind_textures(&self.device, &self.resources.layouts[1], planes.each_ref());
         let picture = Video {
             size,
             planes,
@@ -1180,7 +1236,7 @@ impl WebGpu {
         if self.lent.load(Ordering::Relaxed) > 0
             && let Err(error) = self.device.poll(wgpu::PollType::Poll)
         {
-            report(&self.reports, WebGpuError::Gpu(error.to_string()));
+            report(&self.resources.reports, WebGpuError::Gpu(error.to_string()));
         }
     }
 }
@@ -1202,7 +1258,7 @@ impl WebGpu {
                 (wgpu::TextureFormat::Rg8Unorm, [width / 2, height / 2]),
             ]
             .map(|(format, size)| create_texture(&self.device, format, size));
-            let group = bind_textures(&self.device, &self.layouts[1], planes.each_ref());
+            let group = bind_textures(&self.device, &self.resources.layouts[1], planes.each_ref());
             let size = picture.size;
             self.videos.insert(
                 video,
@@ -1230,11 +1286,17 @@ impl Backend for WebGpu {
         if scene.running.load(Ordering::Relaxed) >= FRAMES
             && let Err(error) = self.device.poll(wgpu::PollType::Poll)
         {
-            report(&self.reports, WebGpuError::Gpu(error.to_string()));
+            report(&self.resources.reports, WebGpuError::Gpu(error.to_string()));
         }
         // An error is reported by the next `draw`. Frames of a lost device may never end.
         scene.running.load(Ordering::Relaxed) < FRAMES
-            || self.reports.error.lock().expect("lock poisoned").is_some()
+            || self
+                .resources
+                .reports
+                .error
+                .lock()
+                .expect("lock poisoned")
+                .is_some()
     }
     fn set_glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) -> Result<(), WebGpuError> {
         let result = self.guarded(|this| this.write_glyphs(size, glyphs));
@@ -1375,4 +1437,33 @@ fn bind_textures(
         layout,
         entries: &[entry(0), entry(1)],
     })
+}
+
+#[cfg(all(
+    test,
+    feature = "native",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+#[test]
+#[ignore = "requires a wgpu device"]
+fn live_switch_prepares_both_surface_formats_off_thread() {
+    let (device, queue, resources) = std::thread::spawn(|| {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let mut gpu = WebGpu::new(&device, &queue);
+        gpu.prepare_switch(true).unwrap();
+        (device, queue, gpu.into_resources())
+    })
+    .join()
+    .unwrap();
+    let mut gpu = WebGpu::from_resources(&device, &queue, resources);
+    assert_eq!(gpu.resources.pipelines.len(), 2);
+    for pipelines in &gpu.resources.pipelines {
+        assert!(pipelines.round[0].is_some());
+        assert!(pipelines.video.is_none());
+    }
+    gpu.wait();
+    gpu.check().unwrap();
 }

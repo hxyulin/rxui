@@ -337,6 +337,9 @@ impl State {
         self.windows[at].show_again();
         Ok(())
     }
+    pub(super) fn has_rounds(&self) -> bool {
+        self.windows.iter().any(|window| window.canvas.has_rounds())
+    }
     pub(super) fn has_video(&self) -> bool {
         self.windows.iter().any(|window| window.canvas.has_video())
     }

@@ -18,17 +18,17 @@ fn unavailable(error: impl std::fmt::Display) -> RenderingError {
 }
 
 #[cfg(target_os = "macos")]
-fn prepare() -> Prepared {
-    Device::new(super::system::layer::FORMAT)
+fn prepare(rounds: bool) -> Prepared {
+    Device::new(super::system::layer::FORMAT, rounds)
         .map(Box::new)
         .map_err(unavailable)
 }
 #[cfg(all(not(target_os = "macos"), feature = "wgpu"))]
-fn prepare() -> Prepared {
-    Device::new().map(Box::new).map_err(unavailable)
+fn prepare(rounds: bool) -> Prepared {
+    Device::new(Some(rounds)).map(Box::new).map_err(unavailable)
 }
 #[cfg(not(any(target_os = "macos", feature = "wgpu")))]
-fn prepare() -> Prepared {
+fn prepare(_: bool) -> Prepared {
     Err(unavailable(
         "enable RXUI's wgpu feature to draw with the GPU",
     ))
@@ -101,15 +101,16 @@ impl State {
             *waiting = Some(change);
         } else {
             let proxy = self.shell.proxy.clone();
+            let rounds = self.has_rounds();
             let started = std::thread::Builder::new()
                 .name("rxui-gpu".into())
                 .spawn(move || {
-                    let result = std::panic::catch_unwind(prepare)
+                    let result = std::panic::catch_unwind(|| prepare(rounds))
                         .unwrap_or_else(|_| Err(unavailable("GPU initialization panicked")));
                     let _ = proxy.send_event(Message::Gpu(result));
                 });
             match started {
-                Ok(_) => *switching = Switch::Preparing(Some(change)),
+                Ok(_) => self.shell.switching = Switch::Preparing(Some(change)),
                 Err(error) => {
                     self.shell.adaptive = None;
                     change.finish(Err(unavailable(error)));

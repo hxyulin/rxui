@@ -31,23 +31,26 @@ pub(in crate::host) struct Prepared {
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    resources: crate::webgpu::Resources,
+    #[cfg(target_os = "linux")]
+    importer: GpuImporter,
 }
 impl Prepared {
     #[cfg(target_os = "linux")]
-    pub fn new() -> Result<Self, WebGpuError> {
-        Self::with_instance(wgpu::Instance::default())
+    pub fn new(rounds: Option<bool>) -> Result<Self, WebGpuError> {
+        Self::with_instance(wgpu::Instance::default(), rounds)
     }
     #[cfg(windows)]
-    pub fn new() -> Result<Self, WebGpuError> {
+    pub fn new(rounds: Option<bool>) -> Result<Self, WebGpuError> {
         let mut options = wgpu::InstanceDescriptor::new_without_display_handle();
         // Others would load the drivers of Vulkan too, which takes time and memory.
         options.backends = wgpu::Backends::DX12;
         // The clock already paces the frames. Waiting here would stop the thread of the windows.
         options.backend_options.dx12.latency_waitable_object =
             wgpu::Dx12UseFrameLatencyWaitableObject::None;
-        Self::with_instance(wgpu::Instance::new(options))
+        Self::with_instance(wgpu::Instance::new(options), rounds)
     }
-    fn with_instance(instance: wgpu::Instance) -> Result<Self, WebGpuError> {
+    fn with_instance(instance: wgpu::Instance, rounds: Option<bool>) -> Result<Self, WebGpuError> {
         let no_gpu = |error: &dyn std::fmt::Display| WebGpuError::Gpu(error.to_string());
         let adapter = match std::env::var("RXUI_GPU") {
             Ok(name) => pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY))
@@ -63,7 +66,14 @@ impl Prepared {
         };
         let (device, queue) = pollster::block_on(adapter.request_device(&descriptor))
             .map_err(|error| no_gpu(&error))?;
+        let mut backend = WebGpu::new(&device, &queue);
+        if let Some(rounds) = rounds {
+            backend.prepare_switch(rounds)?;
+        }
         Ok(Self {
+            resources: backend.into_resources(),
+            #[cfg(target_os = "linux")]
+            importer: GpuImporter::new(&adapter, &device),
             instance,
             adapter,
             device,
@@ -76,12 +86,15 @@ impl Prepared {
             adapter,
             device,
             queue,
+            resources,
+            #[cfg(target_os = "linux")]
+            importer,
         } = self;
-        let backend = WebGpu::new(&device, &queue);
+        let backend = WebGpu::from_resources(&device, &queue, resources);
         Gpu {
             shared: Rc::new((device.clone(), queue.clone())),
             #[cfg(target_os = "linux")]
-            importer: GpuImporter::new(&adapter, &device),
+            importer,
             instance,
             adapter,
             device,
@@ -108,7 +121,7 @@ impl Gpu {
         ACTIVE.with_borrow_mut(|slot| *slot = Rc::downgrade(&self.shared));
     }
     pub fn new() -> Result<Self, WebGpuError> {
-        Ok(Prepared::new()?.finish())
+        Ok(Prepared::new(None)?.finish())
     }
     /// Releasing the last device reference can block for several frames. Drop window
     /// resources on the UI thread and let the driver finish with the device off that thread.
@@ -134,7 +147,7 @@ impl Gpu {
 
     /// Creates a new device after this one was lost. Surfaces of the instance stay valid.
     pub fn again(&self) -> Result<Self, WebGpuError> {
-        let new = Prepared::with_instance(self.instance.clone())?.finish();
+        let new = Prepared::with_instance(self.instance.clone(), None)?.finish();
         #[cfg(target_os = "linux")]
         let new = {
             // Writers have the old one, and its formats are those of the same GPU.
@@ -231,6 +244,9 @@ impl Screen {
         self.spare = None;
         gpu.backend.prepare(format)?;
         self.surface.configure(&gpu.device, &config);
+        // configure reports allocation and device errors through the callbacks.
+        // Reject this output before replacing any of the current windows.
+        gpu.backend.check()?;
         self.config = Some(config);
         Ok(())
     }

@@ -61,7 +61,8 @@ The default, `Rendering::Auto`, stays on the CPU.
 
 In a listener, call `cx.set_rendering(Rendering::Gpu)` or `cx.set_rendering(Rendering::Cpu)` to
 pick a renderer. This ends adaptive switching. Selecting `Adaptive` again starts observing the current renderer.
-Device discovery runs in the background. Attaching the new surfaces and drawing the first frame
+For live switches a worker prepares the device, command queue and shaders. It also prepares
+rounded clipping when the current windows use it. Attaching the new surfaces and drawing the first frame
 can still take time. Windows keep their views, focus and input.
 
 - `cx.rendering()` reads the active renderer. A binding can read `Rendering::current()` to follow it.

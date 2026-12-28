@@ -22,6 +22,14 @@ To try it, run the [dashboard](../../crates/rxui/examples/dashboard.rs) with `ca
 the rate to 60. The active renderer appears beside the selector. Pause to let it return to the CPU.
 A manual selection disables the policy.
 
+### Preparing a live switch
+
+During a CPU to GPU switch the current renderer keeps drawing. The worker creates the device
+and queue and compiles the base pipelines. On wgpu it prepares both supported sRGB formats
+because the choice depends on the surface. When a window already uses rounded clips the worker
+also compiles that variant. The UI thread attaches the surfaces, recreates local caches and
+uploads the glyph atlas. Initial startup and device recovery still run synchronously.
+
 ### Checking a live switch
 
 Run `RXUI_TEST_SWITCH=gpu cargo test -p rxui --features wgpu --test switching` on a desktop.

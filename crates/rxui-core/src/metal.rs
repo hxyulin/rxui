@@ -167,22 +167,39 @@ pub struct MetalScene {
     version: u64,
 }
 
-/// Compiled off the main thread. Only the immutable Metal objects cross threads.
+/// The worker transfers the queue and pipelines before their first use.
 /// A running renderer also owns per-frame textures shared through `Rc`.
 #[cfg(feature = "native")]
 pub(crate) struct Prepared {
     device: Retained<Device>,
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
     pipelines: Pipelines,
+    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    round_library: Option<Retained<ProtocolObject<dyn MTLLibrary>>>,
 }
 #[cfg(feature = "native")]
 impl Prepared {
-    pub fn new(format: MTLPixelFormat) -> Result<Self, MetalError> {
+    pub fn new(format: MTLPixelFormat, rounds: bool) -> Result<Self, MetalError> {
         autoreleasepool(|_| {
             let device = MTLCreateSystemDefaultDevice().ok_or(MetalError::NoDevice)?;
+            let round_library = rounds
+                .then(|| library(&device, "#define ROUND_CLIPS\n"))
+                .transpose()?;
             let library = library(&device, "")?;
-            let pipelines = Pipelines::new(&device, &library, format)?;
+            let mut pipelines = Pipelines::new(&device, &library, format)?;
+            if let Some(round) = &round_library {
+                pipelines.round[0] = Some(pipeline(
+                    &device,
+                    round,
+                    format,
+                    "instance_vertex",
+                    "instance_fragment",
+                    5,
+                )?);
+            }
             Ok(Self {
+                queue: device.newCommandQueue().ok_or(MetalError::OutOfMemory)?,
+                round_library,
                 device,
                 library,
                 pipelines,
@@ -190,7 +207,8 @@ impl Prepared {
         })
     }
     pub fn finish(self) -> Result<Metal, MetalError> {
-        let mut metal = Metal::from_library(self.device, self.library)?;
+        let mut metal = Metal::from_library(self.device, self.library, self.queue)?;
+        metal.round_library = self.round_library;
         metal.pipelines.push(self.pipelines);
         Ok(metal)
     }
@@ -284,13 +302,14 @@ impl Metal {
     /// Fails if the device cannot run the shaders.
     pub fn with_device(device: Retained<Device>) -> Result<Self, MetalError> {
         let library = library(&device, "")?;
-        Self::from_library(device, library)
+        let queue = device.newCommandQueue().ok_or(MetalError::OutOfMemory)?;
+        Self::from_library(device, library, queue)
     }
     fn from_library(
         device: Retained<Device>,
         library: Retained<ProtocolObject<dyn MTLLibrary>>,
+        queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     ) -> Result<Self, MetalError> {
-        let queue = device.newCommandQueue().ok_or(MetalError::OutOfMemory)?;
         let blank = Glyphs::new(&device, MTLPixelFormat::R8Unorm, 1)?;
         Ok(Self {
             identity: Arc::new(()),
@@ -1121,4 +1140,21 @@ fn backend_drop_finishes_outstanding_decoder_reads() {
     drop(metal);
     assert_eq!(Arc::strong_count(&lease), 1);
     assert_eq!(last.status(), MTLCommandBufferStatus::Completed);
+}
+
+#[cfg(all(test, feature = "native"))]
+#[test]
+#[ignore = "requires a native GPU"]
+fn live_switch_prepares_metal_clips_off_thread() {
+    for rounds in [false, true] {
+        let prepared = std::thread::spawn(move || {
+            Prepared::new(MTLPixelFormat::BGRA8Unorm_sRGB, rounds).unwrap()
+        })
+        .join()
+        .unwrap();
+        let metal = prepared.finish().unwrap();
+        assert_eq!(metal.pipelines.len(), 1);
+        assert_eq!(metal.pipelines[0].round[0].is_some(), rounds);
+        assert_eq!(metal.round_library.is_some(), rounds);
+    }
 }

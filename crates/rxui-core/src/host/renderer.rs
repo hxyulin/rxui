@@ -79,6 +79,10 @@ impl WindowCanvas {
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn has_rounds(&self) -> bool {
+        self.rounds != 0
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn has_video(&self) -> bool {
         self.video.is_some() || self.follower.is_some() || !self.drawn.is_empty()
     }

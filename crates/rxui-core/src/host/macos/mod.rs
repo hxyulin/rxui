@@ -277,6 +277,9 @@ impl State {
             next_start: None,
         })
     }
+    pub(super) fn has_rounds(&self) -> bool {
+        self.windows.iter().any(|window| window.canvas.has_rounds())
+    }
     pub(super) fn has_video(&self) -> bool {
         self.windows.iter().any(|window| window.canvas.has_video())
     }
