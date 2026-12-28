@@ -188,6 +188,9 @@ impl Sources {
         // One module per source path preserves type and function identity.
         let mut i = 0;
         while let Some(path) = out.linker.files.get(i).cloned() {
+            if let Some(Some(reason)) = out.linker.graph.registry.get(&path) {
+                return Err(reason.clone());
+            }
             let sidecar = out.linker.graph.sidecars.get(&path).cloned();
             let input = if let Some(adapter) = &sidecar {
                 crate::sidecar::expand(&path, adapter)?
@@ -251,6 +254,8 @@ impl Sources {
             ));
         }
         let mut cursor = 0;
+        let mut externs = std::collections::BTreeSet::new();
+        let mut bound = std::collections::BTreeSet::new();
         for item in parsed.source_file().items() {
             let node = item.syntax();
             let r = node.raw_range();
@@ -289,6 +294,17 @@ impl Sources {
             if !keep {
                 self.text.push_str(&" ".repeat(end - start));
                 continue;
+            }
+            if !self.linker.graph.registry.is_empty() {
+                match item {
+                    Item::Module(m) => {
+                        if let Some(name) = m.name() {
+                            bound.insert(name.text().to_owned());
+                        }
+                    }
+                    Item::Use(u) => bound.extend(link::bindings(u)),
+                    _ => {}
+                }
             }
             if let Item::Use(_) = item
                 && self.view
@@ -388,6 +404,19 @@ impl Sources {
                     let value = cfg(&meta, self.linker.strict, self.linker.features(&file.path))?;
                     text.replace_range(at..at + len, &format!("{value:len$}"));
                 }
+                if !self.linker.graph.registry.is_empty() && !matches!(item, Item::Use(_)) {
+                    for path in node.descendants().filter_map(flux_syntax::ast::Path::cast) {
+                        if let Some(head) = path.qualifier()
+                            && head.qualifier().is_none()
+                        {
+                            let pos = head.syntax().raw_range().start() as usize - start;
+                            if !text[pos..].starts_with(head.syntax().text()) {
+                                continue;
+                            }
+                            externs.insert(head.syntax().text());
+                        }
+                    }
+                }
                 self.text.push_str(&text);
                 continue;
             }
@@ -395,6 +424,14 @@ impl Sources {
                 .push((self.text.len(), file.clone(), offset + end));
         }
         self.text.push_str(&source[cursor..]);
+        for name in externs {
+            if !bound.contains(name)
+                && let Some(index) = self.linker.qualify(&file.path, name)
+            {
+                self.text
+                    .push_str(&format!("\nuse crate::__flux_dep{index} as {name};\n"));
+            }
+        }
         Ok(())
     }
 }

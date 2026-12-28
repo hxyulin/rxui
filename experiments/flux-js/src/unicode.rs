@@ -9,6 +9,12 @@ pub fn expand(directive: &ItemMacro) -> Res<Item> {
         .mac
         .parse_body::<Ident>()
         .map_err(|e| e.to_string())?;
+    if name == "PROPERTIES_VERSION" {
+        let (major, minor, patch) = unicode_properties::UNICODE_VERSION;
+        return Ok(
+            syn::parse_quote!(pub const UNICODE_VERSION:(u64,u64,u64)=(#major,#minor,#patch);),
+        );
+    }
     if name == "UNICODE_VERSION" {
         let (major, minor, patch) = unicode_ident::UNICODE_VERSION;
         return Ok(syn::parse_quote!(pub const UNICODE_VERSION:(u8,u8,u8)=(#major,#minor,#patch);));
@@ -39,7 +45,7 @@ pub fn expand(directive: &ItemMacro) -> Res<Item> {
         }
     }
     Ok(syn::parse_quote! {
-        fn #name(c:char) -> bool {
+        pub fn #name(c:char) -> bool {
             if c.is_ascii(){return #ascii;}
             let boundaries: &[u32] = &[#(#boundaries),*];
             boundaries.partition_point(|n|*n<=c as u32)%2==1

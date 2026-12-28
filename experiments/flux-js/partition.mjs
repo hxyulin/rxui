@@ -13,6 +13,9 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
+const cratesIO = "registry+https://github.com/rust-lang/crates.io-index";
+const library = pkg => pkg.targets.find(t => t.kind.includes("lib") || t.kind.includes("rlib"));
+const normal = edge => edge.dep_kinds.some(k => k.kind === null);
 const target = "wasm32-unknown-unknown";
 const cargo = () => process.env.RXUI_CARGO ?? "cargo";
 
@@ -51,32 +54,24 @@ export function importGraph({ packages, resolve }, approved = new Set()) {
     const roots = new Map();
     for (const pkg of packages) {
         if (pkg.source && !approved.has(pkg.id)) continue;
-        const lib = pkg.targets.find(t => t.kind.includes("lib") || t.kind.includes("rlib"));
+        const lib = library(pkg);
         if (lib) roots.set(pkg.id, lib.src_path);
     }
+    return edgesForRoots(resolve.nodes, roots);
+}
+
+function edgesForRoots(nodes, roots) {
     const graph = Object.create(null);
-    for (const node of resolve.nodes) {
+    for (const node of nodes) {
         if (!roots.has(node.id)) continue;
         const deps = Object.create(null);
         for (const edge of node.deps) {
-            if (roots.has(edge.pkg) && edge.dep_kinds.some(k => k.kind === null))
-                deps[edge.name] = roots.get(edge.pkg);
+            if (roots.has(edge.pkg) && normal(edge)) deps[edge.name] = roots.get(edge.pkg);
         }
         graph[roots.get(node.id)] = deps;
     }
     return graph;
 }
-
-export const lexer = {
-    name: "ra-ap-rustc_lexer",
-    version: "0.186.0",
-    features: [],
-    path: join(import.meta.dirname, "sidecars/lexer.rs"),
-    dependencies: [
-        { name: "unicode-ident", version: "1.0.27", features: [] },
-        { name: "unicode-properties", version: "0.1.5", features: ["emoji"] },
-    ],
-};
 
 export const ropey = {
     name: "ropey",
@@ -97,10 +92,9 @@ export function sidecarImports(graph, adapters) {
             p =>
                 p.name === adapter.name &&
                 p.version === adapter.version &&
-                p.source === "registry+https://github.com/rust-lang/crates.io-index" &&
+                p.source === cratesIO &&
                 nodes.has(p.id) &&
-                (!parent ||
-                    parent.deps.some(edge => edge.pkg === p.id && edge.dep_kinds.some(k => k.kind === null))),
+                (!parent || parent.deps.some(edge => edge.pkg === p.id && normal(edge))),
         );
         if (!pkg) throw new Error("Missing locked crates.io package " + adapter.name + "@" + adapter.version);
         const flags = nodes.get(pkg.id).features.toSorted();
@@ -115,13 +109,13 @@ export function sidecarImports(graph, adapters) {
         for (const dependency of adapter.dependencies ?? []) lockedPackage(dependency, nodes.get(pkg.id));
         if (approved.has(pkg.id)) throw new Error("Duplicate sidecar for " + pkg.name);
         approved.add(pkg.id);
-        const root = pkg.targets.find(t => t.kind.includes("lib") || t.kind.includes("rlib"))?.src_path;
+        const root = library(pkg)?.src_path;
         if (!root) throw new Error("Missing library for " + pkg.name);
         files[root] = resolve(adapter.path);
     }
     const edges = importGraph(graph, approved);
     for (const pkg of graph.packages) {
-        const src = pkg.targets.find(t => t.kind.includes("lib") || t.kind.includes("rlib"))?.src_path;
+        const src = library(pkg)?.src_path;
         if (src && edges[src]) features[src] = nodes.get(pkg.id).features;
     }
     return [
@@ -134,12 +128,77 @@ export function sidecarImports(graph, adapters) {
     ];
 }
 
-export function cargoImports(manifest, args = [], adapters = []) {
+const adapters = [
+    ropey,
+    { name: "unicode-ident", version: "1.0.27", features: [] },
+    { name: "unicode-properties", version: "0.1.5", features: ["emoji"] },
+    { name: "memchr", version: "2.8.3", features: ["alloc", "default", "std"] },
+    { name: "memchr", version: "2.8.4", features: ["alloc", "default", "std"] },
+];
+
+// Follow normal library edges from this manifest. The linker opens a file only
+// when a live Rust import needs it. Stop at adapters and host-only packages.
+export function moduleImports(graph) {
+    const packages = new Map(graph.packages.map(p => [p.id, p]));
+    const nodes = new Map(graph.resolve.nodes.map(n => [n.id, n]));
+    const roots = new Map();
+    const registry = Object.create(null);
+    const files = Object.create(null),
+        features = Object.create(null);
+    function visit(id) {
+        if (roots.has(id)) return;
+        const pkg = packages.get(id),
+            node = nodes.get(id);
+        if (!pkg || !node) return;
+        const lib =
+            library(pkg) ?? (id === graph.resolve.root && pkg.targets.find(t => t.kind.includes("bin")));
+        if (!lib) return;
+        const src = lib.src_path;
+        const flags = node.features ?? [];
+        if (pkg.source) {
+            if (pkg.source !== cratesIO || pkg.targets.some(t => t.kind.includes("custom-build"))) return;
+            registry[src] = null;
+            const choices = adapters.filter(a => a.name === pkg.name);
+            if (choices.length) {
+                const adapter = choices.find(
+                    a =>
+                        a.version === pkg.version &&
+                        JSON.stringify(flags.toSorted()) === JSON.stringify(a.features.toSorted()),
+                );
+                if (adapter) {
+                    files[src] = adapter.path ?? join(import.meta.dirname, "sidecars", adapter.name + ".rs");
+                } else {
+                    registry[src] =
+                        `Unsupported version or features for ${pkg.name}@${pkg.version} [${flags.join(", ")}]`;
+                }
+            }
+        }
+        roots.set(id, src);
+        features[src] = flags;
+        if (files[src] || registry[src]) return;
+        for (const edge of node.deps) if (normal(edge)) visit(edge.pkg);
+    }
+    if (!graph.resolve.root) throw new Error("Choose a package manifest for module imports");
+    visit(graph.resolve.root);
+    return [
+        "--imports",
+        JSON.stringify(edgesForRoots(graph.resolve.nodes, roots)),
+        "--sidecars",
+        JSON.stringify(files),
+        "--features",
+        JSON.stringify(features),
+        "--registry",
+        JSON.stringify(registry),
+    ];
+}
+
+export function cargoImports(manifest, args = [], adapters = [], automatic = false) {
     if (!manifest) {
         if (adapters.length) throw new Error("Sidecars require a package manifest");
         return [];
     }
     const graph = metadata(dirname(manifest), resolve(manifest), args, true);
+    if (automatic && !adapters.length) return moduleImports(graph);
     if (adapters.length || featureArgs(args).length) return sidecarImports(graph, adapters);
     return ["--imports", JSON.stringify(importGraph(graph))];
 }
@@ -156,7 +215,7 @@ export function dependencies({ packages, resolve, workspace_root }) {
         seen.add(id);
         const pkg = byId.get(id);
         if (pkg.targets.some(t => t.kind.includes("proc-macro"))) return;
-        const lib = pkg.targets.find(t => t.kind.includes("lib") || t.kind.includes("rlib"));
+        const lib = library(pkg);
         if (
             id !== resolve.root &&
             !pkg.source &&

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dependencies, importGraph, sidecarImports } from "./partition.mjs";
+import { dependencies, importGraph, moduleImports, sidecarImports } from "./partition.mjs";
 
 function graph() {
     const packages = [],
@@ -94,4 +94,49 @@ test("generated data follows the selected package's own dependency edge", () => 
     dep.version = "1";
     input.resolve.nodes.find(n => n.id === "model@1").features = ["different"];
     assert.throws(() => sidecarImports(input, [spec]), /Unexpected features/);
+});
+
+test("direct modules admit only reachable crates.io libraries with normal edges", () => {
+    const g = graph();
+    for (const edge of g.resolve.nodes[0].deps) if (edge.pkg !== "facade") edge.name = edge.pkg;
+    const lib = g.packages.find(p => p.id === "model@1");
+    lib.source = "registry+https://github.com/rust-lang/crates.io-index";
+    const plan = () =>
+        moduleImports(g)
+            .filter((_, i) => i % 2)
+            .map(s => JSON.parse(s));
+    const [edges, files, , registry] = plan();
+    const root = lib.targets[0].src_path;
+    assert.deepEqual(edges["/app/editor/src/lib.rs"], { alias: "/app/facade/src/lib.rs" });
+    assert.deepEqual(edges["/app/facade/src/lib.rs"], { alias: root });
+    assert.equal(Object.keys(edges).length, 3);
+    assert.deepEqual(registry, { [root]: null });
+    assert.deepEqual(files, {});
+    lib.targets.push({ kind: ["custom-build"] });
+    assert.deepEqual(plan()[3], {});
+    lib.targets.pop();
+    lib.source = "git+file:///fixture";
+    assert.deepEqual(plan()[3], {});
+});
+
+test("automatic adapters use exact features and reject incompatible imports lazily", () => {
+    const g = graph();
+    const pkg = g.packages.find(p => p.id === "model@1");
+    pkg.source = "registry+https://github.com/rust-lang/crates.io-index";
+    pkg.name = "ropey";
+    pkg.version = "1.6.1";
+    const node = g.resolve.nodes.find(n => n.id === pkg.id);
+    node.features = ["simd"];
+    const path = pkg.targets[0].src_path;
+    const plan = () =>
+        moduleImports(g)
+            .filter((_, i) => i % 2)
+            .map(s => JSON.parse(s));
+    assert.match(plan()[1][path], /sidecars\/ropey.rs$/);
+    node.features.push("cr_lines");
+    assert.deepEqual(plan()[1], {});
+    assert.match(plan()[3][path], /ropey@1.6.1.*cr_lines/);
+    node.features = ["simd"];
+    pkg.version = "2.0.0";
+    assert.match(plan()[3][path], /ropey@2.0.0/);
 });

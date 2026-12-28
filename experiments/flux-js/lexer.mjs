@@ -6,7 +6,6 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { lexer } from "./partition.mjs";
 import { compileModule } from "./snapshot.mjs";
 
 const root = mkdtempSync(join(process.env.RAMTMP || tmpdir(), "flux-lexer-test-"));
@@ -26,7 +25,7 @@ path="lib.rs"
 name="oracle"
 path="main.rs"
 [dependencies]
-rustc_lexer={package="${lexer.name}",version="=${lexer.version}"}
+rustc_lexer={package="ra-ap-rustc_lexer",version="=0.186.0"}
 unicode-ident="=1.0.27"
 unicode-properties={version="=0.1.5",default-features=false,features=["emoji"]}
 serde_json="1"
@@ -165,7 +164,7 @@ pub fn extras(s:&str)->((u8,u8,u8),Option<usize>,bool,bool,bool){
         .split("\n");
     assert.equal(output.length, cases.length);
     const module = join(root, "compiled.mjs");
-    compileModule(join(root, "lib.rs"), module, join(root, "Cargo.toml"), [], [lexer]);
+    compileModule(join(root, "lib.rs"), module, join(root, "Cargo.toml"));
     globalThis.WebAssembly = undefined;
     const { lex, extras } = await import(pathToFileURL(module));
     let n = 0;

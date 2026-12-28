@@ -4,6 +4,7 @@
 //! written before the length grows, read once on shrink, shifted by the same
 //! range, and exposed only up to the shared length. Reject unrecognized code
 //! before emitting any replacement. The ordinary Flux checks still apply.
+mod shifts;
 mod table;
 mod utf8;
 
@@ -334,114 +335,6 @@ impl<'a> Layout<'a> {
         Some(parse_quote!({#result}))
     }
 
-    // Match one shift on each array. Both representations of an overlapping
-    // move must describe precisely the suffix adjacent to the edit.
-    fn shifts(&self, stmts: &[Stmt], index: &Ident, growing: bool) -> Option<()> {
-        let (save, moves) = stmts.split_first()?;
-        let len = local(save)?;
-        let getter = self.len;
-        if *save != parse_quote!(let #len=self.#getter();)
-            || moves.len() != self.columns.len()
-            || len == index
-        {
-            return None;
-        }
-        let next: Expr = parse_quote!(#index+1);
-        let at: Expr = parse_quote!(#index);
-        let (from, to, amount): (Expr, Expr, Expr) = if growing {
-            (at, next, parse_quote!(#len-#index))
-        } else {
-            (next, at, parse_quote!(#len-#index-1))
-        };
-        for (stmt, column) in moves.iter().zip(&self.columns) {
-            let field = column.name;
-            if column.shared {
-                column_shift(stmt, field, index, len, &from, &to, &amount)?;
-            } else if *stmt != parse_quote!(self.#field.copy_within(#from..#len,#to);) {
-                return None;
-            }
-        }
-        Some(())
-    }
-}
-
-// Resolve single-assignment pointer aliases only inside one shift. Each
-// derived address must originate in this column and be one of the two
-// endpoints. Even unused offsets could be out of bounds, so reject them.
-fn column_shift(
-    stmt: &Stmt,
-    field: &Ident,
-    index: &Ident,
-    len: &Ident,
-    from: &Expr,
-    to: &Expr,
-    amount: &Expr,
-) -> Option<()> {
-    let Stmt::Expr(Expr::Unsafe(u), None) = stmt else {
-        return None;
-    };
-    if !u.attrs.is_empty() {
-        return None;
-    }
-    let [root, aliases @ .., copy] = u.block.stmts.as_slice() else {
-        return None;
-    };
-    let base = local(root)?;
-    if base == index || base == len || *root != parse_quote!(let #base=self.#field.as_mut_ptr();) {
-        return None;
-    }
-    let mut pointers = std::collections::BTreeMap::new();
-    pointers.insert(base.clone(), parse_quote!(#base));
-    let resolve = |expr: &Expr, known: &std::collections::BTreeMap<Ident, Expr>| -> Option<Expr> {
-        let get = |e: &Expr| match e {
-            Expr::Path(path) if path.attrs.is_empty() && path.qself.is_none() => {
-                known.get(path.path.get_ident()?).cloned()
-            }
-            _ => None,
-        };
-        if let Some(x) = get(expr) {
-            return Some(x);
-        }
-        let Expr::MethodCall(call) = expr else {
-            return None;
-        };
-        if get(&call.receiver)? != parse_quote!(#base) {
-            return None;
-        }
-        let mut normalized = call.clone();
-        normalized.receiver = Box::new(parse_quote!(#base));
-        let address = Expr::MethodCall(normalized);
-        (address == parse_quote!(#base.add(#from)) || address == parse_quote!(#base.add(#to)))
-            .then_some(address)
-    };
-    for alias in aliases {
-        let id = local(alias)?;
-        if id == index || id == len || pointers.contains_key(id) {
-            return None;
-        }
-        let Stmt::Local(decl) = alias else {
-            return None;
-        };
-        let value = &decl.init.as_ref()?.expr;
-        if *alias != parse_quote!(let #id=#value;) {
-            return None;
-        }
-        pointers.insert(id.clone(), resolve(value, &pointers)?);
-    }
-    let Stmt::Expr(Expr::Call(call), Some(_)) = copy else {
-        return None;
-    };
-    let (src, dst) = (call.args.first()?, call.args.iter().nth(1)?);
-    if *copy != parse_quote!(ptr::copy(#src,#dst,#amount);)
-        || resolve(src, &pointers)? != parse_quote!(#base.add(#from))
-        || resolve(dst, &pointers)? != parse_quote!(#base.add(#to))
-    {
-        return None;
-    }
-    Some(())
-}
-
-impl Layout<'_> {
     fn edit(&self, f: &ImplItemFn) -> Option<Block> {
         let len = self.len;
         let count = self.count;
@@ -525,11 +418,9 @@ impl Layout<'_> {
         let mut operations = Vec::<Expr>::new();
         if let Some(value) = arg {
             if let Some(i) = index {
-                let (moves, writes) = source.split_at_checked(self.columns.len() + 1)?;
-                if local(&moves[0])? == value {
-                    return None;
-                }
-                self.shifts(moves, i, true)?;
+                let (moves, writes) =
+                    source.split_at_checked(source.len().checked_sub(fields.len() + 1)?)?;
+                self.shifts(moves, i, value, true)?;
                 source = writes;
             }
             for (j, col) in fields.iter().enumerate() {
@@ -541,7 +432,9 @@ impl Layout<'_> {
                     parse_quote!(#value)
                 };
                 let (write, rest) = source.split_first()?;
-                if *write != parse_quote!(self.#field[#at]=MaybeUninit::new(#elem);) {
+                if *write != parse_quote!(self.#field[#at]=MaybeUninit::new(#elem);)
+                    && *write != parse_quote!(self.#field[#at].write(#elem);)
+                {
                     return None;
                 }
                 source = rest;
@@ -587,14 +480,13 @@ impl Layout<'_> {
                 };
                 let value = local(read)?;
                 if value == i
-                    || local(moves.first()?)? == value
                     || *read != parse_quote!(let #value=#take;)
                     || *dec != shrink
                     || *ret != parse_quote!(return #value;)
                 {
                     return None;
                 }
-                self.shifts(moves, i, false)?;
+                self.shifts(moves, i, value, false)?;
             } else if source != [shrink, Stmt::Expr(take, None)] {
                 return None;
             }
@@ -1024,6 +916,50 @@ mod tests {
             assert!(infer_module(&src.replace("let alias=base;", replacement)).is_none());
         }
         assert!(infer_module(&src.replace("copy(src,to", "copy(to,src")).is_none());
+    }
+
+    #[test]
+    fn proves_ranges_across_count_aliases_and_derived_addresses() {
+        let src=STASH
+            .replace("ptr::copy(base.add(at),base.add(at+1),n-at);",
+                "let count=n-at; let start=base.add(at); let end=start.add(1); start.copy_to(end,count);")
+            .replace("ptr::copy(base.add(at+1),base.add(at),n-at-1);",
+                "let next=1+at; let count=n-next; let dst=base.add(at); dst.copy_from(base.add(next),count);")
+            .replace("self.values[at]=MaybeUninit::new(x);","self.values[at].write(x);");
+        let mut program = format!("use std::sync::Arc; {}", translated(&src).unwrap());
+        program.push_str(
+            r#"
+            pub fn check()->Vec<u32>{
+                let mut s=Stash::empty();
+                s.splice(0,Arc::new(4));
+                s.splice(0,Arc::new(2));
+                s.splice(1,Arc::new(3));
+                s.splice(0,Arc::new(1));
+                let copy=s.clone();
+                vec![*s.take(1),*s.take(2),*s.take(0),*s.take(0),*copy.entries()[1]]
+            }
+        "#,
+        );
+        crate::tests::assert_js(&program, "assert.deepEqual(m.check(),[2,4,1,3,2])");
+        for (old, new) in [
+            ("n-next", "n-at"),
+            ("n-next", "n-1-next"),
+            ("1+at", "2+at"),
+            ("start.add(1)", "start.add(at)"),
+            ("start.copy_to", "start.copy_from"),
+            ("dst.copy_from", "dst.copy_from_nonoverlapping"),
+            ("let start=", "log(count); let start="),
+            ("let next=", "let escaped=base; let next="),
+            ("let count=n-at;", "let count=n-at;let at=n;"),
+            (
+                "let end=start.add(1);",
+                "let end=self.values.as_mut_ptr().add(1+at);",
+            ),
+        ] {
+            let changed = src.replace(old, new);
+            assert_ne!(changed, src);
+            assert!(translated(&changed).is_err(), "accepted {new}");
+        }
     }
 
     #[test]

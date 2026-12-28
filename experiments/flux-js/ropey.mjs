@@ -5,7 +5,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ropey } from "./partition.mjs";
 import { compileModule } from "./snapshot.mjs";
 
 const root = mkdtempSync(join(process.env.RAMTMP || tmpdir(), "flux-ropey-test-"));
@@ -178,7 +177,7 @@ fn main(){
         .split("\n");
     assert.equal(output.length, cases.length);
     const file = join(root, "compiled.mjs");
-    compileModule(join(root, "lib.rs"), file, join(root, "Cargo.toml"), [], [ropey]);
+    compileModule(join(root, "lib.rs"), file, join(root, "Cargo.toml"));
     globalThis.WebAssembly = undefined;
     const js = await import(pathToFileURL(file));
     const r = js.create("");

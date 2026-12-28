@@ -360,10 +360,79 @@ fn select(items: &[Item], directive: &syn::ItemMacro, selection: &Selection) -> 
     Ok(out)
 }
 
+// A selected wrapper may name its private representation directly in a
+// field. Look in the defining file, even if two files use the same module
+// name. Delay inference until all parent types and constants are available.
+fn private_storage(
+    sources: &Sources,
+    selected: &[(PathBuf, usize)],
+    output: &mut Vec<Item>,
+) -> Res<()> {
+    let mut aliases = BTreeMap::<Ident, Vec<Ident>>::new();
+    let mut owners = BTreeMap::new();
+    for (path, index) in selected {
+        let items = &sources.files[path].items;
+        let Item::Struct(record) = &output[*index] else {
+            unreachable!()
+        };
+        let fields = record.fields.clone();
+        for field in &fields {
+            let Type::Path(ty) = &field.ty else { continue };
+            if ty.qself.is_some()
+                || ty.path.leading_colon.is_some()
+                || ty.path.segments.len() != 2
+                || ty.path.segments.iter().any(|s| !s.arguments.is_empty())
+            {
+                continue;
+            }
+            let module = &ty.path.segments[0].ident;
+            let storage = &ty.path.segments[1].ident;
+            if !items
+                .iter()
+                .any(|item| matches!(item,Item::Mod(m) if m.ident==*module && m.content.is_some()))
+                || output
+                    .iter()
+                    .any(|item| matches!(item,Item::Mod(m) if m.ident==*module))
+            {
+                continue;
+            }
+            let body = nested(items, &[syn::parse_quote!(#module)])?;
+            if !body
+                .iter()
+                .any(|item| matches!(item,Item::Struct(s) if s.ident==*storage))
+            {
+                continue;
+            }
+            if items.iter().any(|i| matches!(i, Item::Macro(_))) {
+                return Err(format!(
+                    "cannot infer storage across macros in {}",
+                    path.display()
+                ));
+            }
+            let names = aliases.entry(module.clone()).or_default();
+            if let Some(prev) = owners.insert(storage.clone(), (path, module.clone())) {
+                if prev != (path, module.clone()) {
+                    return Err(format!("ambiguous inferred storage type {storage}"));
+                }
+                continue;
+            }
+            let lowered = crate::storage::lower(body, storage, output)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            output.extend(lowered);
+            names.push(storage.clone());
+        }
+    }
+    for (module, names) in aliases {
+        output.push(syn::parse_quote!(mod #module {pub(super) use super::{#(#names),*};}));
+    }
+    Ok(())
+}
+
 pub fn expand(lib: &Path, adapter: &Path) -> Res {
     let root = lib.parent().ok_or("missing package source directory")?;
     let mut output = read(adapter)?;
     let mut sources = Sources::default();
+    let mut wrappers = Vec::new();
     for mut item in std::mem::take(&mut output.items) {
         if let Item::Macro(m) = &item
             && m.mac.path.is_ident("flux_unicode")
@@ -395,9 +464,14 @@ pub fn expand(lib: &Path, adapter: &Path) -> Res {
                 output.items.extend(lowered);
                 continue;
             }
-            output.items.extend(
-                select(items, m, &selection).map_err(|e| format!("{}: {e}", selection.path))?,
-            );
+            let selected =
+                select(items, m, &selection).map_err(|e| format!("{}: {e}", selection.path))?;
+            for item in selected {
+                if matches!(item, Item::Struct(_)) {
+                    wrappers.push((root.join(&selection.path), output.items.len()));
+                }
+                output.items.push(item);
+            }
             continue;
         }
         if let Item::Impl(block) = &mut item
@@ -417,6 +491,7 @@ pub fn expand(lib: &Path, adapter: &Path) -> Res {
         }
         output.items.push(item);
     }
+    private_storage(&sources, &wrappers, &mut output.items)?;
     Ok(prettyplease::unparse(&output))
 }
 

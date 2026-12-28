@@ -593,9 +593,20 @@ without compiling its unrelated modules. Within a package, a file can also
 import a sibling through `use crate::syntax::tokens;`. Diagnostics keep the
 original source path and position.
 
+For direct JS, `compileModule` also follows crates.io libraries reachable
+through normal dependencies of the selected package. Cargo supplies the
+wasm32 features, versions and extern names. A package can be present in
+the graph without Flux reading its source. Only live imports and qualified
+paths such as `distance::levenshtein` request modules. A disabled import
+does not activate an adapter. [The registry comparison](registry.mjs) runs
+three string metrics from a renamed `strsim` 0.11.1 with no adapter.
+
 This is a subset of Rust name resolution. Prefer explicit imports. Multiple
-wildcard re-exports, arbitrary parent paths, registry packages and macro
-expansion can require an adapter. The optional `--imports` argument for
+wildcard re-exports, arbitrary parent paths and macro expansion can require
+an adapter. A selected file still has to pass Flux checks, including its
+private items. Direct selection skips registry build scripts, procedural
+macros, alternate registries and Git dependencies. Native bindings and
+automatic partitioning retain their local import rules. The optional `--imports` argument for
 `--module`, `--native`, `--partition` and `--candidates` takes the JSON graph
 produced by [importGraph](partition.mjs) before the command flag.
 
@@ -618,8 +629,13 @@ before lowering them. This works for an inline `mod` and a separate source
 file. The [examples](src/tests.rs) need no package adapter or annotation.
 
 - [Initialized arrays](src/storage.rs) can become vectors when every column
-  has the same initialized prefix. An immutable local alias of a pointer
-  can participate in a checked shift within a column.
+  has the same initialized prefix. [Move analysis](src/storage/shifts.rs)
+  tracks the column, offset and copy length through immutable locals.
+  It accepts equivalent shifts written with `copy_within`, `ptr::copy`,
+  `copy_to` or `copy_from`. Every column must move the exact remaining
+  suffix once. Each intermediate offset must be valid under the edit's
+  bounds checks. Cross-column copies, unrecognized arithmetic, pointer
+  escapes and calls with unknown effects stop inference.
 - A [private byte buffer](src/storage/utf8.rs) can become a string when its
   constructor, boundary checks and edits preserve UTF-8.
 - A [linear table](src/storage/table.rs) backed by `Vec<(K, V)>` can become
@@ -643,19 +659,16 @@ The registry checkout and Cargo lockfile stay unchanged.
 
 For [Ropey](sidecars/ropey.rs), pin `ropey = { version = "=1.6.1", default-features = false, features = ["simd"] }`
 and import root items such as `use ropey::{Rope, RopeBuilder};` in the module.
-Pass the sidecar explicitly as the fifth argument.
+The [Cargo resolver](partition.mjs) selects the adapter from the locked
+package identity and exact feature set. A mismatched version or feature
+set is reported when imported. A nonempty fifth argument to `compileModule`
+selects explicit adapters instead of automatic registry discovery.
 
 ```js
 import { compileModule } from "./snapshot.mjs";
-import { ropey } from "./partition.mjs";
 
-compileModule("src/document.rs", "/tmp/document.mjs", "Cargo.toml", [], [ropey]);
+compileModule("src/document.rs", "/tmp/document.mjs", "Cargo.toml");
 ```
-
-The [Cargo resolver](partition.mjs) checks the crates.io source, version
-and exact resolved features. It follows renamed dependencies. Sidecars
-use each package's resolved features for conditional compilation.
-Ordinary imports and automatic partitioning never enable them implicitly.
 
 | Directive | What it checks |
 | --- | --- |
@@ -676,13 +689,15 @@ replacements are needed.
 
 ```rust
 flux_impl!("slice.rs", RopeSlice);
-flux_storage!("tree/node_children.rs", inner, NodeChildrenInternal);
-flux_storage!("tree/node_text.rs", inner, NodeSmallString);
+flux_items!("tree/node_children.rs", NodeChildren);
+flux_items!("tree/node_text.rs", NodeText);
 ```
 
-Ropey's private modules depend on names from their parents. These two
-declarations provide that context for the same storage checks. An unknown
-operation in an explicitly selected module fails the build. The adapter
+For a field of type `module::Type`, Flux looks up the inline module in
+the wrapper's defining file. This distinguishes Ropey's two modules named
+`inner`. Flux checks the representation against the selected parent types
+and constants before exposing it to the wrapper. An unknown operation in
+one of these storage modules fails the build. The adapter
 also supplies the 64-bit tree constants, a vector for the builder stack,
 LF-only index helpers and a few import and pattern adjustments. I/O,
 debug integrity checks and alternate newline features remain out of scope.
@@ -699,17 +714,18 @@ the initialized bytes.
 
 ### Compiling the Rust lexer
 
-For [the lexer](sidecars/lexer.rs), import `lexer` from `partition.mjs` and
-pass `[lexer]` or `[ropey, lexer]` to `compileModule`. Use the Cargo dependency
+The [lexer comparison](lexer.mjs) uses
 `rustc_lexer = { package = "ra-ap-rustc_lexer", version = "=0.186.0" }`.
-The build checks the lexer's resolved edges to `unicode-ident` 1.0.27
-and `unicode-properties` 0.1.5 with the emoji feature. It generates Unicode
-tables at build time so the browser's Unicode version cannot change token
-boundaries. The upstream token rules run on a borrowed string window.
-All seven previously adapted cursor methods now come from the package.
-Flux clones `Chars` at its current position and tracks the UTF-8 length
-of its remaining slice as it advances from either end. The adapter still
-selects source items and supplies Unicode predicates and a scalar `memchr`.
+Flux imports the crate's original root module, including the cursor,
+token rules and Unicode version check. There is no lexer adapter.
+
+Three smaller dependencies have adapters. [unicode-ident](sidecars/unicode-ident.rs)
+1.0.27 and [unicode-properties](sidecars/unicode-properties.rs) 0.1.5
+with the emoji feature supply pinned Unicode tables. [memchr](sidecars/memchr.rs)
+2.8.3 or 2.8.4 with default std features uses a scalar byte search. These
+adapters cover only the operations used here. Flux clones `Chars` at its
+current position and tracks the UTF-8 length of the remaining slice as
+it advances from either end.
 
 ### Checking dependency updates
 
@@ -720,6 +736,7 @@ Cargo cache. Each compares native Rust against Node with WebAssembly
 disabled. Check the expanded source to investigate diagnostics.
 
 ```sh
+node registry.mjs
 node ropey.mjs
 node lexer.mjs
 cargo run --release --locked -- --expand-sidecar /path/to/ropey/src/lib.rs sidecars/ropey.rs

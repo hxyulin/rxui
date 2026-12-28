@@ -109,14 +109,6 @@ mod tree {
 use tree::{MAX_BYTES, MAX_CHILDREN};
 const MIN_CHILDREN: usize = MAX_CHILDREN / 2;
 const MIN_BYTES: usize = MAX_BYTES / 2 - MAX_BYTES / 32;
-mod inner {
-    pub(super) use super::{NodeChildrenInternal, NodeSmallString};
-}
-
-// Infer the initialized prefix shared by the child and metadata arrays.
-flux_storage!("tree/node_children.rs", inner, NodeChildrenInternal);
-// Infer UTF-8 storage from construction, boundary guards and byte edits.
-flux_storage!("tree/node_text.rs", inner, NodeSmallString);
 
 // Safe scalar equivalents for str_indices with LF line endings.
 fn count_chars(t: &str) -> usize {

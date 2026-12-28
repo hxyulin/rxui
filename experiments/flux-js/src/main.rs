@@ -60,6 +60,12 @@ fn run() -> Result<String, String> {
         graph.features = serde_json::from_str(json).map_err(|e| e.to_string())?;
         args = rest;
     }
+    if let [flag, json, rest @ ..] = args
+        && flag == "--registry"
+    {
+        graph.registry = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        args = rest;
+    }
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
     let source = match args {
         [flag, lib, adapter] if flag == "--expand-sidecar" => {

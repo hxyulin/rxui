@@ -55,7 +55,7 @@ export function compileNativeModule(source, output, manifest, args, sidecars) {
 }
 
 export function compileModule(source, output, manifest, args, sidecars) {
-    emit(output, [...cargoImports(manifest, args, sidecars), "--module", resolve(source)]);
+    emit(output, [...cargoImports(manifest, args, sidecars, true), "--module", resolve(source)]);
 }
 
 function actions(dir, ...args) {

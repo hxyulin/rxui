@@ -14,6 +14,8 @@ use std::{
 pub struct Graph {
     pub edges: BTreeMap<String, BTreeMap<String, String>>,
     pub sidecars: BTreeMap<PathBuf, PathBuf>,
+    /// An unsupported adapter is reported only if the program imports it.
+    pub registry: BTreeMap<PathBuf, Option<String>>,
     pub features: BTreeMap<String, Vec<String>>,
 }
 
@@ -58,6 +60,12 @@ fn imports(item: Use<'_>) -> Vec<Import> {
     out
 }
 
+pub fn bindings(item: Use<'_>) -> impl Iterator<Item = String> {
+    imports(item)
+        .into_iter()
+        .filter_map(|i| i.alias.or_else(|| i.path.last().cloned()))
+}
+
 pub fn child(dir: &Path, name: &str) -> Res<PathBuf> {
     let flat = dir.join(format!("{name}.rs"));
     let nested = dir.join(name).join("mod.rs");
@@ -82,24 +90,12 @@ impl Linker {
     }
 
     pub fn features(&self, file: &Path) -> Option<&[String]> {
-        self.graph
-            .features
-            .iter()
-            .filter(|(p, _)| {
-                Path::new(p)
-                    .parent()
-                    .is_some_and(|dir| file.starts_with(dir))
-            })
-            .max_by_key(|(p, _)| Path::new(p).components().count())
-            .map(|(_, f)| f.as_slice())
+        let (root, _) = self.owner(file)?;
+        self.graph.features.get(root).map(Vec::as_slice)
     }
 
-    pub fn rewrite(&mut self, file: &Path, item: Use<'_>) -> Res<Option<String>> {
-        if item.visibility().is_some() || self.graph.edges.is_empty() {
-            return Ok(None);
-        }
-        let Some((root, deps)) = self
-            .graph
+    fn owner(&self, file: &Path) -> Option<(&String, &BTreeMap<String, String>)> {
+        self.graph
             .edges
             .iter()
             .filter(|(p, _)| {
@@ -108,10 +104,37 @@ impl Linker {
                     .is_some_and(|dir| file.starts_with(dir))
             })
             .max_by_key(|(p, _)| Path::new(p).components().count())
-        else {
+    }
+
+    fn register(&mut self, path: PathBuf) -> usize {
+        self.files
+            .iter()
+            .position(|p| p == &path)
+            .unwrap_or_else(|| {
+                self.files.push(path);
+                self.files.len() - 1
+            })
+    }
+
+    // Rust 2018 permits qualified extern paths without a use declaration.
+    pub fn qualify(&mut self, file: &Path, name: &str) -> Option<usize> {
+        let (_, deps) = self.owner(file)?;
+        let dep = PathBuf::from(deps.get(name)?);
+        self.graph
+            .registry
+            .contains_key(&dep)
+            .then(|| self.register(dep))
+    }
+
+    pub fn rewrite(&mut self, file: &Path, item: Use<'_>) -> Res<Option<String>> {
+        let Some((root, deps)) = self.owner(file) else {
             return Ok(None);
         };
-        let mut out = String::new();
+        if item.visibility().is_some() && !self.graph.registry.contains_key(Path::new(root)) {
+            return Ok(None);
+        }
+        let mut resolved = Vec::new();
+
         for import in imports(item) {
             let Some((first, tail)) = import.path.split_first() else {
                 return Ok(None);
@@ -124,15 +147,19 @@ impl Linker {
                 return Ok(None);
             };
             let (path, member) = self.resolve(Path::new(lib), Path::new(lib), tail, local, 0)?;
-            let index = self
-                .files
-                .iter()
-                .position(|p| p == &path)
-                .unwrap_or_else(|| {
-                    self.files.push(path);
-                    self.files.len() - 1
-                });
-            let name = import.alias.as_ref().unwrap_or(import.path.last().unwrap());
+            let name = import
+                .alias
+                .as_ref()
+                .unwrap_or(import.path.last().unwrap())
+                .clone();
+            resolved.push((path, member, name));
+        }
+        let mut out = String::new();
+        for (path, member, name) in resolved {
+            let index = self.register(path);
+            if let Some(v) = item.visibility() {
+                write!(out, "{} ", v.syntax().text()).unwrap();
+            }
             write!(out, "use crate::__flux_dep{index}").unwrap();
             if let Some(member) = &member {
                 write!(out, "::{member}").unwrap();
@@ -155,6 +182,9 @@ impl Linker {
         local: bool,
         depth: usize,
     ) -> Res<(PathBuf, Option<String>)> {
+        if let Some(Some(reason)) = self.graph.registry.get(file) {
+            return Err(reason.clone());
+        }
         if depth > 32 {
             return Err("cyclic or deeply nested Cargo re-export".into());
         }
@@ -309,6 +339,63 @@ mod tests {
             fs::write(&facade, src).unwrap();
             assert!(load().is_err(), "{src}");
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn registry_imports_follow_live_edges_and_share_qualified_references() {
+        let root = std::env::temp_dir().join(format!("flux-externs-{}", std::process::id()));
+        let app = root.join("app/lib.rs");
+        let dep = root.join("dep/lib.rs");
+        let leaf = root.join("leaf/lib.rs");
+        let blocked = root.join("other/lib.rs");
+        let key = |p: &Path| p.to_str().unwrap().to_owned();
+        for path in [&dep, &leaf] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+        }
+        fs::write(
+            &dep,
+            r#"
+            #[cfg(feature="fast")] pub fn run()->u32{logic::answer()}
+            #[cfg(not(feature="fast"))] mod missing;
+        "#,
+        )
+        .unwrap();
+        fs::write(&leaf, "pub fn answer()->u32{21}").unwrap();
+        let graph = Graph {
+            edges: BTreeMap::from([
+                (
+                    key(&app),
+                    BTreeMap::from([("renamed".into(), key(&dep)), ("bad".into(), key(&blocked))]),
+                ),
+                (key(&dep), BTreeMap::from([("logic".into(), key(&leaf))])),
+                (key(&leaf), BTreeMap::new()),
+            ]),
+            features: BTreeMap::from([(key(&dep), vec!["fast".into()])]),
+            registry: BTreeMap::from([
+                (dep.clone(), None),
+                (leaf.clone(), None),
+                (blocked.clone(), Some("bad features".into())),
+            ]),
+            ..Graph::default()
+        };
+        let link = |s: &str| Sources::linked(s, &app, &graph, false);
+        let sources = link(
+            r#"
+            use renamed::run;
+            #[cfg(test)] fn skipped(){bad::call();}
+            pub fn check()->u32{run()+renamed::run()}
+        "#,
+        )
+        .unwrap();
+        assert_eq!(sources.linked_files(), [dep, leaf]);
+        let js = crate::emit_program(&sources.text, &[], Some(&sources), false).unwrap();
+        crate::tests::assert_module(&js, "assert.equal(m.check(),42)");
+        for s in ["use bad::f;", "fn f(){bad::call();}"] {
+            assert_eq!(link(s).err().unwrap(), "bad features");
+        }
+        let local = link("mod bad{pub fn f(){}} fn run(){bad::f()}").unwrap();
+        assert!(local.linked_files().is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 }
