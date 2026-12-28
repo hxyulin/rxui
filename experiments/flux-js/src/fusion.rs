@@ -167,6 +167,7 @@ pub fn text(
             // direct calls only. The runtime checks the actual value.
             let ret = p.normalize(body.place_ty(dest, p.sigs));
             if (stdlib::string(ret)
+                || (p.align && ret == flux_ty::Ty::int(flux_ty::IntTy::Usize) && args.len()==1)
                 || matches!(p.kind(ret), crate::types::Kind::Tuple(ts) if ts.iter().any(|&t| stdlib::string(t))))
                 && args.iter().any(|a| matches!(a, Operand::Copy(r) | Operand::Move(r) if stdlib::string(p.normalize(body.place_ty(r, p.sigs)))))
                 && p.hir.items.functions[func].ctor.is_none()
@@ -311,10 +312,25 @@ pub fn text(
         steps.insert(block, Step::Forward);
         steps.insert(end, step);
     }
+    // Several scalar measurements of one string can share its encoded bytes.
+    // Callees still run each time, including all user code and side effects.
+    let scalar = p.align
+        && body.param_count == 1
+        && p.normalize(body.locals[Body::RETURN].ty) == flux_ty::Ty::int(flux_ty::IntTy::Usize)
+        && body
+            .params()
+            .any(|arg| stdlib::string(p.normalize(body.locals[arg].ty)));
     for mut uses in measurements.into_values() {
         // A fused Chars::as_str().len() consumes the cursor itself. Do
         // not give that call the string cache used by a different slice.
         uses.retain(|(block, _)| !steps.contains_key(block));
+        if scalar {
+            steps.extend(
+                uses.iter()
+                    .copied()
+                    .filter(|(_, s)| matches!(s, Step::CachedBytes)),
+            );
+        }
         let window = uses.iter().any(|(_, s)| matches!(s, Step::CachedSuffix))
             && uses.iter().any(|(_, s)| matches!(s, Step::CachedBytes));
         if window {

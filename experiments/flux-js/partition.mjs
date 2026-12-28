@@ -78,12 +78,14 @@ export const ropey = {
     version: "1.6.1",
     features: ["simd"],
     path: join(import.meta.dirname, "sidecars/ropey.rs"),
+    imports: ["str_indices"],
 };
 
 // Only a locked crates.io package with the expected build configuration can
 // opt in. Resolve aliases through the same Cargo edges as local libraries.
 export function sidecarImports(graph, adapters) {
     const approved = new Set();
+    const registry = Object.create(null);
     const files = Object.create(null),
         features = Object.create(null);
     const nodes = new Map(graph.resolve.nodes.map(n => [n.id, n]));
@@ -107,10 +109,19 @@ export function sidecarImports(graph, adapters) {
         // Generated tables must agree with the dependency used by this
         // package, even if a second version is present in the workspace.
         for (const dependency of adapter.dependencies ?? []) lockedPackage(dependency, nodes.get(pkg.id));
-        if (approved.has(pkg.id)) throw new Error("Duplicate sidecar for " + pkg.name);
-        approved.add(pkg.id);
+        for (const edge of nodes.get(pkg.id).deps) {
+            if (!normal(edge) || !adapter.imports?.includes(edge.name)) continue;
+            const dep = graph.packages.find(p => p.id === edge.pkg);
+            if (dep?.source !== cratesIO || dep.targets.some(t => t.kind.includes("custom-build"))) continue;
+            const lib = library(dep);
+            if (!lib) continue;
+            approved.add(dep.id);
+            registry[lib.src_path] = null;
+        }
         const root = library(pkg)?.src_path;
         if (!root) throw new Error("Missing library for " + pkg.name);
+        if (files[root]) throw new Error("Duplicate sidecar for " + pkg.name);
+        approved.add(pkg.id);
         files[root] = resolve(adapter.path);
     }
     const edges = importGraph(graph, approved);
@@ -125,6 +136,8 @@ export function sidecarImports(graph, adapters) {
         JSON.stringify(files),
         "--features",
         JSON.stringify(features),
+        "--registry",
+        JSON.stringify(registry),
     ];
 }
 
@@ -137,7 +150,7 @@ const adapters = [
 ];
 
 // Follow normal library edges from this manifest. The linker opens a file only
-// when a live Rust import needs it. Stop at adapters and host-only packages.
+// when a live Rust import needs it. Adapters declare the imports they retain.
 export function moduleImports(graph) {
     const packages = new Map(graph.packages.map(p => [p.id, p]));
     const nodes = new Map(graph.resolve.nodes.map(n => [n.id, n]));
@@ -155,6 +168,7 @@ export function moduleImports(graph) {
         if (!lib) return;
         const src = lib.src_path;
         const flags = node.features ?? [];
+        let imports;
         if (pkg.source) {
             if (pkg.source !== cratesIO || pkg.targets.some(t => t.kind.includes("custom-build"))) return;
             registry[src] = null;
@@ -166,6 +180,7 @@ export function moduleImports(graph) {
                         JSON.stringify(flags.toSorted()) === JSON.stringify(a.features.toSorted()),
                 );
                 if (adapter) {
+                    imports = adapter.imports ?? [];
                     files[src] = adapter.path ?? join(import.meta.dirname, "sidecars", adapter.name + ".rs");
                 } else {
                     registry[src] =
@@ -175,8 +190,9 @@ export function moduleImports(graph) {
         }
         roots.set(id, src);
         features[src] = flags;
-        if (files[src] || registry[src]) return;
-        for (const edge of node.deps) if (normal(edge)) visit(edge.pkg);
+        if (registry[src]) return;
+        for (const edge of node.deps)
+            if (normal(edge) && (!imports || imports.includes(edge.name))) visit(edge.pkg);
     }
     if (!graph.resolve.root) throw new Error("Choose a package manifest for module imports");
     visit(graph.resolve.root);

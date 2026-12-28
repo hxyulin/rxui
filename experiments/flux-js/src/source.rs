@@ -137,6 +137,7 @@ impl File {
 struct Qualified {
     path: PathBuf,
     name: String,
+    child: Option<(String, usize)>,
     uses: Vec<usize>,
     insert: usize,
 }
@@ -198,7 +199,8 @@ impl Sources {
         // One module per source path preserves type and function identity.
         let mut deps = Vec::new();
         let mut i = 0;
-        let mut aliases = Vec::new();
+        let mut aliases = std::collections::BTreeSet::new();
+        let mut prefixes = Vec::new();
         loop {
             while let Some(path) = out.linker.files.get(i).cloned() {
                 let dependency = out.linker.dependency(&path);
@@ -213,32 +215,68 @@ impl Sources {
             // A newly loaded dependency can reference an earlier one. Recompute
             // the closure before committing any deletions.
             let slice = crate::reach::analyze(&out.text, &deps, &out.linker.graph);
-            out.qualified.retain(|q| {
+            for q in std::mem::take(&mut out.qualified) {
                 if !q.uses.iter().any(|&at| slice.live(at)) {
-                    return true;
+                    out.qualified.push(q);
+                    continue;
                 }
-                let i = out.linker.register(q.path.clone());
-                aliases.push((
-                    q.insert,
-                    format!("\nuse crate::__flux_dep{i} as {};\n", q.name),
-                ));
-                false
-            });
+                // A path such as dep::module::function can point directly
+                // at a file, without expanding the rest of the crate.
+                if let Some((child, len)) = q.child
+                    && let Some(file) =
+                        out.linker
+                            .qualified_module(&q.path, &child, q.name == "crate")?
+                {
+                    let index = out.linker.register(file);
+                    for at in q.uses {
+                        prefixes.push((at, len, index));
+                    }
+                } else if q.name != "crate" {
+                    let index = out.linker.register(q.path);
+                    aliases.insert((
+                        q.insert,
+                        format!("\nuse crate::__flux_dep{index} as {};\n", q.name),
+                    ));
+                }
+            }
             if out.linker.files.len() == i {
                 slice.prune(&mut out.text);
                 break;
             }
         }
-        aliases.sort_by_key(|(at, _)| *at);
-        for (at, alias) in aliases.into_iter().rev() {
-            let first = out.offsets.partition_point(|(base, ..)| *base < at);
-            for (base, ..) in &mut out.offsets[first..] {
-                *base += alias.len();
+        let mut edits: Vec<_> = aliases
+            .into_iter()
+            .map(|(at, name)| (at, 0, name))
+            .collect();
+        for (at, len, index) in prefixes {
+            if !out.text[at..at + len].trim().is_empty() {
+                edits.push((at, len, format!("crate::__flux_dep{index}")));
             }
-            out.text.insert_str(at, &alias);
+        }
+        edits.sort_by_key(|(at, ..)| *at);
+        for (at, len, replacement) in edits.into_iter().rev() {
+            out.replace_path(at, len, &replacement);
         }
         Ok(out)
     }
+
+    // An expanded path can be longer than the original. Resume the original
+    // source map immediately after the replacement, including on the same line.
+    fn replace_path(&mut self, at: usize, len: usize, replacement: &str) {
+        let end = at + len;
+        let resume = at + replacement.len();
+        let first = self.offsets.partition_point(|(base, ..)| *base < end);
+        for (base, ..) in &mut self.offsets[first..] {
+            *base = *base - end + resume;
+        }
+        if len > 0 {
+            let (base, file, offset) = &self.offsets[first - 1];
+            let origin = (resume, file.clone(), offset + end - base);
+            self.offsets.insert(first, origin);
+        }
+        self.text.replace_range(at..end, replacement);
+    }
+
     fn expand_library(
         &mut self,
         path: PathBuf,
@@ -470,8 +508,16 @@ impl Sources {
                             if !text[pos..].starts_with(head.syntax().text()) {
                                 continue;
                             }
+                            let child = path
+                                .syntax()
+                                .parent()
+                                .and_then(flux_syntax::ast::Path::cast)
+                                .and_then(|_| path.segment())
+                                .filter(|segment| segment.generic_arg_list().is_none())
+                                .and_then(|segment| segment.name_ref())
+                                .map(|member| (member.text(), path.syntax().text().len()));
                             externs
-                                .entry(head.syntax().text())
+                                .entry((head.syntax().text(), child))
                                 .or_default()
                                 .push(self.text.len() + pos);
                         }
@@ -484,13 +530,14 @@ impl Sources {
                 .push((self.text.len(), file.clone(), offset + end));
         }
         self.text.push_str(&source[cursor..]);
-        for (name, uses) in externs {
+        for ((name, child), uses) in externs {
             if !bound.contains(name)
                 && let Some(path) = self.linker.qualify(&file.path, name)
             {
                 self.qualified.push(Qualified {
                     path,
                     name: name.to_owned(),
+                    child: child.map(|(n, len)| (n.to_owned(), len)),
                     uses,
                     insert: self.text.len(),
                 });

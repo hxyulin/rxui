@@ -140,3 +140,35 @@ test("automatic adapters use exact features and reject incompatible imports lazi
     pkg.version = "2.0.0";
     assert.match(plan()[3][path], /ropey@2.0.0/);
 });
+
+test("adapters can import selected registry libraries through their own Cargo edges", () => {
+    const g = graph();
+    const pkg = g.packages.find(p => p.id === "facade");
+    const dep = g.packages.find(p => p.id === "model@1");
+    for (const node of g.resolve.nodes) node.features = [];
+    for (const p of [pkg, dep, g.packages.find(p => p.id === "model@2")])
+        p.source = "registry+https://github.com/rust-lang/crates.io-index";
+    pkg.name = "ropey";
+    pkg.version = "1.6.1";
+    const node = g.resolve.nodes.find(n => n.id === pkg.id);
+    node.features = ["simd"];
+    node.deps[0].name = "str_indices";
+    node.deps[1].pkg = "model@2";
+    const root = pkg.targets[0].src_path;
+    const child = dep.targets[0].src_path;
+    const spec = {
+        name: pkg.name,
+        version: pkg.version,
+        features: ["simd"],
+        path: "/ropey.rs",
+        imports: ["str_indices"],
+    };
+    for (const args of [moduleImports(g), sidecarImports(g, [spec])]) {
+        const edges = JSON.parse(args[1]);
+        assert.deepEqual(edges[root], { str_indices: child });
+        assert.equal(JSON.parse(args[7])[child], null);
+    }
+    dep.targets.push({ kind: ["custom-build"] });
+    for (const args of [moduleImports(g), sidecarImports(g, [spec])])
+        assert.deepEqual(JSON.parse(args[1])[root], {});
+});

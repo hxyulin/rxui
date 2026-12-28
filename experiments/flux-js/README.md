@@ -599,7 +599,9 @@ wasm32 features, versions and extern names. A package can be present in
 the graph without Flux reading its source. Only live imports and qualified
 paths such as `distance::levenshtein` request modules. A disabled import
 does not activate an adapter. [The registry comparison](registry.mjs) runs
-three string metrics from a renamed `strsim` 0.11.1 with no adapter.
+three string metrics from a renamed `strsim` 0.11.1 and ten indexing
+operations from `str_indices` 0.4.4. Both use the original Cargo sources
+without adapters.
 
 [Dependency reachability](src/reach.rs) runs after configuration and before
 type checking. It follows references from the application and local libraries
@@ -637,6 +639,23 @@ can be used internally but cannot be exported directly.
 early exit, collecting into strings, options and results, and formatting with
 width, precision, radix, derived `Debug` and custom `Display`. They run the same
 inputs through Rust and JavaScript.
+
+## Read aligned integer slices
+
+[Scalar alignment](src/align.rs) accepts a single tail call such as
+`unsafe { bytes.align_to::<T>() }` on an immutable `&[u8]`. Flux checks the
+method and specializes `T` to a signed or unsigned 8-, 16-, 32- or 64-bit
+integer. The web target uses 32-bit `usize` and `isize`. The compiler folds
+qualified `core::mem::size_of` calls for these two types and
+`core::usize::MAX`, including their `std` equivalents.
+
+The byte allocation starts at offset zero. Subslice offsets determine the
+prefix, aligned words and trailing bytes. The runtime reads little-endian
+words through typed arrays or a scalar `DataView` fallback. This models a
+virtual alignment boundary. It cannot reproduce the address of a native
+allocation. Mutable alignment, pointers and types with invalid bit patterns
+are unsupported. `chunks_exact` supports iteration from both ends, `len`
+and `remainder`.
 
 ## Infer storage without a sidecar
 
@@ -717,9 +736,11 @@ flux_methods!("iter.rs", Chunks, next_impl, prev_impl);
 ```
 
 Ropey's original `str_utils.rs` handles conversions between lines, characters
-and UTF-16 offsets. The adapter supplies scalar indexing primitives for
-`str_indices`. The linker expands `mod crlf;` from the package source.
-No method replacements or lists of unused methods are needed.
+and UTF-16 offsets. The adapter declares `str_indices` as an import.
+Flux follows the live paths into its `chars`, `lines_lf` and `utf16` files
+and their shared `byte_chunk` implementation. The adapter contains no
+handwritten indexing functions. The linker also expands `mod crlf;` from
+Ropey's source.
 
 For a field of type `module::Type`, Flux looks up the inline module in
 the wrapper's defining file. This distinguishes Ropey's two modules named
@@ -732,8 +753,10 @@ cover in-memory editing with LF line endings. They do not establish support
 for I/O, debug integrity checks or alternate newline features.
 
 The [text pass](src/fusion.rs) shares UTF-8 measurements across direct
-calls that take and return borrowed strings. As the builder consumes the
-input, a suffix can reuse the remaining bytes of a large encoded string.
+calls that take and return borrowed strings. In programs using alignment,
+single-string measurements returning `usize` can share the encoding too.
+As the builder consumes the input, a suffix can reuse the remaining bytes
+of a large encoded string.
 For windows that need both the bytes and the length, the encoder supplies
 both in one pass. Equal UTF-8 and UTF-16 lengths prove that every scalar
 is ASCII, so prefix and suffix slices can use checked offsets directly.
@@ -814,7 +837,8 @@ division by zero and signed division overflow throw a JavaScript
 `RangeError`. There is no Rust unwinder. Library calls with observable
 capacity, memory layout or pointer requirements are outside the adapter.
 A vector splice consumes the owned replacement immediately. A lazy replacement iterator is unsupported.
-The compiler rejects unsafe code, raw pointers, custom destructors, arbitrary
+Outside the storage patterns and scalar alignment described above, the
+compiler rejects unsafe code and raw pointers. It also rejects custom destructors, arbitrary
 trait objects, async functions, nested options, construction of `RefCell`, atomics and unsupported
 library calls. Mutable subslices use fixed-length views. Indexed writes
 reach the source array, including writes through a nested slice pattern.
@@ -857,11 +881,11 @@ cargo test --release --locked emitted_files_print_what_rustc_builds_print -- --i
 
 At `fd043b23`, the previous emitter handled 220 of 2,947 isolated functions
 and 2 of 1,367 complete files. The current emitter handles **593 isolated
-functions and 389 complete files**. The isolated count excludes `main`.
+functions and 396 complete files**. The isolated count excludes `main`.
 Extracting a function can remove required declarations. Flux reported
 diagnostics for 1,520 of the isolated inputs.
 
-Of the 389 complete files, 387 built with rustc. All 387 matched JavaScript
+Of the 396 complete files, 394 built with rustc. All 394 matched JavaScript
 on standard output and whether the process succeeded. The two other files,
 `str_ascii_owned.rs` and `unicode_properties.rs`, count only toward emission.
 The test does not compare stderr or require identical error messages.

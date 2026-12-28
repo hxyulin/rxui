@@ -125,6 +125,7 @@ const LIBRARY: &[(&str, &str)] = &[
     ("core::slice::IterMut", "slice::IterMut"),
     ("core::slice::Windows", "slice::Windows"),
     ("core::slice::Chunks", "slice::Chunks"),
+    ("core::slice::ChunksExact", "slice::ChunksExact"),
     ("core::array::IntoIter", "array::IntoIter"),
     ("alloc::vec::IntoIter", "vec::IntoIter"),
     ("alloc::vec::Drain", "vec::Drain"),
@@ -201,6 +202,8 @@ pub struct Program<'a> {
     /// Whether the function being compiled formats with options.
     pub options: Cell<bool>,
     pub app: bool,
+    /// Preserve offsets through byte subslices when the program uses align_to.
+    pub align: bool,
     pub maps: Cell<bool>,
     state: RefCell<State>,
 }
@@ -317,6 +320,7 @@ impl<'a> Program<'a> {
         };
         Self {
             app: false,
+            align: false,
             maps: Cell::default(),
             hir,
             sigs,
@@ -849,6 +853,25 @@ impl<'a> Program<'a> {
     }
 
     /// A constant that Flux evaluated.
+    pub fn item_constant(&self, id: flux_hir::ConstId, args: GenericArgs, ty: Ty) -> Res {
+        if let Some(value) = self.mir.const_values.get(id, args) {
+            return self.constant(value, self.normalize(ty));
+        }
+        // A generic body may refer to an associated constant whose concrete
+        // implementation is known only after specializing this call.
+        let value = flux_mir::eval::Evaluator::new(
+            &self.hir.items,
+            self.sigs,
+            &self.mir.bodies,
+            &self.mir.consts,
+            &|id| format!("{id:?}"),
+        )
+        .with_file_mir(self.mir)
+        .eval_instance(flux_ty::ConstInstance { konst: id, args })
+        .map_err(|e| e.message.to_string())?;
+        self.constant(&value, self.normalize(ty))
+    }
+
     pub fn constant(&self, value: &Value, ty: Ty) -> Res {
         let fail = || format!("unsupported constant of type {ty}");
         match (value, self.kind(ty)) {

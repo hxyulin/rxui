@@ -1,4 +1,5 @@
 //! A small JavaScript target for Flux's typed, initialization-checked MIR.
+mod align;
 mod bindings;
 mod flow;
 mod fusion;
@@ -21,10 +22,7 @@ mod tests;
 use std::{env, fmt::Write, fs, process::ExitCode};
 
 use flux_hir::{Diagnostic, FunctionId, Hir, Visibility};
-use flux_syntax::{
-    SyntaxKind,
-    ast::{AstNode, Attr, Item, PtrType},
-};
+use flux_syntax::ast::{AstNode, Attr, Item, PtrType};
 
 fn main() -> ExitCode {
     match run() {
@@ -196,6 +194,14 @@ fn emit_program(
     if let Some(error) = parsed.errors().first() {
         return Err(format!("{error:?}"));
     }
+    let lowered = align::web_layout(source, &parsed);
+    let source = lowered.as_deref().unwrap_or(source);
+    let parsed = if lowered.is_some() {
+        flux_syntax::parse_source_file(source)
+    } else {
+        parsed
+    };
+    let aligned = align::check(&parsed)?;
     check_syntax(&parsed, sources.is_some())?;
     let (db, _, hir) = flux_hir::lower_text("input.rs", source);
     check(&db.syntax_errors(), sources)?;
@@ -215,6 +221,7 @@ fn emit_program(
             && module.parent.is_none()
             && module.block.is_none()
     };
+    program.align = aligned;
     let public = |id: FunctionId| matches!(hir.items.functions[id].loc.vis, Visibility::Public);
     let functions: Vec<_> = hir
         .items
@@ -395,9 +402,6 @@ const ATTRIBUTES: &[&str] = &[
 
 fn check_syntax(parsed: &flux_syntax::Parse, modules: bool) -> Result<(), String> {
     let root = parsed.root();
-    if root.tokens().any(|t| t.kind() == SyntaxKind::UNSAFE_KW) {
-        return Err("unsafe code".into());
-    }
     for node in root.descendants() {
         if PtrType::cast(node).is_some() {
             return Err("raw pointer type".into());

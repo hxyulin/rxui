@@ -659,12 +659,13 @@ fn list_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)]) -> 
     let Kind::List(item) = p.kind(ty) else {
         return Err(String::new());
     };
+    let byte_view = p.align && item.as_int() == Some(IntTy::U8);
     let raw = |i: usize| args[i].0.as_str();
     let order = || p.compare(("a", item), ("b", item), true);
     let index = |i: usize| p.kind(args[i].1) == Kind::Int(IntTy::Usize);
-    // Bytes of a string are in a typed array, which a `Vec` cannot be.
+    // String bytes and aligned words may be typed arrays. Owned vectors must be resizable.
     let owned = |list: String| match item.as_int() {
-        Some(IntTy::U8) => format!("Array.from({list})"),
+        Some(t) if t == IntTy::U8 || p.align => format!("Array.from({list})"),
         _ => list,
     };
     let cells = |get: String| match p.identity(item) {
@@ -699,6 +700,8 @@ fn list_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)]) -> 
             let (a, b) = ends(p, &r, ty, &format!("{v}.length"))?;
             if method == "get_mut" {
                 format!("{}({v},{a},{b},true)", p.need("sliceMut"))
+            } else if byte_view {
+                format!("{}({v},{a},{b},true)", p.need("byteRange"))
             } else {
                 format!("{}({v},{a},{b})", p.need("getRange"))
             }
@@ -706,10 +709,24 @@ fn list_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)]) -> 
         ("split_at" | "split_at_mut", [_, i]) => {
             let slice = p.need(if method == "split_at_mut" {
                 "sliceMut"
+            } else if byte_view {
+                "byteRange"
             } else {
                 "slice"
             });
             format!("[{slice}({v},0,{i}),{slice}({v},{i},{v}.length)]")
+        }
+        ("split_first", [_]) if byte_view => {
+            format!(
+                "({v}.length?[{v}[0],{}({v},1,{v}.length)]:null)",
+                p.need("byteRange")
+            )
+        }
+        ("split_last", [_]) if byte_view => {
+            format!(
+                "({v}.length?[{v}.at(-1),{}({v},0,{v}.length-1)]:null)",
+                p.need("byteRange")
+            )
         }
         ("split_first", [_]) => format!("({v}.length?[{v}[0],{v}.slice(1)]:null)"),
         ("split_last", [_]) => format!("({v}.length?[{v}.at(-1),{v}.slice(0,-1)]:null)"),
@@ -732,8 +749,23 @@ fn list_method(p: &Program, method: &str, x: &[&str], args: &[(String, Ty)]) -> 
             (Kind::Text, Kind::Text) => format!("{v}.join({s})"),
             _ => return Err(String::new()),
         },
-        ("windows", [_, n]) => format!("{}({}({v},{n}))", p.need("iter"), p.need("windows")),
-        ("chunks", [_, n]) => format!("{}({}({v},{n}))", p.need("iter"), p.need("chunks")),
+        ("windows" | "chunks" | "chunks_exact", [_, n]) => {
+            let view = if byte_view {
+                format!("{}({v},0,{v}.length)", p.need("byteRange"))
+            } else {
+                v.to_owned()
+            };
+            if method == "chunks_exact" {
+                format!("{}({view},{n})", p.need("chunksExact"))
+            } else {
+                let helper = if method == "windows" {
+                    "windows"
+                } else {
+                    "chunks"
+                };
+                format!("{}({}({view},{n}))", p.need("iter"), p.need(helper))
+            }
+        }
         ("binary_search", [_, _]) => {
             let order = p.compare(("x", item), (raw(1), args[1].1), true)?;
             format!("{}({v},x=>{order})", p.need("search"))
@@ -1127,6 +1159,12 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
                 _ => return text_method(p, method, &x, args, generics, ret),
             };
         }
+        "ChunksExact"
+            if method == "remainder"
+                && matches!(kind, Some(Kind::Iter("slice::ChunksExact", _))) =>
+        {
+            return Ok(format!("{}.remainder()", x[0]));
+        }
         "Chars" if method == "as_str" && matches!(kind, Some(Kind::Iter("Chars", _))) => {
             return Ok(format!("{}.asString()", x[0]));
         }
@@ -1229,6 +1267,27 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
                 (Some(Kind::Set(_)), "remove", [_, k]) => format!("{map}.delete({k})"),
                 _ => return Err(String::new()),
             });
+        }
+        "slice" if method == "align_to" && p.align => {
+            let [byte, word] = generics else {
+                return Err("expected an alignment type".into());
+            };
+            if byte.as_int() != Some(IntTy::U8) {
+                return Err(format!("unsupported alignment source {byte}"));
+            }
+            let int = word
+                .as_int()
+                .ok_or_else(|| format!("unsupported alignment type {word}"))?;
+            let size = crate::types::width(int) / 8;
+            if size > 8 {
+                return Err(format!("unsupported alignment width {size}"));
+            }
+            return Ok(format!(
+                "{}({},{size},{})",
+                p.need("alignBytes"),
+                x[0],
+                int.is_signed()
+            ));
         }
         "slice" | "Vec" | "array" if kind.is_some_and(|k| matches!(k, Kind::List(_))) => {
             if method != "__from_array" && (owner, method) != ("array", "map") {
@@ -1518,9 +1577,14 @@ fn library(p: &Program, path: &str, generics: GenericArgs, args: &[(String, Ty)]
                 p.need("fail")
             ),
             (Some(Kind::List(_)), Kind::Int(_)) => format!("{}({v},{r})", p.need("at")),
-            (Some(Kind::List(_)), _) => {
+            (Some(Kind::List(item)), _) => {
                 let (a, b) = ends(p, r, views[1].1, &format!("{v}.length"))?;
-                format!("{}({v},{a},{b})", p.need("slice"))
+                let helper = if p.align && item.as_int() == Some(IntTy::U8) {
+                    "byteRange"
+                } else {
+                    "slice"
+                };
+                format!("{}({v},{a},{b})", p.need(helper))
             }
             (Some(Kind::Text), _) => {
                 let (a, b) = ends(p, r, views[1].1, "")?;

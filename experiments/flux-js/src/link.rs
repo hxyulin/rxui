@@ -129,9 +129,21 @@ impl Linker {
 
     // Rust 2018 permits qualified extern paths without a use declaration.
     pub fn qualify(&self, file: &Path, name: &str) -> Option<PathBuf> {
-        let (_, deps) = self.owner(file)?;
-        let dep = PathBuf::from(deps.get(name)?);
+        let (root, deps) = self.owner(file)?;
+        let dep = if name == "crate"
+            && file != Path::new(root)
+            && !self.graph.sidecars.contains_key(Path::new(root))
+        {
+            PathBuf::from(root)
+        } else {
+            PathBuf::from(deps.get(name)?)
+        };
         self.graph.registry.contains_key(&dep).then_some(dep)
+    }
+
+    pub fn qualified_module(&self, root: &Path, module: &str, local: bool) -> Res<Option<PathBuf>> {
+        let (file, member) = self.resolve(root, root, &[module.to_owned()], local, 0)?;
+        Ok(member.is_none().then_some(file))
     }
 
     pub fn rewrite(&mut self, file: &Path, item: Use<'_>) -> Res<Option<String>> {
@@ -404,6 +416,48 @@ mod tests {
         }
         let local = link("mod bad{pub fn f(){}} fn run(){bad::f()}").unwrap();
         assert!(local.linked_files().is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn qualified_file_paths_do_not_import_unrelated_modules() {
+        let root = std::env::temp_dir().join(format!("flux-sibling-{}", std::process::id()));
+        let app = root.join("app/lib.rs");
+        let dep = root.join("dep/lib.rs");
+        let first = dep.with_file_name("x.rs");
+        let second = dep.with_file_name("sibling.rs");
+        fs::create_dir_all(dep.parent().unwrap()).unwrap();
+        fs::write(&dep, "pub mod x; mod sibling; mod unrelated;").unwrap();
+        fs::write(
+            &first,
+            "pub fn f()->u32{crate::sibling::value()} fn dead(){crate::unrelated::missing()}",
+        )
+        .unwrap();
+        fs::write(&second, "pub fn value()->u32{21}").unwrap();
+        let key = |p: &Path| p.to_str().unwrap().to_owned();
+        let graph = Graph {
+            edges: BTreeMap::from([
+                (key(&app), BTreeMap::from([("a".into(), key(&dep))])),
+                (key(&dep), BTreeMap::new()),
+            ]),
+            registry: BTreeMap::from([(dep, None)]),
+            ..Graph::default()
+        };
+        let input = "pub fn check()->u32{a::x::f()+a::x::f()}";
+        let sources = Sources::linked(input, &app, &graph, false).unwrap();
+        assert_eq!(sources.linked_files(), [first, second]);
+        assert_eq!(
+            sources.location(sources.text.find('+').unwrap()),
+            format!("{}:1:{}", app.display(), input.find('+').unwrap() + 1)
+        );
+        let js = crate::emit_program(&sources.text, &[], Some(&sources), false).unwrap();
+        crate::tests::assert_module(&js, "assert.equal(m.check(),42)");
+        assert!(
+            Sources::linked("fn check(){a::sibling::value();}", &app, &graph, false)
+                .err()
+                .unwrap()
+                .contains("private module")
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

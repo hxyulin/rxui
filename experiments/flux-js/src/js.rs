@@ -292,6 +292,10 @@ impl<'a, 'p> Emitter<'a, 'p> {
                     // original storage even though no IndexMut call is left.
                     loc = Loc::Value(if writable {
                         format!("{}({list},{from},{end})", p.need("sliceMut"))
+                    } else if p.align
+                        && matches!(kind,Kind::List(item) if item.as_int()==Some(flux_ty::IntTy::U8))
+                    {
+                        format!("{}({list},{from},{end})", p.need("byteRange"))
                     } else {
                         format!("{list}.slice({from},{end})")
                     });
@@ -347,21 +351,17 @@ impl<'a, 'p> Emitter<'a, 'p> {
                             _ => return Err(format!("unsupported constant of type {ty}")),
                         }
                     }
-                    Constant::Item { id, args, ty } => {
-                        let value = p.mir.const_values.get(id, args);
-                        let value = value.ok_or("constant without a known value")?;
-                        p.constant(value, p.normalize(ty))?
-                    }
+                    Constant::Item { id, args, ty } => p.item_constant(id, args, ty)?,
                     // A static of a supported type cannot change.
                     Constant::ItemRef { id, ty, .. } | Constant::Static { id, ty } => {
                         let args = match *constant {
                             Constant::ItemRef { args, .. } => args,
                             _ => &[],
                         };
-                        let value = p.mir.const_values.get(id, args);
-                        let value = value.ok_or("constant without a known value")?;
                         match p.normalize(ty).kind() {
-                            TyKind::Ref(Mutability::Not, inner) => p.constant(value, inner)?,
+                            TyKind::Ref(Mutability::Not, inner) => {
+                                p.item_constant(id, args, inner)?
+                            }
                             _ => return Err(format!("unsupported constant of type {ty}")),
                         }
                     }
@@ -832,10 +832,12 @@ impl<'a, 'p> Emitter<'a, 'p> {
             writeln!(js, "let {};", locals.join(",")).unwrap();
         }
         if !shared_cache
-            && self
-                .fused
-                .values()
-                .any(|s| matches!(s, crate::fusion::Step::CachedLength { .. }))
+            && self.fused.values().any(|s| {
+                matches!(
+                    s,
+                    crate::fusion::Step::CachedLength { .. } | crate::fusion::Step::CachedBytes
+                )
+            })
         {
             js.push_str("const textCache={};\n");
         }

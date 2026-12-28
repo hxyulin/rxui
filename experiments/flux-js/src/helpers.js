@@ -239,11 +239,9 @@ function windowLength(s, cache) {
 function cachedBytes(s, cache) {
     if (cache.text === s && cache.encoded) return cache.encoded;
     const encoded = encode(s);
-    if (s.length >= 4096) {
-        cache.text = s;
-        cache.bytes = encoded.length;
-        cache.encoded = encoded;
-    }
+    cache.text = s;
+    cache.bytes = encoded.length;
+    cache.encoded = encoded;
     return encoded;
 }
 function cachedSuffix(s, from, cache) {
@@ -543,13 +541,66 @@ function repeat(n, copy) {
 function windows(v, n) {
     if (!n) fail("window size must be non-zero");
     const list = [];
-    for (let i = 0; i + n <= v.length; ++i) list.push(v.slice(i, i + n));
+    for (let i = 0; i + n <= v.length; ++i) list.push(v.subarray ? v.subarray(i, i + n) : v.slice(i, i + n));
     return list;
+}
+// Preserve the offset from the start of the byte allocation through subslices.
+function byteRange(v, a, b, checked = false) {
+    if (a > b || b > v.length) {
+        if (checked) return null;
+        bounds("byte slice out of bounds");
+    }
+    return (v instanceof Uint8Array ? v : Uint8Array.from(v)).subarray(a, b);
+}
+// Word order follows the little-endian target even on a big-endian JS host.
+const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+function alignBytes(v, width, signed) {
+    const bytes = v instanceof Uint8Array ? v : Uint8Array.from(v);
+    const start = Math.min(-bytes.byteOffset & (width - 1), bytes.length);
+    const end = bytes.length - (bytes.length - start) % width;
+    const type = (width === 8 ? "Big" : "") + (signed ? "Int" : "Uint") + width * 8;
+    let words;
+    if (end === start) {
+        words = [];
+    } else if (littleEndian) {
+        const Word = globalThis[type + "Array"];
+        words = new Word(bytes.buffer, bytes.byteOffset + start, (end - start) / width);
+    } else {
+        words = [];
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+        const read = "get" + type;
+        for (let i = start; i < end; i += width) words.push(view[read](i, true));
+    }
+    return [start ? bytes.subarray(0, start) : [], words, end < bytes.length ? bytes.subarray(end) : []];
+}
+function chunksExact(v, n) {
+    if (!n) fail("chunk size must be non-zero");
+    const end = v.length - v.length % n;
+    // Fixed-size groups of four words are common in unrolled reductions.
+    // A small array lets the engine scalar-replace each indexed read.
+    const part = n === 4 && v instanceof Uint32Array
+        ? a => [v[a], v[a + 1], v[a + 2], v[a + 3]]
+        : a => v.subarray ? v.subarray(a, a + n) : v.slice(a, a + n);
+    let i = 0, j = end;
+    return {
+        n() {
+            if (i >= j) return;
+            i += n;
+            return part(i - n);
+        },
+        b() {
+            if (i >= j) return;
+            j -= n;
+            return part(j);
+        },
+        l: () => (j - i) / n,
+        remainder: () => v.subarray ? v.subarray(end) : v.slice(end),
+    };
 }
 function chunks(v, n) {
     if (!n) fail("chunk size must be non-zero");
     const list = [];
-    for (let i = 0; i < v.length; i += n) list.push(v.slice(i, i + n));
+    for (let i = 0; i < v.length; i += n) list.push(v.subarray ? v.subarray(i, i + n) : v.slice(i, i + n));
     return list;
 }
 // The steps of the standard library, which decide between equal items.
