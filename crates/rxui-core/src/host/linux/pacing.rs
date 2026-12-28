@@ -55,6 +55,7 @@ impl Pace {
     }
     /// A compositor can withhold the callback for the old output indefinitely.
     /// Allow one frame on its replacement, then wait for callbacks as usual.
+    #[cfg(target_os = "linux")]
     pub fn replaced_output(&mut self) {
         if let Signal::Callback { is_due } = &mut self.signal {
             *is_due = false;
@@ -132,6 +133,7 @@ mod tests {
         // A change after a pause does not belong to an old refresh.
         assert_eq!(pace.refresh(101.), None);
     }
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_replacement_draws_once_without_a_callback_for_the_old_output() {
         let mut pace = Pace::with_callbacks(STEP);
