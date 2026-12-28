@@ -35,6 +35,7 @@ impl Rendering {
 
 mod app;
 mod capture;
+mod clipboard;
 #[cfg(feature = "devtools")]
 mod devtools;
 mod drag;
@@ -68,7 +69,7 @@ mod windows_rules;
 
 use crate::{
     Cx, Entity, FrameCounts, Rendering, Window, WindowId as ContentId, Windows, app::Life,
-    clipboard, settings, value::set_waker,
+    settings, value::set_waker,
 };
 use access::Accessibility;
 pub use app::App;
@@ -398,7 +399,7 @@ impl Host {
         video::forget_maker();
         crate::app::set_rendering(Rendering::Cpu);
         system::forget();
-        clipboard::use_own();
+        crate::clipboard::use_own();
         settings::forget();
         // What still runs cannot open a window any more.
         crate::app::forget_requests();

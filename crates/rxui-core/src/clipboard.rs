@@ -37,6 +37,26 @@ fn read_then(run: impl FnOnce(Option<String>) + 'static) {
 }
 
 impl<V: 'static> Cx<'_, V> {
+    /// Read the desktop clipboard now. Large images can block the UI thread.
+    pub fn read_clipboard_image(&mut self) -> Option<crate::Image> {
+        CLIPBOARD.with_borrow_mut(|board| board.read_image())
+    }
+    /// Copies an image. Returns false if the host cannot accept it.
+    pub fn write_clipboard_image(&mut self, image: &crate::Image) -> bool {
+        CLIPBOARD.with_borrow_mut(|board| board.write_image(image))
+    }
+    /// Read file references from the desktop clipboard.
+    pub fn read_clipboard_files(&mut self) -> Option<Vec<std::path::PathBuf>> {
+        CLIPBOARD.with_borrow_mut(|board| board.read_files())
+    }
+    /// Copies one or more absolute paths. This never moves the files.
+    pub fn write_clipboard_files(&mut self, files: &[std::path::PathBuf]) -> bool {
+        !files.is_empty()
+            && files
+                .iter()
+                .all(|p| p.is_absolute() && !p.as_os_str().as_encoded_bytes().contains(&0))
+            && CLIPBOARD.with_borrow_mut(|board| board.write_files(files))
+    }
     /// Copies a text. Returns whether the clipboard accepted it.
     ///
     /// In a browser, this only works in a listener for a click or a key. There, `true` means that
@@ -65,4 +85,30 @@ impl<V: 'static> Cx<'_, V> {
         };
         defer(vec![Rc::new(read)]);
     }
+}
+
+#[test]
+fn clipboard_replaces_formats_and_rejects_invalid_file_lists() {
+    use crate::{Entity, Image};
+    use std::path::PathBuf;
+    use_own();
+    Entity::new(()).update(|_, cx| {
+        let image = Image::from_rgba([1, 1], vec![10, 20, 30, 255]).unwrap();
+        assert!(cx.write_clipboard_image(&image));
+        assert_eq!(cx.read_clipboard_image().unwrap().size(), [1, 1]);
+        assert_eq!(read(), None);
+        assert!(!cx.write_clipboard_files(&[]));
+        assert!(!cx.write_clipboard_files(&[PathBuf::from("relative")]));
+        assert!(cx.read_clipboard_image().is_some());
+        let files = [
+            std::env::temp_dir().join("a b"),
+            std::env::temp_dir().join("中文"),
+        ];
+        assert!(cx.write_clipboard_files(&files));
+        assert_eq!(cx.read_clipboard_files().unwrap(), files);
+        assert!(cx.read_clipboard_image().is_none());
+        assert!(cx.write_clipboard("text"));
+        assert!(cx.read_clipboard_files().is_none());
+        assert_eq!(read().as_deref(), Some("text"));
+    });
 }

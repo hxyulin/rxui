@@ -26,7 +26,13 @@ pub(crate) fn premultiply(pixels: &mut [u8]) -> bool {
 }
 
 /// Undoes [`premultiply`], as far as eight bits allow.
-#[cfg(any(test, all(any(target_os = "linux", windows), feature = "native")))]
+#[cfg(any(
+    test,
+    all(
+        any(target_os = "linux", windows, target_os = "macos"),
+        feature = "native"
+    )
+))]
 pub(crate) fn unmultiply(pixels: &mut [u8]) {
     let light = &*LIGHT;
     for [r, g, b, a] in pixels.as_chunks_mut::<4>().0 {

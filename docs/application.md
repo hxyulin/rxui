@@ -186,8 +186,14 @@ impl Page {
 | Call | Meaning |
 | --- | --- |
 | `pick_file`, `pick_files`, `pick_folder`, `save_file` | The dialogs of the system. They only give paths |
-| `read_clipboard`, `write_clipboard` | Text. Pictures and files are not supported |
+| `read_clipboard`, `write_clipboard` | Text |
+| `read_clipboard_image()`, `write_clipboard_image(&image)` | A desktop image. Reading pixels may block |
+| `read_clipboard_files()`, `write_clipboard_files(&paths)` | Desktop file references. Supply a nonempty slice of absolute paths |
 | `open_url`, `open_file`, `reveal_file` | Another program opens it, or the file manager shows it |
+
+Image and file reads return `None` when unavailable. Writes return `false` on failure.
+Wayland needs clipboard data control or an X11 bridge for these formats. Text still uses the window’s seat.
+The browser clipboard supports text only. `TestUi` uses a private clipboard for all three formats.
 
 `open_file` can start a program. Check paths that come from others.
 

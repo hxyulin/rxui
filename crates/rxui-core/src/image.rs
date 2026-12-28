@@ -134,7 +134,10 @@ impl Image {
         Ok(Self::premultiplied([width, height], pixels, opaque))
     }
     /// The pixels without the alpha in their colors, as [`Self::from_rgba`] takes them.
-    #[cfg(all(any(target_os = "linux", windows), feature = "native"))]
+    #[cfg(all(
+        any(target_os = "linux", windows, target_os = "macos"),
+        feature = "native"
+    ))]
     pub(crate) fn straight_pixels(&self) -> Vec<u8> {
         let mut pixels = self.pixels().to_vec();
         pixels::unmultiply(&mut pixels);

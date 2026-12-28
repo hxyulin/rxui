@@ -253,7 +253,9 @@ impl State {
     }
     pub fn new(mut shell: Shell, _: &EventLoop<Message>) -> Result<Self, AppError> {
         prepare(&mut shell.renderer)?;
-        clipboard::set_clipboard(Pasteboard::general());
+        clipboard::set_clipboard(super::clipboard::Desktop::new(Some(Box::new(
+            Pasteboard::general(),
+        ))));
         let mtm = MainThreadMarker::new().ok_or(AppError::Unsupported)?;
         crate::settings::on_first_use(settings::follow);
         let wake = waker(shell.proxy.clone());

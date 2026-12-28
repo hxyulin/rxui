@@ -6,7 +6,6 @@
 //!
 //! The system runs loops of its own for moves, resizes and menus. See `hook.rs` for what the host
 //! does meanwhile.
-mod clipboard;
 mod clock;
 mod drag;
 #[cfg(feature = "wgpu")]
@@ -248,7 +247,7 @@ impl State {
         // Otherwise each step of the mouse wakes the thread twice.
         event_loop.listen_device_events(DeviceEvents::Never);
         crate::settings::on_first_use(settings::follow);
-        board::set_clipboard(clipboard::SystemClipboard);
+        board::set_clipboard(super::clipboard::Desktop::new(None));
         read_wheel();
         Ok(Self {
             clock: Clock::new(shell.proxy.clone()),

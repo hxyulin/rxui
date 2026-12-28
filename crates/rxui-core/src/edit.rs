@@ -35,16 +35,66 @@ pub trait Clipboard {
     fn read(&mut self) -> Option<String>;
     /// Copies a text. Returns whether the clipboard accepted it. Cut deletes the text only then.
     fn write(&mut self, text: &str) -> bool;
+    /// Read an image if the host supports it.
+    fn read_image(&mut self) -> Option<crate::Image> {
+        None
+    }
+    /// Replace the clipboard with an image.
+    fn write_image(&mut self, _image: &crate::Image) -> bool {
+        false
+    }
+    /// Read file paths copied in a file manager.
+    fn read_files(&mut self) -> Option<Vec<std::path::PathBuf>> {
+        None
+    }
+    /// Copy references to files, leaving the files in place.
+    fn write_files(&mut self, _files: &[std::path::PathBuf]) -> bool {
+        false
+    }
 }
 /// A clipboard inside the process, until something sets another one.
-#[derive(Default)]
-pub(crate) struct OwnClipboard(String);
+pub(crate) enum OwnClipboard {
+    Text(String),
+    Image(crate::Image),
+    Files(Vec<std::path::PathBuf>),
+}
+impl Default for OwnClipboard {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
 impl Clipboard for OwnClipboard {
     fn read(&mut self) -> Option<String> {
-        Some(self.0.clone())
+        if let Self::Text(text) = self {
+            Some(text.clone())
+        } else {
+            None
+        }
     }
     fn write(&mut self, text: &str) -> bool {
-        text.clone_into(&mut self.0);
+        *self = Self::Text(text.to_owned());
+        true
+    }
+    fn read_image(&mut self) -> Option<crate::Image> {
+        if let Self::Image(image) = self {
+            Some(image.clone())
+        } else {
+            None
+        }
+    }
+    fn write_image(&mut self, image: &crate::Image) -> bool {
+        *self = Self::Image(image.clone());
+        true
+    }
+    fn read_files(&mut self) -> Option<Vec<std::path::PathBuf>> {
+        if let Self::Files(files) = self {
+            Some(files.clone())
+        } else {
+            None
+        }
+    }
+    fn write_files(&mut self, files: &[std::path::PathBuf]) -> bool {
+        *self = Self::Files(files.to_vec());
         true
     }
 }

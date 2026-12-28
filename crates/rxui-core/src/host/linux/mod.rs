@@ -39,7 +39,7 @@ use super::{
     video::{Maker, VideoStream},
 };
 use crate::{PointerLock, Rendering, Window as Content, app::Opening, clipboard as board};
-use clipboard::{Seats, SystemClipboard};
+use clipboard::Seats;
 use desktop::{Desktop, X11Window};
 use display::Display;
 pub(super) use dmabuf::{Buffer, Importer};
@@ -252,7 +252,9 @@ impl State {
         };
         let seats = display.as_ref().and_then(Seats::new);
         crate::settings::on_first_use(settings::follow);
-        board::set_clipboard(SystemClipboard::new(seats.as_ref()));
+        board::set_clipboard(super::clipboard::Desktop::new(
+            seats.map(|s| Box::new(s) as Box<dyn crate::edit::Clipboard>),
+        ));
         Ok(Self {
             router: display
                 .is_some()
