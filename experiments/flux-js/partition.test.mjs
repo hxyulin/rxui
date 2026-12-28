@@ -156,6 +156,8 @@ test("adapters can import selected registry libraries through their own Cargo ed
     node.deps[1].pkg = "model@2";
     const root = pkg.targets[0].src_path;
     const child = dep.targets[0].src_path;
+    pkg.edition = "2015";
+    dep.edition = "2024";
     const spec = {
         name: pkg.name,
         version: pkg.version,
@@ -167,6 +169,7 @@ test("adapters can import selected registry libraries through their own Cargo ed
         const edges = JSON.parse(args[1]);
         assert.deepEqual(edges[root], { str_indices: child });
         assert.equal(JSON.parse(args[7])[child], null);
+        assert.deepEqual(JSON.parse(args[9]), { [root]: "2015" });
     }
     dep.targets.push({ kind: ["custom-build"] });
     for (const args of [moduleImports(g), sidecarImports(g, [spec])])

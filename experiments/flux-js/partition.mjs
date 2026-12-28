@@ -81,6 +81,17 @@ export const ropey = {
     imports: ["str_indices", "smallvec"],
 };
 
+function patternEditions(graph, edges) {
+    const editions = Object.create(null);
+    for (const pkg of graph.packages) {
+        const lib = library(pkg);
+        if (!lib || !edges[lib.src_path]) continue;
+        const edition = lib.edition ?? pkg.edition;
+        if (edition && edition !== "2024") editions[lib.src_path] = edition;
+    }
+    return ["--editions", JSON.stringify(editions)];
+}
+
 // Only a locked crates.io package with the expected build configuration can
 // opt in. Resolve aliases through the same Cargo edges as local libraries.
 export function sidecarImports(graph, adapters) {
@@ -138,6 +149,7 @@ export function sidecarImports(graph, adapters) {
         JSON.stringify(features),
         "--registry",
         JSON.stringify(registry),
+        ...patternEditions(graph, edges),
     ];
 }
 
@@ -196,15 +208,17 @@ export function moduleImports(graph) {
     }
     if (!graph.resolve.root) throw new Error("Choose a package manifest for module imports");
     visit(graph.resolve.root);
+    const edges = edgesForRoots(graph.resolve.nodes, roots);
     return [
         "--imports",
-        JSON.stringify(edgesForRoots(graph.resolve.nodes, roots)),
+        JSON.stringify(edges),
         "--sidecars",
         JSON.stringify(files),
         "--features",
         JSON.stringify(features),
         "--registry",
         JSON.stringify(registry),
+        ...patternEditions(graph, edges),
     ];
 }
 
@@ -216,7 +230,8 @@ export function cargoImports(manifest, args = [], adapters = [], automatic = fal
     const graph = metadata(dirname(manifest), resolve(manifest), args, true);
     if (automatic && !adapters.length) return moduleImports(graph);
     if (adapters.length || featureArgs(args).length) return sidecarImports(graph, adapters);
-    return ["--imports", JSON.stringify(importGraph(graph))];
+    const edges = importGraph(graph);
+    return ["--imports", JSON.stringify(edges), ...patternEditions(graph, edges)];
 }
 
 // Use package IDs throughout. A renamed import, an unrelated workspace member

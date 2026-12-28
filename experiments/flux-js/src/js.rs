@@ -885,7 +885,7 @@ impl<'a, 'p> Emitter<'a, 'p> {
 
 /// Temporaries set once and read once, later in the same block. Reading
 /// one of these is a move even where MIR says the type allows a copy.
-fn single_uses(body: &Body) -> (HashSet<Local>, HashSet<Local>) {
+pub(crate) fn single_uses(body: &Body) -> (HashSet<Local>, HashSet<Local>) {
     #[derive(Default)]
     struct Uses {
         set: Vec<usize>,

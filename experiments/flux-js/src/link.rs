@@ -16,6 +16,7 @@ pub struct Graph {
     pub sidecars: BTreeMap<PathBuf, PathBuf>,
     /// An unsupported adapter is reported only if the program imports it.
     pub registry: BTreeMap<PathBuf, Option<String>>,
+    pub editions: BTreeMap<String, String>,
     pub features: BTreeMap<String, Vec<String>>,
 }
 
@@ -105,7 +106,7 @@ impl Linker {
             .then(|| root.clone())
     }
 
-    fn owner(&self, file: &Path) -> Option<(&String, &BTreeMap<String, String>)> {
+    pub(crate) fn owner(&self, file: &Path) -> Option<(&String, &BTreeMap<String, String>)> {
         self.graph
             .edges
             .iter()
@@ -416,6 +417,44 @@ mod tests {
         }
         let local = link("mod bad{pub fn f(){}} fn run(){bad::f()}").unwrap();
         assert!(local.linked_files().is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cargo_editions_preserve_legacy_bindings_only_in_their_own_package() {
+        let root = std::env::temp_dir().join(format!("flux-editions-{}", std::process::id()));
+        let app = root.join("app/lib.rs");
+        let dep = root.join("legacy/lib.rs");
+        fs::create_dir_all(dep.parent().unwrap()).unwrap();
+        let code =
+            "pub fn legacy()->u32{let mut pair=(1u32,2u32);let (x,ref mut y)=&mut pair;*y+=*x;*y}";
+        fs::write(&dep, code).unwrap();
+        let key = |p: &Path| p.to_str().unwrap().to_string();
+        let mut graph = Graph {
+            edges: BTreeMap::from([
+                (key(&app), BTreeMap::from([("dep".into(), key(&dep))])),
+                (key(&dep), BTreeMap::new()),
+            ]),
+            editions: BTreeMap::from([(key(&dep), "2015".into())]),
+            ..Graph::default()
+        };
+        let run = |input: &str, graph: &Graph| {
+            let sources = Sources::linked(input, &app, graph, false)?;
+            crate::emit_program(&sources.text, &[], Some(&sources), false)
+        };
+        let input = "use dep::legacy as from_dep;pub fn check()->u32{from_dep()}";
+        crate::tests::assert_module(&run(input, &graph).unwrap(), "assert.equal(m.check(),3)");
+        assert!(
+            run(&format!("{input}{code}"), &graph)
+                .unwrap_err()
+                .contains("implicitly-borrowing")
+        );
+        graph.editions.clear();
+        assert!(
+            run(input, &graph)
+                .unwrap_err()
+                .contains("implicitly-borrowing")
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

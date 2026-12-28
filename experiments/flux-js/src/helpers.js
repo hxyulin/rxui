@@ -1092,3 +1092,24 @@ function mapRemove(map, key) {
     map.delete(key);
     return old ?? null;
 }
+// One flag per byte. At most 63 words keep every partial sum below
+// 256, including the horizontal sum in the most significant byte.
+function countBytes(v, mask, byte, invert, cut) {
+    const end = Math.max(0, v.length - cut);
+    let i = 0, n = 0;
+    if (v instanceof Uint8Array && end >= 16) {
+        const view = new DataView(v.buffer, v.byteOffset, end);
+        const m = Math.imul(mask, 0x01010101), b = Math.imul(byte, 0x01010101);
+        while (i + 4 <= end) {
+            const stop = Math.min(end - end % 4, i + 252);
+            let packed = 0;
+            for (; i < stop; i += 4) {
+                const x = (view.getUint32(i, true) & m) ^ b;
+                packed += (~(((x & 0x7f7f7f7f) + 0x7f7f7f7f) | x) & 0x80808080) >>> 7;
+            }
+            n += Math.imul(packed, 0x01010101) >>> 24;
+        }
+    }
+    for (; i < end; ++i) n += (v[i] & mask) === byte;
+    return invert ? end - n : n;
+}

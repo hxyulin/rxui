@@ -1,6 +1,7 @@
 //! A small JavaScript target for Flux's typed, initialization-checked MIR.
 mod align;
 mod bindings;
+mod classify;
 mod flow;
 mod fusion;
 mod js;
@@ -65,6 +66,12 @@ fn run() -> Result<String, String> {
         && flag == "--registry"
     {
         graph.registry = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        args = rest;
+    }
+    if let [flag, json, rest @ ..] = args
+        && flag == "--editions"
+    {
+        graph.editions = serde_json::from_str(json).map_err(|e| e.to_string())?;
         args = rest;
     }
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
@@ -205,9 +212,12 @@ fn emit_program(
     };
     let aligned = align::check(&parsed)?;
     check_syntax(&parsed, sources.is_some())?;
-    let (db, _, hir) = flux_hir::lower_text("input.rs", source);
+    let (db, _, mut hir) = flux_hir::lower_text("input.rs", source);
     check(&db.syntax_errors(), sources)?;
     check(&hir.diagnostics, sources)?;
+    if let Some(sources) = sources {
+        sources.pattern_editions(&mut hir)?;
+    }
     let typed = flux_mir::check_file(&hir);
     check(&typed.diagnostics, sources)?;
     let mir = flux_mir::build_file(&hir, &typed);
@@ -317,6 +327,10 @@ fn emit_program(
             }
             let exported =
                 instance.args.is_empty() && top(instance.function) && public(instance.function);
+            if let Some(count) = classify::emit(&program, instance) {
+                writeln!(out, "function {symbol}(v1){{return {count}}}").unwrap();
+                return Ok(());
+            }
             js::Emitter::new(&program, instance)
                 .and_then(|emitter| emitter.function(out, symbol, exported))
                 .map_err(|e| format!("in {}: {e}", hir.items.function_path(f)))

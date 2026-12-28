@@ -719,24 +719,33 @@ compileModule("src/document.rs", "/tmp/document.mjs", "Cargo.toml");
 ### Selecting files and inferring private storage
 
 Use `flux_file!` when a reviewed source file can share the adapter's
-namespace. Supply imports and child modules separately. A requested trait
-path must match its spelling and type arguments in that file. The adapter
-keeps explicit `Drop` implementations for the destructor check. Unsupported
-top-level items such as macro invocations stop expansion. For files with more
-than one struct, use `flux_items!` to target a field edit.
+namespace. Declare child modules separately. A requested trait path must
+match its spelling and type arguments in that file. Flux also keeps
+explicit `Drop` implementations for the destructor check and preserves
+manual `std::fmt::Debug` implementations. An unqualified `fmt::Debug`
+requires `use std::fmt;`. Unsupported top-level items such as macro
+invocations stop expansion. For files with more than one struct, use
+`flux_items!` to target a field edit.
 
-The Ropey adapter takes all four iterator implementations from one file.
-A separate `flux_methods!` directive applies a checked pattern edit to two
-methods in that file. Each method appears once in the expanded module.
+Flux retains unconditional private `std` and `core` imports and deduplicates
+identical imports across selected files. At the top of a method it can
+rebase `use crate::module::Name;` to `use self::Name;` when the selected
+file `module.rs` supplies that struct or enum. Imports from a retained
+child module keep their module path under `self`. Other paths still need
+to resolve in the expanded module.
+
+The linker carries Cargo's target edition into pattern checking for each
+function. This preserves pre-2024 match ergonomics when a dependency uses
+`ref mut` in a pattern that already borrows its input. Parsing and other
+edition-specific language features still use the combined module's rules.
+Ropey now selects all four iterator implementations with one directive.
 
 ```rust
 flux_file!("iter.rs", Iterator);
-#[flux_pattern((node, ref mut child_i) => (node, child_i))]
-flux_methods!("iter.rs", Chunks, next_impl, prev_impl);
 ```
 
 Ropey's original `str_utils.rs` handles conversions between lines, characters
-and UTF-16 offsets. The adapter declares `str_indices` as an import.
+and UTF-16 offsets. Cargo supplies the edge to `str_indices`.
 Flux follows the live paths into its `chars`, `lines_lf` and `utf16` files
 and their shared `byte_chunk` implementation. The adapter contains no
 handwritten indexing functions. The linker also expands `mod crlf;` from
@@ -746,8 +755,8 @@ For a field of type `module::Type`, Flux looks up the inline module in
 the wrapper's defining file. This distinguishes Ropey's two modules named
 `inner`. Flux checks the representation against the selected parent types
 and constants before exposing it to the wrapper. An unknown operation in
-one of these storage modules fails the build. The adapter still selects
-files and trait implementations and adjusts a few imports and patterns.
+one of these storage modules fails the build. The adapter selects
+files, child modules and traits. It contains no method or pattern edits.
 The comparisons cover in-memory editing with LF line endings. I/O,
 debug integrity checks and alternate newline features are outside the pilot.
 
@@ -774,6 +783,25 @@ single-use integer slice cursors through moves and reborrows. It reads
 fixed-width groups directly from the backing slice when the loop only
 indexes or measures each group. Bounds checks still apply. A group saved
 for later use keeps the ordinary slice representation.
+
+The [byte reduction pass](src/classify.rs) follows specialized MIR from
+a function taking `&[u8]` or `&str` and returning `usize`. It recognizes
+masked equality and inequality in scalar loops, `filter().count()` and
+`map().sum()`. A packed implementation must count the same predicate in
+the prefix, every word and the tail. For exact groups, the pass tracks
+each word index and checks the remainder width. For variable batches,
+the sum must come from that batch. Four 8-bit lanes can sum at most
+63 words before the horizontal sum can overflow. A changed predicate,
+duplicate word, side effect or unsupported branch keeps normal emission.
+
+On raw bytes, the generated counter handles unaligned views and arbitrary
+byte values. On valid UTF-8, counting non-continuation bytes gives the
+scalar count. Counting four-byte leads gives the difference between UTF-16
+length and scalar count. A guarded scan that skips the final three bytes
+also works here because a valid four-byte lead cannot occur there. ASCII
+matches use string search. The [registry test](registry.mjs) checks that
+all three substitutions occur in `str_indices` and compares the resulting
+operations with native Rust.
 
 The [text pass](src/fusion.rs) shares UTF-8 measurements across direct
 calls that take and return borrowed strings. In programs using alignment,

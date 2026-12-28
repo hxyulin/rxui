@@ -305,6 +305,45 @@ impl Sources {
         Ok(range)
     }
 
+    // Linked libraries share a synthetic source file. Restore Cargo's
+    // match ergonomics per function before Flux infers its binding modes.
+    pub fn pattern_editions(&self, hir: &mut flux_hir::Hir) -> Result<(), String> {
+        use flux_syntax::Edition;
+        let editions = &self.linker.graph.editions;
+        if editions.is_empty() {
+            return Ok(());
+        }
+        for (id, f) in hir.items.functions.iter() {
+            if hir.bodies.get(id).is_none() {
+                continue;
+            }
+            let at = f.ret_range.start() as usize;
+            if at >= self.text.len() {
+                continue;
+            }
+            let (_, file, _) =
+                &self.offsets[self.offsets.partition_point(|(pos, ..)| *pos <= at) - 1];
+            let Some((root, _)) = self.linker.owner(&file.path) else {
+                continue;
+            };
+            let edition = match editions.get(root).map(String::as_str) {
+                Some("2015") => Edition::E2015,
+                Some("2018") => Edition::E2018,
+                Some("2021") => Edition::E2021,
+                Some("2024") | None => continue,
+                Some(other) => return Err(format!("unsupported edition {other} for {root}")),
+            };
+            let mut body = hir.bodies.remove(id).unwrap();
+            let (data, map) =
+                std::sync::Arc::get_mut(&mut body).ok_or("unexpected shared Flux body")?;
+            for (pat, _) in data.pats.iter() {
+                map.pat_editions.insert(pat, edition);
+            }
+            hir.bodies.insert(id, body);
+        }
+        Ok(())
+    }
+
     pub fn location(&self, at: usize) -> String {
         if at >= self.text.len() {
             return if self.view {

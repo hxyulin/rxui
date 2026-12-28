@@ -9,7 +9,7 @@ use std::{
 };
 use syn::visit_mut::{self, VisitMut};
 use syn::{
-    FnArg, Ident, ImplItem, Item, ItemImpl, LitStr, Signature, Token, Type,
+    FnArg, Ident, ImplItem, Item, ItemImpl, LitStr, Signature, Token, Type, UseTree,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
 };
@@ -253,8 +253,8 @@ fn simple(path: &syn::Path) -> Res<&Ident> {
         .ok_or_else(|| "expected an unqualified item name".into())
 }
 
-// Flatten a reviewed file into the adapter's namespace. Imports and child
-// modules are supplied by the adapter. Keep inherent implementations intact
+// Flatten a reviewed file into the adapter's namespace. The adapter supplies
+// child modules. Keep inherent implementations intact
 // except for methods already selected for checked edits from this same file.
 fn select_file(
     items: &[Item],
@@ -269,10 +269,20 @@ fn select_file(
         use smallvec::SmallVec;
     );
     let smallvec = items.contains(&import);
+    let fmt = items.contains(&syn::parse_quote!(
+        use std::fmt;
+    ));
+    let debug: syn::Path = syn::parse_quote!(std::fmt::Debug);
+    let short_debug: syn::Path = syn::parse_quote!(fmt::Debug);
     let mut inline_stack = false;
     for item in items {
         let mut copy = item.clone();
         match &mut copy {
+            Item::Use(u)
+                if u.attrs.is_empty()
+                    && matches!(u.vis, syn::Visibility::Inherited)
+                    && matches!(&u.tree,syn::UseTree::Path(p) if p.ident=="std" || p.ident=="core") =>
+                {}
             Item::Mod(_) | Item::Use(_) | Item::ExternCrate(_) => continue,
             Item::Struct(s) => {
                 records += 1;
@@ -302,7 +312,10 @@ fn select_file(
                 if let Some((_, path, _)) = &block.trait_ {
                     if let Some(i) = selection.names.iter().position(|p| p == path) {
                         traits[i] = true;
-                    } else if !path.segments.last().is_some_and(|s| s.ident == "Drop") {
+                    } else if !path.segments.last().is_some_and(|s| s.ident == "Drop")
+                        && *path != debug
+                        && !(fmt && *path == short_debug)
+                    {
                         continue;
                     }
                 } else if let Type::Path(ty) = &*block.self_ty
@@ -522,6 +535,75 @@ fn private_storage(
     Ok(())
 }
 
+// Method-local uses of the original crate root must refer to the linked
+// library, even when another package has a module with the same name.
+// Keep local bindings intact. Only collapse a path for a selected type.
+fn rebase_imports(items: &mut [Item], files: &[(String, std::ops::Range<usize>)]) {
+    let modules: Vec<_> = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Mod(m) => Some(m.ident.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut names = Vec::new();
+    for (path, range) in files {
+        let path = Path::new(path);
+        if path.components().count() != 1 {
+            continue;
+        }
+        let Some(module) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        for item in &items[range.clone()] {
+            let name = match item {
+                Item::Struct(s) => &s.ident,
+                Item::Enum(e) => &e.ident,
+                _ => continue,
+            };
+            names.push((module, name.clone()));
+        }
+    }
+    for (_, range) in files {
+        for item in &mut items[range.clone()] {
+            let Item::Impl(block) = item else { continue };
+            for method in &mut block.items {
+                let ImplItem::Fn(f) = method else { continue };
+                for stmt in &mut f.block.stmts {
+                    let syn::Stmt::Item(Item::Use(u)) = stmt else {
+                        continue;
+                    };
+                    if !u.attrs.is_empty() || u.leading_colon.is_some() {
+                        continue;
+                    }
+                    let UseTree::Path(root) = &mut u.tree else {
+                        continue;
+                    };
+                    if root.ident != "crate" {
+                        continue;
+                    }
+                    let UseTree::Path(module) = &*root.tree else {
+                        continue;
+                    };
+                    if !modules.contains(&module.ident) {
+                        let UseTree::Name(n) = &*module.tree else {
+                            continue;
+                        };
+                        if !names
+                            .iter()
+                            .any(|(m, id)| module.ident == *m && *id == n.ident)
+                        {
+                            continue;
+                        }
+                        root.tree = module.tree.clone();
+                    }
+                    root.ident = Ident::new("self", root.ident.span());
+                }
+            }
+        }
+    }
+}
+
 pub fn expand(lib: &Path, adapter: &Path, graph: &crate::link::Graph) -> Res {
     let key = lib.to_str().ok_or("invalid package path")?;
     let features = graph
@@ -539,6 +621,7 @@ pub fn expand(lib: &Path, adapter: &Path, graph: &crate::link::Graph) -> Res {
     let mut output = read(adapter)?;
     let mut sources = Sources::default();
     let mut wrappers = Vec::new();
+    let mut flattened = Vec::new();
     let mut edits = Vec::new();
     for item in &output.items {
         if let Item::Macro(m) = item
@@ -578,12 +661,20 @@ pub fn expand(lib: &Path, adapter: &Path, graph: &crate::link::Graph) -> Res {
                 output.items.extend(lowered);
                 continue;
             }
-            let selected = if m.mac.path.is_ident("flux_file") {
+            let mut selected = if m.mac.path.is_ident("flux_file") {
                 select_file(items, m, &selection, &edits)
             } else {
                 select(items, m, &selection)
             }
             .map_err(|e| format!("{}: {e}", selection.path))?;
+            if m.mac.path.is_ident("flux_file") {
+                selected
+                    .retain(|item| !matches!(item, Item::Use(_)) || !output.items.contains(item));
+                flattened.push((
+                    selection.path.clone(),
+                    output.items.len()..output.items.len() + selected.len(),
+                ));
+            }
             for item in selected {
                 if matches!(item, Item::Struct(_)) {
                     wrappers.push((root.join(&selection.path), output.items.len()));
@@ -609,6 +700,7 @@ pub fn expand(lib: &Path, adapter: &Path, graph: &crate::link::Graph) -> Res {
         }
         output.items.push(item);
     }
+    rebase_imports(&mut output.items, &flattened);
     layout::infer(&sources, &mut output.items, features, union)?;
     private_storage(&sources, &wrappers, &mut output.items)?;
     Ok(prettyplease::unparse(&output))
@@ -617,6 +709,50 @@ pub fn expand(lib: &Path, adapter: &Path, graph: &crate::link::Graph) -> Res {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flattened_files_preserve_imports_and_manual_debug() {
+        let root = std::env::temp_dir().join(format!("flux-imports-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let lib = root.join("lib.rs");
+        let adapter = root.join("adapter.rs");
+        fs::write(&lib,r#"
+            use std::ops::Bound;
+            use std::fmt;
+            struct Data;
+            impl fmt::Debug for Data{fn fmt(&self,f:&mut fmt::Formatter)->fmt::Result{write!(f,"custom")}}
+            impl other::Debug for Data{}
+            impl Data {fn step(){
+                use crate::kinds::State;
+                use crate::values::{a,b};
+                use crate::missing::State;
+                use crate::kinds::Alias;
+            }}
+        "#).unwrap();
+        fs::write(
+            root.join("kinds.rs"),
+            "use std::ops::Bound; enum State { Empty }",
+        )
+        .unwrap();
+        fs::write(
+            &adapter,
+            r#"flux_file!("lib.rs"); mod values; flux_file!("kinds.rs");"#,
+        )
+        .unwrap();
+        let text = expand(&lib, &adapter, &Default::default()).unwrap();
+        assert_eq!(text.matches("use std::ops::Bound;").count(), 1);
+        assert!(
+            text.contains("impl fmt::Debug")
+                && text.contains("custom")
+                && !text.contains("other::Debug")
+        );
+        assert!(text.contains("use self::State;") && text.contains("use self::values::{a, b};"));
+        assert!(
+            text.contains("use crate::missing::State;")
+                && text.contains("use crate::kinds::Alias;")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn file_selection_keeps_checked_edits_and_required_traits() {

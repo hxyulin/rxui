@@ -2,7 +2,7 @@
 // implementation against rustc, including transpositions and multibyte input.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -89,6 +89,14 @@ pub fn compare(a:&str,b:&str)->(usize,usize,f64){
         .split("\n");
     const path = join(root, "distance.mjs");
     compileModule(join(root, "lib.rs"), path, join(root, "Cargo.toml"));
+    // Correct output alone would also pass if every counter fell back.
+    const js = readFileSync(path, "utf8");
+    for (const expression of [
+        "charCount(v1)",
+        "(v1.length-charCount(v1))",
+        "(splitCount(v1,String.fromCharCode(10))-1)",
+    ])
+        assert(js.includes("return " + expression + "}"), "missing reduction " + expression);
     globalThis.WebAssembly = undefined;
     const m = await import(pathToFileURL(path));
     let i = 0;
