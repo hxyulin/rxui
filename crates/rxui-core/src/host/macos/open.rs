@@ -1,8 +1,19 @@
 //! Gives addresses and files to other programs.
+#![allow(unsafe_code)]
+use super::Message;
 use crate::open::Opened;
 use block2::RcBlock;
+use objc2::{
+    MainThreadMarker,
+    ffi::class_addMethod,
+    runtime::{AnyObject, Imp, Sel},
+    sel,
+};
+use objc2_app_kit::NSApplication;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
 use objc2_foundation::{NSArray, NSError, NSString, NSURL};
+use std::{cell::RefCell, path::PathBuf};
+use winit::event_loop::EventLoopProxy;
 
 /// Asks the system, and does not wait for the other program. This is on the main thread.
 pub(in crate::host) fn open(what: Opened) {
@@ -27,4 +38,69 @@ pub(in crate::host) fn open(what: Opened) {
         &NSWorkspaceOpenConfiguration::configuration(),
         Some(&done),
     );
+}
+
+thread_local! {
+    static DOCUMENTS: RefCell<Option<EventLoopProxy<Message>>> = const { RefCell::new(None) };
+}
+
+/// Register before AppKit delivers the launch event. Never call user code from AppKit.
+pub(super) fn install(mtm: MainThreadMarker, proxy: EventLoopProxy<Message>) -> bool {
+    let app = NSApplication::sharedApplication(mtm);
+    let Some(delegate) = app.delegate() else {
+        return false;
+    };
+    let class = AsRef::<AnyObject>::as_ref(&*delegate).class();
+    let selector = sel!(application:openURLs:);
+    type Method = extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, &NSArray<NSURL>);
+    // SAFETY: The delegate method has two object arguments and returns void.
+    // class_addMethod leaves any existing implementation intact.
+    let added = unsafe {
+        let method = std::mem::transmute::<Method, Imp>(open_urls);
+        class_addMethod(
+            std::ptr::from_ref(class).cast_mut(),
+            selector,
+            method,
+            c"v@:@@".as_ptr(),
+        )
+    };
+    if !added.as_bool() {
+        return false;
+    }
+    DOCUMENTS.set(Some(proxy));
+    app.setDelegate(None);
+    app.setDelegate(Some(&delegate));
+    true
+}
+pub(super) fn remove() {
+    DOCUMENTS.set(None);
+}
+
+fn paths(urls: &NSArray<NSURL>) -> Vec<PathBuf> {
+    (0..urls.count())
+        .map(|i| urls.objectAtIndex(i))
+        .filter(|url| url.isFileURL())
+        .filter_map(|url| url.to_file_path())
+        .collect()
+}
+extern "C-unwind" fn open_urls(_: &AnyObject, _: Sel, _: &AnyObject, urls: &NSArray<NSURL>) {
+    let files = paths(urls);
+    if !files.is_empty() {
+        DOCUMENTS.with_borrow(|proxy| {
+            if let Some(proxy) = proxy {
+                let _ = proxy.send_event(Message::OpenFiles(files));
+            }
+        });
+    }
+}
+
+#[test]
+fn finder_preserves_document_order_and_ignores_other_urls() {
+    let files = [PathBuf::from("/tmp/a #1"), PathBuf::from("/tmp/文件")];
+    let urls = NSArray::from_retained_slice(&[
+        NSURL::from_file_path(&files[0]).unwrap(),
+        NSURL::URLWithString(&NSString::from_str("https://example.org/file")).unwrap(),
+        NSURL::from_file_path(&files[1]).unwrap(),
+    ]);
+    assert_eq!(paths(&urls), files);
 }

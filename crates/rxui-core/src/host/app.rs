@@ -32,6 +32,8 @@ enum Font {
 #[must_use = "`run` starts it"]
 pub struct App {
     id: String,
+    #[cfg(target_os = "macos")]
+    open_files: Option<super::OpenFiles>,
     icon: Option<Image>,
     fonts: Vec<Font>,
     families: Vec<(FontFamily, Vec<String>)>,
@@ -57,6 +59,8 @@ impl App {
     pub fn new(id: impl Into<String>) -> Self {
         Self {
             id: id.into(),
+            #[cfg(target_os = "macos")]
+            open_files: None,
             icon: None,
             fonts: Vec::new(),
             families: Vec::new(),
@@ -154,6 +158,22 @@ impl App {
         self.keeps_running = keeps_running;
         self
     }
+    /// Receives batches of documents opened from Finder or the Dock after startup.
+    /// On other desktops use the launch arguments. Non-file URLs are ignored.
+    pub fn on_open_files(
+        mut self,
+        open: impl FnMut(Vec<PathBuf>, &mut Cx<'_, ()>) + 'static,
+    ) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            self.open_files = Some(Box::new(open));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (&mut self, open);
+        }
+        self
+    }
     /// Opens a window for a view. Use [`Self::run`] for several windows or other startup work.
     ///
     /// # Errors
@@ -216,6 +236,10 @@ impl App {
         shell.has_shortcuts = self.has_shortcuts;
         shell.id = self.id;
         shell.icon = self.icon;
+        #[cfg(target_os = "macos")]
+        {
+            shell.open_files = self.open_files;
+        }
         Ok(host)
     }
 }

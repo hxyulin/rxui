@@ -200,7 +200,11 @@ pub enum Report {
 type Reporter = Box<dyn FnMut(Report)>;
 type Start = Box<dyn FnOnce(&mut Cx<'_, ()>)>;
 
+#[cfg(target_os = "macos")]
+type OpenFiles = Box<dyn FnMut(Vec<std::path::PathBuf>, &mut Cx<'_, ()>)>;
 enum Message {
+    #[cfg(target_os = "macos")]
+    OpenFiles(Vec<std::path::PathBuf>),
     Gpu(switch::Prepared),
     Wake,
     Stop,
@@ -247,6 +251,10 @@ struct Shell {
     contents: Contents,
     /// Starts the application.
     start: Option<Start>,
+    #[cfg(target_os = "macos")]
+    open_files: Option<OpenFiles>,
+    #[cfg(target_os = "macos")]
+    pending_files: Vec<Vec<std::path::PathBuf>>,
     /// What `start` gets.
     root: Entity<()>,
     life: Life,
@@ -342,6 +350,10 @@ impl Host {
             renderer: renderer()?,
             contents: Contents::default(),
             start: None,
+            #[cfg(target_os = "macos")]
+            open_files: None,
+            #[cfg(target_os = "macos")]
+            pending_files: Vec::new(),
             root: Entity::new(()),
             life: Life::default(),
             places: places::Places::default(),
@@ -391,6 +403,10 @@ impl Host {
     fn run_boxed(self, start: Start) -> Result<(), AppError> {
         let mut state = self.state;
         state.shell.start = Some(start);
+        #[cfg(target_os = "macos")]
+        if state.shell.open_files.is_some() {
+            state.listen_for_documents()?;
+        }
         #[cfg(all(feature = "hot-reload", unix))]
         hot_reload::connect(self.event_loop.create_proxy());
         let result = self.event_loop.run_app(&mut state);

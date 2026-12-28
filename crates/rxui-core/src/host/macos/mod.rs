@@ -71,6 +71,7 @@ const IDLE_REFRESHES: u32 = 8;
 /// Ends what the system could still call.
 pub(super) fn forget() {
     quit::remove();
+    open::remove();
 }
 /// Creates what the first frame would create otherwise.
 fn prepare(renderer: &mut Renderer) -> Result<(), GraphicsError> {
@@ -710,17 +711,35 @@ impl State {
             self.menus.show(&menus, self.shell.has_shortcuts);
         }
     }
+    pub(super) fn listen_for_documents(&self) -> Result<(), AppError> {
+        open::install(self.mtm, self.shell.proxy.clone())
+            .then_some(())
+            .ok_or_else(|| {
+                AppError::EventLoop("could not install the Finder document handler".into())
+            })
+    }
+    fn documents(&mut self, files: Vec<std::path::PathBuf>) {
+        if self.shell.start.is_some() {
+            self.shell.pending_files.push(files);
+        } else if let Some(open) = &mut self.shell.open_files {
+            self.shell.root.update(|(), cx| open(files, cx));
+        }
+    }
     fn start(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.set_control_flow(ControlFlow::Wait);
         crate::menu::show_natively();
         self.menus
             .show(&MenuBar::standard(), self.shell.has_shortcuts);
         life::start(self, event_loop);
+        for files in std::mem::take(&mut self.shell.pending_files) {
+            self.documents(files);
+        }
     }
     fn message(&mut self, event_loop: &ActiveEventLoop, message: Message) {
         match message {
             // `about_to_wait` looks what changed.
             Message::Wake => {}
+            Message::OpenFiles(files) => self.documents(files),
             Message::Gpu(result) => self.gpu_ready(event_loop, result),
             Message::Stop => event_loop.exit(),
             #[cfg(feature = "hot-reload")]

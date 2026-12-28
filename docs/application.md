@@ -197,6 +197,19 @@ The browser clipboard supports text only. `TestUi` uses a private clipboard for 
 
 `open_file` can start a program. Check paths that come from others.
 
+Use `App::on_open_files(|paths, cx| { /* open documents */ })` to receive Finder and Dock
+requests on macOS. Each request runs on the UI thread after the startup callback, including
+documents that launched the app. Register the types your app can view in Cargo.toml before
+running `rxui bundle`.
+
+```toml
+[package.metadata.rxui]
+id = "org.example.notes"
+document_types = ["public.plain-text", "net.daringfireball.markdown"]
+```
+
+The bundle offers the app as an alternate viewer. Other desktops pass paths as arguments.
+
 ## Menus
 
 `cx.set_menus(MenuBar::new().menu(file).menu(Menu::edit()).menu(Menu::window()))` sets the menus of the application.
@@ -224,6 +237,5 @@ code. The sizes of the theme follow the last one, which only Windows has.
 
 - Nobody has tried RXUI on Microsoft Windows yet. [Its page](design-0.3-windows.md) says what is not certain.
 - On Windows, hot reload and the `rxui` command do not work, and a video cannot use the memory of a decoder.
-- An application on macOS does not hear about a file that the Finder opens with it.
 - There are no icons in the system tray, no notifications, and no way to allow only one running process.
 - On Linux, dialogs for files need the portal of the desktop or the program `zenity`.

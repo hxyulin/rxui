@@ -271,6 +271,7 @@ fn bundle() -> Result<PathBuf, Failure> {
     {
         return Err("use letters, digits, dashes and dots in package.metadata.rxui.id".into());
     }
+    let documents = document_types(&package["metadata"]["rxui"]["document_types"])?;
     let name = name(Path::new(
         package["name"].as_str().ok_or("missing package name")?,
     ))?;
@@ -333,10 +334,63 @@ fn bundle() -> Result<PathBuf, Failure> {
         }
     }
     let binary = binary.ok_or("cargo did not report a release executable")?;
-    package_binary(&binary, name, id, version)
+    package_binary(&binary, name, id, version, &documents)
 }
 
-fn package_binary(binary: &Path, name: &str, id: &str, version: &str) -> Result<PathBuf, Failure> {
+// Uniform type identifiers are safe to insert only after validation.
+fn document_types(types: &Value) -> Result<String, Failure> {
+    if types.is_null() {
+        return Ok(String::new());
+    }
+    let types = types
+        .as_array()
+        .ok_or("package.metadata.rxui.document_types must be an array of type identifiers")?;
+    if types.is_empty() {
+        return Ok(String::new());
+    }
+    let mut xml = String::from(
+        "<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array>",
+    );
+    for kind in types {
+        let id = kind.as_str().ok_or("expected a document type identifier")?;
+        if !id.contains('.')
+            || !id.split('.').all(|part| {
+                !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return Err(format!("invalid document type {id:?}").into());
+        }
+        xml.push_str(&format!("<string>{id}</string>"));
+    }
+    xml.push_str("</array></dict></array>");
+    Ok(xml)
+}
+#[test]
+fn document_registration_requires_valid_type_identifiers() {
+    use serde_json::json;
+    assert!(document_types(&Value::Null).unwrap().is_empty());
+    assert!(
+        document_types(&json!(["public.png", "public.plain-text"]))
+            .unwrap()
+            .contains("<string>public.png</string>")
+    );
+    for bad in [
+        json!("public.text"),
+        json!(["bad.<>"]),
+        json!([".txt"]),
+        json!([1]),
+    ] {
+        assert!(document_types(&bad).is_err());
+    }
+}
+
+fn package_binary(
+    binary: &Path,
+    name: &str,
+    id: &str,
+    version: &str,
+    documents: &str,
+) -> Result<PathBuf, Failure> {
     let out = binary
         .parent()
         .ok_or("missing executable directory")?
@@ -362,6 +416,7 @@ fn package_binary(binary: &Path, name: &str, id: &str, version: &str) -> Result<
     <key>CFBundleVersion</key><string>{version}</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    {documents}
 </dict>
 </plist>
 "#

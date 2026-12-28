@@ -209,23 +209,10 @@ host adds it to the class of its delegate.
 
 ## Files that the system opens
 
-RXUI does not support this on macOS yet. The Finder does not pass a file as an argument of the program. It sends
-an event, for "Open with", a double click on a document and a file that is dropped on the Dock icon. winit 0.30
-has no method for this event, and RXUI adds none. So:
-
-- If the application does not run, macOS starts it, and the application does not hear about the file.
-- If it runs, macOS brings it to the front and starts no second instance. The application does not hear about
-  the file here either.
-- macOS may tell the user that the application cannot open the file.
-
-An application should not declare document types in its bundle before RXUI supports them. The class of the
-delegate could get `application:openURLs:` as it got `applicationShouldTerminate:`. The files should then come
-to a function at `App`, also those from before the first window.
-
-On Linux, the desktop starts the program again with the path as an argument. This is a new process. RXUI does
-not connect it with the one that runs.
-
-This section comes from the source of winit and RXUI. Nobody tried it with a bundle.
+On macOS, `App::on_open_files` adds `application:openURLs:` to the winit delegate before
+the event loop starts. It forwards file URLs through the event loop and queues early batches
+until the startup callback has run. [Register document types](application.md#files-the-clipboard-and-other-programs)
+when bundling an application.
 
 ## Shortcuts
 
