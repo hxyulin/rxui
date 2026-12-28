@@ -74,8 +74,24 @@ fn run() -> Result<String, String> {
         graph.editions = serde_json::from_str(json).map_err(|e| e.to_string())?;
         args = rest;
     }
+    if let [flag, json, rest @ ..] = args
+        && flag == "--module-trees"
+    {
+        graph.module_trees = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        if graph
+            .module_trees
+            .iter()
+            .any(|path| graph.sidecars.contains_key(path))
+        {
+            return Err("cannot combine a module tree and a sidecar for the same library".into());
+        }
+        args = rest;
+    }
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
     let source = match args {
+        [flag, lib] if flag == "--expand-crate" => {
+            return sidecar::module_tree(lib.as_ref(), &graph);
+        }
         [flag, lib, adapter] if flag == "--expand-sidecar" => {
             return sidecar::expand(lib.as_ref(), adapter.as_ref(), &graph);
         }

@@ -286,7 +286,9 @@ impl Sources {
             return Err(reason.clone());
         }
         let sidecar = self.linker.graph.sidecars.get(&path).cloned();
-        let input = if let Some(adapter) = &sidecar {
+        let input = if self.linker.graph.module_trees.contains(&path) {
+            crate::sidecar::module_tree(&path, &self.linker.graph)?
+        } else if let Some(adapter) = &sidecar {
             crate::sidecar::expand(&path, adapter, &self.linker.graph)?
         } else {
             fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
@@ -374,6 +376,7 @@ impl Sources {
         if depth > 0
             && !self.linker.strict
             && file.sidecar.is_none()
+            && !self.linker.graph.module_trees.contains(&file.path)
             && let Some(rewritten) = crate::storage::infer_module(source)
         {
             self.text.push_str(&rewritten);

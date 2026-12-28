@@ -1,5 +1,6 @@
 //! Assemble a safe Rust module from reviewed upstream items and local
 //! replacements. The ordinary Flux syntax and type checks run afterwards.
+mod automatic;
 mod layout;
 use crate::types::Res;
 use std::{
@@ -253,6 +254,21 @@ fn simple(path: &syn::Path) -> Res<&Ident> {
         .ok_or_else(|| "expected an unqualified item name".into())
 }
 
+fn lower_stack(s: &mut syn::ItemStruct) -> bool {
+    let mut inline_stack = false;
+    for field in &mut s.fields {
+        if matches!(field.vis, syn::Visibility::Inherited)
+            && let Some(Type::Array(array)) = crate::storage::wrapped(&field.ty, "SmallVec")
+            && matches!(&array.len,syn::Expr::Lit(l) if matches!(l.lit,syn::Lit::Int(_)))
+        {
+            let elem = &array.elem;
+            field.ty = syn::parse_quote!(Vec<#elem>);
+            inline_stack = true;
+        }
+    }
+    inline_stack
+}
+
 // Flatten a reviewed file into the adapter's namespace. The adapter supplies
 // child modules. Keep inherent implementations intact
 // except for methods already selected for checked edits from this same file.
@@ -288,17 +304,7 @@ fn select_file(
                 records += 1;
                 adapt_struct(s, &directive.attrs)?;
                 if smallvec {
-                    for field in &mut s.fields {
-                        if matches!(field.vis, syn::Visibility::Inherited)
-                            && let Some(Type::Array(array)) =
-                                crate::storage::wrapped(&field.ty, "SmallVec")
-                            && matches!(&array.len,syn::Expr::Lit(l) if matches!(l.lit,syn::Lit::Int(_)))
-                        {
-                            let elem = &array.elem;
-                            field.ty = syn::parse_quote!(Vec<#elem>);
-                            inline_stack = true;
-                        }
-                    }
+                    inline_stack |= lower_stack(s);
                 }
             }
             Item::Enum(e) => e.attrs.extend(
@@ -604,7 +610,7 @@ fn rebase_imports(items: &mut [Item], files: &[(String, std::ops::Range<usize>)]
     }
 }
 
-pub fn expand(lib: &Path, adapter: &Path, graph: &crate::link::Graph) -> Res {
+fn configuration<'a>(lib: &Path, graph: &'a crate::link::Graph) -> Res<(&'a [String], bool)> {
     let key = lib.to_str().ok_or("invalid package path")?;
     let features = graph
         .features
@@ -617,6 +623,16 @@ pub fn expand(lib: &Path, adapter: &Path, graph: &crate::link::Graph) -> Res {
         .and_then(|edges| edges.get("smallvec"))
         .and_then(|dep| graph.features.get(dep))
         .is_some_and(|flags| flags.iter().any(|f| f == "union"));
+    Ok((features, union))
+}
+
+pub fn module_tree(lib: &Path, graph: &crate::link::Graph) -> Res {
+    let (features, union) = configuration(lib, graph)?;
+    automatic::expand(lib, features, union).map_err(|e| format!("{}: {e}", lib.display()))
+}
+
+pub fn expand(lib: &Path, adapter: &Path, graph: &crate::link::Graph) -> Res {
+    let (features, union) = configuration(lib, graph)?;
     let root = lib.parent().ok_or("missing package source directory")?;
     let mut output = read(adapter)?;
     let mut sources = Sources::default();

@@ -1,4 +1,4 @@
-// Compare the same Rust callers with stock Ropey and the safe JS sidecar.
+// Compare the same Rust callers with stock Ropey and its automatically linked module tree.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -32,6 +32,15 @@ ${process.argv.includes("--union") ? 'smallvec={version="1",features=["union"]}'
     write(
         "lib.rs",
         `use document::{Rope,RopeBuilder,MAX_BYTES,MIN_BYTES,MAX_CHILDREN,MIN_CHILDREN};
+use document::iter::Chars;
+fn remaining(chars:Chars<'_>)->usize { chars.len() }
+pub fn traits(s:&str)->(String,usize,bool){
+    let mut b=RopeBuilder::default();
+    b.append(s);
+    let from_slice=Rope::from(b.finish().slice(..));
+    let from_text=Rope::from(s);
+    (from_slice.to_string(),remaining(from_text.chars()),from_slice==s)
+}
 pub fn dimensions()->Vec<usize>{
     vec![MAX_BYTES,MIN_BYTES,MAX_CHILDREN,MIN_CHILDREN]
 }
@@ -121,6 +130,9 @@ pub fn read(r:&Rope)->String{
         `use rope_probe::*;
 fn main(){
     println!("{:?}",dimensions());
+    for s in ["", "é🙂中", &"abcd中".repeat(700)] {
+        println!("{}",serde_json::to_string(&traits(s)).unwrap());
+    }
     let cases:Vec<(usize,usize,usize,String,usize)>=serde_json::from_reader(std::io::stdin()).unwrap();
     let mut r=create("");
     for (start,end,mode,text,seed) in cases{
@@ -181,11 +193,14 @@ fn main(){
         .trim()
         .split("\n");
     const dimensions = JSON.parse(output.shift());
+    const traits = output.splice(0, 3).map(s => JSON.parse(s));
     assert.equal(output.length, cases.length);
     const file = join(root, "compiled.mjs");
     compileModule(join(root, "lib.rs"), file, join(root, "Cargo.toml"));
     globalThis.WebAssembly = undefined;
     const js = await import(pathToFileURL(file));
+    for (const [i, s] of ["", "é🙂中", "abcd中".repeat(700)].entries())
+        assert.deepEqual(js.traits(s), traits[i], "automatic traits " + i);
     assert.deepEqual(js.dimensions(), dimensions, "native tree layout");
     console.log("Native and JS leaf and child limits", dimensions);
     const r = js.create("");

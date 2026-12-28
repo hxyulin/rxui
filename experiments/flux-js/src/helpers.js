@@ -648,6 +648,10 @@ function search(v, f) {
 }
 
 // Iterators.
+function exactLength([lower, upper]) {
+    if (lower !== upper) throw new Error("inexact iterator size hint");
+    return lower;
+}
 function iter(v, get) {
     let i = 0, j = v.length;
     const item = i => (get ? get(v, i) : v[i]);

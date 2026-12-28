@@ -928,8 +928,16 @@ fn iterator_method(p: &Program, method: &str, args: &[(String, Ty)], x: &[&str],
     };
     // One step of a loop over a range needs no iterator object.
     let (r, inner) = p.view(args[0].0.clone(), ty);
-    if method == "len" && p.exact(inner) {
-        return Ok(format!("{}.l()", p.iterator(&r, inner)?));
+    if method == "len" {
+        if p.exact(inner) {
+            return Ok(format!("{}.l()", p.iterator(&r, inner)?));
+        }
+        // Overrides were dispatched in call(). The default
+        // ExactSizeIterator::len checks both bounds of size_hint().
+        if matches!(p.kind(inner), Kind::Record(_) | Kind::Enum(_)) {
+            let hint = p.implementation("core::iter::Iterator", "size_hint", &[inner])?;
+            return Ok(format!("{}({hint}({r}))", p.need("exactLength")));
+        }
     }
     if method == "next" {
         match p.kind(inner) {

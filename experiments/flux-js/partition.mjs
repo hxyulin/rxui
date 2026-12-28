@@ -77,7 +77,7 @@ export const ropey = {
     name: "ropey",
     version: "1.6.1",
     features: ["simd"],
-    path: join(import.meta.dirname, "sidecars/ropey.rs"),
+    moduleTree: true,
     imports: ["str_indices", "smallvec"],
 };
 
@@ -97,6 +97,7 @@ function patternEditions(graph, edges) {
 export function sidecarImports(graph, adapters) {
     const approved = new Set();
     const registry = Object.create(null);
+    const trees = [];
     const files = Object.create(null),
         features = Object.create(null);
     const nodes = new Map(graph.resolve.nodes.map(n => [n.id, n]));
@@ -131,9 +132,13 @@ export function sidecarImports(graph, adapters) {
         }
         const root = library(pkg)?.src_path;
         if (!root) throw new Error("Missing library for " + pkg.name);
-        if (files[root]) throw new Error("Duplicate sidecar for " + pkg.name);
+        if (files[root] || trees.includes(root)) throw new Error("Duplicate sidecar for " + pkg.name);
         approved.add(pkg.id);
-        files[root] = resolve(adapter.path);
+        if (adapter.moduleTree) {
+            if (adapter.path) throw new Error("Cannot combine a module tree and a sidecar for " + pkg.name);
+            trees.push(root);
+            registry[root] = null;
+        } else files[root] = resolve(adapter.path);
     }
     const edges = importGraph(graph, approved);
     for (const pkg of graph.packages) {
@@ -150,10 +155,12 @@ export function sidecarImports(graph, adapters) {
         "--registry",
         JSON.stringify(registry),
         ...patternEditions(graph, edges),
+        "--module-trees",
+        JSON.stringify(trees),
     ];
 }
 
-const adapters = [
+const policies = [
     ropey,
     { name: "unicode-ident", version: "1.0.27", features: [] },
     { name: "unicode-properties", version: "0.1.5", features: ["emoji"] },
@@ -168,6 +175,7 @@ export function moduleImports(graph) {
     const nodes = new Map(graph.resolve.nodes.map(n => [n.id, n]));
     const roots = new Map();
     const registry = Object.create(null);
+    const trees = [];
     const files = Object.create(null),
         features = Object.create(null);
     function visit(id) {
@@ -184,7 +192,7 @@ export function moduleImports(graph) {
         if (pkg.source) {
             if (pkg.source !== cratesIO || pkg.targets.some(t => t.kind.includes("custom-build"))) return;
             registry[src] = null;
-            const choices = adapters.filter(a => a.name === pkg.name);
+            const choices = policies.filter(a => a.name === pkg.name);
             if (choices.length) {
                 const adapter = choices.find(
                     a =>
@@ -193,7 +201,10 @@ export function moduleImports(graph) {
                 );
                 if (adapter) {
                     imports = adapter.imports ?? [];
-                    files[src] = adapter.path ?? join(import.meta.dirname, "sidecars", adapter.name + ".rs");
+                    if (adapter.moduleTree) trees.push(src);
+                    else
+                        files[src] =
+                            adapter.path ?? join(import.meta.dirname, "sidecars", adapter.name + ".rs");
                 } else {
                     registry[src] =
                         `Unsupported version or features for ${pkg.name}@${pkg.version} [${flags.join(", ")}]`;
@@ -219,6 +230,8 @@ export function moduleImports(graph) {
         "--registry",
         JSON.stringify(registry),
         ...patternEditions(graph, edges),
+        "--module-trees",
+        JSON.stringify(trees),
     ];
 }
 

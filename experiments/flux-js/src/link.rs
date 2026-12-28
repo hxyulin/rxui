@@ -13,6 +13,8 @@ use std::{
 #[derive(Clone, Default)]
 pub struct Graph {
     pub edges: BTreeMap<String, BTreeMap<String, String>>,
+    /// Cargo roots linked as one module tree, with the original impls.
+    pub module_trees: std::collections::BTreeSet<PathBuf>,
     pub sidecars: BTreeMap<PathBuf, PathBuf>,
     /// An unsupported adapter is reported only if the program imports it.
     pub registry: BTreeMap<PathBuf, Option<String>>,
@@ -96,7 +98,7 @@ impl Linker {
     }
 
     pub fn dependency(&self, file: &Path) -> Option<String> {
-        if self.graph.sidecars.contains_key(file) {
+        if self.graph.sidecars.contains_key(file) || self.graph.module_trees.contains(file) {
             return Some(file.to_str()?.to_owned());
         }
         let (root, _) = self.owner(file)?;
@@ -134,6 +136,7 @@ impl Linker {
         let dep = if name == "crate"
             && file != Path::new(root)
             && !self.graph.sidecars.contains_key(Path::new(root))
+            && !self.graph.module_trees.contains(Path::new(root))
         {
             PathBuf::from(root)
         } else {
@@ -212,6 +215,11 @@ impl Linker {
         let Some((name, rest)) = parts.split_first() else {
             return Ok((file.into(), None));
         };
+        if self.graph.module_trees.contains(file) {
+            // Keep one identity for the crate. Flux resolves re-exports,
+            // visibility and nested paths inside the assembled module.
+            return Ok((file.into(), Some(parts.join("::"))));
+        }
         if self.graph.sidecars.contains_key(file) {
             if !rest.is_empty() {
                 return Err(format!(

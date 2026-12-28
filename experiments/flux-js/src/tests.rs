@@ -1676,3 +1676,31 @@ fn utf8_buffers_and_cursor_lengths_follow_the_consumed_range() {
     "#,
     );
 }
+
+#[test]
+fn custom_exact_size_iterator_checks_both_bounds_and_honours_overrides() {
+    let js = compile(
+        r#"
+        struct Count(usize);
+        impl Iterator for Count{
+            type Item=usize;
+            fn next(&mut self)->Option<usize>{None}
+            fn size_hint(&self)->(usize,Option<usize>){(self.0,Some(3))}
+        }
+        impl ExactSizeIterator for Count{}
+        struct Override;
+        impl Iterator for Override{
+            type Item=usize;
+            fn next(&mut self)->Option<usize>{None}
+        }
+        impl ExactSizeIterator for Override{fn len(&self)->usize{7}}
+        pub fn remaining(n:usize)->usize{Count(n).len()}
+        pub fn explicit()->usize{Override.len()}
+    "#,
+    )
+    .unwrap();
+    assert_module(
+        &js,
+        "assert.equal(m.remaining(3),3);assert.throws(()=>m.remaining(2));assert.equal(m.explicit(),7)",
+    );
+}

@@ -139,52 +139,19 @@ pub(super) fn infer(
         if !path.ends_with("mod.rs") {
             continue;
         }
-        for item in &src.items {
-            let Item::Use(u) = item else { continue };
-            if !matches!(u.vis, Visibility::Public(_)) {
-                continue;
-            }
-            let UseTree::Path(root) = &u.tree else {
-                continue;
-            };
-            let UseTree::Path(child) = &*root.tree else {
-                continue;
-            };
-            let UseTree::Group(group) = &*child.tree else {
-                continue;
-            };
-            if root.ident != "self" || !active(&u.attrs, features)? {
-                continue;
-            }
-            let Some((m, body)) = src.items.iter().find_map(|i| match i {
-                Item::Mod(m) if m.ident == child.ident => {
-                    m.content.as_ref().map(|(_, items)| (m, items))
-                }
-                _ => None,
-            }) else {
-                continue;
-            };
-            let names: Vec<_> = group
-                .items
+        for (_, constants) in groups(&src.items, output, features, union, false)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+        {
+            let names: Vec<_> = constants
                 .iter()
-                .filter_map(|i| match i {
-                    UseTree::Name(n) => Some(n.ident.clone()),
-                    _ => None,
+                .filter_map(|c| {
+                    if let Item::Const(c) = c {
+                        Some(c.ident.clone())
+                    } else {
+                        None
+                    }
                 })
                 .collect();
-            if names.is_empty()
-                || names.len() != group.items.len()
-                || !names.iter().all(|n| {
-                    body.iter().any(
-                        |i| matches!(i,Item::Const(c) if c.ident==*n && *c.ty==parse_quote!(usize)),
-                    )
-                })
-            {
-                continue;
-            }
-            if !active(&m.attrs, features)? {
-                return Err(format!("inactive layout module {}", m.ident));
-            }
             let module = syn::parse_str::<Ident>(
                 path.parent()
                     .and_then(|p| p.file_name())
@@ -192,13 +159,82 @@ pub(super) fn infer(
                     .ok_or("missing module name")?,
             )
             .map_err(|e| e.to_string())?;
-            let constants = calculate(body, output, &names, union)
-                .map_err(|e| format!("{} in {}: {e}", m.ident, path.display()))?;
             output.push(parse_quote!(mod #module {#(#constants)*}));
             output.push(parse_quote!(pub use #module::{#(#names),*};));
         }
     }
     Ok(())
+}
+
+// Explicit file selections opt into layout inference. In a complete
+// module tree only replace groups that depend on the modeled SmallVec
+// layout. Leave ordinary re-exported constants and their helpers intact.
+pub(super) fn groups(
+    items: &[Item],
+    output: &[Item],
+    features: &[String],
+    union: bool,
+    only_smallvec: bool,
+) -> Res<Vec<(Ident, Vec<Item>)>> {
+    let mut groups = Vec::new();
+    for item in items {
+        let Item::Use(u) = item else { continue };
+        if !matches!(u.vis, Visibility::Public(_)) {
+            continue;
+        }
+        let UseTree::Path(root) = &u.tree else {
+            continue;
+        };
+        let UseTree::Path(child) = &*root.tree else {
+            continue;
+        };
+        let UseTree::Group(group) = &*child.tree else {
+            continue;
+        };
+        if root.ident != "self" || !active(&u.attrs, features)? {
+            continue;
+        }
+        let Some((m, body)) = items.iter().find_map(|i| match i {
+            Item::Mod(m) if m.ident == child.ident => {
+                m.content.as_ref().map(|(_, items)| (m, items))
+            }
+            _ => None,
+        }) else {
+            continue;
+        };
+        if only_smallvec
+            && !body.contains(&parse_quote!(
+                use smallvec::SmallVec;
+            ))
+        {
+            continue;
+        }
+        let names: Vec<_> = group
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                UseTree::Name(n) => Some(n.ident.clone()),
+                _ => None,
+            })
+            .collect();
+        if names.is_empty()
+            || names.len() != group.items.len()
+            || !names.iter().all(|n| {
+                body.iter().any(
+                    |i| matches!(i,Item::Const(c) if c.ident==*n && *c.ty==parse_quote!(usize)),
+                )
+            })
+        {
+            continue;
+        }
+        if !active(&m.attrs, features)? {
+            return Err(format!("inactive layout module {}", m.ident));
+        }
+        let constants =
+            calculate(body, output, &names, union).map_err(|e| format!("{}: {e}", m.ident))?;
+        groups.push((m.ident.clone(), constants));
+    }
+    Ok(groups)
 }
 
 #[cfg(test)]

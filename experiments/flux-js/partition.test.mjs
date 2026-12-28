@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dependencies, importGraph, moduleImports, sidecarImports } from "./partition.mjs";
+import { dependencies, importGraph, moduleImports, sidecarImports, ropey } from "./partition.mjs";
 
 function graph() {
     const packages = [],
@@ -132,8 +132,10 @@ test("automatic adapters use exact features and reject incompatible imports lazi
         moduleImports(g)
             .filter((_, i) => i % 2)
             .map(s => JSON.parse(s));
-    assert.match(plan()[1][path], /sidecars\/ropey.rs$/);
+    assert.deepEqual(plan()[1], {});
+    assert.deepEqual(plan()[5], [path]);
     node.features.push("cr_lines");
+    assert.deepEqual(plan()[5], []);
     assert.deepEqual(plan()[1], {});
     assert.match(plan()[3][path], /ropey@1.6.1.*cr_lines/);
     node.features = ["simd"];
@@ -158,11 +160,16 @@ test("adapters can import selected registry libraries through their own Cargo ed
     const child = dep.targets[0].src_path;
     pkg.edition = "2015";
     dep.edition = "2024";
+    assert.throws(() => sidecarImports(g, [{ ...ropey, path: "/adapter.rs" }]), /Cannot combine/);
+    const automatic = sidecarImports(g, [ropey]);
+    assert.deepEqual(JSON.parse(automatic[3]), {});
+    assert.deepEqual(JSON.parse(automatic[11]), [root]);
+    assert.equal(JSON.parse(automatic[7])[root], null);
     const spec = {
         name: pkg.name,
         version: pkg.version,
         features: ["simd"],
-        path: "/ropey.rs",
+        path: "/adapter.rs",
         imports: ["str_indices"],
     };
     for (const args of [moduleImports(g), sidecarImports(g, [spec])]) {

@@ -684,20 +684,14 @@ unsafe operations still produce diagnostics. Strict partition builds skip
 this pass. The pass does not recover arbitrary pointer aliases or hash
 table implementations.
 
-## Compile selected dependency code with a sidecar
+## Link a dependency as a module tree
 
-A [sidecar](src/sidecar.rs) is a reviewed Rust file supplied by the build.
-It selects Rust syntax from a Cargo package and supplies safe implementations
-for operations that depend on the native storage layout. Flux type checks
-the resulting module and emits the code reachable from the application.
-The registry checkout and Cargo lockfile stay unchanged.
-
-For [Ropey](sidecars/ropey.rs), pin `ropey = { version = "=1.6.1", default-features = false, features = ["simd"] }`
-and import root items such as `use ropey::{Rope, RopeBuilder};` in the module.
-The [Cargo resolver](partition.mjs) selects the adapter from the locked
-package identity and exact feature set. A mismatched version or feature
-set is reported when imported. A nonempty fifth argument to `compileModule`
-selects explicit adapters instead of automatic registry discovery.
+For Ropey, pin `ropey = { version = "=1.6.1", default-features = false, features = ["simd"] }`.
+Import its public items normally, including nested paths such as
+`use ropey::iter::Chars;`. The [Cargo resolver](partition.mjs) checks
+the registry, version, enabled features and allowed dependency edges.
+A mismatched version or feature set fails when the package is imported.
+The build needs no Ropey sidecar or changes to the registry checkout.
 
 ```js
 import { compileModule } from "./snapshot.mjs";
@@ -705,58 +699,43 @@ import { compileModule } from "./snapshot.mjs";
 compileModule("src/document.rs", "/tmp/document.mjs", "Cargo.toml");
 ```
 
-| Directive | What it checks |
-| --- | --- |
-| `flux_items!`, `flux_methods!`, `flux_traits!` | Each requested item, inherent method or trait implementation must resolve uniquely in the named source file. |
-| `flux_file!("file.rs", Trait, ...)` | Include direct data declarations, free functions, inherent implementations and every implementation of the requested traits. Each trait must match. |
-| `flux_impl!("file.rs", Type, skip, ...)` | Copy all inherent implementations with their bounds. Each optional exclusion must name a unique method. |
-| `#[flux_field(...)]` | The named field must have the expected Rust type before it can change. |
-| `#[flux_replace(...)]` | Each replacement must match the original inherent method signature, including the receiver, safety and bounds. Parameter bindings can differ. |
-| `#[flux_pattern(...)]`, `#[flux_omit_import(...)]` | Each selected method must contain exactly one occurrence of the specified pattern or top-level import. |
-| `flux_storage!` | Check the private storage module and the bodies of its methods before deriving a safe representation. |
-| `flux_unicode!` | Generate identifier and emoji predicates from the pinned Unicode data. |
+[Module selection](src/sidecar/automatic.rs) starts at the imported
+library root and follows active `mod` declarations. It supports inline
+modules, `name.rs` and `name/mod.rs`. It skips disabled modules before
+opening their files. Ambiguous files, redirected modules and unsupported
+inner attributes produce diagnostics. The linker preserves separate
+namespaces and rebases paths and crate visibility within the dependency.
 
-### Selecting files and inferring private storage
+All active trait implementations remain available during type checking.
+Flux resolves the implementation for the actual receiver and type arguments.
+Only reachable specializations enter the JS output. This also handles
+implicit calls such as operators. Unused impls still have to type check.
+A custom iterator that inherits `ExactSizeIterator::len` uses its own
+`size_hint` and must return identical lower and upper bounds.
 
-Use `flux_file!` when a reviewed source file can share the adapter's
-namespace. Declare child modules separately. A requested trait path must
-match its spelling and type arguments in that file. Flux also keeps
-explicit `Drop` implementations for the destructor check and preserves
-manual `std::fmt::Debug` implementations. An unqualified `fmt::Debug`
-requires `use std::fmt;`. Unsupported top-level items such as macro
-invocations stop expansion. For files with more than one struct, use
-`flux_items!` to target a field edit.
-
-Flux retains unconditional private `std` and `core` imports and deduplicates
-identical imports across selected files. At the top of a method it can
-rebase `use crate::module::Name;` to `use self::Name;` when the selected
-file `module.rs` supplies that struct or enum. Imports from a retained
-child module keep their module path under `self`. Other paths still need
-to resolve in the expanded module.
+To opt another locked crates.io package into this mode, pass an array
+of descriptors as the fifth argument to `compileModule`. Set `moduleTree: true`
+and supply `name`, `version`, `features` and the permitted Cargo extern names
+in `imports`. See the [Ropey descriptor](partition.mjs). Explicit descriptors
+replace automatic registry discovery. This mode reads every active module
+in the selected crate. Ordinary registry imports retain file-level selection.
 
 The linker carries Cargo's target edition into pattern checking for each
 function. This preserves pre-2024 match ergonomics when a dependency uses
 `ref mut` in a pattern that already borrows its input. Parsing and other
 edition-specific language features still use the combined module's rules.
-Ropey now selects all four iterator implementations with one directive.
-
-```rust
-flux_file!("iter.rs", Iterator);
-```
 
 Ropey's original `str_utils.rs` handles conversions between lines, characters
 and UTF-16 offsets. Cargo supplies the edge to `str_indices`.
 Flux follows the live paths into its `chars`, `lines_lf` and `utf16` files
-and their shared `byte_chunk` implementation. The adapter contains no
-handwritten indexing functions. The linker also expands `mod crlf;` from
-Ropey's source.
+and their shared `byte_chunk` implementation. The linker also expands
+`mod crlf;` from Ropey's source.
 
 For a field of type `module::Type`, Flux looks up the inline module in
 the wrapper's defining file. This distinguishes Ropey's two modules named
 `inner`. Flux checks the representation against the selected parent types
 and constants before exposing it to the wrapper. An unknown operation in
-one of these storage modules fails the build. The adapter selects
-files, child modules and traits. It contains no method or pattern edits.
+one of these storage modules fails the build.
 The comparisons cover in-memory editing with LF line endings. I/O,
 debug integrity checks and alternate newline features are outside the pilot.
 
@@ -776,7 +755,43 @@ The browser program cannot observe the inline capacity.
 | Default SmallVec layout | 984 | 462 | 24 | 12 |
 | SmallVec with `union` | 992 | 465 | 24 | 12 |
 
-### Word loops and text measurements
+## Compile selected dependency code with a sidecar
+
+A [sidecar](src/sidecar.rs) can select individual Rust items when a complete
+module tree needs unsupported language features. It can also supply safe
+implementations for operations that depend on native storage. Flux checks
+the resulting module before emitting the reachable code.
+
+| Directive | What it checks |
+| --- | --- |
+| `flux_items!`, `flux_methods!`, `flux_traits!` | Each requested item, inherent method or trait implementation must resolve uniquely in the named source file. |
+| `flux_file!("file.rs", Trait, ...)` | Include direct data declarations, free functions, inherent implementations and every implementation of the requested traits. Each trait must match. |
+| `flux_impl!("file.rs", Type, skip, ...)` | Copy all inherent implementations with their bounds. Each optional exclusion must name a unique method. |
+| `#[flux_field(...)]` | The named field must have the expected Rust type before it can change. |
+| `#[flux_replace(...)]` | Each replacement must match the original inherent method signature, including the receiver, safety and bounds. Parameter bindings can differ. |
+| `#[flux_pattern(...)]`, `#[flux_omit_import(...)]` | Each selected method must contain exactly one occurrence of the specified pattern or top-level import. |
+| `flux_storage!` | Check the private storage module and the bodies of its methods before deriving a safe representation. |
+| `flux_unicode!` | Generate identifier and emoji predicates from the pinned Unicode data. |
+
+### Selecting individual files
+
+Use `flux_file!` when a reviewed source file can share the adapter's
+namespace. Declare child modules separately. A requested trait path must
+match its spelling and type arguments in that file. Flux also keeps
+explicit `Drop` implementations for the destructor check and preserves
+manual `std::fmt::Debug` implementations. An unqualified `fmt::Debug`
+requires `use std::fmt;`. Unsupported top-level items such as macro
+invocations stop expansion. For files with more than one struct, use
+`flux_items!` to target a field edit.
+
+Flux retains unconditional private `std` and `core` imports and deduplicates
+identical imports across selected files. At the top of a method it can
+rebase `use crate::module::Name;` to `use self::Name;` when the selected
+file `module.rs` supplies that struct or enum. Imports from a retained
+child module keep their module path under `self`. Other paths still need
+to resolve in the expanded module.
+
+## Word loops and text measurements
 
 In modules using alignment, [iterator analysis](src/words.rs) follows
 single-use integer slice cursors through moves and reborrows. It reads
@@ -851,7 +866,7 @@ node registry.mjs
 node ropey.mjs
 node ropey.mjs --union
 node lexer.mjs
-cargo run --release --locked -- --expand-sidecar /path/to/ropey/src/lib.rs sidecars/ropey.rs
+cargo run --release --locked -- --expand-crate /path/to/ropey/src/lib.rs
 ```
 
 ## Standard library boundary
