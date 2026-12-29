@@ -462,7 +462,8 @@ pub(crate) struct Drawing {
     // A performance hint only. Drawing::is_same compares the rendered points.
     reductions: Vec<Reduction>,
     text: String,
-    /// The first shape of each target, its end, and its number.
+    /// Disjoint runs of numbered shapes in draw order. Each run stores the
+    /// first shape, the exclusive end and the innermost target number.
     targets: Vec<(u32, u32, u32)>,
     has_images: bool,
     /// The lines of the document that the user edits here, by their place in the text.
@@ -495,6 +496,7 @@ pub struct Canvas<'a> {
     around: Around,
     transform: Transform,
     clip: Option<usize>,
+    active_target: Option<(u32, u32)>,
     previous: &'a [Reduction],
     remaining: usize,
     pub(crate) drawing: Drawing,
@@ -544,12 +546,14 @@ impl<'a> Canvas<'a> {
             around,
             transform: Transform::NONE,
             clip: None,
+            active_target: None,
             previous: &last.reductions,
             // Limit retained source and reduced coordinates to 1 MiB per canvas.
             remaining: (1024 * 1024) / size_of::<Point>(),
             drawing: Drawing {
                 shapes: Vec::with_capacity(last.shapes.len()),
                 points: Vec::with_capacity(last.points.len()),
+                targets: Vec::with_capacity(last.targets.len()),
                 ..Drawing::default()
             },
         }
@@ -1124,10 +1128,20 @@ impl<'a> Canvas<'a> {
     /// of this element has the number of the topmost shape at the pointer; see
     /// [`PointerEvent::target`](crate::PointerEvent::target).
     pub fn target(&mut self, number: u32, f: impl FnOnce(&mut Self)) {
-        let start = self.drawing.shapes.len() as u32;
+        let parent = self.switch_target(Some(number));
         f(self);
+        self.switch_target(parent);
+    }
+
+    fn switch_target(&mut self, next: Option<u32>) -> Option<u32> {
         let end = self.drawing.shapes.len() as u32;
-        self.drawing.targets.push((start, end, number));
+        let current = self.active_target;
+        self.active_target = next.map(|id| (end, id));
+        let (start, number) = current?;
+        if start < end {
+            self.drawing.targets.push((start, end, number));
+        }
+        Some(number)
     }
 }
 
@@ -1253,17 +1267,11 @@ fn stroke_grid_matches_individual_segment_bounds() {
 impl Drawing {
     /// The number of the topmost shape with one at a place.
     pub fn target_at(&self, at: Point) -> Option<u32> {
-        for (i, shape) in self.shapes.iter().enumerate().rev() {
-            // An inner target ends first, so it comes first.
-            let target = self
-                .targets
-                .iter()
-                .find(|(start, end, _)| (*start..*end).contains(&(i as u32)));
-            if let Some((.., number)) = target
-                && self.in_clip(i, at)
-                && self.is_hit(shape, at)
-            {
-                return Some(*number);
+        for &(start, end, number) in self.targets.iter().rev() {
+            for i in (start as usize..end as usize).rev() {
+                if self.in_clip(i, at) && self.is_hit(&self.shapes[i], at) {
+                    return Some(number);
+                }
             }
         }
         None

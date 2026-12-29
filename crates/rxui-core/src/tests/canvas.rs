@@ -582,6 +582,38 @@ fn canvas_gradients_share_the_box_renderer_and_hit_the_interior() {
 }
 
 #[test]
+fn nested_target_ranges_resume_the_parent_and_skip_untargeted_overlays() {
+    struct Panel(Value<Option<u32>>);
+    impl View for Panel {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                c.target(1, |c| {
+                    c.fill_rect([0., 0., 70., 60.], 0., RED);
+                    c.target(2, |c| {
+                        c.fill_rect([10., 0., 50., 60.], 0., RED);
+                        c.target(3, |c| c.fill_rect([20., 0., 40., 60.], 0., RED));
+                        c.target(4, |_| {});
+                        c.fill_rect([30., 0., 30., 60.], 0., RED);
+                    });
+                    c.fill_rect([40., 0., 20., 60.], 0., RED);
+                });
+                c.target(5, |c| c.fill_rect([50., 0., 10., 60.], 0., RED));
+                c.fill_rect([0., 0., 80., 60.], 0., RED);
+            })
+            .fill()
+            .on_pointer_down(|s, e, _| s.0.set(e.target));
+        }
+    }
+    let mut t = crate::TestUi::new(Panel(Value::default()), [80., 60.]);
+    for (i, expected) in [1, 2, 3, 2, 1, 5, 1].into_iter().enumerate() {
+        t.click_at([5. + i as f32 * 10., 30.]);
+        assert_eq!(t.read(|s| s.0.get()), Some(expected));
+    }
+    t.click_at([75., 30.]);
+    assert_eq!(t.read(|s| s.0.get()), None);
+}
+
+#[test]
 fn nested_canvas_clips_follow_targets_and_restore_the_parent() {
     struct Panel(Value<Option<u32>>, Value<f32>);
     impl View for Panel {
