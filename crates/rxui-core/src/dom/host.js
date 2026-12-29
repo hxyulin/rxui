@@ -62,7 +62,8 @@ const css = `
 .rx-root [data-rx=list]:focus-within > [data-selected] { background:var(--rx-selected) }
 .rx-root [data-record] > [data-rx=row] { height:100% }
 .rx-root [data-rx=label] { display:block; white-space:pre; overflow:hidden; text-overflow:ellipsis }
-.rx-root [data-rx=button] { cursor:pointer; white-space:nowrap; width:fit-content }
+.rx-root button[data-rx] { cursor:pointer }
+.rx-root [data-rx=button] { white-space:nowrap; width:fit-content }
 .rx-root [data-leading]::before, .rx-root [data-trailing]::after {
   content:""; display:inline-block; vertical-align:middle; width:var(--rx-size); height:var(--rx-size); background:currentColor
 }
@@ -103,7 +104,10 @@ export function mount(id, dispatch) {
     listen("click", e => {
         const el = e.target.closest("[data-click]");
         if (el?.box && el.box !== e.target) return;
-        if (el && !el.closest("[inert]")) return send(el, "click");
+        if (el) {
+            if (!el.disabled && !el.closest("[inert]")) send(el, "click");
+            return;
+        }
         const row = e.target.closest("[data-record]");
         if (row && row.parentNode.tabIndex === 0) {
             row.parentNode.focus({ preventScroll: true });
@@ -256,6 +260,7 @@ const tags = {
     checkbox: "label",
     switch: "label",
     button: "button",
+    "row-button": "button",
     input: "input",
     textarea: "textarea",
     label: "span",
@@ -263,9 +268,9 @@ const tags = {
 };
 export function create(parent, id, kind) {
     const el = document.createElement(tags[kind] ?? "div");
-    el.dataset.rx = kind;
+    el.dataset.rx = kind === "row-button" ? "row" : kind;
     el.rxId = id;
-    if (kind === "button") el.type = "button";
+    if (el instanceof HTMLButtonElement) el.type = "button";
     if (kind === "range") el.type = "range";
     if (kind === "checkbox" || kind === "switch") {
         const box = document.createElement("input");
@@ -277,6 +282,47 @@ export function create(parent, id, kind) {
     parent.append(el);
     if (kind === "list") el.closest(".rx-root").page.resize.observe(el);
     return el;
+}
+// Rows in conditional and keyed parts have transparent group wrappers. Buttons inside
+// another control keep their own keyboard behavior.
+export function roving(group) {
+    const row = group.dataset.rx === "row";
+    if (group.matches('[role="menu"],[role="menubar"],[role="toolbar"]'))
+        group.setAttribute("aria-orientation", row ? "horizontal" : "vertical");
+    const buttons = () => [...group.querySelectorAll("button[data-rx]:not([data-no-tab])")].filter(el => {
+        if (el.disabled || el.inert) return false;
+        let parent = el.parentElement;
+        while (parent !== group && parent.dataset.rx === "group" && !parent.inert) parent = parent.parentElement;
+        return parent === group;
+    });
+    let current;
+    const update = focused => {
+        const all = buttons();
+        if (focused && all.includes(focused)) current = focused;
+        else if (!all.includes(current)) current = all[0];
+        for (const button of all) {
+            const index = button === current ? 0 : -1;
+            if (button.tabIndex !== index) button.tabIndex = index;
+        }
+    };
+    update();
+    new MutationObserver(() => update()).observe(group, {
+        subtree: true, childList: true, attributeFilter: ["disabled", "inert"],
+    });
+    group.addEventListener("focusin", e => update(e.target));
+    group.addEventListener("keydown", e => {
+        if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        const all = buttons(), at = all.indexOf(e.target);
+        if (at < 0) return;
+        let next;
+        if (e.key === "Home") next = 0;
+        else if (e.key === "End") next = all.length - 1;
+        else if (e.key === (row ? "ArrowLeft" : "ArrowUp")) next = (at + all.length - 1) % all.length;
+        else if (e.key === (row ? "ArrowRight" : "ArrowDown")) next = (at + 1) % all.length;
+        else return;
+        e.preventDefault();
+        all[next].focus();
+    });
 }
 export function clear(el) {
     const page = el.closest(".rx-root")?.page;
@@ -464,8 +510,8 @@ export function paint(el, property, rgba) {
     el.style.setProperty(property, "#" + (rgba >>> 0).toString(16).padStart(8, "0"));
 }
 export function state(el, disabled, inert, opacity) {
-    // Native disabled text controls stay in the accessibility tree and out of the tab order.
-    const field = el.dataset.rx === "input" || el.dataset.rx === "textarea";
+    // Native disabled controls stay in the accessibility tree and out of the tab order.
+    const field = el.dataset.rx === "input" || el.dataset.rx === "textarea" || el instanceof HTMLButtonElement;
     el.inert = inert || (disabled && !field);
     if ("disabled" in el) el.disabled = disabled;
     if (el.box) el.box.disabled = disabled;

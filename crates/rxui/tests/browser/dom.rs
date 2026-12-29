@@ -247,6 +247,35 @@ mod page {
                     });
                 ui.label("Flag status")
                     .bind_accessibility_hidden(|this| this.flagged);
+                ui.column()
+                    .roving_focus()
+                    .accessibility_role(Role::Menu)
+                    .accessibility_label("Delivery")
+                    .show(|ui| {
+                        ui.row_button("Send")
+                            .accessibility_role(Role::MenuItem)
+                            .on_click(|this, _| this.submits.update(|n| *n += 1))
+                            .show(|ui| {
+                                ui.label("Send now");
+                                ui.spacer();
+                                ui.label("Ctrl+Enter");
+                            });
+                        ui.row_button("Draft")
+                            .accessibility_role(Role::MenuItem)
+                            .bind_disabled(|this| !this.disabled.get())
+                            .show(|ui| {
+                                ui.label("Save as draft");
+                            });
+                        ui.button("Other")
+                            .accessibility_role(Role::MenuItem)
+                            .tab_stop(false);
+                        ui.when(
+                            |this| !this.disabled.get(),
+                            |_, ui| {
+                                ui.button("Schedule").accessibility_role(Role::MenuItem);
+                            },
+                        );
+                    });
                 ui.each_by(&self.recipients, String::clone, |ui| {
                     ui.button("Remove")
                         .bind_accessibility_label(|this, name, out| {

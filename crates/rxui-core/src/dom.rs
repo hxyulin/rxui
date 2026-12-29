@@ -41,6 +41,7 @@ extern "C" {
     fn unmount(root: &JsValue);
     pub(crate) fn wake();
     fn create(parent: &JsValue, id: u32, kind: &str) -> JsValue;
+    fn roving(el: &JsValue);
     fn clear(el: &JsValue);
     fn set(el: &JsValue, name: &str, value: &str);
     fn text(el: &JsValue, value: &str);
@@ -278,6 +279,7 @@ impl Page {
             let kind = match (&node.kind, &node.content) {
                 (Kind::Row, _) if role == Some(Role::CheckBox) => "checkbox",
                 (Kind::Row, _) if role == Some(Role::Switch) => "switch",
+                (Kind::Row, _) if node.style.look.focusable & Look::PRESSABLE != 0 => "row-button",
                 (Kind::Stack, _) if role == Some(Role::Slider) => "range",
                 (Kind::Group, Some(NodeContent::Popup(spec))) if spec.is_dialog() => "dialog",
                 (Kind::Group, _) => "group",
@@ -327,6 +329,12 @@ impl Page {
             item.init();
             item.props();
             item.content()?;
+        }
+        // Determine the group's Tab stop after applying the buttons' initial disabled states.
+        for item in &block.items {
+            if item.node.style.look.focusable & Look::ROVING != 0 {
+                roving(&item.el);
+            }
         }
         Ok(())
     }
@@ -595,6 +603,10 @@ impl Item {
                 _ if access.items.is_some() => set(el, "role", "group"),
                 Some(Role::Image) => set(el, "role", "img"),
                 Some(Role::Canvas | Role::Group) => set(el, "role", "group"),
+                Some(Role::Toolbar) => set(el, "role", "toolbar"),
+                Some(Role::Menu) => set(el, "role", "menu"),
+                Some(Role::MenuBar) => set(el, "role", "menubar"),
+                Some(Role::MenuItem) => set(el, "role", "menuitem"),
                 Some(Role::Heading) => {
                     set(el, "role", "heading");
                     set(el, "aria-level", "2");
@@ -625,6 +637,13 @@ impl Item {
         }
         if self.node.style.look.focusable & Look::DEFAULT_BUTTON != 0 {
             set(el, "data-default", "");
+        }
+        let flags = self.node.style.look.focusable;
+        if (self.node.kind == Kind::Button || flags & Look::PRESSABLE != 0)
+            && (flags & Look::NO_TAB != 0 || flags & Look::TAKES_FOCUS == 2)
+        {
+            set(el, "data-no-tab", "");
+            set(el, "tabindex", "-1");
         }
     }
     fn props(&self) {
