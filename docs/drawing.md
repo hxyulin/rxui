@@ -53,6 +53,9 @@ canvas above the first one, in a `ui.stack()`.
 ## Curves
 
 Use a `CanvasPath` for a connector in a diagram, an easing curve or a filled area.
+Try the [easing editor](../crates/rxui/examples/curves.rs) with `cargo run -p rxui --example curves`.
+Drag either handle, then switch between CPU and GPU drawing on macOS. Native Metal works with the default features.
+
 The path stores logical coordinates. You can keep it in the view and draw it at different scales.
 
 ```rust

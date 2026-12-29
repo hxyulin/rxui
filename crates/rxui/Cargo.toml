@@ -115,6 +115,11 @@ name = "counter"
 test = true
 
 [[example]]
+name = "curves"
+required-features = ["native"]
+test = true
+
+[[example]]
 name = "dashboard"
 required-features = ["native"]
 test = true
