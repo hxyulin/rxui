@@ -275,7 +275,9 @@ impl CpuScene {
         for draw in draws {
             match draw {
                 Draw::Instances(range) => add(&mut items, range.clone()),
-                Draw::Image { at, .. } => add(&mut items, *at..at + 1),
+                Draw::Image {
+                    instances: range, ..
+                } => add(&mut items, range.clone()),
                 Draw::Video { video, rect, space } => {
                     let item = || {
                         let picture = videos.get(video)?;
@@ -295,15 +297,21 @@ impl CpuScene {
     }
     /// Takes the images of a frame. Returns the instances that show another one than before.
     fn take_images(&mut self, draws: &[Draw]) -> Vec<u32> {
-        let shown = |draw: &Draw| match draw {
-            Draw::Image { image, at, levels } => Some(Shown {
-                at: *at,
-                image: image.clone(),
-                levels: levels.clone(),
-            }),
-            _ => None,
-        };
-        let mut images: Vec<_> = draws.iter().filter_map(shown).collect();
+        let mut images = Vec::new();
+        for draw in draws {
+            if let Draw::Image {
+                image,
+                instances,
+                levels,
+            } = draw
+            {
+                images.extend(instances.clone().map(|at| Shown {
+                    at,
+                    image: image.clone(),
+                    levels: levels.clone(),
+                }));
+            }
+        }
         images.sort_unstable_by_key(|shown| shown.at);
         if images == self.images {
             return Vec::new();

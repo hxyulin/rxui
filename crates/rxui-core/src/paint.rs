@@ -562,8 +562,10 @@ impl Tree {
             let mut start = segment.start;
             let first = cuts.partition_point(|(at, _)| *at < segment.start);
             for (at, cut) in cuts[first..].iter().take_while(|c| c.0 < segment.end) {
-                out.push(Draw::Instances(start..*at));
-                out.push(match &cut.what {
+                if start < *at {
+                    out.push(Draw::Instances(start..*at));
+                }
+                let draw = match &cut.what {
                     CutBy::Video(draw) => draw.clone(),
                     CutBy::Image {
                         image,
@@ -571,13 +573,28 @@ impl Tree {
                         space,
                     } => {
                         let scale = scene.table.spaces[*space as usize].scale * scene.scale_factor;
+                        let levels = image.levels_for(texels / scale);
+                        if let Some(Draw::Image {
+                            image: last,
+                            instances,
+                            levels: old,
+                        }) = out.last_mut()
+                            && instances.end == *at
+                            && last == image
+                            && *old == levels
+                        {
+                            instances.end += 1;
+                            start = at + 1;
+                            continue;
+                        }
                         Draw::Image {
                             image: image.clone(),
-                            at: *at,
-                            levels: image.levels_for(texels / scale),
+                            instances: *at..*at + 1,
+                            levels,
                         }
                     }
-                });
+                };
+                out.push(draw);
                 start = at + 1;
             }
             out.push(Draw::Instances(start..segment.end));

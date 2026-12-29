@@ -774,7 +774,9 @@ impl Metal {
                 Draw::Instances(_) | Draw::Image { .. } => {
                     let range = match draw {
                         Draw::Instances(range) => range.clone(),
-                        Draw::Image { at, .. } => *at..at + 1,
+                        Draw::Image {
+                            instances: range, ..
+                        } => range.clone(),
                         Draw::Video { .. } => continue,
                     };
                     if range.is_empty() {
@@ -988,8 +990,14 @@ fn check_frame(frame: &Frame<'_>) -> Result<(), MetalError> {
     let draws = frame.draws.iter().all(|draw| match draw {
         Draw::Instances(range) => range.start <= range.end && range.end <= frame.instances,
         Draw::Video { .. } => true,
-        Draw::Image { image, at, levels } => {
-            *at < frame.instances && image_levels_are_valid(image, levels)
+        Draw::Image {
+            image,
+            instances,
+            levels,
+        } => {
+            !instances.is_empty()
+                && instances.end <= frame.instances
+                && image_levels_are_valid(image, levels)
         }
     });
     (writes && draws && spaces_are_valid(frame))

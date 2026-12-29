@@ -31,8 +31,8 @@ ui.canvas(|this: &Chart, c| {
 
 ## Primitives
 
-The canvas uses six kinds of 48-byte instances. Textured triangles bind an image
-for each triangle. The other primitives can share a draw call.
+The canvas uses six kinds of 48-byte instances. Adjacent triangles sharing an image
+and mip levels use one draw. The other primitives can share a draw call.
 
 | Kind | Shape | Coverage of a pixel |
 | --- | --- | --- |

@@ -246,13 +246,12 @@ pub enum Draw {
         /// Index of the space.
         space: u32,
     },
-    /// One [`Kind::Image`] or [`Kind::TexturedTriangle`] instance with its pixels. A backend keeps what it makes of
-    /// them while a scene shows the image.
+    /// Consecutive [`Kind::Image`] or [`Kind::TexturedTriangle`] instances sharing the same pixels.
     Image {
         /// The pixels, also those of smaller copies.
         image: Image,
-        /// The instance.
-        at: u32,
+        /// Nonempty range of instances in drawing order.
+        instances: Range<u32>,
         /// The copies that this size needs: one, or two between which it is. 0 is the image itself,
         /// and each next one has half of the size.
         levels: Range<u32>,

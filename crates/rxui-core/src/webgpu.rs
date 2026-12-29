@@ -1156,7 +1156,9 @@ impl WebGpu {
                         }
                         pass.draw(0..4, range.clone());
                     }
-                    Draw::Image { at, .. } => {
+                    Draw::Image {
+                        instances: range, ..
+                    } => {
                         let (Some(image), Some(instances)) = (images.next(), &scene.instances)
                         else {
                             continue;
@@ -1168,7 +1170,7 @@ impl WebGpu {
                         }
                         pass.set_bind_group(1, &**image, &[]);
                         has_glyphs = false;
-                        pass.draw(0..4, *at..at + 1);
+                        pass.draw(0..4, range.clone());
                     }
                     Draw::Video { video, .. } => {
                         let (Some(video), Some(draws), Some(pipeline)) =

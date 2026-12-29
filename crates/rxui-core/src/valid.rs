@@ -15,8 +15,14 @@ pub(crate) fn frame_is_valid(frame: &Frame<'_>) -> bool {
     let draws = frame.draws.iter().all(|draw| match draw {
         Draw::Instances(range) => range.start <= range.end && range.end <= frame.instances,
         Draw::Video { .. } => true,
-        Draw::Image { image, at, levels } => {
-            *at < frame.instances && image_levels_are_valid(image, levels)
+        Draw::Image {
+            image,
+            instances,
+            levels,
+        } => {
+            !instances.is_empty()
+                && instances.end <= frame.instances
+                && image_levels_are_valid(image, levels)
         }
     });
     writes && draws && spaces_are_valid(frame)

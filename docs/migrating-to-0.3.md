@@ -210,7 +210,8 @@ and tessellated paths. Read `instance.triangle_positions()` and
 `instance.triangle_colors()` in the same order. Use the top-left fill rule
 and interpolate premultiplied colors in linear light.
 
-For `Kind::TexturedTriangle`, use the image bound by `Draw::Image` and the
+Backend authors should replace `Draw::Image::at` with the nonempty `instances` range.
+Draw the entire range with one binding. For `Kind::TexturedTriangle`, use the image bound by `Draw::Image` and the
 normalized coordinates in `instance.triangle_uvs()`. A clip with
 `clip.is_path()` uses `rounds.coverage(clip, x, y)` for physical pixel coverage.
 [The drawing guide](drawing.md#clipped-images) shows both features together.

@@ -973,3 +973,38 @@ fn a_textured_triangle_samples_uvs_and_picks_only_its_visible_area() {
     t.click_at([55., 55.]);
     assert_eq!(t.read(|s| s.1.get()), None);
 }
+
+#[test]
+fn image_batches_stop_at_another_image_or_shape() {
+    use crate::{Image, TextureVertex};
+    struct Patches(Image, Image);
+    impl View for Patches {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|s, c| {
+                let quad = [[0., 0.], [20., 0.], [20., 20.], [0., 20.]]
+                    .map(|p| TextureVertex::new(p, [0., 0.]));
+                let patch = |c: &mut Canvas, image: &Image| {
+                    c.textured_mesh(image, &quad, &[0, 1, 2, 0, 2, 3])
+                };
+                patch(c, &s.0);
+                patch(c, &s.0);
+                patch(c, &s.1);
+                c.fill_rect([0., 0., 10., 10.], 0., RED);
+                patch(c, &s.1);
+            })
+            .fill();
+        }
+    }
+    let image = || Image::from_rgba([1, 1], vec![255; 4]).unwrap();
+    let test = Test::new(Patches(image(), image()));
+    let sizes: Vec<_> = test
+        .screen
+        .draws
+        .iter()
+        .filter_map(|d| match d {
+            Draw::Image { instances, .. } => Some(instances.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sizes, [4, 2, 2]);
+}

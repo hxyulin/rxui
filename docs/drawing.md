@@ -136,8 +136,8 @@ fn patch(c: &mut Canvas, image: &Image) {
 
 UV coordinates go from the upper left `[0., 0.]` to the lower right `[1., 1.]`.
 Each vertex clamps to that range. Filtering is bilinear, with affine interpolation
-across each triangle. These triangles use the native image pipeline with one draw
-per triangle. Use them for small deformations and atlas regions. For large 3D
+across each triangle. Consecutive triangles sharing the image and mip levels use
+one draw. Use them for deformations and atlas regions. For large 3D
 models with perspective, use an engine viewport. Raw meshes use pixel-center
 coverage. Automatic silhouette smoothing applies to tessellated paths.
 

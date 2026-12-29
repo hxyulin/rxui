@@ -437,7 +437,7 @@ fn a_wgpu_viewport_is_an_immutable_image_between_native_layers() {
             Draw::Instances(0..1),
             Draw::Image {
                 image: image.clone(),
-                at: 1,
+                instances: 1..2,
                 levels: 0..1,
             },
             Draw::Instances(2..3),

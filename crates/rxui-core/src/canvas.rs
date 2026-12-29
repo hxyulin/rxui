@@ -598,7 +598,7 @@ impl<'a> Canvas<'a> {
     }
     /// Maps an image onto indexed triangles, using bilinear filtering. UVs are
     /// clamped to the image at each vertex and stored at 16 bits per axis.
-    /// Each triangle uses a separate image draw. Intended for small warped images.
+    /// Consecutive triangles sharing the image and mip levels use one draw.
     pub fn textured_mesh(&mut self, image: &Image, vertices: &[TextureVertex], indices: &[u32]) {
         let packed: Vec<_> = vertices
             .iter()

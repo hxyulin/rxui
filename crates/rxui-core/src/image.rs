@@ -457,7 +457,7 @@ mod tests {
         let image = image.clone();
         Draw::Image {
             image,
-            at: 0,
+            instances: 0..1,
             levels,
         }
     }

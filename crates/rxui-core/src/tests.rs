@@ -138,7 +138,9 @@ impl Screen {
         for draw in &self.draws {
             let range = match draw {
                 Draw::Instances(range) => range.clone(),
-                Draw::Image { at, .. } => *at..at + 1,
+                Draw::Image {
+                    instances: range, ..
+                } => range.clone(),
                 Draw::Video { video, rect, space } => {
                     let space = &self.spaces[*space as usize];
                     let [x, y] = [0, 1].map(|a| space.offset[a] + rect[a] * space.scale);

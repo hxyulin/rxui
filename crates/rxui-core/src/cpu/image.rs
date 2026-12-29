@@ -456,7 +456,7 @@ mod tests {
             let [width, height] = image.size().map(|v| v as f32);
             draws.push(Draw::Image {
                 image: (*image).clone(),
-                at,
+                instances: at..at + 1,
                 levels: image.levels_for((width / w).max(height / h)),
             });
         }
