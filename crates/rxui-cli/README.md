@@ -23,7 +23,9 @@ Run `rxui new counter` without `--path` to pin the library to the same candidate
 `rxui bundle --archive` creates a versioned native ZIP on macOS and Windows or a compressed
 tarball on Linux. See the
 [guide](https://github.com/hxyulin/rxui/blob/main/docs/guide.md#build-a-local-release)
-for the app ID, output paths and distribution steps.
+for the app ID, output paths and distribution steps. Copy the
+[desktop workflow](https://github.com/hxyulin/rxui/blob/main/crates/rxui-cli/templates/desktop.yml)
+into your app's `.github/workflows` directory to build all three archives on GitHub Actions.
 
 ## Building a standalone web page
 

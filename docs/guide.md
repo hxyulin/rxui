@@ -118,6 +118,19 @@ step for runtime files and shared libraries. Test the result on a clean machine.
 On Linux, build on the oldest distribution you intend to support and check the runtime dependencies.
 The command leaves installer creation, distribution signing and notarization to you.
 
+### Build on GitHub Actions
+
+Copy [the desktop workflow](../crates/rxui-cli/templates/desktop.yml) to
+`.github/workflows/desktop.yml` in the application's repository. It expects the application package at
+the repository root. Make sure every runner can fetch its dependencies. For an app created with
+`rxui new --path`, replace the local dependency with a Git revision or published version and regenerate
+`Cargo.lock` before committing it.
+
+Run **Package desktop app** in Actions or push a `v*` tag. Each runner tests the application, installs a
+pinned RXUI CLI, and uploads its native archive with a SHA-256 checksum. The filename uses the package
+version from `Cargo.toml`. Download the artifacts from the workflow run. Publishing a release, signing
+with a distribution identity and notarization remain separate steps.
+
 ## A list and an input
 
 The next program keeps notes. A note has a title and a text:
