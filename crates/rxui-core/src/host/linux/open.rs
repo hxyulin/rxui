@@ -1,7 +1,7 @@
 //! Gives addresses and files to other programs, through the portal of the session.
 //!
 //! Without a portal, `xdg-open` and the file manager get them.
-use crate::open::Opened;
+use crate::open::{OpenReply, Opened};
 use std::{
     collections::HashMap,
     ffi::OsStr,
@@ -18,18 +18,16 @@ use zbus::{
 type Error = Box<dyn std::error::Error>;
 
 /// Asks in a thread, because the first use of a portal starts it.
-pub(in crate::host) fn open(what: Opened) {
+pub(in crate::host) fn open(what: Opened, reply: OpenReply) {
     let thread = thread::Builder::new().name("rxui open".into());
     let result = thread.spawn(move || {
-        if let Err(error) = open_now(&what) {
-            log::error!("no program opened an address or a file: {error}");
-        }
+        reply.finish(open_now(&what));
     });
     if let Err(error) = result {
         log::error!("no thread opens an address or a file: {error}");
     }
 }
-fn open_now(what: &Opened) -> Result<(), Error> {
+fn open_now(what: &Opened) -> std::io::Result<()> {
     if let Opened::File(path) | Opened::Reveal(path) = what {
         // The portal does not say what is wrong with a path.
         path.metadata()?;
@@ -101,13 +99,15 @@ fn file_url(path: &Path) -> String {
     url
 }
 /// Runs the program that knows the desktop. It gets the target as one argument, without a shell.
-fn run(target: &OsStr) -> Result<(), Error> {
+fn run(target: &OsStr) -> std::io::Result<()> {
     let mut command = Command::new("xdg-open");
     command.arg(target).stdin(Stdio::null());
     let status = command.stdout(Stdio::null()).status()?;
     match status.success() {
         true => Ok(()),
-        false => Err(format!("`xdg-open` ended with {status}").into()),
+        false => Err(std::io::Error::other(format!(
+            "`xdg-open` ended with {status}"
+        ))),
     }
 }
 

@@ -348,6 +348,62 @@ fn a_view_learns_that_the_clipboard_refused_a_text() {
     assert!(view.update(|(), cx| cx.write_clipboard("text")));
 }
 #[test]
+fn opening_reports_invalid_addresses_and_host_acceptance_after_the_listener() {
+    let (mut t, log) = page();
+    t.update(|_, cx| {
+        cx.try_open_url("no scheme", |page, result, _| {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+            page.note("invalid");
+        })
+        .detach();
+        cx.try_open_url("https://example.org", |page, result, _| {
+            result.unwrap();
+            page.note("url");
+        })
+        .detach();
+        cx.try_reveal_file("draft", |page, result, _| {
+            result.unwrap();
+            page.note("reveal");
+        })
+        .detach();
+        drop(cx.try_open_file("notes", |_, _, _| panic!("cancelled callback")));
+        assert!(log.borrow().is_empty());
+    });
+    let mut messages = log.take();
+    messages.sort();
+    assert_eq!(messages, ["first invalid", "first reveal", "first url"]);
+    assert_eq!(
+        t.opened(),
+        [
+            crate::Opened::Url("https://example.org".into()),
+            crate::Opened::Reveal("draft".into()),
+            crate::Opened::File("notes".into()),
+        ]
+    );
+}
+
+#[test]
+fn a_host_without_file_services_reports_unsupported() {
+    let (mut t, log) = page();
+    t.update(|_, cx| {
+        cx.try_open_file("draft", |page, result, _| {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+            page.note("unsupported");
+        })
+        .detach();
+        cx.try_pick_folder(FileDialog::new(), |page, result, _| {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+            page.note("unsupported");
+        })
+        .detach();
+        crate::app::refuse_requests("an embedded view");
+    });
+    assert_eq!(take(&log), "first unsupported, first unsupported");
+    assert!(t.opened().is_empty());
+    assert!(t.file_dialog().is_none());
+}
+
+#[test]
 fn a_closed_window_never_means_a_later_one() {
     let mut windows = Windows::new();
     let log = Log::default();

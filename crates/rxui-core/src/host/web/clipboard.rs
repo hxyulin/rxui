@@ -79,13 +79,15 @@ fn copy(text: &str, done: impl FnOnce(io::Result<()>) + 'static) -> bool {
     true
 }
 /// Opens an address in a new tab, which gets no access to this page.
-pub(crate) fn open_url(url: &str) {
-    let window = web_sys::window();
-    let opened = window
-        .map(|window| window.open_with_url_and_target_and_features(url, "_blank", "noopener"));
-    if !matches!(opened, Some(Ok(_))) {
-        log::warn!("the browser did not open an address");
-    }
+pub(crate) fn open_url(url: &str) -> io::Result<()> {
+    let window = web_sys::window().ok_or(io::ErrorKind::Unsupported)?;
+    // With noopener a successful call can also return null.
+    window
+        .open_with_url_and_target_and_features(url, "_blank", "noopener")
+        .map(|_| ())
+        .map_err(|error| {
+            io::Error::other(format!("the browser did not open an address: {error:?}"))
+        })
 }
 /// Gives the text to `run` now or later.
 pub(crate) fn read_clipboard(run: impl FnOnce(Option<String>) + 'static) {

@@ -1,9 +1,11 @@
 //! Opens addresses and files with other programs.
 use crate::{
+    Task,
     app::{self, Request},
     entity::Cx,
+    tasks::Reply,
 };
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 /// What the application gave to another program, see
 /// [`TestUi::opened`](crate::TestUi::opened).
@@ -26,6 +28,34 @@ fn is_url(url: &str) -> bool {
     scheme.starts_with(|c: char| c.is_ascii_alphabetic())
         && scheme.chars().all(is_allowed)
         && !url.contains(char::is_control)
+}
+
+/// The simple methods only log host errors.
+#[derive(Default)]
+pub(crate) struct OpenReply(Option<Reply<()>>);
+impl OpenReply {
+    pub fn finish(self, result: io::Result<()>) {
+        if let Some(reply) = self.0 {
+            reply.send(result);
+        } else if let Err(error) = result {
+            log::error!("no program opened an address or a file: {error}");
+        }
+    }
+}
+
+fn open_url(url: &str, reply: OpenReply) {
+    if !is_url(url) {
+        reply.finish(Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "an address needs a scheme such as `https:`, and no control characters",
+        )));
+        return;
+    }
+    // The browser permits it only during the event.
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    reply.finish(crate::web::open_url(url));
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    app::request(Request::Show(Opened::Url(url.to_owned()), reply));
 }
 
 impl<V: 'static> Cx<'_, V> {
@@ -55,15 +85,21 @@ impl<V: 'static> Cx<'_, V> {
     /// assert_eq!(t.opened(), [Opened::Url("https://example.org/manual".into())]);
     /// ```
     pub fn open_url(&mut self, url: &str) {
-        if !is_url(url) {
-            log::error!("an address needs a scheme such as `https:`, and no control characters");
-            return;
-        }
-        // The browser permits it only during the event.
-        #[cfg(all(target_arch = "wasm32", feature = "web"))]
-        crate::web::open_url(url);
-        #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
-        app::request(Request::Show(Opened::Url(url.to_owned())));
+        open_url(url, OpenReply::default());
+    }
+    /// Like [`Self::open_url`], with the result the host can report. Invalid addresses
+    /// return [`io::ErrorKind::InvalidInput`]. Success means the host accepted the request.
+    /// A portal may still ask for permission and a browser may silently block the new tab.
+    ///
+    /// Keep the task or call [`Task::detach`]. Dropping it stops the callback only.
+    pub fn try_open_url(
+        &mut self,
+        url: &str,
+        done: impl FnOnce(&mut V, io::Result<()>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let (reply, task) = Reply::new(self, done);
+        open_url(url, OpenReply(Some(reply)));
+        task
     }
     /// Opens a file or a folder with the program that the user chose for its kind. RXUI logs an
     /// error.
@@ -71,14 +107,48 @@ impl<V: 'static> Cx<'_, V> {
     /// This can also start a program or a script. So look at a path first if it comes from somebody
     /// else. A browser and an [`Embedded`](crate::embed::Embedded) view open nothing.
     pub fn open_file(&mut self, path: impl Into<PathBuf>) {
-        app::request(Request::Show(Opened::File(path.into())));
+        app::request(Request::Show(
+            Opened::File(path.into()),
+            OpenReply::default(),
+        ));
+    }
+    /// Opens a file or directory, with the same reply and task lifetime as
+    /// [`Self::try_open_url`]. A browser or embedded view returns [`io::ErrorKind::Unsupported`].
+    pub fn try_open_file(
+        &mut self,
+        path: impl Into<PathBuf>,
+        done: impl FnOnce(&mut V, io::Result<()>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let (reply, task) = Reply::new(self, done);
+        app::request(Request::Show(
+            Opened::File(path.into()),
+            OpenReply(Some(reply)),
+        ));
+        task
     }
     /// Shows a file or a folder in the file manager, selected in the folder that has it. Some file
     /// managers on Linux only show the folder. RXUI logs an error.
     ///
     /// A browser and an [`Embedded`](crate::embed::Embedded) view show nothing.
     pub fn reveal_file(&mut self, path: impl Into<PathBuf>) {
-        app::request(Request::Show(Opened::Reveal(path.into())));
+        app::request(Request::Show(
+            Opened::Reveal(path.into()),
+            OpenReply::default(),
+        ));
+    }
+    /// Asks the file manager to show a path, with the same reply and task lifetime as
+    /// [`Self::try_open_url`]. A browser or embedded view returns [`io::ErrorKind::Unsupported`].
+    pub fn try_reveal_file(
+        &mut self,
+        path: impl Into<PathBuf>,
+        done: impl FnOnce(&mut V, io::Result<()>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let (reply, task) = Reply::new(self, done);
+        app::request(Request::Show(
+            Opened::Reveal(path.into()),
+            OpenReply(Some(reply)),
+        ));
+        task
     }
 }
 

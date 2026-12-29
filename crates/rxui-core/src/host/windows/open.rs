@@ -1,6 +1,6 @@
 //! Gives addresses and files to other programs.
 #![allow(unsafe_code)]
-use crate::open::Opened;
+use crate::open::{OpenReply, Opened};
 use std::{
     ffi::OsStr,
     io,
@@ -22,12 +22,10 @@ use windows_sys::Win32::{
 };
 
 /// Asks in a thread, because the start of the other program can take long.
-pub(in crate::host) fn open(what: Opened) {
+pub(in crate::host) fn open(what: Opened, reply: OpenReply) {
     let thread = thread::Builder::new().name("rxui open".into());
     let result = thread.spawn(move || {
-        if let Err(error) = open_now(&what) {
-            log::error!("no program opened an address or a file: {error}");
-        }
+        reply.finish(open_now(&what));
     });
     if let Err(error) = result {
         log::error!("no thread opens an address or a file: {error}");

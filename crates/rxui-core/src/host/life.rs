@@ -4,7 +4,7 @@ use crate::{
     ColorScheme, WindowId as ContentId, Windows,
     app::{self, Opening, Stage},
     files::FileRequest,
-    open::Opened,
+    open::{OpenReply, Opened},
 };
 use winit::event_loop::ActiveEventLoop;
 
@@ -110,8 +110,8 @@ impl Stage for Desk<'_> {
         let keep = ();
         files::show(request, native, self.event_loop, keep);
     }
-    fn show(&mut self, what: Opened) {
-        super::system::open(what);
+    fn show(&mut self, what: Opened, reply: OpenReply) {
+        super::system::open(what, reply);
     }
 }
 /// Runs the function that starts the application.

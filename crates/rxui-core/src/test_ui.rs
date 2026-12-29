@@ -15,7 +15,7 @@ use crate::{
     key::KeyId,
     menu,
     native::Wish,
-    open::Opened,
+    open::{OpenReply, Opened},
     scene::{Color, GlyphUpload, Kind as Shape},
     settings::{self, SystemState},
     standard_text,
@@ -600,8 +600,9 @@ impl<V: View, E: TextEngine> Stage for TestUi<V, E> {
     fn ask_for_files(&mut self, _: Option<WindowId>, request: FileRequest) {
         self.files.push(request);
     }
-    fn show(&mut self, what: Opened) {
+    fn show(&mut self, what: Opened, reply: OpenReply) {
         self.opened.push(what);
+        reply.finish(Ok(()));
     }
 }
 #[cfg(feature = "devtools")]

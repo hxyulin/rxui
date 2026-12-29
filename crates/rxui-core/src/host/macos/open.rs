@@ -1,7 +1,7 @@
 //! Gives addresses and files to other programs.
 #![allow(unsafe_code)]
 use super::Message;
-use crate::open::Opened;
+use crate::open::{OpenReply, Opened};
 use block2::RcBlock;
 use objc2::{
     MainThreadMarker,
@@ -16,21 +16,34 @@ use std::{cell::RefCell, path::PathBuf};
 use winit::event_loop::EventLoopProxy;
 
 /// Asks the system, and does not wait for the other program. This is on the main thread.
-pub(in crate::host) fn open(what: Opened) {
+pub(in crate::host) fn open(what: Opened, reply: OpenReply) {
     let workspace = NSWorkspace::sharedWorkspace();
     let url = match &what {
         Opened::Url(url) => NSURL::URLWithString(&NSString::from_str(url)),
         Opened::File(path) | Opened::Reveal(path) => NSURL::from_file_path(path),
     };
     let Some(url) = url else {
-        return log::error!("an address or a path to open is not valid");
+        return reply.finish(Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "an address or a path to open is not valid",
+        )));
     };
     if let Opened::Reveal(_) = what {
-        return workspace.activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
+        workspace.activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
+        return reply.finish(Ok(()));
     }
-    let done = RcBlock::new(|_: *mut NSRunningApplication, error: *mut NSError| {
-        if !error.is_null() {
-            log::error!("no program opened an address or a file");
+    // AppKit can call this block on a background queue.
+    let reply = std::sync::Mutex::new(Some(reply));
+    let done = RcBlock::new(move |_: *mut NSRunningApplication, error: *mut NSError| {
+        let reply = reply.lock().expect("lock poisoned").take();
+        if let Some(reply) = reply {
+            reply.finish(if error.is_null() {
+                Ok(())
+            } else {
+                Err(std::io::Error::other(
+                    "macOS could not open the address or file",
+                ))
+            });
         }
     });
     workspace.openURL_configuration_completionHandler(
