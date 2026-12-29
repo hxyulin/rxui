@@ -18,13 +18,20 @@ pub struct RoundClip {
     /// Left, top, right and bottom in physical pixels of the window. These are whole numbers.
     pub rect: [f32; 4],
     /// The radii from the top left, clockwise, in physical pixels. None is more than half of the
-    /// shorter side.
+    /// shorter side. For a [path clip](Self::is_path), use [`Rounds::coverage`] instead.
     pub radii: [f32; 4],
 }
 impl RoundClip {
+    /// A negative first radius marks a contour range in [`Rounds`].
+    pub fn is_path(&self) -> bool {
+        self.radii[0] < 0.
+    }
     /// The squares of pixels that the round corners touch, as left, top, right and bottom. One is
     /// empty if its corner is not round.
     pub(crate) fn corners(&self) -> [Rect; 4] {
+        if self.is_path() {
+            return [self.rect, [0.; 4], [0.; 4], [0.; 4]];
+        }
         let [l, t, r, b] = self.rect;
         let [a, c, d, e] = self.radii.map(f32::ceil);
         [
@@ -71,6 +78,9 @@ impl RoundClip {
 /// The round clips of a window, and which of them cut the content of each space.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rounds {
+    /// A header with a count followed by that many physical edges for each
+    /// contour. A path clip references a sequence of contours by range.
+    edges: Vec<[f32; 4]>,
     clips: Vec<RoundClip>,
     /// For each space, the first clip times [`Self::MOST`], and their number.
     lists: Vec<u32>,
@@ -87,8 +97,9 @@ impl Rounds {
     ///
     /// # Panics
     ///
-    /// If a range is not inside of the clips, or has more than 15 of them.
+    /// If a range is not inside the clips, has more than 15 entries, or a clip uses a reserved path marker.
     pub fn new(clips: Vec<RoundClip>, spaces: &[Range<u32>]) -> Self {
+        assert!(!clips.iter().any(RoundClip::is_path));
         let list = |range: &Range<u32>| {
             let count = range.end - range.start;
             assert!(range.end as usize <= clips.len() && count < Self::MOST);
@@ -101,6 +112,7 @@ impl Rounds {
         Self {
             clips,
             lists,
+            edges: Vec::new(),
             version: VERSION.fetch_add(1, Ordering::Relaxed),
         }
     }
@@ -109,6 +121,38 @@ impl Rounds {
         let list = self.lists.get(space).copied().unwrap_or(0);
         let start = (list / Self::MOST) as usize;
         &self.clips[start..start + (list % Self::MOST) as usize]
+    }
+    /// Coverage of a window pixel by one of the clips in [`Self::of`].
+    pub fn coverage(&self, clip: &RoundClip, x: i32, y: i32) -> f32 {
+        if !clip.is_path() {
+            return clip.cover(x, y);
+        }
+        let Some(mut edges) = self
+            .edges
+            .get(clip.radii[1] as usize..clip.radii[2] as usize)
+        else {
+            return 0.;
+        };
+        let point = [x as f32 + 0.5, y as f32 + 0.5];
+        let mut cover = 1.;
+        while let Some((header, rest)) = edges.split_first() {
+            let Some((contour, next)) = rest.split_at_checked(header[0] as usize) else {
+                return 0.;
+            };
+            let mut inside = false;
+            let mut nearest = 0.5f32;
+            for &[ax, ay, bx, by] in contour {
+                let (a, b) = ([ax, ay], [bx, by]);
+                inside ^= crate::canvas::crosses(point, a, b);
+                nearest = nearest.min(crate::canvas::distance(point, a, b));
+            }
+            cover *= if inside { 0.5 + nearest } else { 0.5 - nearest };
+            if cover == 0. {
+                break;
+            }
+            edges = next;
+        }
+        cover
     }
     /// The number of spaces.
     pub fn spaces(&self) -> usize {
@@ -119,7 +163,7 @@ impl Rounds {
         self.version
     }
     /// What the shaders read: the row with the first list, two rows for each clip, and four lists
-    /// in each other row.
+    /// in each other row. The second header component points to the contour edge data.
     #[cfg(any(target_os = "macos", feature = "wgpu"))]
     pub(crate) fn table(&self) -> Vec<[f32; 4]> {
         let first = 1 + self.clips.len() * 2;
@@ -131,6 +175,8 @@ impl Rounds {
                 .chunks(4)
                 .map(|lists| std::array::from_fn(|i| lists.get(i).copied().unwrap_or(0) as f32)),
         );
+        table[0][1] = table.len() as f32;
+        table.extend_from_slice(&self.edges);
         table
     }
 }
@@ -174,17 +220,21 @@ impl Tree {
     #[inline]
     pub(crate) fn update_rounds(&mut self) {
         let table = &self.scene.table;
-        if !table.round.is_empty() || table.rounds.is_some() {
+        if !table.round.is_empty()
+            || table.rounds.is_some()
+            || table
+                .canvas
+                .values()
+                .flatten()
+                .any(|(_, c)| !c.paths.is_empty())
+        {
             self.collect_rounds();
         }
     }
     #[cold]
     fn collect_rounds(&mut self) {
         let factor = self.scene.scale_factor;
-        if self.scene.table.round.is_empty() {
-            self.scene.table.rounds = None;
-            return;
-        }
+        let mut edges = Vec::new();
         let table = &self.scene.table;
         let mut clips: Vec<RoundClip> = Vec::new();
         let mut lists = vec![0; table.spaces.len()];
@@ -222,8 +272,34 @@ impl Tree {
             };
             lists[space as usize] = list;
             if let Some(entries) = table.canvas.get(&space) {
-                for &(id, _) in entries {
-                    lists[id as usize] = list;
+                for &(id, ref region) in entries {
+                    if region.paths.is_empty() {
+                        lists[id as usize] = list;
+                        continue;
+                    }
+                    let base = table.spaces[id as usize];
+                    let physical =
+                        |p: [f32; 2]| [0, 1].map(|i| (base.offset[i] + base.scale * p[i]) * factor);
+                    let begin = edges.len();
+                    for path in &region.paths {
+                        edges.push([path.len() as f32, 0., 0., 0.]);
+                        let mut a = physical(path[path.len() - 1]);
+                        for &p in path.iter() {
+                            let b = physical(p);
+                            edges.push([a[0], a[1], b[0], b[1]]);
+                            a = b;
+                        }
+                    }
+                    let [l, t, r, b] = base.clip;
+                    let start = clips.len();
+                    let from = (list / Rounds::MOST) as usize;
+                    let count = (list % Rounds::MOST) as usize;
+                    clips.extend_from_within(from + count.saturating_sub(most - 1)..from + count);
+                    clips.push(RoundClip {
+                        rect: [low(l), low(t), high(r), high(b)],
+                        radii: [-1., begin as f32, edges.len() as f32, 0.],
+                    });
+                    lists[id as usize] = start as u32 * Rounds::MOST + (clips.len() - start) as u32;
                 }
             }
             // Only the outer one of two spaces of an element is inside of the one around it.
@@ -242,11 +318,14 @@ impl Tree {
             }
         }
         let table = &mut self.scene.table;
-        let is_same = (table.rounds.as_ref()).is_some_and(|r| r.clips == clips && r.lists == lists);
+        let is_same = (table.rounds.as_ref())
+            .is_some_and(|r| r.clips == clips && r.lists == lists && r.edges == edges);
         if clips.is_empty() {
             table.rounds = None;
         } else if !is_same {
-            table.rounds = Some(Box::new(Rounds::with(clips, lists)));
+            let mut rounds = Rounds::with(clips, lists);
+            rounds.edges = edges;
+            table.rounds = Some(Box::new(rounds));
         }
     }
 }

@@ -422,3 +422,43 @@ fn textured_mesh_matches_after_replacing_the_image() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn nested_curved_clip_matches_after_changes() {
+    use rxui::{CanvasPath, Value};
+    struct Badge(Value<bool>);
+    impl View for Badge {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|s, c| {
+                let mut path = CanvasPath::new([0., 0.]);
+                path.quadratic_to([if s.0.get() { 160. } else { 0. }, 80.], [160., 160.]);
+                path.line_to([160., 0.]);
+                let mut second = CanvasPath::new([0., 0.]);
+                second.line_to([160., 0.]);
+                second.line_to([0., 160.]);
+                c.clipped_path(&path, |c| {
+                    c.clipped_path(&second, |c| {
+                        c.fill_rect([0., 0., 160., 160.], 0., WHITE);
+                    })
+                });
+            })
+            .width(160.)
+            .height(160.)
+            .clip()
+            .radius(12.);
+        }
+    }
+    for scale in [1., 1.25, 2.] {
+        let view = Entity::new(Badge(Value::default()));
+        let mut shown = Shown::new(&view, scale);
+        for flipped in [false, true, false] {
+            view.read(|s| s.0.set(flipped));
+            shown.draw();
+            let p = shown.compare("clipped-path");
+            let at = |x: f32, y: f32| pixel(&p, shown.size[0], [x, y].map(|v| (v * scale) as u32));
+            assert_eq!(at(40., 40.) == [255; 4], !flipped);
+            assert_ne!(at(130., 70.), [255; 4]);
+        }
+    }
+}

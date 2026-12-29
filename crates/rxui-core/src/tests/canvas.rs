@@ -817,3 +817,46 @@ fn bevel_miter_and_flat_caps_change_paint_and_picking() {
         assert_eq!(t.read(|s| s.0.get()), want);
     }
 }
+
+#[test]
+fn path_clips_intersect_and_pick_after_equal_bounds_change() {
+    struct Model(Value<bool>, Value<Option<u32>>);
+    impl View for Model {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|s, c| {
+                let mut mask = crate::CanvasPath::new([0., 0.]);
+                mask.line_to(if s.0.get() { [0., 80.] } else { [80., 0.] });
+                mask.line_to([80., 80.]);
+                let mut inner = crate::CanvasPath::new([0., 0.]);
+                inner.line_to([80., 0.]);
+                inner.line_to([0., 80.]);
+                c.transformed(Transform::offset([5., 5.]), |c| {
+                    c.clipped_path(&mask, |c| {
+                        c.clipped_path(&inner, |c| {
+                            c.clipped([0., 0., 60., 60.], |c| {
+                                c.target(1, |c| c.fill_rect([0., 0., 80., 80.], 0., RED))
+                            })
+                        })
+                    })
+                });
+            })
+            .fill()
+            .on_pointer_down(|s, e, _| s.1.set(e.target));
+        }
+    }
+    let mut t = crate::TestUi::new(Model(Value::default(), Value::default()), [90., 90.]);
+    for flipped in [false, true, false] {
+        t.read(|s| s.0.clone()).set(flipped);
+        let p = t.picture(1.);
+        for (x, y, hit) in [
+            (40, 15, !flipped),
+            (15, 40, flipped),
+            (50, 60, false),
+            (70, 10, false),
+        ] {
+            assert_eq!(p.pixel([x, y]) == [255, 0, 0, 255], hit, "{x},{y}");
+            t.click_at([x as f32, y as f32]);
+            assert_eq!(t.read(|s| s.1.get()), hit.then_some(1));
+        }
+    }
+}

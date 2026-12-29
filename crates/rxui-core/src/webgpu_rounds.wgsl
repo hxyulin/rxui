@@ -17,6 +17,31 @@ fn round_cover(point: vec2f, list: u32) -> f32 {
     for (var i = list / 16u; i < list / 16u + list % 16u; i += 1u) {
         let rect = round_at(1u + i * 2u);
         let radii = round_at(2u + i * 2u);
+        if radii.x < 0.0 {
+            let offset = u32(round_at(0u).y);
+            var j = offset + u32(radii.y);
+            let end = offset + u32(radii.z);
+            while j < end {
+                let count = u32(round_at(j).x);
+                j += 1u;
+                var nearest = 0.25;
+                var inside = false;
+                for (var k = 0u; k < count; k += 1u) {
+                    let segment = round_at(j);
+                    j += 1u;
+                    let a = segment.xy;
+                    let b = segment.zw;
+                    nearest = min(nearest, squared_distance(point, a, b));
+                    if (a.y <= point.y) != (b.y <= point.y)
+                        && a.x + (point.y - a.y) * (b.x - a.x) / (b.y - a.y) < point.x {
+                        inside = !inside;
+                    }
+                }
+                cover *= 0.5 + select(-sqrt(nearest), sqrt(nearest), inside);
+                if cover == 0.0 { return 0.0; }
+            }
+            continue;
+        }
         let p = point - (rect.xy + rect.zw) * 0.5;
         let side = select(radii.xw, radii.yz, p.x > 0.0);
         let radius = select(side.x, side.y, p.y > 0.0);

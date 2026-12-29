@@ -231,7 +231,11 @@ impl CpuScene {
                 for (a, b) in before.iter().zip(after) {
                     let by = shift.as_ref().map_or([0; 2], |s| s.by).map(|v| v as f32);
                     let at = moved(a.rect, by);
-                    if a == b {
+                    if a.is_path() || b.is_path() {
+                        // The contours can change while their bounds and point counts stay fixed.
+                        add(a, false);
+                        add(b, false);
+                    } else if a == b {
                         add(a, true);
                     } else if !(moves && at == b.rect && a.radii == b.radii) {
                         add(a, false);

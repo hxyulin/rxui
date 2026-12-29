@@ -83,6 +83,27 @@ float round_cover(float2 point, uint list, constant float4 *rounds) {
     float cover = 1.0;
     for (uint i = list / 16; i < list / 16 + list % 16; i++) {
         float4 rect = rounds[1 + i * 2], radii = rounds[2 + i * 2];
+        if (radii.x < 0.0) {
+            uint offset = uint(rounds[0].y);
+            uint j = offset + uint(radii.y), end = offset + uint(radii.z);
+            while (j < end) {
+                uint count = uint(rounds[j++].x);
+                float nearest = 0.25;
+                bool inside = false;
+                for (uint k = 0; k < count; ++k) {
+                    float4 segment = rounds[j++];
+                    float2 a = segment.xy, b = segment.zw;
+                    float2 d = b - a, q = point - a;
+                    float2 e = q - d * saturate(dot(q,d) / max(dot(d,d), 1e-12f));
+                    nearest = min(nearest, dot(e,e));
+                    if ((a.y <= point.y) != (b.y <= point.y) && a.x + q.y * d.x / d.y < point.x)
+                        inside = !inside;
+                }
+                cover *= 0.5 + (inside ? sqrt(nearest) : -sqrt(nearest));
+                if (cover == 0.0) return 0.0;
+            }
+            continue;
+        }
         float2 p = point - (rect.xy + rect.zw) * 0.5;
         float2 side = p.x > 0.0 ? radii.yz : radii.xw;
         float radius = p.y > 0.0 ? side.y : side.x;

@@ -6,6 +6,7 @@
 //! that depend on it and no others. For an element without an entry that moves,
 //! [`space_flag::INSIDE`] tells whether there is one inside. Without it, nothing is searched.
 use crate::{
+    canvas::Clip,
     rounds::{RoundClip, Rounds},
     scene::Space,
     tree::{Kind, NONE, Tree, flag},
@@ -96,7 +97,7 @@ pub(crate) struct Table {
     /// The content spaces that cut at round corners. Most windows have none.
     pub round: FxHashMap<u32, RoundClip>,
     /// Per-canvas clip spaces with rectangles in canvas coordinates.
-    pub canvas: FxHashMap<u32, Vec<(u32, Rect)>>,
+    pub canvas: FxHashMap<u32, Vec<(u32, Clip)>>,
     pub clips_changed: bool,
     /// What the backends get of them.
     pub rounds: Option<Box<Rounds>>,
@@ -140,7 +141,7 @@ impl Table {
         self.changed.push(space);
         space
     }
-    pub fn canvas_clips(&mut self, parent: u32, rects: &[Rect]) -> &[(u32, Rect)] {
+    pub fn canvas_clips(&mut self, parent: u32, rects: &[Clip]) -> &[(u32, Clip)] {
         if rects.is_empty() && !self.canvas.contains_key(&parent) {
             return &[];
         }
@@ -152,11 +153,14 @@ impl Table {
         if rects.is_empty() {
             return &[];
         }
-        for (i, &rect) in rects.iter().enumerate() {
+        for (i, rect) in rects.iter().enumerate() {
             if let Some(entry) = entries.get_mut(i) {
-                entry.1 = rect;
+                if entry.1 != *rect {
+                    self.clips_changed |= !entry.1.paths.is_empty() || !rect.paths.is_empty();
+                    entry.1.clone_from(rect);
+                }
             } else {
-                entries.push((self.new_space(NONE), rect));
+                entries.push((self.new_space(NONE), rect.clone()));
             }
         }
         self.canvas.insert(parent, entries);
@@ -168,7 +172,8 @@ impl Table {
             return;
         };
         let base = self.spaces[parent as usize];
-        for &(id, rect) in entries {
+        for &(id, ref region) in entries {
+            let rect = region.rect;
             let window = std::array::from_fn(|i| base.offset[i % 2] + rect[i] * base.scale);
             let mut clip = overlap(base.clip, window);
             if clip[0] >= clip[2] || clip[1] >= clip[3] {

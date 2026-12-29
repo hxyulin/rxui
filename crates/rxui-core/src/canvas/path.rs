@@ -58,7 +58,7 @@ impl CanvasPath {
         }
     }
 
-    fn flatten(&self, scale: f32) -> Vec<Point> {
+    pub(super) fn flatten(&self, scale: f32) -> Vec<Point> {
         if !is_finite(&self.start) || !scale.is_finite() || scale <= 0. {
             return Vec::new();
         }

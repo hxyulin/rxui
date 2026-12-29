@@ -246,8 +246,8 @@ impl Painter {
                         continue;
                     }
                     let cover = match clips {
-                        [_] => clip.cover(x, y),
-                        _ => clips.iter().map(|c| c.cover(x, y)).product(),
+                        [_] => rounds.coverage(clip, x, y),
+                        _ => clips.iter().map(|c| rounds.coverage(c, x, y)).product(),
                     };
                     let cover = share(cover);
                     if cover < ONE {

@@ -419,11 +419,22 @@ struct Curve {
     space: u32,
     every: u32,
 }
+/// The scissor and the contours that further restrict it, in canvas coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Clip {
+    pub rect: crate::spaces::Rect,
+    pub paths: Vec<Rc<[Point]>>,
+}
+
+pub(crate) fn crosses([x, y]: Point, a: Point, b: Point) -> bool {
+    (a[1] <= y) != (b[1] <= y) && a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) < x
+}
+
 /// What a canvas drew last.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Drawing {
     shapes: Vec<Shape>,
-    clips: Vec<crate::spaces::Rect>,
+    clips: Vec<Clip>,
     /// First shape and active clip at each scope boundary.
     clip_changes: Vec<(usize, Option<usize>)>,
     points: Vec<Point>,
@@ -949,17 +960,40 @@ impl<'a> Canvas<'a> {
         }
         let corners =
             [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(|p| self.transform.apply(p));
-        let [l, t, w, h] = around(corners, 0.);
+        self.with_clip(&corners, false, f);
+    }
+
+    /// Clips all enclosed drawing and pointer targets to an even-odd contour.
+    /// The last point connects to the first. Nested clips intersect.
+    pub fn clipped_path(&mut self, path: &CanvasPath, f: impl FnOnce(&mut Self)) {
+        let mut points = path.flatten(self.transform.size() * self.scale_factor());
+        for p in &mut points {
+            *p = self.transform.apply(*p);
+        }
+        self.with_clip(&points, true, f);
+    }
+
+    fn with_clip(&mut self, points: &[Point], mask: bool, f: impl FnOnce(&mut Self)) {
+        if points.len() < 3 || !points.iter().all(|p| is_finite(p)) {
+            return;
+        }
+        let [l, t, w, h] = around(points.iter().copied(), 0.);
         let mut rect = [l, t, l + w, t + h];
         let outer = self.clip;
         if let Some(i) = outer {
-            rect = crate::spaces::overlap(rect, self.drawing.clips[i]);
+            rect = crate::spaces::overlap(rect, self.drawing.clips[i].rect);
         }
         if !is_finite(&rect) || rect[0] >= rect[2] || rect[1] >= rect[3] {
             return;
         }
         self.clip = Some(self.drawing.clips.len());
-        self.drawing.clips.push(rect);
+        let mut paths = outer
+            .map(|i| self.drawing.clips[i].paths.clone())
+            .unwrap_or_default();
+        if mask {
+            paths.push(Rc::from(points));
+        }
+        self.drawing.clips.push(Clip { rect, paths });
         self.drawing
             .clip_changes
             .push((self.drawing.shapes.len(), self.clip));
@@ -1013,8 +1047,19 @@ impl Drawing {
         let Some(&(_, Some(clip))) = self.clip_changes[..end].last() else {
             return true;
         };
-        let [l, t, r, b] = self.clips[clip];
-        (l..r).contains(&x) && (t..b).contains(&y)
+        let clip = &self.clips[clip];
+        let [l, t, r, b] = clip.rect;
+        (l..r).contains(&x)
+            && (t..b).contains(&y)
+            && clip.paths.iter().all(|path| {
+                let mut last = path[path.len() - 1];
+                let mut inside = false;
+                for &p in path.iter() {
+                    inside ^= crosses([x, y], last, p);
+                    last = p;
+                }
+                inside
+            })
     }
     fn is_hit(&self, shape: &Shape, at: Point) -> bool {
         let (instance, points) = match shape {
@@ -1075,11 +1120,7 @@ impl Drawing {
                     if instance.border > 0. && distance(p, a, *b) <= reach {
                         return true;
                     }
-                    if (a[1] <= p[1]) != (b[1] <= p[1])
-                        && a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) < p[0]
-                    {
-                        is_inside = !is_inside;
-                    }
+                    is_inside ^= crosses(p, a, *b);
                 }
                 closed && instance.color != Color::NONE && is_inside
             }
@@ -1314,7 +1355,7 @@ impl Curve {
         [line, head]
     }
 }
-fn distance(p: Point, a: Point, b: Point) -> f32 {
+pub(crate) fn distance(p: Point, a: Point, b: Point) -> f32 {
     let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
     let [qx, qy] = [p[0] - a[0], p[1] - a[1]];
     let t = ((qx * dx + qy * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0., 1.);
