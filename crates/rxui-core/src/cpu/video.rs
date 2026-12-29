@@ -253,7 +253,10 @@ impl Converter {
             return Err(CpuError::InvalidPicture);
         }
         let [width, height] = picture.size.map(|v| v as usize);
-        if stride < width * 4 || !stride.is_multiple_of(4) || pixels.len() != stride * height {
+        if stride < width * 4
+            || !stride.is_multiple_of(4)
+            || stride.checked_mul(height) != Some(pixels.len())
+        {
             return Err(CpuError::InvalidTarget);
         }
         let pixels = bytemuck::try_cast_slice_mut(pixels).map_err(|_| CpuError::InvalidTarget)?;
@@ -328,7 +331,7 @@ mod tests {
         let [b, g, r, a] = pixels.as_chunks::<4>().0[0];
         assert!(r > 250 && g < 5 && b < 5 && a == 255, "{:?}", [b, g, r, a]);
         assert_eq!(pixels[16..20], [7; 4]);
-        for (stride, bytes) in [(12, 24), (20, 39), (18, 36)] {
+        for (stride, bytes) in [(12, 24), (20, 39), (18, 36), (usize::MAX / 2 + 1, 0)] {
             let result = converter.convert(&picture(&luma), &mut pixels[..bytes], stride);
             assert_eq!(result, Err(CpuError::InvalidTarget));
         }

@@ -158,7 +158,7 @@ impl Cpu {
     ) -> Result<Counts, CpuError> {
         let [width, height] = frame.size.map(|v| v as usize);
         let CpuTarget { stride, age, .. } = target;
-        let bytes = height * stride;
+        let bytes = height.checked_mul(stride).ok_or(CpuError::InvalidTarget)?;
         let is_valid = frame.size.iter().all(|&v| v > 0 && v <= LIMIT)
             && stride >= width * 4
             && stride.is_multiple_of(4)
