@@ -92,6 +92,8 @@ Desktop apps can [switch while running](docs/application.md#the-cpu-or-the-gpu) 
 [The CPU and the GPU](docs/performance/cpu-and-gpu-0.3.md) compares them.
 A [custom wgpu viewport](docs/images.md#a-wgpu-viewport-inside-a-desktop-window) works alongside native Metal or CPU drawing.
 
+See [video editors, robotics displays and CAD](docs/workstations.md) for viewport choices and current limits.
+
 On macOS, [register document types](docs/application.md#files-the-clipboard-and-other-programs) to open files from Finder.
 
 ## What does not work yet
