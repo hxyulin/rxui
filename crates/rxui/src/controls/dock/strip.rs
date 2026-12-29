@@ -153,7 +153,7 @@ impl AreaView {
             .on_click(move |this, _| this.select(&click))
             .on_double_click(move |this, _| this.turn_maximized(&large))
             .on_pointer_up(move |this, e, _| {
-                if e.button == Some(PointerButton::Middle) {
+                if e.button == Some(PointerButton::Middle) && !e.is_cancelled {
                     this.close(&middle);
                 }
             })

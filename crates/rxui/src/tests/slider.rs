@@ -62,6 +62,21 @@ fn escape_brings_the_number_back() {
 }
 
 #[test]
+fn cancelling_a_drag_restores_the_number_without_committing() {
+    let (value, log) = (Value::new(0.5), Log::default());
+    let mut t = logged(&value, &log, |s| s);
+    let [x, y] = t.find(Find::key("gain")).center();
+    t.window().pointer_moved([x + 30., y]);
+    t.window().pointer_pressed(PointerButton::Primary);
+    t.settle();
+    assert_ne!(value.get(), 0.5);
+    t.window().pointer_cancelled(PointerButton::Primary);
+    t.settle();
+    assert_eq!(value.get(), 0.5);
+    assert!(!log.take().contains('='));
+}
+
+#[test]
 fn keys_move_by_steps() {
     let (value, log) = (Value::new(0.), Log::default());
     let mut t = logged(&value, &log, |s| s.range(-1., 1.).step(0.1));

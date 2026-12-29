@@ -191,10 +191,15 @@ fn bar(ui: &mut Ui<'_, Scope>, set: &Split, room: f32) {
                 this.set.move_to(first + drag[axis], room);
             }
         })
-        .on_pointer_up(|this, _, _| {
-            if this.held.get().is_some() {
-                this.held.set(None);
-                this.set.commit();
+        .on_pointer_up(|this, e, _| {
+            if e.button == Some(PointerButton::Primary)
+                && let Some((before, _)) = this.held.take()
+            {
+                if e.is_cancelled {
+                    this.set.position.propose(before);
+                } else {
+                    this.set.commit();
+                }
             }
         })
         .on_key(move |this, e, cx| {

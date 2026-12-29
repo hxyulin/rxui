@@ -712,10 +712,13 @@ fn show_edge<K: Clone + PartialEq + 'static>(
                 this.resize(at, held.before + by);
             }
         })
-        .on_pointer_up(move |this, _, cx| {
-            if let Some(held) = this.held.get() {
-                this.held.set(None);
-                if this.width(at) != held.before {
+        .on_pointer_up(move |this, e, cx| {
+            if e.button == Some(PointerButton::Primary)
+                && let Some(held) = this.held.take()
+            {
+                if e.is_cancelled {
+                    this.resize(held.column, held.before);
+                } else if this.width(at) != held.before {
                     this.commit(at, cx);
                 }
             }

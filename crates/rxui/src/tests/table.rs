@@ -192,6 +192,21 @@ fn an_edge_moves_with_the_pointer_and_with_keys() {
     );
 }
 #[test]
+fn cancelling_a_column_resize_restores_the_width_without_committing() {
+    let (_, mut t) = one();
+    let [x, y] = t.find((Role::Splitter, "Name")).center();
+    t.window().pointer_moved([x, y]);
+    t.window().pointer_pressed(crate::PointerButton::Primary);
+    t.window().pointer_moved([x + 50., y]);
+    t.settle();
+    assert_eq!(t.find(head("Name")).rect[2], 170.);
+    t.window().pointer_cancelled(crate::PointerButton::Primary);
+    t.settle();
+    assert_eq!(t.find(head("Name")).rect[2], 120.);
+    assert_eq!(log(&t), "");
+}
+
+#[test]
 fn the_headers_are_one_stop_and_the_rows_another() {
     let (chosen, mut t) = one();
     let focused = |t: &TestUi<Page>| t.focused().map(|e| e.name);

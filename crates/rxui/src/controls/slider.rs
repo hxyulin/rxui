@@ -224,10 +224,15 @@ fn listen<'a, 'b, T: Number>(
             this.move_to(e.local[0] + held.grip, width);
         }
     })
-    .on_pointer_up(|this, _, _| {
-        if this.held.get().is_some() {
-            this.held.set(None);
-            this.set.commit();
+    .on_pointer_up(|this, e, _| {
+        if e.button == Some(PointerButton::Primary)
+            && let Some(held) = this.held.take()
+        {
+            if e.is_cancelled {
+                this.set.number.propose(held.before);
+            } else {
+                this.set.commit();
+            }
         }
     })
     .on_key(|this, e, cx| {

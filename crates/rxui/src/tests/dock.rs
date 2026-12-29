@@ -403,6 +403,10 @@ fn a_closed_panel_opens_where_it_was() {
     t.settle();
     t.hover(tab("D"));
     t.window().pointer_pressed(PointerButton::Middle);
+    t.window().pointer_cancelled(PointerButton::Middle);
+    t.settle();
+    assert!(state.is_open("d"));
+    t.window().pointer_pressed(PointerButton::Middle);
     t.window().pointer_released(PointerButton::Middle);
     t.settle();
     assert!(!state.is_open("d"));
@@ -653,6 +657,16 @@ fn a_bar_keeps_least_sizes() {
     t.window().pointer_released(PointerButton::Primary);
     t.settle();
     assert_eq!(state.layout(), before);
+    log.take();
+    t.hover((Role::Splitter, "Panel A"));
+    t.window().pointer_pressed(PointerButton::Primary);
+    t.window().pointer_moved([400., 200.]);
+    t.settle();
+    assert_ne!(state.layout(), before);
+    t.window().pointer_cancelled(PointerButton::Primary);
+    t.settle();
+    assert_eq!(state.layout(), before);
+    assert_eq!(log.take(), "");
     // Too small for all of them, the dock scrolls, and what is there stays large enough.
     t.resize([150., 100.]);
     let [_, _, w, h] = t.find(Find::role(Role::TabPanel).nth(0)).rect;

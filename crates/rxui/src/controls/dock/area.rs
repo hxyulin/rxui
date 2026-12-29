@@ -585,7 +585,7 @@ impl AreaView {
             }
         };
         let (by_reader, by_key) = (move_to.clone(), move_to.clone());
-        let before = position.clone();
+        let (before, rollback) = (position.clone(), position.clone());
         // A bar has the name of what it makes larger.
         let name = derive({
             let (shown, state) = (self.parts.shown.clone(), self.state.clone());
@@ -640,10 +640,15 @@ impl AreaView {
                     move_to(bar, held.first + drag[axis]);
                 }
             })
-            .on_pointer_up(|this, _, _| {
-                if this.parts.held.get().is_some() {
-                    this.parts.held.set(None);
-                    this.commit();
+            .on_pointer_up(move |this, e, _| {
+                if e.button == Some(PointerButton::Primary)
+                    && let Some(held) = this.parts.held.take()
+                {
+                    if e.is_cancelled {
+                        rollback.set(held.before);
+                    } else {
+                        this.commit();
+                    }
                 }
             })
             .on_key(move |this, e, cx| {

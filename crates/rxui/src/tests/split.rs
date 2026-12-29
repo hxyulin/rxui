@@ -1,7 +1,7 @@
 //! What `src/tests/library.rs` of `rxui-core` does not test.
 use super::testing::Log;
 use crate::controls::{SplitPosition, split_column};
-use crate::{Key, Role, TestUi, Ui, Value, View};
+use crate::{Key, PointerButton, Role, TestUi, Ui, Value, View};
 
 struct Panes(Value<SplitPosition>, Log);
 impl View for Panes {
@@ -18,6 +18,22 @@ impl View for Panes {
                 .on_commit(ui, |this, _, _| this.1.add("done")),
         );
     }
+}
+
+#[test]
+fn cancelling_a_split_restores_its_position_without_committing() {
+    let (at, log) = (Value::new(SplitPosition::Pixels(80.)), Log::default());
+    let mut t = TestUi::new(Panes(at.clone(), log.clone()), [200., 308.]);
+    let [x, y] = t.find((Role::Splitter, "Panes")).center();
+    t.window().pointer_moved([x, y]);
+    t.window().pointer_pressed(PointerButton::Primary);
+    t.window().pointer_moved([x, y + 40.]);
+    t.settle();
+    assert_eq!(at.get(), SplitPosition::Pixels(120.));
+    t.window().pointer_cancelled(PointerButton::Primary);
+    t.settle();
+    assert_eq!(at.get(), SplitPosition::Pixels(80.));
+    assert_eq!(log.take(), "");
 }
 
 #[test]
