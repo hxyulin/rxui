@@ -1,5 +1,6 @@
 //! Create a standalone application and build a local release with Cargo.
 mod assets;
+mod installer;
 use assets::Assets;
 use serde_json::Value;
 use std::{
@@ -10,7 +11,7 @@ use std::{
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 #[cfg(not(unix))]
-pub(crate) const HELP: &str = "rxui new <directory> [--path <rxui crate>]\nrxui bundle [--archive]\nrxui web --flux FILE.rs TYPE CTOR OUT.html";
+pub(crate) const HELP: &str = "rxui new <directory> [--path <rxui crate>]\nrxui bundle [--archive | --installer]\nrxui web --flux FILE.rs TYPE CTOR OUT.html";
 const WEB_HELP: &str = "Usage: rxui web --flux FILE.rs TYPE CONSTRUCTOR OUTPUT.html [--host MODULE.mjs [--wasm ENGINE.wasm]]\n\
     Build a standalone HTML page from an RXUI view and a zero-argument constructor.\n\
     This experimental target needs a local RXUI checkout with the Flux build tools.\n\
@@ -18,11 +19,12 @@ const WEB_HELP: &str = "Usage: rxui web --flux FILE.rs TYPE CONSTRUCTOR OUTPUT.h
 const NEW_HELP: &str = "Usage: rxui new <directory> [--path <rxui crate>]\n\
     Create a desktop application in a new directory. For a development checkout,\n\
     pass --path with the path to its crates/rxui directory.";
-const BUNDLE_HELP: &str = "Usage: rxui bundle [--archive]\n\
+const BUNDLE_HELP: &str = "Usage: rxui bundle [--archive | --installer]\n\
     Build a local release from the application's Cargo package directory or a subdirectory.\n\
     Set package.metadata.rxui.id in Cargo.toml to the ID passed to App::new.\n\
     The binary target must have the package name.\n\
-    --archive requires Cargo.lock and builds a native .zip or .tar.gz for distribution.";
+    --archive requires Cargo.lock and builds a native .zip or .tar.gz for distribution.\n\
+    --installer requires Cargo.lock and builds a DMG, DEB or MSI with system tools.";
 
 pub(crate) fn run() -> Option<ExitCode> {
     let mut args = env::args_os().skip(1);
@@ -50,8 +52,9 @@ pub(crate) fn run() -> Option<ExitCode> {
         [dir, flag, path] if command == "new" && flag == "--path" => {
             new(dir.as_ref(), Some(path.as_ref()))
         }
-        [] if command == "bundle" => bundle(false),
-        [flag] if command == "bundle" && flag == "--archive" => bundle(true),
+        [] if command == "bundle" => bundle(Bundle::Local),
+        [flag] if command == "bundle" && flag == "--archive" => bundle(Bundle::Archive),
+        [flag] if command == "bundle" && flag == "--installer" => bundle(Bundle::Installer),
         [flag, source, view, constructor, output, extra @ ..]
             if command == "web" && flag == "--flux" =>
         {
@@ -277,7 +280,14 @@ fn is_manifest(package: &Value, path: &Path) -> bool {
     })
 }
 
-fn bundle(archive: bool) -> Result<PathBuf, Failure> {
+#[derive(PartialEq)]
+enum Bundle {
+    Local,
+    Archive,
+    Installer,
+}
+
+fn bundle(mode: Bundle) -> Result<PathBuf, Failure> {
     let directory = env::current_dir()?;
     let manifest = directory
         .ancestors()
@@ -332,7 +342,7 @@ fn bundle(archive: bool) -> Result<PathBuf, Failure> {
         "--message-format=json-render-diagnostics",
     ]);
     // Match the archive label to the actual build even with a Cargo default target.
-    let host = if archive {
+    let host = if mode != Bundle::Local {
         let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
         let output = Command::new(rustc)
             .args(["--print", "host-tuple"])
@@ -374,7 +384,7 @@ fn bundle(archive: bool) -> Result<PathBuf, Failure> {
                     .any(|f| f == "devtools" || f == "hot-reload")
             })
         {
-            if archive {
+            if mode != Bundle::Local {
                 return Err(
                     "disable devtools and hot-reload before creating a distribution archive".into(),
                 );
@@ -416,10 +426,18 @@ fn bundle(archive: bool) -> Result<PathBuf, Failure> {
     } else {
         &app
     };
-    archive_bundle(&out, stage.path(), app, &format!("{name}-{version}-{host}"))
+    let stem = format!("{name}-{version}-{host}");
+    let file = if mode == Bundle::Installer {
+        installer::create(stage.path(), app, &stem, package, &host)?
+    } else {
+        archive_bundle(stage.path(), app, &stem)?
+    };
+    let destination = out.join(file.file_name().ok_or("missing package filename")?);
+    fs::rename(file, &destination)?;
+    Ok(destination)
 }
 
-fn archive_bundle(out: &Path, stage: &Path, app: &Path, stem: &str) -> Result<PathBuf, Failure> {
+fn archive_bundle(stage: &Path, app: &Path, stem: &str) -> Result<PathBuf, Failure> {
     let extension = if cfg!(target_os = "linux") {
         "tar.gz"
     } else {
@@ -454,9 +472,7 @@ fn archive_bundle(out: &Path, stage: &Path, app: &Path, stem: &str) -> Result<Pa
     if !status.success() {
         return Err(format!("archiving {} failed ({status})", app.display()).into());
     }
-    let destination = out.join(file);
-    fs::rename(archive, &destination)?;
-    Ok(destination)
+    Ok(archive)
 }
 
 // Uniform type identifiers are safe to insert only after validation.

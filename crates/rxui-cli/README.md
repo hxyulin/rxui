@@ -21,7 +21,9 @@ Run `rxui new counter` without `--path` to pin the library to the same candidate
 
 `rxui bundle` builds a local release for the current system. With a committed `Cargo.lock`,
 `rxui bundle --archive` creates a versioned native ZIP on macOS and Windows or a compressed
-tarball on Linux. See the
+tarball on Linux. `rxui bundle --installer` builds a
+[DMG, DEB or MSI](https://github.com/hxyulin/rxui/blob/main/docs/guide.md#create-an-installer)
+using the host's packaging tools. See the
 [guide](https://github.com/hxyulin/rxui/blob/main/docs/guide.md#build-a-local-release)
 for the app ID, output paths and distribution steps. Copy the
 [desktop workflow](https://github.com/hxyulin/rxui/blob/main/crates/rxui-cli/templates/desktop.yml)

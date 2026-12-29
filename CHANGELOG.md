@@ -35,6 +35,8 @@ Version 0.3 replaces `View::view` with `View::build` and reactive values.
 - The selected label, option list and type-ahead search follow changes to a `select` label.
   The empty message in a `combobox` can also follow a value.
   See [updating an early port](docs/migrating-to-0.3.md#updating-an-early-03-port) for changes to label types and event matches.
+- Desktop apps can ship a PNG icon and an asset directory. `App::assets_dir()` finds installed
+  files. [`rxui bundle --installer`](docs/guide.md#create-an-installer) creates DMG, DEB and MSI packages.
 - [`rxui bundle --archive`](docs/guide.md#package-a-desktop-app) builds a locked release and creates
   a versioned ZIP on macOS and Windows or a compressed tarball on Linux.
 - `rxui new` pins generated apps to the installed release candidate. Development snapshots still need `--path`.

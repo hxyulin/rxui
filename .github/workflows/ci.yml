@@ -100,6 +100,10 @@ jobs:
       - run: cargo clippy -p rxui -p rxui-core --all-targets --all-features --locked -- -D warnings
       - run: cargo check -p rxui -p rxui-core --all-features --target aarch64-pc-windows-msvc --locked
       - run: cargo test --workspace --all-features --locked --no-fail-fast
+      - name: Install WiX for the MSI test
+        run: |
+          dotnet tool install wix --version 5.0.2 --tool-path "$env:RUNNER_TEMP/wix"
+          "$env:RUNNER_TEMP/wix" >> $env:GITHUB_PATH
       - name: Test and bundle a standalone desktop application
         run: cargo test -p rxui-cli --locked --test project -- --ignored
 

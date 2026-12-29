@@ -141,7 +141,23 @@ let text = std::fs::read_to_string(assets.join("help/start.txt"))?;
 Each archive starts with a clean bundle. Keep the executable and its assets together. Windows archives
 with assets have a top-level application directory. Test the result on a clean machine.
 On Linux, build on the oldest distribution you intend to support and check the runtime dependencies.
-The command leaves installer creation, distribution signing and notarization to you.
+### Create an installer
+
+Run `rxui bundle --installer` on the destination OS. The command uses the same locked release
+and clean staging directory as `--archive`. It prints the resulting file path.
+
+- On macOS, `hdiutil` creates a compressed DMG containing the app and a link to Applications.
+  The signature is ad hoc. Sign and notarize separately for public distribution.
+- On x86-64 and ARM64 Linux, `dpkg-deb` packages the files under `/usr`. Set the first
+  `package.authors` entry to the maintainer's name and email. Set `package.metadata.rxui.deb_depends`
+  to the Debian dependency string for your target distribution. The CLI does not infer dependencies.
+- On x64 and ARM64 Windows, add WiX 5 to PATH. The MSI installs into Program Files for the machine.
+  Set `package.metadata.rxui.msi_upgrade_code` to a GUID generated once for your app with
+  `[guid]::NewGuid()` in PowerShell. Keep it stable between versions. Use a numeric package
+  version such as `1.2.3`. The installer is unsigned.
+
+The desktop workflow builds archives by default. To produce installers, configure the metadata above,
+install WiX on the Windows runner and use `--installer` in the packaging step.
 
 ### Build on GitHub Actions
 

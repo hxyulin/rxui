@@ -400,3 +400,79 @@ fn extract(file: &Path, unpack: &Path) {
     };
     assert!(status.unwrap().success());
 }
+
+#[test]
+#[ignore = "runs hdiutil, dpkg-deb or WiX on the host"]
+fn native_installer_contains_the_staged_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("sample app");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir(dir.join("data")).unwrap();
+    fs::write(dir.join("data/message.txt"), "Hello").unwrap();
+    fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        r#"[package]
+name = "test-counter"
+version = "1.2.3"
+authors = ["Test <test@example.org>"]
+edition = "2024"
+
+[package.metadata.rxui]
+id = "org.example.test-counter"
+assets = "data"
+msi_upgrade_code = "AEDF2553-FA5C-4BA1-B53A-85FEA05FE765"
+"#,
+    )
+    .unwrap();
+    assert!(
+        Command::new("cargo")
+            .arg("generate-lockfile")
+            .current_dir(&dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let build = rxui()
+        .args(["bundle", "--installer"])
+        .current_dir(&dir)
+        .env("CARGO_TARGET_DIR", tmp.path().join("custom target"))
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let path = PathBuf::from(String::from_utf8(build.stdout).unwrap().trim());
+    assert!(path.is_file());
+    if cfg!(target_os = "macos") {
+        assert_eq!(path.extension().unwrap(), "dmg");
+        assert!(
+            Command::new("hdiutil")
+                .arg("verify")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+    } else if cfg!(target_os = "linux") {
+        let root = tmp.path().join("extract");
+        assert!(
+            Command::new("dpkg-deb")
+                .arg("-x")
+                .arg(&path)
+                .arg(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(root.join("usr/bin/test-counter").is_file());
+        assert_eq!(
+            fs::read_to_string(root.join("usr/share/test-counter/assets/message.txt")).unwrap(),
+            "Hello"
+        );
+    } else {
+        assert!(
+            fs::read(&path)
+                .unwrap()
+                .starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+        );
+    }
+}
