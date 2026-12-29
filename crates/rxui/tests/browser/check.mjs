@@ -582,7 +582,14 @@ const cases = [
 ];
 
 const { origin, close } = await serve(build());
-const browser = await chromium.launch({ channel: "chromium" });
+// Linux CI has no physical GPU. Exercise real WebGPU commands on Chromium's
+// SwiftShader adapter instead of silently falling back to WebGL.
+const browser = await chromium.launch({
+  channel: "chromium",
+  args: process.platform === "linux" ? [
+    "--enable-unsafe-webgpu", "--use-angle=swiftshader", "--use-webgpu-adapter=swiftshader",
+  ] : [],
+});
 let failed = 0;
 try {
   for (const backend of ["cpu", "webgl2", "webgpu"]) {

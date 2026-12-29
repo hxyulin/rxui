@@ -169,7 +169,8 @@ export const cases = (equal) => [
       .getAttribute("aria-activedescendant"))?.role, "option");
   }, CONTROLS],
   ["accessibility: a tree, a table, a toolbar and a menu", async (t) => {
-    await reads(t, 'button "File"', 'toolbar ""', 'button "Save" (Save ⌘S)',
+    const save = await t.run(() => /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘S" : "Ctrl+S");
+    await reads(t, 'button "File"', 'toolbar ""', `button "Save" (Save ${save})`,
       'button "Print" disabled:true', 'button "Grid" pressed:true', 'tree "Files"',
       'treeitem "src" level:1 expanded:true', 'treeitem "host" level:2', 'grid "Sizes"',
       'columnheader "Name"', 'row "Cargo.toml / 1201 Remove"', 'gridcell "Cargo.toml"');
