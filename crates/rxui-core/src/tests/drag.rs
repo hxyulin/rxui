@@ -451,6 +451,24 @@ fn an_old_offer_does_not_finish_a_newer_one_in_another_window() {
 }
 
 #[test]
+fn an_external_offer_belongs_to_its_window_even_without_a_hit() {
+    let mut first = page();
+    let mut second = page();
+    let at = first.find(key("files")).center();
+    first.window().files_over(vec!["/first".into()], Some(at));
+    second.window().files_over(vec!["/second".into()], None);
+    first.window().drag_to(Some(at));
+    assert!(!first.window().drop_drag());
+    assert!(second.window().drop_drag());
+    assert_eq!(log(&first), "");
+    assert_eq!(log(&second), "files [\"/second\"]");
+    second.window().files_over(vec!["/third".into()], Some(at));
+    second.window().drag_to(None);
+    assert!(second.window().cancel_drag());
+    assert!(!crate::drag::is_active());
+}
+
+#[test]
 fn closing_the_file_target_releases_only_its_own_offer() {
     let mut first = page();
     let mut second = page();

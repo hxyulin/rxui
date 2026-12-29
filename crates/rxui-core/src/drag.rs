@@ -113,8 +113,9 @@ struct Drag {
     id: u32,
     payload: Rc<dyn Any>,
     preview: Option<Fill>,
-    /// The window with the pressed button, or zero for files.
-    source: u16,
+    /// The window with the pressed button, or the destination of an external offer.
+    owner: u16,
+    external: bool,
     /// The last place of the pointer in the window with the pressed button, also outside of it.
     pointer: [f32; 2],
     /// The listeners for the end. They stay if their elements go.
@@ -387,7 +388,10 @@ impl Window {
     }
     /// Whether a drag began in this window, whose button is still down.
     pub fn is_drag_source(&self) -> bool {
-        DRAG.with_borrow(|drag| drag.as_ref().is_some_and(|d| d.source == self.id))
+        DRAG.with_borrow(|drag| {
+            drag.as_ref()
+                .is_some_and(|d| !d.external && d.owner == self.id)
+        })
     }
     /// The pointer moved with the button down. Returns whether a drag began.
     pub(crate) fn try_drag(&mut self, position: [f32; 2]) -> bool {
@@ -437,7 +441,8 @@ impl Window {
             id: 0,
             payload,
             preview: Some(preview),
-            source: self.id,
+            owner: self.id,
+            external: false,
             pointer: position,
             ends,
             outside,
@@ -460,7 +465,7 @@ impl Window {
         let is_inside = |at: &[f32; 2]| (0..2).all(|a| at[a] >= 0. && at[a] < size[a]);
         let position = position.filter(is_inside);
         let known = self.drag_above.as_ref().map(|above| above.id);
-        let Some(id) = current().filter(|_| position.is_some()) else {
+        let Some(id) = current().filter(|_| position.is_some() && !self.files_elsewhere()) else {
             return self.leave_drag();
         };
         if known != Some(id) {
@@ -569,19 +574,18 @@ impl Window {
             .filter(|above| Some(above.id) == current() && !above.is_refused)
             .and_then(|above| Some((above.target?, above.position)))
     }
-    /// A late release or leave must not finish a newer offer in another window.
-    fn obsolete_offer(&self) -> bool {
+    /// File offers belong to one window until the system offers them elsewhere.
+    /// Late motion, leave and release events cannot take over another offer.
+    fn files_elsewhere(&self) -> bool {
         DRAG.with_borrow(|drag| {
-            drag.as_ref().is_some_and(|d| match &self.drag_above {
-                Some(above) => above.id != d.id,
-                None => d.source == 0,
-            })
+            drag.as_ref()
+                .is_some_and(|d| d.external && d.owner != self.id)
         })
     }
     /// The button is up, or the system dropped its files. Returns whether an element took the
     /// payload.
     pub fn drop_drag(&mut self) -> bool {
-        if self.obsolete_offer() {
+        if self.has_old_drag() || self.files_elsewhere() {
             self.leave_drag();
             return false;
         }
@@ -610,7 +614,7 @@ impl Window {
     }
     /// Ends the drag without a drop. Returns whether there was one.
     pub fn cancel_drag(&mut self) -> bool {
-        if self.obsolete_offer() {
+        if self.has_old_drag() || self.files_elsewhere() {
             self.leave_drag();
             return false;
         }
@@ -628,7 +632,8 @@ impl Window {
             id: 0,
             payload: Rc::new(Files { paths }),
             preview: None,
-            source: 0,
+            owner: self.id,
+            external: true,
             pointer: [0.; 2],
             ends: Vec::new(),
             outside: Vec::new(),
@@ -673,12 +678,7 @@ impl Window {
     }
     /// External files have no source window. Closing their destination ends that drag too.
     pub(crate) fn drop_source(&self) {
-        let owns_drag = DRAG.with_borrow(|drag| {
-            drag.as_ref().is_some_and(|d| {
-                d.source == self.id
-                    || (d.source == 0 && self.drag_above.as_ref().is_some_and(|a| a.id == d.id))
-            })
-        });
+        let owns_drag = DRAG.with_borrow(|drag| drag.as_ref().is_some_and(|d| d.owner == self.id));
         if owns_drag {
             finish(Ending::Dropped);
         }
