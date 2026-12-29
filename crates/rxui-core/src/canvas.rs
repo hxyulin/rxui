@@ -533,6 +533,7 @@ impl<'a> Canvas<'a> {
             clip: None,
             drawing: Drawing {
                 shapes: Vec::with_capacity(last.shapes.len()),
+                points: Vec::with_capacity(last.points.len()),
                 ..Drawing::default()
             },
         }
@@ -1097,7 +1098,7 @@ const EASY: f32 = 8.;
 fn write_stroke_grid(path: &Instance, points: &[Point], out: &mut Vec<Instance>) {
     let mut grid = [0u32; 64];
     let reach = path.border * 0.5 + 0.501;
-    let cell = |v: f32, factor: f32| ((v * factor) as usize).min(7);
+    let cell = |v: f32, factor: f32| ((v * factor) as u32).min(7);
     let [_, closed, sx, sy] = path.shape;
     let group = if points.len() <= 128 { 4 } else { 8 };
     let mut a = if closed > 0. {
@@ -1105,17 +1106,24 @@ fn write_stroke_grid(path: &Instance, points: &[Point], out: &mut Vec<Instance>)
     } else {
         points[0]
     };
-    for (i, &b) in points.iter().enumerate() {
-        let x0 = cell(a[0].min(b[0]) - reach, sx);
-        let x1 = cell(a[0].max(b[0]) + reach, sx);
-        let y0 = cell(a[1].min(b[1]) - reach, sy);
-        let y1 = cell(a[1].max(b[1]) + reach, sy);
-        for y in y0..=y1 {
-            for mask in &mut grid[8 * y + x0..=8 * y + x1] {
-                *mask |= 1 << (i / group);
-            }
+    // One bit per cell. Union the segments of a group before visiting
+    // their cells, so shared endpoints only update each group bit once.
+    for (i, endpoints) in points.chunks(group).enumerate() {
+        let mut cells = 0u64;
+        for &b in endpoints {
+            let x0 = cell(a[0].min(b[0]) - reach, sx);
+            let x1 = cell(a[0].max(b[0]) + reach, sx);
+            let y0 = cell(a[1].min(b[1]) - reach, sy);
+            let y1 = cell(a[1].max(b[1]) + reach, sy);
+            let columns = (0xffu64 << x0) & (0xff >> (7 - x1));
+            let rows = (u64::MAX << (8 * y0)) & (u64::MAX >> (8 * (7 - y1)));
+            cells |= rows & (columns * 0x0101_0101_0101_0101);
+            a = b;
         }
-        a = b;
+        while cells != 0 {
+            grid[cells.trailing_zeros() as usize] |= 1 << i;
+            cells &= cells - 1;
+        }
     }
     // WebGL may canonicalize NaNs. Store two exact 16-bit numbers per cell.
     for row in grid.chunks(5) {
@@ -1125,6 +1133,45 @@ fn write_stroke_grid(path: &Instance, points: &[Point], out: &mut Vec<Instance>)
             pair[1] = (mask >> 16) as f32;
         }
         out.push(Instance::data(&data));
+    }
+}
+
+#[test]
+fn stroke_grid_matches_individual_segment_bounds() {
+    for count in [32, 127, 128, 129, 255, 256] {
+        let points: Vec<_> = (0..count)
+            .map(|i| [(i * 31 % 101) as f32, (i * i % 71) as f32])
+            .collect();
+        for closed in [false, true] {
+            let path = Instance {
+                rect: [0., 0., 100., 70.],
+                shape: [count as f32, u8::from(closed) as f32, 8. / 100., 8. / 70.],
+                border: 1.25,
+                ..Instance::default()
+            };
+            let mut out = Vec::new();
+            write_stroke_grid(&path, &points, &mut out);
+            assert_eq!(out.len(), 13);
+            let mut expected = [0u32; 64];
+            let mut a = if closed { points[count - 1] } else { points[0] };
+            for (i, &b) in points.iter().enumerate() {
+                let span = |axis: usize| {
+                    let cell = |n: f32| ((n * path.shape[axis + 2]) as usize).min(7);
+                    let reach = path.border * 0.5 + 0.501;
+                    cell(a[axis].min(b[axis]) - reach)..=cell(a[axis].max(b[axis]) + reach)
+                };
+                for y in span(1) {
+                    for x in span(0) {
+                        expected[8 * y + x] |= 1 << (i / if count <= 128 { 4 } else { 8 });
+                    }
+                }
+                a = b;
+            }
+            for (i, expected) in expected.into_iter().enumerate() {
+                let pair = &out[i / 5].numbers()[i % 5 * 2..];
+                assert_eq!(pair[0] as u32 | ((pair[1] as u32) << 16), expected);
+            }
+        }
     }
 }
 
