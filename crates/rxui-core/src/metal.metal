@@ -436,10 +436,16 @@ float4 canvas_color(Fragment in, const device float *numbers) {
             if (i >= count) break;
             uint prev = i ? i - 1 : (in.radii.y > 0.0 ? count - 1 : 0);
             float2 a = float2(number(numbers, index, prev * 2), number(numbers, index, prev * 2 + 1));
-            for (uint j = i; j < min(i + group, count); ++j) {
-                float2 b = float2(number(numbers, index, j * 2), number(numbers, index, j * 2 + 1));
-                nearest = min(nearest, squared_distance(in.local, a, b));
-                a = b;
+            // Issue the four independent point loads together. Repeating the
+            // last endpoint of a short group leaves minimum distance unchanged.
+            for (uint j = i; j < i + group; j += 4) {
+                #pragma unroll
+                for (uint lane = 0; lane < 4; ++lane) {
+                    uint n = min(j + lane, count - 1) * 2;
+                    float2 b = float2(number(numbers, index, n), number(numbers, index, n + 1));
+                    nearest = min(nearest, squared_distance(in.local, a, b));
+                    a = b;
+                }
             }
         }
         return premultiplied(in.border_color, line_coverage(sqrt(nearest) * pixels, in.border * pixels));
