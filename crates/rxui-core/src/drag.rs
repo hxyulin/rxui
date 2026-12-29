@@ -84,6 +84,15 @@ impl fmt::Debug for Dragged {
     }
 }
 impl Dragged {
+    fn state(payload: Rc<dyn Any>, position: [f32; 2], asks: bool) -> EventState {
+        EventState::new(Data::Dragged(Self {
+            payload,
+            pointer: Cell::new(PointerEvent::new(position, None)),
+            modifiers: held_modifiers(),
+            asks,
+            is_taken: Cell::new(false),
+        }))
+    }
     fn event<T: 'static>(&self) -> Option<DragEvent<T>> {
         let payload = self.payload.clone().downcast().ok()?;
         self.is_taken.set(true);
@@ -474,39 +483,13 @@ impl Window {
         };
         above.position = position;
         let old = above.target;
-        let event = |asks, position: [f32; 2]| {
-            EventState::new(Data::Dragged(Dragged {
-                payload: payload.clone(),
-                pointer: Cell::new(PointerEvent::new(position, None)),
-                modifiers: held_modifiers(),
-                asks,
-                is_taken: Cell::new(false),
-            }))
-        };
-        let takes = |e: &Named| {
-            let question = event(true, [0.; 2]);
-            [On::DragOver, On::Drop].into_iter().any(|on| {
-                self.call(*e, on, false, &question);
-                question.dragged().is_taken.get()
-            })
-        };
-        let new = match position {
-            Some(at) => {
-                let hit = self.tree.hit(at);
-                let path = hit.map_or_else(Vec::new, |e| self.tree.path(e));
-                self.enabled(&path).iter().find(|e| takes(e)).copied()
-            }
-            None => {
-                let mut all = self.tree.listening(On::Drop).into_iter();
-                all.find(|e| !self.tree.is_disabled(e.0) && takes(e))
-            }
-        };
+        let new = self.find_drop(position, &payload);
         if let Some(old) = old.filter(|old| Some(*old) != new) {
             self.dispatch_to(old, On::DragLeave, &EventState::new(Data::None));
         }
         let mut is_refused = false;
         if let Some(new) = new {
-            let over = event(false, position.unwrap_or_default());
+            let over = Dragged::state(payload, position.unwrap_or_default(), false);
             self.dispatch_to(new, On::DragOver, &over);
             is_refused = over.prevented.get();
         }
@@ -517,6 +500,31 @@ impl Window {
         self.run_requests();
         self.show_preview(position);
         self.scroll_near(position);
+    }
+    /// Type checks do not deliver a second drag-over event on release.
+    fn find_drop(&self, position: Option<[f32; 2]>, payload: &Rc<dyn Any>) -> Option<Named> {
+        let dialog = self.front_dialog();
+        let takes = |e: &Named| {
+            if dialog.is_some_and(|root| !self.tree.is_inside(e.0, root)) {
+                return false;
+            }
+            let question = Dragged::state(payload.clone(), [0.; 2], true);
+            [On::DragOver, On::Drop].into_iter().any(|on| {
+                self.call(*e, on, false, &question);
+                question.dragged().is_taken.get()
+            })
+        };
+        match position {
+            Some(at) => {
+                let hit = self.tree.hit(at);
+                let path = hit.map_or_else(Vec::new, |e| self.tree.path(e));
+                self.enabled(&path).iter().find(|e| takes(e)).copied()
+            }
+            None => {
+                let mut all = self.tree.listening(On::Drop).into_iter();
+                all.find(|e| !self.tree.is_disabled(e.0) && takes(e))
+            }
+        }
     }
     fn show_preview(&mut self, position: Option<[f32; 2]>) {
         let fill = DRAG.with_borrow(|drag| drag.as_ref().and_then(|d| d.preview.clone()));
@@ -569,14 +577,12 @@ impl Window {
         let target = self.drop_target();
         self.leave_drag();
         let mut was_dropped = false;
-        if let (Some(payload), Some((target, position))) = (payload, target) {
-            let event = EventState::new(Data::Dragged(Dragged {
-                payload,
-                pointer: Cell::new(PointerEvent::new(position.unwrap_or_default(), None)),
-                modifiers: held_modifiers(),
-                asks: false,
-                is_taken: Cell::new(false),
-            }));
+        // Layout, disabled state or the front dialog can change after hover.
+        // Never redirect a drop to a target that did not accept the hover.
+        if let (Some(payload), Some((target, position))) = (payload, target)
+            && self.find_drop(position, &payload) == Some(target)
+        {
+            let event = Dragged::state(payload, position.unwrap_or_default(), false);
             self.dispatch_to(target, On::Drop, &event);
             was_dropped = event.dragged().is_taken.get();
         }

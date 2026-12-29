@@ -372,6 +372,55 @@ fn a_dialog_covers_the_targets_behind_it() {
 }
 
 #[test]
+fn file_drops_require_an_eligible_target_at_release() {
+    #[derive(Default)]
+    struct Form {
+        disabled: Value<bool>,
+        dialog: Value<Option<()>>,
+        moved: Value<bool>,
+        drops: Value<usize>,
+    }
+    impl View for Form {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().show(|ui| {
+                ui.when(|this| this.moved.get(), |_, ui| {
+                    ui.block().height(50.);
+                });
+                ui.block()
+                    .key("target")
+                    .width(100.)
+                    .height(20.)
+                    .bind_disabled(|this| this.disabled.get())
+                    .on_drop(|this, _: &DragEvent<Files>, _| this.drops.update(|n| *n += 1));
+                ui.dialog(&self.dialog, |_, _, ui| {
+                    ui.label("Modal");
+                });
+            });
+        }
+    }
+    let mut t = TestUi::new(Form::default(), [300.; 2]);
+    let at = t.find(key("target")).center();
+    let offer = |t: &mut TestUi<Form>| {
+        t.window().files_over(vec!["/file".into()], Some(at));
+        assert!(t.window().drop_target().is_some());
+    };
+    offer(&mut t);
+    t.update(|p, _| p.disabled.set(true));
+    assert!(!t.window().drop_drag());
+    t.update(|p, _| p.disabled.set(false));
+    offer(&mut t);
+    t.update(|p, _| p.moved.set(true));
+    assert!(!t.window().drop_drag());
+    t.update(|p, _| p.moved.set(false));
+    offer(&mut t);
+    t.update(|p, _| p.dialog.set(Some(())));
+    assert!(!t.window().drop_drag());
+    t.window().files_over(vec!["/file".into()], None);
+    assert!(!t.window().drop_drag());
+    assert_eq!(t.read(|p| p.drops.get()), 0);
+}
+
+#[test]
 fn closing_the_file_target_releases_only_its_own_offer() {
     let mut first = page();
     let mut second = page();
