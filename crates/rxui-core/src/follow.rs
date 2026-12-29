@@ -117,7 +117,8 @@ thread_local! {
     /// Increases when something changes that was read, but not followed.
     #[cfg(debug_assertions)]
     static LOOSE: Cell<u32> = const { Cell::new(0) };
-    static SWEEPS: RefCell<Vec<Rc<dyn Followed>>> = const { RefCell::new(Vec::new()) };
+    // A window may never draw another frame. Do not retain sources for cleanup.
+    static SWEEPS: RefCell<Vec<Weak<dyn Followed>>> = const { RefCell::new(Vec::new()) };
     static DERIVES: RefCell<Vec<DeriveEntry>> = const { RefCell::new(Vec::new()) };
     static FREE_DERIVES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     static DERIVING: Cell<bool> = const { Cell::new(false) };
@@ -611,7 +612,7 @@ fn make_room(queue: &mut Vec<Follower>) {
 /// Asks the next frame to drop followers that are gone.
 #[cold]
 pub(crate) fn request_sweep(value: Rc<dyn Followed>) {
-    SWEEPS.with_borrow_mut(|s| s.push(value));
+    SWEEPS.with_borrow_mut(|s| s.push(Rc::downgrade(&value)));
 }
 /// Drops followers that are gone, where a value asked for it.
 pub(crate) fn sweep(is_mine: impl Fn(u16) -> bool, live: impl Fn(Follower) -> bool) {
@@ -619,7 +620,7 @@ pub(crate) fn sweep(is_mine: impl Fn(u16) -> bool, live: impl Fn(Follower) -> bo
         return;
     }
     let sweeps = SWEEPS.take();
-    for value in &sweeps {
+    for value in sweeps.iter().filter_map(Weak::upgrade) {
         value.follow().retain(|f| {
             if is_mine(f.window) {
                 live(f)

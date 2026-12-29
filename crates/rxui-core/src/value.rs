@@ -748,6 +748,25 @@ mod tests {
         run_derives();
     }
     #[test]
+    fn a_pending_sweep_does_not_keep_a_derived_value_alive() {
+        let source = Value::new(1);
+        let guard = Rc::new(());
+        let derived = source.derive({
+            let guard = guard.clone();
+            move |&n| {
+                let _ = &guard;
+                n + 1
+            }
+        });
+        // Nine readers schedule a sweep, even if no window is running.
+        let readers: Vec<_> = (0..9).map(|_| derived.derive(|&n| n * 2)).collect();
+        assert_eq!(readers[0].get(), 4);
+        drop(readers);
+        drop(derived);
+        assert_eq!(Rc::strong_count(&guard), 1);
+        follow::sweep(|_| false, |_| unreachable!());
+    }
+    #[test]
     fn a_writer_keeps_the_newest_value_and_wakes_once() {
         use std::sync::atomic::AtomicUsize;
         let value = Value::new(0);
