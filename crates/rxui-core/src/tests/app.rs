@@ -104,7 +104,7 @@ fn a_window_reply_reports_refusal_and_acceptance_after_the_listener() {
             window.close();
         })
     });
-    assert_eq!(take(&log), "first opened");
+    assert_eq!(take(&log), "first opened, second ended");
     assert!(!opened.is_open());
     assert_eq!(t.windows().len(), 1);
 }
