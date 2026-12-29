@@ -2481,7 +2481,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rxui"
-version = "0.3.0-dev"
+version = "0.3.0-rc.1"
 dependencies = [
  "bytemuck",
  "log",
@@ -2505,7 +2505,7 @@ dependencies = [
 
 [[package]]
 name = "rxui-cli"
-version = "0.3.0-dev"
+version = "0.3.0-rc.1"
 dependencies = [
  "gimli",
  "object",
@@ -2518,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "rxui-core"
-version = "0.3.0-dev"
+version = "0.3.0-rc.1"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -2591,7 +2591,7 @@ dependencies = [
 
 [[package]]
 name = "rxui-text"
-version = "0.3.0-dev"
+version = "0.3.0-rc.1"
 dependencies = [
  "cosmic-text",
  "fontdb",

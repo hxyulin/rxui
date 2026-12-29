@@ -4,7 +4,10 @@ RXUI follows [Semantic Versioning](https://semver.org). Below 1.0, a minor
 version may contain breaking changes. The independently versioned
 [draglet](crates/draglet/README.md) crate keeps its own version.
 
-## [0.3.0] - Unreleased
+## [0.3.0-rc.1] - Unreleased
+
+The first release candidate targets macOS, Linux and the web. Windows support is experimental.
+Wayland file drops require the independently versioned `draglet` 0.2.1.
 
 Version 0.3 has another way to describe a view, so an application has to change its views.
 [From 0.2 to 0.3](docs/migrating-to-0.3.md) describes how.
@@ -427,6 +430,6 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 Initial release.
 
-[0.3.0]: https://github.com/hxyulin/rxui/compare/v0.2.0...HEAD
+[0.3.0-rc.1]: https://github.com/hxyulin/rxui/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/hxyulin/rxui/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hxyulin/rxui/releases/tag/v0.1.0
