@@ -887,3 +887,39 @@ fn tessellation_smooths_only_the_boundary_of_a_translucent_fill() {
         }
     }
 }
+
+#[test]
+fn a_dense_stroke_can_keep_all_vertices() {
+    struct Dense(Value<bool>);
+    impl View for Dense {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|s, c| {
+                let points: Vec<_> = (0..400)
+                    .map(|i| [i as f32, 25. + (i % 2) as f32 * 0.08])
+                    .collect();
+                let stroke = Stroke::new(3., RED);
+                c.polyline(
+                    &points,
+                    if s.0.get() {
+                        stroke.preserve_points()
+                    } else {
+                        stroke
+                    },
+                );
+            })
+            .fill();
+        }
+    }
+    let value = Value::default();
+    let mut t = Test::new(Dense(value.clone()));
+    value.set(true);
+    assert!(t.frame().instances > 400);
+    value.set(false);
+    t.frame();
+    assert!(
+        t.screen
+            .buffer
+            .iter()
+            .any(|i| i.space_kind >> 24 == Shape::Path as u32 && i.shape[0] == 2.)
+    );
+}

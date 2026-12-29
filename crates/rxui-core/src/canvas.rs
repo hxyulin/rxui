@@ -115,6 +115,7 @@ pub struct Stroke {
     color: Color,
     flat: bool,
     join: StrokeJoin,
+    preserve_points: bool,
 }
 impl Stroke {
     /// A line with round ends. One that is thinner than a pixel gets paler.
@@ -124,12 +125,23 @@ impl Stroke {
             color,
             flat: false,
             join: StrokeJoin::Round,
+            preserve_points: false,
         }
     }
     /// Sets the join of a polyline, polygon or stroked path. The default is round.
     #[must_use]
     pub const fn join(self, join: StrokeJoin) -> Self {
         Self { join, ..self }
+    }
+    /// Keeps every supplied vertex when drawing and picking a dense stroke.
+    /// By default, long round strokes can skip detail within 0.15 display
+    /// pixels when the remaining points fit the analytic renderer.
+    #[must_use]
+    pub const fn preserve_points(self) -> Self {
+        Self {
+            preserve_points: true,
+            ..self
+        }
     }
     /// Ends a line, arc or open contour at its endpoints. Series always have round ends.
     pub const fn flat(self) -> Self {
@@ -765,7 +777,8 @@ impl<'a> Canvas<'a> {
     }
     /// Draws a line through points. Use [`Stroke::join`] to change how the segments meet.
     ///
-    /// Longer contours use triangles. Prefer [`Series`] for frequently changing samples.
+    /// Long contours use triangles unless subpixel reduction brings them within
+    /// [`Self::MAX_POINTS`]. See [`Stroke::preserve_points`]. Prefer [`Series`] for live samples.
     pub fn polyline(&mut self, points: &[Point], stroke: Stroke) {
         if points.len() > 1 && stroke.is_shown() {
             self.path(points, Color::NONE, stroke, false);
@@ -787,6 +800,7 @@ impl<'a> Canvas<'a> {
     fn path(&mut self, points: &[Point], color: Color, stroke: Stroke, closed: bool) {
         let reduced = if points.len() > Self::MAX_POINTS
             && stroke.is_shown()
+            && !stroke.preserve_points
             && stroke.join == StrokeJoin::Round
             && !stroke.flat
         {
