@@ -14,6 +14,65 @@ use crate::{
 use accesskit::{Action, ActionData, ActionRequest, ScrollUnit};
 use std::ops::Range;
 
+/// An action a screen reader can request in [`TestUi::semantic_action`](crate::TestUi::semantic_action).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum SemanticAction {
+    /// Move keyboard focus to the control.
+    Focus,
+    /// Press a button or another actionable element.
+    Activate,
+    /// Open a collapsed element.
+    Expand,
+    /// Close an expanded element.
+    Collapse,
+    /// Increase the numeric value by one step.
+    Increment,
+    /// Decrease the numeric value by one step.
+    Decrement,
+    /// Propose new text for an editable field.
+    SetValue(String),
+    /// Propose a number for a slider, splitter or other numeric control.
+    SetNumericValue(f64),
+    /// Set the horizontal and vertical scroll offsets in logical pixels.
+    Scroll([f64; 2]),
+}
+impl SemanticAction {
+    pub(crate) fn dispatch(self, window: &mut Window, element: u32) -> bool {
+        let (action, data) = match self {
+            Self::Focus => (Action::Focus, None),
+            Self::Activate => (Action::Click, None),
+            Self::Expand => (Action::Expand, None),
+            Self::Collapse => (Action::Collapse, None),
+            Self::Increment => (Action::Increment, None),
+            Self::Decrement => (Action::Decrement, None),
+            Self::SetValue(text) => (Action::SetValue, Some(ActionData::Value(text.into()))),
+            Self::SetNumericValue(n) if n.is_finite() => {
+                (Action::SetValue, Some(ActionData::NumericValue(n)))
+            }
+            Self::Scroll([x, y]) if x.is_finite() && y.is_finite() => (
+                Action::SetScrollOffset,
+                Some(ActionData::SetScrollOffset(accesskit::Point { x, y })),
+            ),
+            _ => return false,
+        };
+        let target_node = window.element_id(element);
+        let node = window
+            .access
+            .as_ref()
+            .and_then(|tree| tree.node(target_node));
+        if !node.is_some_and(|node| node.supports_action(action)) {
+            return false;
+        }
+        window.accessibility_action(&ActionRequest {
+            action,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node,
+            data,
+        })
+    }
+}
+
 impl Window {
     /// Does what assistive technology asks for. Call [`Self::frame`] afterwards. Returns whether
     /// the element still exists and can do it.

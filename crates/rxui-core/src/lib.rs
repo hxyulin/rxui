@@ -136,6 +136,8 @@ mod window;
 mod windows;
 mod words;
 
+#[cfg(feature = "accessibility")]
+pub use access::SemanticAction;
 pub use access::{AccessibilityItem, AccessibilityItems, Checked, Live, Role};
 pub use animation::{Animate, Pose, Spring};
 pub use app::{Rendering, RenderingError, WindowOptions};

@@ -14,6 +14,8 @@
 #[cfg(feature = "accessibility")]
 mod action;
 #[cfg(feature = "accessibility")]
+pub use action::SemanticAction;
+#[cfg(feature = "accessibility")]
 mod describe;
 pub(crate) mod meaning;
 pub(crate) use meaning::Facts;

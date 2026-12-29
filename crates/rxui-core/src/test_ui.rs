@@ -1260,6 +1260,30 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.shown().focused().map(|e| self.describe(e))
     }
 
+    /// Requests the action through the window's accessibility tree and settles the result.
+    /// Returns false if the control does not advertise or accept the action. This starts
+    /// accessibility on the current window if needed and consumes pending tree updates.
+    ///
+    /// # Panics
+    /// As [`Self::find`] if the target is missing or ambiguous.
+    #[cfg(feature = "accessibility")]
+    #[track_caller]
+    pub fn semantic_action(
+        &mut self,
+        what: impl Into<Find>,
+        action: crate::SemanticAction,
+    ) -> bool {
+        if !self.window().has_accessibility() {
+            self.window().start_accessibility("test");
+        }
+        self.settle();
+        self.window().accessibility_update();
+        let element = self.one(&what.into());
+        let handled = action.dispatch(self.window(), element);
+        self.settle();
+        handled
+    }
+
     /// Clicks in the middle of the visible part of an element. It is never the second click of a
     /// double click.
     ///

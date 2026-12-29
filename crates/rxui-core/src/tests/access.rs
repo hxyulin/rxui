@@ -1772,3 +1772,31 @@ fn a_character_that_is_too_long_for_the_protocol_leaves_only_the_value() {
     assert!(t.reader().named("Name").supports_text_ranges());
     t.compare_access("a text with usual characters");
 }
+
+#[test]
+fn test_ui_uses_advertised_actions_and_refreshes_the_target() {
+    use crate::SemanticAction;
+    struct Form(Value<String>, Value<bool>);
+    impl View for Form {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().show(|ui| {
+                ui.text_input(&self.0).accessibility_label("Name");
+                ui.button("Save")
+                    .disabled(&self.1)
+                    .on_click(|form, _| form.1.set(true));
+                ui.label("Static");
+            });
+        }
+    }
+    let mut t = TestUi::new(Form(Value::default(), Value::default()), [320., 240.]);
+    assert!(!t.semantic_action("Static", SemanticAction::Activate));
+    assert!(t.semantic_action((Role::TextInput, "Name"), SemanticAction::Focus));
+    assert!(t.find(Role::TextInput).has_focus);
+    assert!(t.semantic_action(Role::TextInput, SemanticAction::SetValue("Ada".into())));
+    assert_eq!(t.read(|form| form.0.get()), "Ada");
+    assert!(t.semantic_action("Save", SemanticAction::Activate));
+    assert!(t.find("Save").is_disabled);
+    assert!(!t.semantic_action("Save", SemanticAction::Activate));
+    t.update(|form, _| form.1.set(false));
+    assert!(t.semantic_action("Save", SemanticAction::Activate));
+}

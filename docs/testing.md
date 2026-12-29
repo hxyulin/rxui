@@ -53,6 +53,12 @@ assert_eq!(t.warnings(), []);
 
 A click goes to the middle of the element. It fails if something else is above it.
 
+With the `accessibility` feature, `t.semantic_action((Role::Button, "Send"), SemanticAction::Activate)`
+uses the same action dispatcher as a screen reader. It returns false for unsupported actions.
+Use `SemanticAction::SetValue("Ada".into())` for a text field or `SemanticAction::Increment` for a slider.
+The helper refreshes the current window's accessibility tree before each request. Tests that track
+their own tree updates should use `Window::accessibility_action` directly.
+
 ## What a test can do
 
 | Call | Meaning |
