@@ -40,6 +40,21 @@ impl MeshVertex {
     }
 }
 
+/// One corner of a textured mesh, in canvas and normalized image coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextureVertex {
+    /// Position before the canvas transform.
+    pub position: [f32; 2],
+    /// Upper left is [0, 0], lower right is [1, 1].
+    pub uv: [f32; 2],
+}
+impl TextureVertex {
+    /// Makes a textured vertex.
+    pub const fn new(position: [f32; 2], uv: [f32; 2]) -> Self {
+        Self { position, uv }
+    }
+}
+
 /// Oriented double area. Use double precision for consistent shared edges.
 pub(crate) fn edge(a: Point, b: Point, p: Point) -> f64 {
     let [ax, ay] = a.map(f64::from);
@@ -558,6 +573,32 @@ impl<'a> Canvas<'a> {
             .shapes
             .extend(triangles(self.transform, vertices, indices).map(Shape::Instance));
     }
+    /// Maps an image onto indexed triangles, using bilinear filtering. UVs are
+    /// clamped to the image at each vertex and stored at 16 bits per axis.
+    /// Each triangle uses a separate image draw. Intended for small warped images.
+    pub fn textured_mesh(&mut self, image: &Image, vertices: &[TextureVertex], indices: &[u32]) {
+        let packed: Vec<_> = vertices
+            .iter()
+            .map(|v| {
+                let position = if is_finite(&v.uv) {
+                    v.position
+                } else {
+                    [f32::NAN; 2]
+                };
+                let [u, v] = v.uv.map(|x| (x.clamp(0., 1.) * 65535.).round() as u32);
+                MeshVertex::new(position, Color(u | v << 16))
+            })
+            .collect();
+        for mut instance in triangles(self.transform, &packed, indices) {
+            self.drawing.has_images = true;
+            instance.space_kind = Instance::pack(0, Kind::TexturedTriangle);
+            self.drawing.shapes.push(Shape::Image {
+                instance,
+                image: image.clone(),
+                slot: 0,
+            });
+        }
+    }
     /// Fills a rounded rectangle with a linear or radial gradient in linear light.
     /// As with an image, a rotation moves the center but the sides stay axis aligned.
     pub fn fill_gradient(&mut self, rect: [f32; 4], radius: f32, gradient: crate::Gradient) {
@@ -1007,7 +1048,7 @@ impl Drawing {
         let p = [at[0] - x, at[1] - y];
         let reach = instance.border.abs().max(EASY) / 2.;
         match instance.space_kind >> 24 {
-            kind if kind == Kind::Triangle as u32 => {
+            kind if kind == Kind::Triangle as u32 || kind == Kind::TexturedTriangle as u32 => {
                 let [a, b, c] = instance.triangle_positions();
                 edge(a, b, at) >= 0. && edge(b, c, at) >= 0. && edge(c, a, at) >= 0.
             }

@@ -368,3 +368,57 @@ fn radial_gradients_match() {
         assert!(pixel(&p, shown.size[0], [162., 116.].map(|v| (v * scale) as u32))[0] > 250);
     }
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn textured_mesh_matches_after_replacing_the_image() {
+    use rxui::{Image, TextureVertex, Value};
+    struct Patch(Value<Image>);
+    impl View for Patch {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|s, c| {
+                let vertices = [
+                    TextureVertex::new([0., 0.], [0., 0.]),
+                    TextureVertex::new([160., 0.], [1., 0.]),
+                    TextureVertex::new([200., 160.], [1., 1.]),
+                    TextureVertex::new([0., 160.], [0., 1.]),
+                ];
+                c.transformed(Transform::offset([20., 20.]), |c| {
+                    c.clipped([8., 0., 200., 160.], |c| {
+                        c.textured_mesh(&s.0.get(), &vertices, &[0, 1, 2, 0, 3, 2, 0, 3, 9])
+                    })
+                });
+            })
+            .fill();
+        }
+    }
+    let image = || {
+        Image::from_rgba(
+            [2, 2],
+            vec![
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 127,
+            ],
+        )
+        .unwrap()
+    };
+    for scale in [1., 1.25, 2.] {
+        let view = Entity::new(Patch(Value::new(image())));
+        let mut shown = Shown::new(&view, scale);
+        shown.draw();
+        let p = shown.compare("textured");
+        let at =
+            |p: &[u8], x: f32, y: f32| pixel(p, shown.size[0], [x, y].map(|v| (v * scale) as u32));
+        assert_eq!(at(&p, 40., 40.), [255, 0, 0, 255]);
+        assert_eq!(at(&p, 40., 160.), [0, 0, 255, 255]);
+        assert_ne!(at(&p, 24., 40.), [255, 0, 0, 255]);
+        view.read(|s| {
+            s.0.set(Image::from_rgba([1, 1], vec![0, 255, 0, 255]).unwrap())
+        });
+        shown.draw();
+        let p = shown.compare("replaced");
+        assert_eq!(
+            pixel(&p, shown.size[0], [40., 40.].map(|v| (v * scale) as u32)),
+            [0, 255, 0, 255]
+        );
+    }
+}

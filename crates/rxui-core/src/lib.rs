@@ -132,7 +132,9 @@ pub use access::{AccessibilityItem, AccessibilityItems, Checked, Live, Role};
 pub use animation::{Animate, Pose, Spring};
 pub use app::{Rendering, RenderingError, WindowOptions};
 pub use binding::Binding;
-pub use canvas::{Canvas, CanvasPath, MeshVertex, Plot, Stroke, StrokeJoin, TextStyle, Transform};
+pub use canvas::{
+    Canvas, CanvasPath, MeshVertex, Plot, Stroke, StrokeJoin, TextStyle, TextureVertex, Transform,
+};
 pub use close::CloseRequest;
 pub use commands::Command;
 pub use drag::{DragEvent, Files};

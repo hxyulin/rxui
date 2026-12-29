@@ -79,7 +79,11 @@ impl Cut {
             slot,
             what: CutBy::Image {
                 image: image.clone(),
-                texels: (width * shares[0] / w).max(height * shares[1] / h),
+                texels: if instance.space_kind >> 24 == Shape::TexturedTriangle as u32 {
+                    1.
+                } else {
+                    (width * shares[0] / w).max(height * shares[1] / h)
+                },
                 space: instance.space_kind & 0xff_ffff,
             },
         }

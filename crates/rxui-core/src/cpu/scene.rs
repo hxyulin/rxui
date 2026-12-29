@@ -341,7 +341,7 @@ impl CpuScene {
         let kind = kind(instance);
         let (area, is_exact) = match kind {
             Kind::Empty => return (Area::NONE, true),
-            Kind::Triangle => {
+            Kind::Triangle | Kind::TexturedTriangle => {
                 let [a, b, c] = instance.triangle_positions().map(|p| place.at(p));
                 let low = |i: usize| a[i].min(b[i]).min(c[i]).floor();
                 let high = |i: usize| a[i].max(b[i]).max(c[i]).ceil();

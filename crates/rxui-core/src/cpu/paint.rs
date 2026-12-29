@@ -293,6 +293,21 @@ impl Painter {
         let fill = ink(instance.color);
         match kind(instance) {
             Kind::Empty => {}
+            Kind::TexturedTriangle => {
+                if let Some(shown) = scene.image(index) {
+                    let points = instance.triangle_positions().map(|p| place.at(p));
+                    let texture = shown.image.level(shown.levels.start);
+                    textured_triangle(
+                        light,
+                        points,
+                        instance.triangle_uvs(),
+                        texture,
+                        place.opacity,
+                        area,
+                        canvas,
+                    );
+                }
+            }
             Kind::Triangle => {
                 let points = instance.triangle_positions().map(|p| place.at(p));
                 let [_, second, third] = instance.triangle_colors();
@@ -835,6 +850,62 @@ fn triangle_span(edges: &[([f32; 2], [f32; 2]); 3], y: i32) -> [i32; 2] {
         }
     }
     span
+}
+
+fn textured_triangle(
+    light: &Light,
+    [a, b, c]: [[f32; 2]; 3],
+    uv: [[f32; 2]; 3],
+    ([w, h], pixels): ([u32; 2], &[u8]),
+    opacity: f32,
+    Area([left, top, right, bottom]): Area,
+    canvas: &mut Canvas<'_>,
+) {
+    use crate::canvas::edge;
+    let size = edge(a, b, c);
+    if size <= 0. || !size.is_finite() {
+        return;
+    }
+    let edges = [(b, c), (c, a), (a, b)];
+    let format = canvas.format;
+    let sample = |x: u32, y: u32| {
+        let at = (y as usize * w as usize + x as usize) * 4;
+        let color = |i: usize| f32::from(light.decode[pixels[at + i] as usize]);
+        [
+            color(0),
+            color(1),
+            color(2),
+            f32::from(pixels[at + 3]) * 257.,
+        ]
+    };
+    let mix = |a: [f32; 4], b: [f32; 4], t: f32| -> [f32; 4] {
+        std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+    };
+    for y in top..bottom {
+        let [start, end] = triangle_span(&edges, y);
+        let (l, r) = (left.max(start), right.min(end));
+        if l >= r {
+            continue;
+        }
+        for (x, pixel) in (l..r).zip(canvas.row(y, l, r)) {
+            let p = [x as f32 + 0.5, y as f32 + 0.5];
+            let weights = edges.map(|(u, v)| (edge(u, v, p) / size) as f32);
+            let coord = |i: usize, n: u32| {
+                let at = weights[0] * uv[0][i] + weights[1] * uv[1][i] + weights[2] * uv[2][i];
+                let f = (at * n as f32 - 0.5).clamp(0., (n - 1) as f32);
+                (
+                    f as u32,
+                    (f as u32 + 1).min(n - 1),
+                    (f.fract() * 256.).round() / 256.,
+                )
+            };
+            let (x0, x1, dx) = coord(0, w);
+            let (y0, y1, dy) = coord(1, h);
+            let row = |y| mix(sample(x0, y), sample(x1, y), dx);
+            let rgba = mix(row(y0), row(y1), dy).map(|v| (v * opacity + 0.5).min(65535.) as u32);
+            *pixel = light.add(*pixel, &format.ordered(rgba));
+        }
+    }
 }
 
 fn triangle(

@@ -30,6 +30,7 @@ const SERIES = 8u;
 const GRADIENT = 9u;
 const IMAGE = 10u;
 const TRIANGLE = 11u;
+const TEXTURED = 12u;
 // Numbers of an instance, and those that belong to the shape before it.
 const WORDS = 12u;
 const DATA = 11u;
@@ -104,20 +105,25 @@ fn instance_corner(vertex_index: u32, index: u32, rect: vec4f, shape: vec4f, pai
     var out: Fragment;
     let kind = space_kind >> 24u;
     let space_index = space_kind & 0xffffffu;
-    if kind == 0u || kind > TRIANGLE || space_index >= frame.spaces { return out; }
+    if kind == 0u || kind > TEXTURED || space_index >= frame.spaces { return out; }
     let space = space_at(space_index);
     let corner = vec2f(f32(vertex_index & 1u), f32(vertex_index >> 1u));
     let pixels = space.scale * frame.scale;
     var low = (space.offset + rect.xy * space.scale) * frame.scale;
     out.kind = kind;
-    if kind == TRIANGLE {
+    if kind == TRIANGLE || kind == TEXTURED {
         // A, B, C, C gives the four-vertex strip a degenerate second triangle.
         // Clamp in the fragment stage, since moving a corner would distort the mesh.
         let third = u32(shape.z) | (u32(shape.w) << 16u);
         let paint = select(select(paints.x, paints.y, vertex_index == 1u), third, vertex_index >= 2u);
         let p = select(select(rect.xy, rect.zw, vertex_index == 1u), shape.xy, vertex_index >= 2u);
         out.position = clip_position((space.offset + p * space.scale) * frame.scale);
-        out.border_color = premultiplied(paint_color(paint), space.opacity);
+        if kind == TEXTURED {
+            out.local = vec2f(f32(paint & 65535u), f32(paint >> 16u)) / 65535.0;
+            out.color.a = space.opacity;
+        } else {
+            out.border_color = premultiplied(paint_color(paint), space.opacity);
+        }
         out.radii = vec4f(floor(space.clip.xy * frame.scale + 1.0 / 256.0),
                           ceil(space.clip.zw * frame.scale - 1.0 / 256.0));
         return out;
@@ -369,9 +375,13 @@ fn image_color(in: Fragment) -> vec4f {
     return instance_color(in);
 }
 fn instance_color(in: Fragment) -> vec4f {
-    if in.kind == TRIANGLE {
+    if in.kind == TRIANGLE || in.kind == TEXTURED {
         let p = in.position.xy;
-        return select(vec4f(0.0), in.border_color, all(p >= in.radii.xy) && all(p < in.radii.zw));
+        if any(p < in.radii.xy) || any(p >= in.radii.zw) { return vec4f(0.0); }
+        if in.kind == TEXTURED {
+            return textureSampleLevel(second, linear_sampler, in.local, 0.0) * in.color.a;
+        }
+        return in.border_color;
     }
     if in.kind >= LINE && in.kind < GRADIENT { return canvas_color(in); }
     if in.kind == GLYPH {

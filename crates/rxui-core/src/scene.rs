@@ -38,6 +38,11 @@ impl Instance {
         let third = Color(self.shape[2] as u32 | (self.shape[3] as u32) << 16);
         [self.color, self.border_color, third]
     }
+    /// Normalized image coordinates of a [`Kind::TexturedTriangle`].
+    pub fn triangle_uvs(&self) -> [[f32; 2]; 3] {
+        self.triangle_colors()
+            .map(|v| [(v.0 & 65535) as f32 / 65535., (v.0 >> 16) as f32 / 65535.])
+    }
     /// Packs the index of a space and a kind for [`Self::space_kind`].
     pub const fn pack(space: u32, kind: Kind) -> u32 {
         space & 0x00ff_ffff | (kind as u32) << 24
@@ -108,6 +113,9 @@ pub enum Kind {
     /// The first two colors use the usual fields. The third color is stored in
     /// `shape.zw` as two exact 16-bit integers, low half first.
     Triangle = 11,
+    /// A triangle sampling the image of a [`Draw::Image`]. Each paint word
+    /// stores two normalized 16-bit coordinates with U in the low half.
+    TexturedTriangle = 12,
 }
 /// The smallest value of a [`Kind::Series`] that means that there is no sample.
 pub const GAP: f32 = 1e30;
@@ -236,7 +244,7 @@ pub enum Draw {
         /// Index of the space.
         space: u32,
     },
-    /// One instance of the kind [`Kind::Image`], with its pixels. A backend keeps what it makes of
+    /// One [`Kind::Image`] or [`Kind::TexturedTriangle`] instance with its pixels. A backend keeps what it makes of
     /// them while a scene shows the image.
     Image {
         /// The pixels, also those of smaller copies.

@@ -213,6 +213,9 @@ impl Copies {
             let (Some(instance), Some(place)) = (instance, place) else {
                 continue;
             };
+            if super::shape::kind(instance) != crate::scene::Kind::Image {
+                continue;
+            }
             let Some(shape) = Shape::new(instance, place) else {
                 continue;
             };
