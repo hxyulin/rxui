@@ -3,6 +3,11 @@ name: Package desktop app
 
 on:
   workflow_dispatch:
+    inputs:
+      installers:
+        description: Also build DMG, DEB and MSI packages
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
@@ -25,23 +30,33 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
       # Pin the CLI while the release candidate is available from source.
-      - run: cargo install --locked --git https://github.com/hxyulin/rxui --rev e30dc8f7ee1043fa777cf5012fc8bc079c4bd95b rxui-cli
-      - name: Archive the application and compute SHA-256
-        id: package
+      - run: cargo install --locked --git https://github.com/hxyulin/rxui --rev 63d53ba91b3530a0ecc77bdc7f4a46b74b9819ec rxui-cli
+      - name: Install WiX for MSI packaging
+        if: inputs.installers && runner.os == 'Windows'
         shell: pwsh
         run: |
-          $archive = rxui bundle --archive
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $file = Get-Item -LiteralPath $archive
-          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $($file.Name)" | Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
-          "archive=$archive" >> $env:GITHUB_OUTPUT
-          "name=$($file.Name)" >> $env:GITHUB_OUTPUT
+          dotnet tool install wix --version 5.0.2 --tool-path "$env:RUNNER_TEMP/wix"
+          "$env:RUNNER_TEMP/wix" >> $env:GITHUB_PATH
+      - name: Package application and compute SHA-256
+        id: package
+        shell: pwsh
+        env:
+          INSTALLERS: ${{ inputs.installers }}
+        run: |
+          $output = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/rxui-packages"
+          $modes = @('--archive')
+          if ($env:INSTALLERS -eq 'true') { $modes += '--installer' }
+          foreach ($mode in $modes) {
+            $path = rxui bundle $mode
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $file = Copy-Item -LiteralPath $path -Destination $output.FullName -PassThru
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)" | Set-Content -LiteralPath "$($file.FullName).sha256" -Encoding ascii
+          }
+          "directory=$($output.FullName)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.package.outputs.name }}-with-checksum
-          path: |
-            ${{ steps.package.outputs.archive }}
-            ${{ steps.package.outputs.archive }}.sha256
+          name: desktop-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ steps.package.outputs.directory }}
           if-no-files-found: error
           compression-level: 0

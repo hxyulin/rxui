@@ -156,8 +156,8 @@ and clean staging directory as `--archive`. It prints the resulting file path.
   `[guid]::NewGuid()` in PowerShell. Keep it stable between versions. Use a numeric package
   version such as `1.2.3`. The installer is unsigned.
 
-The desktop workflow builds archives by default. To produce installers, configure the metadata above,
-install WiX on the Windows runner and use `--installer` in the packaging step.
+The desktop workflow builds archives by default. To also produce installers, configure the metadata above
+and check **Also build DMG, DEB and MSI packages** when starting the workflow manually.
 
 ### Build on GitHub Actions
 
