@@ -1,6 +1,6 @@
 //! A file offer uses the same data device as an application drag. A second
 //! device on the seat could negotiate a different action for the same offer.
-use super::{WaylandAdapter, WindowId};
+use super::{Offer, WaylandAdapter, WindowId};
 use rustix::event::{PollFd, PollFlags, poll};
 use std::{
     ffi::OsString,
@@ -188,7 +188,7 @@ impl Files {
         window: WindowId,
         position: [f64; 2],
         serial: u32,
-        proxy: &WlDataOffer,
+        offer: &Offer,
     ) -> bool {
         if !self.enabled || self.active() {
             return false;
@@ -196,6 +196,7 @@ impl Files {
         let Ok((transfer, writer)) = Transfer::new() else {
             return false;
         };
+        let proxy = &offer.proxy;
         proxy.accept(serial, Some(MIME.into()));
         proxy.set_actions(DndAction::Copy, DndAction::Copy);
         proxy.receive(MIME.into(), writer.as_fd());
@@ -207,7 +208,8 @@ impl Files {
             moved: false,
             serial,
             accepted: true,
-            copy: false,
+            // The compositor can announce the chosen action before Enter.
+            copy: offer.action == Some(DndAction::Copy),
             dropped: false,
             transfer: Some(transfer),
         });
@@ -285,7 +287,11 @@ impl Files {
         }
         f.moved = false;
         if f.dropped {
-            if handle(FileEvent::Dropped(window)) {
+            // Drop can arrive before EOF or in the same batch as the final motion.
+            // The target has only just had a chance to refuse that position.
+            if !accepted {
+                handle(FileEvent::Left(window));
+            } else if handle(FileEvent::Dropped(window)) {
                 f.proxy.finish();
             }
             self.incoming = None;
@@ -359,6 +365,79 @@ impl Drop for Watcher {
 mod tests {
     use super::*;
     use std::{io::Write, os::unix::ffi::OsStrExt};
+
+    fn file_offer(action: Option<DndAction>) -> (Files, io::PipeWriter) {
+        use std::os::unix::net::UnixStream;
+        use wayland_client::Proxy;
+        // Use an inert proxy and supply the transfer pipe ourselves. No compositor is needed.
+        let (socket, _peer) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(socket).unwrap();
+        let offer = Offer {
+            proxy: WlDataOffer::inert(connection.backend().downgrade()),
+            has_files: true,
+            accepted: false,
+            action,
+        };
+        drop(connection);
+        let mut files = Files {
+            enabled: true,
+            ..Files::default()
+        };
+        assert!(files.enter(1, WindowId::from(1_u64), [2., 3.], 4, &offer));
+        let (transfer, mut writer) = Transfer::new().unwrap();
+        files.incoming.as_mut().unwrap().transfer = Some(transfer);
+        writer.write_all(b"file:///test.txt\n").unwrap();
+        (files, writer)
+    }
+
+    #[test]
+    fn a_copy_negotiated_before_enter_is_still_valid_at_drop() {
+        let (mut files, writer) = file_offer(Some(DndAction::Copy));
+        files.drop_received();
+        drop(writer);
+        let mut events = Vec::new();
+        assert!(!files.dispatch(|event| {
+            events.push(event);
+            true
+        }));
+        assert!(matches!(
+            events.as_slice(),
+            [FileEvent::Entered { .. }, FileEvent::Dropped(_)]
+        ));
+        assert!(!files.active());
+    }
+
+    #[test]
+    fn refusal_at_entry_or_on_the_last_motion_cancels_a_pending_drop() {
+        for moved in [false, true] {
+            let (mut files, writer) = file_offer(None);
+            let proxy = files.incoming.as_ref().unwrap().proxy.clone();
+            files.action(&proxy, DndAction::Copy);
+            if moved {
+                drop(writer);
+                assert!(!files.dispatch(|event| matches!(event, FileEvent::Entered { .. })));
+                files.motion(1, [4., 5.]);
+                files.drop_received();
+            } else {
+                files.drop_received();
+                assert!(files.dispatch(|_| panic!("still waiting for EOF")));
+                drop(writer);
+            }
+            let mut events = Vec::new();
+            assert!(!files.dispatch(|event| {
+                events.push(event);
+                false
+            }));
+            assert!(matches!(
+                events.as_slice(),
+                [
+                    FileEvent::Entered { .. } | FileEvent::Moved(..),
+                    FileEvent::Left(_)
+                ]
+            ));
+            assert!(!files.active());
+        }
+    }
 
     #[test]
     fn uri_list_preserves_order_and_unix_bytes() {

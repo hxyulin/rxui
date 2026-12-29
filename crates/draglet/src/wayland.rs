@@ -580,8 +580,9 @@ impl Dispatch<wl_data_device::WlDataDevice, u32> for State {
                 if state.gesture.is_none()
                     && let Some(window) = state.window(&surface.id())
                     && let Some(proxy) = &id
-                    && state.offers.get(&proxy.id()).is_some_and(|o| o.has_files)
-                    && state.files.enter(*name, window, [x, y], serial, proxy)
+                    && let Some(offer) = state.offers.get(&proxy.id())
+                    && offer.has_files
+                    && state.files.enter(*name, window, [x, y], serial, offer)
                 {
                     state.offers.remove(&proxy.id());
                     return;
