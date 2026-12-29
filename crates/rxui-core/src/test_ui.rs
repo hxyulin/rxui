@@ -906,11 +906,9 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         });
         &mut self.wishes[at].1
     }
-    /// Ends a lock, or a request for one.
+    /// Releases held input on focus loss or at the end of a pointer lock.
     fn unlock(&mut self, id: WindowId) {
-        if !std::mem::take(&mut self.wishes_of(id).wants_pointer_lock) {
-            return;
-        }
+        let had_lock = std::mem::take(&mut self.wishes_of(id).wants_pointer_lock);
         let window = self.on(id);
         window.forget_alt();
         while let Some((code, _)) = window.raw_held.last() {
@@ -921,6 +919,9 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             });
         }
         window.cancel_buttons();
+        if !had_lock {
+            return;
+        }
         window.window_event(match window.known().lock.is_active() {
             true => WindowEvent::Lock(PointerLock::Off),
             false => WindowEvent::LockRefused,
@@ -945,7 +946,11 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
                         let is_waiting = !window.known().lock.is_active();
                         window.native.is_waiting.set(is_waiting);
                     }
-                    Wish::Unlock => self.unlock(id),
+                    Wish::Unlock => {
+                        if self.wishes_of(id).wants_pointer_lock {
+                            self.unlock(id);
+                        }
+                    }
                     // The system has the pointer from now on.
                     Wish::Drag => self.on(id).cancel_buttons(),
                     Wish::Fullscreen(is_on) => self.wishes_of(id).is_fullscreen = is_on,

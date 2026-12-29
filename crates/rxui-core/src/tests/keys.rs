@@ -377,6 +377,32 @@ impl View for Game {
     }
 }
 #[test]
+fn focus_loss_without_pointer_lock_ends_keys_and_capture() {
+    struct Tool(Log);
+    impl View for Tool {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.button("Draw")
+                .on_raw_key(|this, e, _| this.0.borrow_mut().push(format!("key {}", e.is_pressed)))
+                .on_pointer_down(|_, _, cx| cx.capture_pointer())
+                .on_pointer_up(|this, e, _| this.0.borrow_mut().push(format!("up {}", e.is_cancelled)));
+        }
+    }
+    let log = Log::default();
+    let mut t = crate::TestUi::new(Tool(log.clone()), [200.; 2]);
+    let [x, y, w, h] = t.find("Draw").rect;
+    t.window().pointer_moved([x + w / 2., y + h / 2.]);
+    t.window().pointer_pressed(PointerButton::Primary);
+    t.raw_key(RawKeyEvent {
+        code: KeyCode::Tab,
+        is_pressed: true,
+        is_repeat: false,
+    });
+    t.window_event(crate::WindowEvent::Focus(false));
+    t.window_event(crate::WindowEvent::Focus(false));
+    assert_eq!(take(&log), "key true key false up true");
+}
+
+#[test]
 fn raw_keys_come_first_and_can_replace_the_others() {
     let (log, playing) = (Log::default(), Value::new(false));
     let mut t = Test::new(Game {
