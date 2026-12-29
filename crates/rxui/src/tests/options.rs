@@ -209,3 +209,20 @@ fn options_come_from_data() {
     t.click(Find::text("Small").inside(Role::ListBox));
     assert_eq!(size.get(), 1);
 }
+
+#[test]
+fn wrapping_never_proposes_the_only_enabled_option_again() {
+    let size = Value::new(2);
+    let mut t = page(move |ui| {
+        ui.add(
+            radio(&size)
+                .options([(1, "one"), (2, "two"), (3, "three")])
+                .disable(1)
+                .disable(3)
+                .on_propose(ui, |_, _, _| panic!("there is no other choice")),
+        );
+    });
+    t.key(Key::Tab);
+    assert!(!t.key(Key::Left));
+    assert!(!t.key(Key::Right));
+}

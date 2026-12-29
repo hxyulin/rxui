@@ -78,3 +78,25 @@ fn the_popup_type_ahead_and_accessibility_follow_the_same_label() {
     t.settle();
     assert_eq!(t.find(Role::ComboBox).value, "Cairo");
 }
+
+#[test]
+fn arrows_skip_disabled_options_and_stop_at_the_popup_edges() {
+    let city = Value::new(2);
+    let mut t = page(move |ui| {
+        ui.add(
+            select(&city)
+                .options([(1, "Lima"), (2, "Cairo"), (3, "Bern")])
+                .disable(2),
+        );
+    });
+    t.click(Role::ComboBox);
+    for (key, label) in [
+        (Key::Up, "Lima"),
+        (Key::Down, "Bern"),
+        (Key::Down, "Bern"),
+        (Key::Up, "Lima"),
+    ] {
+        t.key(key);
+        assert!(t.find((Role::Option, label)).is_active);
+    }
+}

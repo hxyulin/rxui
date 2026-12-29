@@ -1,5 +1,8 @@
 //! One of several options, which are in a popup.
-use super::{options::Entry, typed::Typed};
+use super::{
+    options::{self, Entry},
+    typed::Typed,
+};
 use crate::{
     Align, Binding, Color, Control, Cx, ElementRef, Icon, Key, KeyEvent, Listens, Role, Text, Ui,
     Value, theme,
@@ -111,10 +114,9 @@ impl<T: Clone + PartialEq + 'static> Scope<T> {
         options.filter(|o| !o.1.is_disabled).map(|o| o.0)
     }
     fn open(&self) {
-        let chosen = self
-            .chosen()
-            .filter(|at| !self.set.options[*at].is_disabled);
-        self.state.lit.set(chosen.or_else(|| self.usable().next()));
+        self.state
+            .lit
+            .set(options::active(&self.set.options, self.chosen()));
         self.state.open.set(true);
     }
     fn choose(&self, at: usize) {
@@ -152,8 +154,9 @@ impl<T: Clone + PartialEq + 'static> Scope<T> {
         }
         let lit = self.state.lit.get();
         let next = match (e.key, lit) {
-            (Key::Down, Some(lit)) => self.usable().find(|at| *at > lit).or(Some(lit)),
-            (Key::Up, Some(lit)) => self.usable().rfind(|at| *at < lit).or(Some(lit)),
+            (Key::Down | Key::Up, Some(lit)) => {
+                options::beside(&self.set.options, lit, e.key == Key::Up, false).or(Some(lit))
+            }
             (Key::Down | Key::Home | Key::PageUp, _) => self.usable().next(),
             (Key::Up | Key::End | Key::PageDown, _) => self.usable().next_back(),
             (Key::Char(c), _) if c != ' ' || is_searching => self.find(c, lit, cx),

@@ -1,5 +1,5 @@
-//! What [`radio`](super::radio), [`segmented`](super::segmented) and [`tabs`](super::tabs) share:
-//! options of which one is chosen, in a group that is one Tab stop.
+//! [`select`](super::select), [`radio`](super::radio), [`segmented`](super::segmented) and
+//! [`tabs`](super::tabs) share the same options. The last three form a group with one Tab stop.
 //!
 //! The group has the focus, and not the options. So a new choice changes only colors. The active
 //! option shows the border of the focus, and assistive technology hears of it as the active entry
@@ -13,6 +13,24 @@ pub(super) struct Entry<T> {
     pub value: T,
     pub label: Text,
     pub is_disabled: bool,
+}
+/// The chosen option if it can take focus, or the first one that can.
+pub(super) fn active<T>(all: &[Entry<T>], chosen: Option<usize>) -> Option<usize> {
+    chosen
+        .filter(|i| !all[*i].is_disabled)
+        .or_else(|| all.iter().position(|e| !e.is_disabled))
+}
+/// Search outwards from the current option. Even with wrapping, never choose it again.
+pub(super) fn beside<T>(all: &[Entry<T>], at: usize, is_back: bool, wraps: bool) -> Option<usize> {
+    let mut before = 0..at;
+    let mut after = at + 1..all.len();
+    let enabled = |i: &usize| !all[*i].is_disabled;
+    match (is_back, wraps) {
+        (false, false) => after.find(enabled),
+        (true, false) => before.rfind(enabled),
+        (false, true) => after.chain(before).find(enabled),
+        (true, true) => after.chain(before).rfind(enabled),
+    }
 }
 /// Which keys move the choice.
 #[derive(Clone, Copy)]
@@ -65,13 +83,10 @@ impl<T: Clone + PartialEq + 'static> Options<T> {
     }
     /// The option that has the focus with the group.
     pub fn active(&self) -> Option<usize> {
-        let can_use = |at: &usize| !self.all[*at].is_disabled;
         let chosen = self
             .chosen
             .with(|now| self.all.iter().position(|e| e.value == *now));
-        chosen
-            .filter(can_use)
-            .or_else(|| (0..self.all.len()).find(can_use))
+        active(&self.all, chosen)
     }
     pub fn choose(&self, at: usize) {
         self.chosen.propose(self.all[at].value.clone());
@@ -80,21 +95,6 @@ impl<T: Clone + PartialEq + 'static> Options<T> {
         if let Some(close) = &self.close {
             close.call(self.all[at].value.clone());
         }
-    }
-    /// The next option from `at` that can be chosen.
-    fn beside(&self, at: usize, is_back: bool) -> Option<usize> {
-        let count = self.all.len();
-        let mut places: Vec<_> = match is_back {
-            false => (at + 1..count).collect(),
-            true => (0..at).rev().collect(),
-        };
-        if self.keys.wraps {
-            match is_back {
-                false => places.extend(0..at),
-                true => places.extend((at + 1..count).rev()),
-            }
-        }
-        places.into_iter().find(|at| !self.all[*at].is_disabled)
     }
     /// Does what a key means. Returns whether it means something.
     fn key(&self, e: &KeyEvent) -> bool {
@@ -110,8 +110,8 @@ impl<T: Clone + PartialEq + 'static> Options<T> {
             Key::Char(' ') => (!e.is_repeat).then_some(active),
             Key::Up | Key::Down if !self.keys.up_and_down => return false,
             Key::Left | Key::Right | Key::Up | Key::Down if !self.is_chosen(active) => Some(active),
-            Key::Left | Key::Up => self.beside(active, true),
-            Key::Right | Key::Down => self.beside(active, false),
+            Key::Left | Key::Up => beside(&self.all, active, true, self.keys.wraps),
+            Key::Right | Key::Down => beside(&self.all, active, false, self.keys.wraps),
             Key::Home => (0..self.all.len()).find(|at| !self.all[*at].is_disabled),
             Key::End => (0..self.all.len()).rfind(|at| !self.all[*at].is_disabled),
             Key::Delete | Key::Backspace if self.close.is_some() && !e.is_repeat => {
