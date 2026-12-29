@@ -44,3 +44,17 @@ case $(uname -s) in
     Darwin) codesign --verify --strict "$bundle" ;;
     Linux) test -x "$bundle/bin/counter" ;;
 esac
+
+archive=$("$bin" bundle --archive)
+mkdir "$scratch/extracted"
+case $(uname -s) in
+    Darwin)
+        ditto -x -k "$archive" "$scratch/extracted"
+        codesign --verify --strict "$scratch/extracted/counter.app"
+        ;;
+    Linux)
+        tar -xzf "$archive" -C "$scratch/extracted"
+        test -x "$scratch/extracted/counter/bin/counter"
+        test -f "$scratch/extracted/counter/share/applications/org.example.counter.desktop"
+        ;;
+esac
