@@ -269,8 +269,12 @@ has no round corners. A series does not rotate either: a rotation moves only the
 
 The canvas cuts at its own area. A series cuts at the area of the chart.
 Nested `clipped` and `clipped_path` calls intersect for drawing and picking.
-A path clip uses the even-odd rule. Each covered pixel needs an edge test for
-every segment of the clip.
+A path clip uses the even-odd rule. When a clip has at least nine entries
+(counting each contour header and each edge), RXUI scan-converts its intersection
+to an 8-bit mask. Unchanged clip tables preserve the mask. The CPU reads its
+bytes directly. The GPU table packs two bytes into each float for WebGL2.
+The per-window mask budget is 4 MiB before packing. Simpler clips and those
+beyond the budget use edge tests at each pixel.
 
 `c.size()` gives the size. A canvas never changes the layout. Without a size of its own, it takes
 the room there is.

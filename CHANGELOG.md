@@ -50,6 +50,11 @@ Version 0.3 has another way to describe a view, so an application has to change 
 - Tessellated paths have antialiased edges, bevel and miter joins and flat end caps.
   Dense round strokes can remove detail below 0.15 pixels. `Stroke::preserve_points()`
   retains every supplied vertex.
+- [Import SVG contours](docs/drawing.md#svg-paths-and-dashes), fill paths with
+  holes, draw dashed curves and add color stops to linear or radial canvas gradients.
+- Retained strokes carry a spatial index for GPU drawing. Complex path clips
+  cache pixel coverage. Consecutive triangles sharing a texture and mip levels
+  use one draw. Backend authors should read `Draw::Image`'s new `instances` range.
 
 - [Desktop applications](docs/application.md) can copy images and file paths, handle Finder document
   opens with `on_open_files`, and use `run_single` to forward later launches to the first process.

@@ -210,11 +210,17 @@ and tessellated paths. Read `instance.triangle_positions()` and
 `instance.triangle_colors()` in the same order. Use the top-left fill rule
 and interpolate premultiplied colors in linear light.
 
-Backend authors should replace `Draw::Image::at` with the nonempty `instances` range.
+When matching `Draw::Image`, replace the `at` field with the nonempty `instances` range.
 Draw the entire range with one binding. For `Kind::TexturedTriangle`, use the image bound by `Draw::Image` and the
 normalized coordinates in `instance.triangle_uvs()`. A clip with
 `clip.is_path()` uses `rounds.coverage(clip, x, y)` for physical pixel coverage.
 [The drawing guide](drawing.md#clipped-images) shows both features together.
+
+A `Kind::Gradient` with `shape[1] == -1.` draws a single color interval.
+Use `shape[0]` for all four corner radii and `shape[2..4]` for the normalized
+start and end. Include only the final interval’s right endpoint. The spatial
+index after a `Kind::Path` is optional for backend authors. The original
+coordinates still precede it.
 
 ### Check a live viewport
 

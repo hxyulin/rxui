@@ -551,6 +551,10 @@ itself, then `on_key` of the elements around it. What is left does Tab, Escape a
 | `ui.canvas_layers().layer(draw).layer(overlay)` | [Independently retained drawings with shared pointer targets](drawing.md#retained-layers) |
 | `c.clipped(rect, \|c\| ..)` | Nested bounds for drawing and picking |
 | `c.fill_gradient(rect, radius, gradient)` | A linear or radial gradient |
+| `c.fill_gradient_stops(rect, radius, gradient, stops)` | More colors between the endpoints |
+| `CanvasPath::from_svg(data)` | Parse SVG path data into reusable contours |
+| `c.fill_paths(&contours, color)` | Even-odd fill of all contours together |
+| `c.stroke_dashed(&path, stroke, pattern, offset)` | Alternating dash and gap lengths |
 | `c.clipped_path(&path, \|c\| ..)` | An even-odd clip for drawing and picking |
 | `c.textured_mesh(&image, &vertices, &indices)` | Triangles using `TextureVertex::new(position, uv)` |
 | `c.mesh(&vertices, &indices)` | Triangles using `MeshVertex::new(position, color)` |

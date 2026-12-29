@@ -36,6 +36,9 @@ The origin is the top left corner of the element. Angles are in radians.
 | --- | --- |
 | `line`, `polyline`, `arc` | Lines. `Stroke::new(width, color)` has round ends, and `.flat()` flat ones |
 | `stroke_path`, `fill_path` | A contour of lines and quadratic or cubic Bézier curves |
+| `fill_paths(paths, color)` | Compound even-odd fills with holes |
+| `stroke_dashed(path, stroke, pattern, offset)` | Alternating ink and space measured along a curve |
+| `fill_gradient_stops(rect, radius, gradient, stops)` | Additional colors between gradient endpoints |
 | `rect`, `circle`, `polygon` | Outlines |
 | `fill_rect`, `fill_circle`, `fill_polygon` | Surfaces |
 | `fill_gradient(rect, radius, gradient)` | A rounded fill with `Gradient::right`, `Gradient::down` or `Gradient::radial` |
@@ -95,7 +98,7 @@ impl View for Chart {
 ```
 
 The uppermost numbered shape under the pointer supplies `e.target`. An unnumbered
-overlay lets a target below it through. Clips nest by intersection. A rotated clip uses
+overlay lets a target below it through. Clips nest by intersection. A rotated rectangular clip uses
 the axis-aligned bounds of its transformed corners. An empty clip skips its closure.
 
 Each group of three mesh indices draws a triangle. Either winding works.
@@ -174,6 +177,54 @@ limit. Corners beyond the limit become bevels. Call `close()` for a closed strok
 The canvas chooses how many straight segments to draw from the curvature, transform
 and display scale. Each curve gets up to 4,096 steps at extreme zoom.
 Use separate paths for independent shapes.
+
+## SVG paths and dashes
+
+Pass the SVG path's `d` attribute to `CanvasPath::from_svg`. Each move starts a
+contour. Keep the returned paths in the view so parsing happens once.
+`fill_paths` fills the contours together using the even-odd rule, which leaves
+holes in this badge. SVG documents, CSS and paint attributes are outside this API.
+
+```rust
+use rxui::*;
+
+fn badge(c: &mut Canvas, contours: &[CanvasPath]) {
+    c.fill_paths(contours, theme::ACCENT);
+    for path in contours {
+        c.stroke_dashed(path, Stroke::new(1.5, theme::SURFACE).flat(), &[6., 3.], 2.);
+    }
+}
+
+fn outline() -> Result<Vec<CanvasPath>, SvgPathError> {
+    CanvasPath::from_svg("M4 4H92V60H4Z M32 32a16 16 0 1 0 32 0a16 16 0 1 0 -32 0Z")
+}
+```
+
+The pattern alternates dash and gap lengths in logical pixels. The offset
+advances into that pattern. Odd-length patterns repeat twice. An empty pattern
+draws a solid stroke. Use flat ends when exact dash lengths matter.
+
+## More gradient stops
+
+Start with a two-color gradient. Give the additional stops as strictly increasing
+positions between 0 and 1. Invalid stops skip the fill. The same API works with
+`Gradient::right`, `Gradient::down` and `Gradient::radial`.
+
+```rust
+use rxui::*;
+
+fn glow(c: &mut Canvas) {
+    c.fill_gradient_stops(
+        [0., 0., 100., 100.], 12.,
+        Gradient::radial(Color::hex(0xfff4dd), Color::NONE),
+        &[(0.3, Color::hex(0xffac46)), (0.8, theme::ACCENT.with_alpha(0.4))],
+    );
+}
+```
+
+Each pair of neighboring colors adds a band covering its own interval. The
+bands share one draw and preserve translucent stops. A large radial fill with
+many stops costs more because each band covers the same bounding rectangle.
 
 ## Charts
 
