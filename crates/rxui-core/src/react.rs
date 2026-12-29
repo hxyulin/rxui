@@ -1,6 +1,6 @@
 //! Code of an entity that runs after a value changed, before the bindings of the frame.
 use crate::{
-    entity::{Attached, Cx, WeakEntity},
+    entity::{Attached, Cx, Entity, WeakEntity},
     follow::{self, Follower, REACTIONS, Track, new_key, run_derives, take_queue},
     hot,
     record::Site,
@@ -25,24 +25,14 @@ trait React {
     /// Its place, if nobody has reported it yet.
     fn report(&self) -> Option<Site>;
 }
-struct Watch<V, S, F> {
-    entity: WeakEntity<V>,
-    source: S,
-    f: F,
+struct Watch<F> {
+    run: F,
     site: Site,
     is_reported: Cell<bool>,
 }
-impl<V: 'static, S: Source, F> React for Watch<V, S, F>
-where
-    S::Item: ToOwned,
-    F: Fn(&mut V, <S::Item as ToOwned>::Owned, &mut Cx<'_, V>),
-{
+impl<F: Fn()> React for Watch<F> {
     fn run(&self) {
-        if let Some(entity) = self.entity.upgrade() {
-            // A copy, so that the function can set the same value.
-            let new = self.source.with(ToOwned::to_owned);
-            entity.update(|view, cx| hot::call(|| (self.f)(view, new, cx)));
-        }
+        (self.run)();
     }
     fn report(&self) -> Option<Site> {
         (!self.is_reported.replace(true)).then_some(self.site)
@@ -146,20 +136,53 @@ pub(crate) fn on_change<V: 'static, S: Source>(
 where
     S::Item: ToOwned,
 {
+    let read = source.clone();
+    register(
+        || source.with(|_| ()),
+        move || {
+            if let Some(entity) = entity.upgrade() {
+                // A copy, so that the function can set the same value.
+                let new = read.with(ToOwned::to_owned);
+                entity.update(|view, cx| hot::call(|| f(view, new, cx)));
+            }
+        },
+    )
+}
+
+#[track_caller]
+pub(crate) fn observe<V: 'static, U: 'static>(
+    entity: WeakEntity<V>,
+    source: &Entity<U>,
+    f: impl Fn(&mut V, &Entity<U>, &mut Cx<'_, V>) + 'static,
+) -> (Reaction, End) {
+    let weak = source.downgrade();
+    let (reaction, end) = register(
+        || source.follow(),
+        move || {
+            if let (Some(entity), Some(child)) = (entity.upgrade(), weak.upgrade()) {
+                entity.update(|view, cx| hot::call(|| f(view, &child, cx)));
+            }
+        },
+    );
+    // Either endpoint can disappear first. Release the callback with the first one.
+    source.attach(End(reaction.key));
+    (reaction, end)
+}
+
+#[track_caller]
+fn register(follow_source: impl FnOnce(), run: impl Fn() + 'static) -> (Reaction, End) {
     #[cfg(target_arch = "wasm32")]
     RUN_HANDLERS.set(run_handlers);
     follow::prepare_queues();
     let key = new_key();
     let me = follower_of(key);
     let node = Rc::new(Watch {
-        entity,
-        source: source.clone(),
-        f,
+        run,
         site: Site::here(),
         is_reported: Cell::new(false),
     });
     HANDLERS.with_borrow_mut(|h| h.insert(key, node));
-    follow::run(me, Follower::NOBODY, Track::Fresh, || source.with(|_| ()));
+    follow::run(me, Follower::NOBODY, Track::Fresh, follow_source);
     let reaction = Reaction {
         key,
         thread: PhantomData,

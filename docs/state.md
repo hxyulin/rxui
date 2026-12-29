@@ -148,6 +148,12 @@ impl View for Log {
 ```
 
 `cx.notify()` looks at all elements of the view. For something that changes in each frame, a `Value` is better.
+
+A parent can listen for a child's explicit `cx.notify()` calls with
+`cx.observe(&child, |parent, child, cx| { /* read the child here */ })`.
+It runs once for a batch of notifications before the next frame's bindings.
+The subscription ends when either entity goes away. To stop it on a page switch, keep
+the task from `.into_task()` and drop it then. For a specific `Value`, use `cx.on_change`.
 Debug builds log a warning if the call is missing.
 
 ## Entities

@@ -680,3 +680,57 @@ fn a_value_can_be_taken_and_a_bool_toggled() {
     assert_eq!(t.read(|page| page.0.take()), None);
     assert_eq!(t.frame().values, 0);
 }
+
+#[test]
+fn observing_an_entity_coalesces_notifications_and_can_end_early() {
+    let child = Entity::new(0);
+    let parent = Entity::new_with(|cx| {
+        cx.observe(&child, |seen: &mut Vec<i32>, child, _| {
+            seen.push(child.read(|n| *n))
+        });
+        Vec::new()
+    });
+    let task = parent.update(|_, cx| cx.observe(&child, |seen, _, _| seen.push(9)).into_task());
+    child.update(|n, _| *n = 1);
+    settle_values();
+    assert!(parent.read(Vec::is_empty));
+    child.update(|n, cx| {
+        cx.notify();
+        *n = 2;
+        cx.notify();
+    });
+    settle_values();
+    assert_eq!(parent.read(Clone::clone), [2, 9]);
+    drop(task);
+    child.update(|_, cx| cx.notify());
+    settle_values();
+    assert_eq!(parent.read(Clone::clone), [2, 9, 2]);
+}
+
+#[test]
+fn either_entity_ending_releases_an_observer_even_with_a_notification_pending() {
+    for child_first in [true, false] {
+        let child = Entity::new(());
+        let parent = Entity::new(());
+        let capture = Rc::new(());
+        let weak = Rc::downgrade(&capture);
+        parent.update(|_, cx| {
+            cx.observe(&child, move |_, _, _| {
+                let _ = &capture;
+                panic!("observer should be gone");
+            });
+        });
+        child.update(|_, cx| cx.notify());
+        let (first, other) = if child_first {
+            (child, parent)
+        } else {
+            (parent, child)
+        };
+        let gone = first.downgrade();
+        drop(first);
+        assert!(gone.upgrade().is_none());
+        assert!(weak.upgrade().is_none());
+        settle_values();
+        drop(other);
+    }
+}

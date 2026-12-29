@@ -329,6 +329,17 @@ impl<V: 'static> Setup<V> {
         self.attached.push(Box::new(end));
         reaction
     }
+    /// See [`Cx::observe`]. The first notification can arrive before the first window opens.
+    #[track_caller]
+    pub fn observe<U: 'static>(
+        &mut self,
+        source: &Entity<U>,
+        f: impl Fn(&mut V, &Entity<U>, &mut Cx<'_, V>) + 'static,
+    ) -> Reaction {
+        let (reaction, end) = react::observe(self.entity.clone(), source, f);
+        self.attach(end);
+        reaction
+    }
     /// See [`Cx::after`]. The result can arrive before any window shows the entity.
     pub fn after(&mut self, time: Duration, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Task {
         let (task, end) = schedule(self.entity.clone(), time, f);
@@ -510,6 +521,28 @@ impl<V: 'static> Cx<'_, V> {
         S::Item: ToOwned,
     {
         let (reaction, end) = react::on_change(self.entity.downgrade(), source, f);
+        #[cfg(debug_assertions)]
+        crate::check::note_added(
+            crate::record::Site::here(),
+            self.entity.id(),
+            reaction.liveness(),
+        );
+        self.entity.attach(end);
+        reaction
+    }
+    /// Observes [`Self::notify`] calls on another entity. The callback runs once for all
+    /// notifications since the last frame, before bindings run. Reading fields or changing
+    /// a `Value` in the child does not implicitly notify. Use [`Self::on_change`] for values.
+    ///
+    /// Neither entity keeps the other alive. The callback ends with either entity, or earlier
+    /// if you keep and then drop the task from [`Reaction::into_task`].
+    #[track_caller]
+    pub fn observe<U: 'static>(
+        &mut self,
+        source: &Entity<U>,
+        f: impl Fn(&mut V, &Entity<U>, &mut Cx<'_, V>) + 'static,
+    ) -> Reaction {
+        let (reaction, end) = react::observe(self.entity.downgrade(), source, f);
         #[cfg(debug_assertions)]
         crate::check::note_added(
             crate::record::Site::here(),
