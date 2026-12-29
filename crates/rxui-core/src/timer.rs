@@ -11,6 +11,31 @@ use std::{
     time::Duration,
 };
 
+/// Waits inside a future without blocking a worker or the UI thread.
+///
+/// Use this with [`Cx::spawn`](crate::Cx::spawn) or [`Cx::spawn_local`](crate::Cx::spawn_local).
+/// The wait starts on the first poll. Zero completes immediately. Dropping the future
+/// cancels the timer. In browsers a positive delay rounds up to whole milliseconds
+/// and a hidden tab can wait longer.
+///
+/// This uses real time. For a callback driven by [`TestUi::advance`](crate::TestUi::advance),
+/// use [`Cx::after`](crate::Cx::after).
+#[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "dom"))]
+pub async fn sleep(mut duration: Duration) {
+    // Browsers take signed 32-bit milliseconds. The same limit keeps the deadline
+    // representable on native platforms even for Duration::MAX.
+    const LIMIT: Duration = Duration::from_millis(i32::MAX as u64);
+    while !duration.is_zero() {
+        let delay = duration.min(LIMIT);
+        duration -= delay;
+        #[cfg(target_arch = "wasm32")]
+        let delay = Duration::from_millis(
+            delay.as_secs() * 1000 + u64::from(delay.subsec_nanos().div_ceil(1_000_000)),
+        );
+        futures_timer::Delay::new(delay).await;
+    }
+}
+
 type Key = (Duration, u64);
 thread_local! {
     // Pages without timers can skip the B-tree removal code.

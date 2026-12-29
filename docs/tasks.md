@@ -57,6 +57,31 @@ to the entity, even if several windows show it. Use `ui.on_mount` for work that 
 
 In a browser, all tasks run on the thread of the page. A blocking job stops the page.
 
+## Waiting inside a future
+
+Use `rxui::sleep` between attempts in a `cx.spawn` or `cx.spawn_local` future.
+The delay leaves the worker or UI thread free to run other work. Dropping the
+task cancels the wait. This API is available after 0.3.0-rc.1 on desktop and
+with the `web` or `dom` feature in browsers.
+
+```rust
+use rxui::sleep;
+use std::time::Duration;
+
+async fn retry<T>(mut attempt: impl AsyncFnMut() -> Option<T>) -> Option<T> {
+    if let Some(value) = attempt().await {
+        return Some(value);
+    }
+    sleep(Duration::from_millis(250)).await;
+    attempt().await
+}
+```
+
+The wait starts when the future is first polled. A zero duration completes
+immediately. Browser timers round positive delays up to whole milliseconds and
+can take longer in background tabs. `sleep` uses real time. For a UI callback
+you want to trigger with `TestUi::advance`, use `cx.after`.
+
 ## Messages
 
 A thread that lives long, such as one that reads a device, gets a `Sender`:

@@ -193,6 +193,8 @@ pub use text_target::{TextContext, TextEvent};
 pub use text_window::{TextProjection, TextWindow};
 pub use theme::{Density, Theme, ThemeMode, ThemeSeed, Themes};
 pub use timer::Task;
+#[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "dom"))]
+pub use timer::sleep;
 pub use value::{Derived, Source, Sources, Value, Writer, derive};
 pub use view::{AnyUi, Control, Element, RowUi, Ui, View, kinds};
 pub use windows::WindowId;

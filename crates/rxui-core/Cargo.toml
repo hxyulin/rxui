@@ -70,9 +70,9 @@ hot-reload = ["native", "dep:subsecond"]
 image-decoding = ["dep:image_codec"]
 
 # HTML controls and CSS layout in a browser.
-dom = ["dep:wasm-bindgen", "dep:web-sys"]
+dom = ["dep:futures-timer", "dep:wasm-bindgen", "dep:web-sys"]
 # A canvas of a page, drawn with the CPU. It exists only on wasm32. Add `wgpu` for WebGPU.
-web = ["accessibility", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
+web = ["accessibility", "dep:futures-timer", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 # WebGL2 for browsers without WebGPU. The download grows much.
 webgl = ["web", "wgpu", "wgpu/webgl"]
 
@@ -229,7 +229,11 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ], optional = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+futures-timer = "3.0.4"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+futures-timer = { version = "3.0.4", features = ["wasm-bindgen"], optional = true }
 wasm-bindgen = { version = "0.2.129", optional = true }
 wasm-bindgen-futures = { version = "0.4.79", optional = true }
 web-sys = { version = "0.3.106", optional = true, features = [

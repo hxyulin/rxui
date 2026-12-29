@@ -120,6 +120,74 @@ fn a_result_arrives_like_a_message() {
     assert!(!t.window().needs_frame());
 }
 #[test]
+fn sleep_wakes_both_kinds_of_future() {
+    let mut t = page();
+    for local in [false, true] {
+        t.update(|this, cx| {
+            this.text.set(String::new());
+            let delay = crate::sleep(Duration::from_millis(5));
+            let done = |this: &mut Page, result: crate::TaskResult<()>, _: &mut Cx<'_, Page>| {
+                result.unwrap();
+                this.text.set("awake".into());
+            };
+            this.task = Some(if local {
+                cx.spawn_local(delay, done)
+            } else {
+                cx.spawn(delay, done)
+            });
+        });
+        t.finish_tasks();
+        assert!(t.has("awake"));
+    }
+}
+
+#[test]
+fn zero_sleep_is_immediate_and_a_long_wait_can_be_cancelled() {
+    use std::task::{Context, Waker};
+    let mut zero = std::pin::pin!(crate::sleep(Duration::ZERO));
+    assert!(
+        zero.as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_ready()
+    );
+    let mut t = page();
+    for local in [false, true] {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let flag = Flag(dropped.clone());
+        let (send, receive) = mpsc::channel();
+        t.update(|this, cx| {
+            let work = async move {
+                let _flag = flag;
+                let mut delay = std::pin::pin!(crate::sleep(Duration::MAX));
+                let mut first = Some(send);
+                std::future::poll_fn(move |cx| {
+                    let poll = delay.as_mut().poll(cx);
+                    if let Some(send) = first.take() {
+                        send.send(poll).unwrap();
+                    }
+                    poll
+                })
+                .await;
+            };
+            this.task = Some(if local {
+                cx.spawn_local(work, |_, _, _| unreachable!())
+            } else {
+                cx.spawn(work, |_, _, _| unreachable!())
+            });
+        });
+        assert!(
+            receive
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .is_pending()
+        );
+        t.update(|this, _| this.task = None);
+        wait_for(|| dropped.load(Ordering::SeqCst));
+        t.finish_tasks();
+    }
+}
+
+#[test]
 fn a_future_sleeps_until_something_wakes_it() {
     let mut t = page();
     let polls = Arc::new(AtomicU32::new(0));
