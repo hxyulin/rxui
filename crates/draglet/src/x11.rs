@@ -1,8 +1,8 @@
 //! Opt-in X11 core-pointer host using a separate safe Rust protocol connection.
 //!
-//! Call [`X11Adapter::arm`] **before** the initiating press. It installs a passive
-//! primary-button grab: primary input then arrives on this host's connection,
-//! not winit's. Route [`X11Input`] into your UI, and pump the host while armed.
+//! [Arm the adapter](crate::x11::X11Adapter::arm) **before** the initiating press.
+//! Its passive grab routes primary button input to this host's connection.
+//! Forward [pointer events](crate::x11::X11Input) to your UI and pump the host while armed.
 //! Starting after an ordinary winit press cannot take over winit's implicit grab.
 //! Wayland and AppKit/Win32 windows are rejected. See the crate documentation
 //! and the `x11_drag` example for a standalone integration.
