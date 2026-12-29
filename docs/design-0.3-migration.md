@@ -90,7 +90,7 @@ The 962 tests of `rxui` describe the behavior that has to stay. They are not tra
 
 ## What is missing
 
-Check the [platform limits](../README.md#what-does-not-work-yet) before choosing a target.
+Check the [platform limits](../README.md#systems) before choosing a target.
 For a custom viewport, start with [`ui.canvas`](drawing.md). An [offscreen wgpu viewport](images.md#a-wgpu-viewport-inside-a-desktop-window)
 also works when RXUI draws the rest of the window on the CPU or with Metal.
 
