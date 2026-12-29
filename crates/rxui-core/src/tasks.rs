@@ -65,7 +65,7 @@ thread_local! {
     static RUNNING: Cell<usize> = const { Cell::new(0) };
 }
 /// How many tasks of this thread have not delivered their result.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "devtools"))]
 pub(crate) fn running() -> usize {
     RUNNING.get()
 }
