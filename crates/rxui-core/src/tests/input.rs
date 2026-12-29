@@ -310,6 +310,34 @@ fn a_drag_is_in_the_units_of_the_canvas() {
     assert_eq!(at.get(), [31., 40.], "without a button nothing moves");
 }
 #[test]
+fn an_interrupted_drag_can_roll_back_without_committing() {
+    struct Tool(Log);
+    impl View for Tool {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.block()
+                .fill()
+                .on_pointer_down(|_, _, cx| cx.capture_pointer())
+                .on_pointer_up(|this, e, _| {
+                    let action = if e.is_cancelled { "rollback" } else { "commit" };
+                    this.0.borrow_mut().push(action.into());
+                })
+                .on_click(|this, _| this.0.borrow_mut().push("click".into()));
+        }
+    }
+    let log = Log::default();
+    let mut t = Test::new(Tool(log.clone()));
+    let window = &mut t.window;
+    window.pointer_moved([10., 10.]);
+    window.pointer_pressed(PointerButton::Primary);
+    window.pointer_moved([20., 10.]);
+    window.pointer_cancelled(PointerButton::Primary);
+    assert_eq!(take(&log), "rollback");
+    window.pointer_pressed(PointerButton::Primary);
+    window.pointer_released(PointerButton::Primary);
+    assert_eq!(take(&log), "commit click");
+}
+
+#[test]
 fn a_capture_ends_with_its_own_button() {
     struct Splitter(Log);
     impl View for Splitter {

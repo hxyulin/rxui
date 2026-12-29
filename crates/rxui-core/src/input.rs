@@ -49,6 +49,9 @@ pub struct PointerEvent {
     pub drag: Option<[f32; 2]>,
     /// The button that changed.
     pub button: Option<PointerButton>,
+    /// True on a synthetic pointer up when a press is interrupted, for example
+    /// by focus loss. A drag tool can restore its starting state instead of committing.
+    pub is_cancelled: bool,
     /// The number of the shape at the pointer, if the element is a canvas; see
     /// [`Canvas::target`](crate::Canvas::target).
     pub target: Option<u32>,
@@ -66,6 +69,7 @@ impl PointerEvent {
             local: position,
             drag: None,
             button,
+            is_cancelled: false,
             target: None,
             text: None,
             modifiers: Modifiers::default(),
@@ -1181,10 +1185,11 @@ impl Window {
         }
         self.release(&path, button);
     }
-    /// Tells the elements that got a press that it ended.
+    /// The window or a moving subtree lost a press before the button came up.
     pub(crate) fn release(&mut self, path: &[Named], button: PointerButton) {
         let position = self.pointer.position.unwrap_or(self.pointer.pressed_at);
-        let event = self.pointer_event(position, Some(button));
+        let mut event = self.pointer_event(position, Some(button));
+        event.is_cancelled = true;
         let state = EventState::ending(Data::Pointer(Cell::new(event)));
         self.dispatch(path, On::Up, &state);
     }

@@ -43,6 +43,9 @@
 //! // From the events of the program.
 //! panel.pointer_moved([40., 15.]);
 //! panel.pointer_pressed(PointerButton::Primary);
+//! panel.pointer_cancelled(PointerButton::Primary);
+//! assert_eq!(count.get(), 0);
+//! panel.pointer_pressed(PointerButton::Primary);
 //! panel.pointer_released(PointerButton::Primary);
 //! assert_eq!(count.get(), 1);
 //! ```
@@ -268,6 +271,11 @@ impl<B: Backend> Embedded<B> {
     /// A button went up. The view needs this also if the pointer is outside.
     pub fn pointer_released(&mut self, button: PointerButton) {
         self.window.pointer_released(button);
+    }
+    /// The host lost the press, for example on focus loss. This sends a cancelled
+    /// pointer up without a click. Use it in place of [`Self::pointer_released`].
+    pub fn pointer_cancelled(&mut self, button: PointerButton) {
+        self.window.pointer_cancelled(button);
     }
     /// Turns the wheel by a distance below the pointer. Returns whether the view used it.
     pub fn wheel(&mut self, delta: [f32; 2]) -> bool {

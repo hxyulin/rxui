@@ -54,7 +54,8 @@ impl View for Pad {
   itself would do.
 - **A click on a button does not reach the row around it.** The same is true for all controls.
 - **`cx.capture_pointer()`** sends all events to this element until the release, also outside of it.
-  If the system cancels the press, `on_pointer_up` runs too.
+  When the system interrupts a press, `on_pointer_up` receives `e.is_cancelled == true`.
+  Restore the original value in that case. Commit the edit only on a normal release.
 - **`pointer_events(false)`** lets the pointer go through an element.
 - `disabled(..)` takes all input from an element and its content, and makes it paler. `inert(..)` does the same
   without the look.

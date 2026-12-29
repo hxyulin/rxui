@@ -14,6 +14,10 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Changed
 
+- `PointerEvent::is_cancelled` distinguishes interrupted drags from normal releases.
+  Embedded hosts can forward a lost press with `Embedded::pointer_cancelled`.
+- `select` labels accept `Cow<str>`, `Box<str>` and `char` again. Generic element helpers
+  can use `rxui::kinds::Placed` for accessibility labels and tooltips.
 - On Wayland, dropping files from another application now sends `DragEvent<Files>`.
   The target can refuse a drop in `on_drag_over` with `cx.prevent_default()`.
 - The selected label, option list and type-ahead search follow changes to a `select` label.
