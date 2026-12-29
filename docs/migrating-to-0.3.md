@@ -204,6 +204,11 @@ For a decoder that supplies NV12, see the [video path](images.md#video) before c
 - **The CPU draws now.** A chart that changes in each frame costs more time of the CPU than before, and one that stands
   still costs nothing. Measure large ones with both kinds of `Rendering`.
 
+Custom scene backends need to handle `render::scene::Kind::Triangle` for meshes
+and tessellated paths. Read `instance.triangle_positions()` and
+`instance.triangle_colors()` in the same order. Use the top-left fill rule
+and interpolate premultiplied colors in linear light.
+
 ### Check a live viewport
 
 A small pilot can use the existing simulation, decoder or renderer with a new window.

@@ -53,10 +53,8 @@ fn triangles<'a>(
     vertices: &'a [MeshVertex],
     indices: &'a [u32],
 ) -> impl Iterator<Item = Instance> + 'a {
-    indices.chunks_exact(3).filter_map(move |face| {
-        let [Some(a), Some(b), Some(c)] =
-            [face[0], face[1], face[2]].map(|i| vertices.get(i as usize))
-        else {
+    indices.as_chunks::<3>().0.iter().filter_map(move |face| {
+        let [Some(a), Some(b), Some(c)] = face.map(|i| vertices.get(i as usize)) else {
             return None;
         };
         let [a, mut b, mut c] =
@@ -976,7 +974,7 @@ impl Drawing {
         let reach = instance.border.abs().max(EASY) / 2.;
         match instance.space_kind >> 24 {
             kind if kind == Kind::Triangle as u32 => {
-                let [a, b, c] = instance.triangle();
+                let [a, b, c] = instance.triangle_positions();
                 edge(a, b, at) >= 0. && edge(b, c, at) >= 0. && edge(c, a, at) >= 0.
             }
             kind if kind == Kind::Line as u32 => {

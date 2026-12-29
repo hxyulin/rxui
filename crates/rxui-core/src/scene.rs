@@ -28,12 +28,15 @@ pub struct Instance {
     pub space_kind: u32,
 }
 impl Instance {
-    pub(crate) fn triangle(&self) -> [[f32; 2]; 3] {
+    /// Positions of a [`Kind::Triangle`] in its space, in vertex order.
+    pub fn triangle_positions(&self) -> [[f32; 2]; 3] {
         let [x, y, u, v] = self.rect;
         [[x, y], [u, v], [self.shape[0], self.shape[1]]]
     }
-    pub(crate) fn third_color(&self) -> Color {
-        Color(self.shape[2] as u32 | (self.shape[3] as u32) << 16)
+    /// Paints of a [`Kind::Triangle`], in the order of [`Self::triangle_positions`].
+    pub fn triangle_colors(&self) -> [Color; 3] {
+        let third = Color(self.shape[2] as u32 | (self.shape[3] as u32) << 16);
+        [self.color, self.border_color, third]
     }
     /// Packs the index of a space and a kind for [`Self::space_kind`].
     pub const fn pack(space: u32, kind: Kind) -> u32 {

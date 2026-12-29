@@ -294,12 +294,9 @@ impl Painter {
         match kind(instance) {
             Kind::Empty => {}
             Kind::Triangle => {
-                let points = instance.triangle().map(|p| place.at(p));
-                let colors = [
-                    fill,
-                    ink(instance.border_color),
-                    ink(instance.third_color()),
-                ];
+                let points = instance.triangle_positions().map(|p| place.at(p));
+                let [_, second, third] = instance.triangle_colors();
+                let colors = [fill, ink(second), ink(third)];
                 triangle(light, points, colors, area, canvas);
             }
             Kind::Glyph => self.glyph(scene, stock, index, area, canvas, false),

@@ -342,7 +342,7 @@ impl CpuScene {
         let (area, is_exact) = match kind {
             Kind::Empty => return (Area::NONE, true),
             Kind::Triangle => {
-                let [a, b, c] = instance.triangle().map(|p| place.at(p));
+                let [a, b, c] = instance.triangle_positions().map(|p| place.at(p));
                 let low = |i: usize| a[i].min(b[i]).min(c[i]).floor();
                 let high = |i: usize| a[i].max(b[i]).max(c[i]).ceil();
                 (Area::new([low(0), low(1), high(0), high(1)]), by == [0; 2])
