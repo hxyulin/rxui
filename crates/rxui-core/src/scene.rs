@@ -91,7 +91,9 @@ pub enum Kind {
     /// Lines from point to point. `shape` has the number of points, and 1 if the last point
     /// joins the first. Then `color` fills the shape. `border_color` and `border` are for the
     /// line. Entries of [`Instance::data`] with x and y of each point from the left top of
-    /// `rect` follow in the buffer.
+    /// `rect` follow in the buffer. When `shape[2]` is one, a stroke also
+    /// supplies one data entry per group of eight endpoints, with the left,
+    /// top, right and bottom bounds including the preceding endpoint.
     Path = 7,
     /// A line in `color` through samples at equal steps, cut at `rect`. `shape` has the x of the
     /// place 0, the step from one place to the next, the value at the top of `rect`, and the height of 1. `border` is

@@ -147,8 +147,9 @@ bool is_complete(const device float *numbers, uint index, uint kind, float4 shap
               && number(numbers, index, 2) <= ring && ring < 16777216.0)) return false;
         count = ring + float(DATA);
     }
-    return count >= 2.0 && count < 16777216.0
-        && (uint(count) + DATA - 1) / DATA <= size - index - 1;
+    if (!(count >= 2.0 && count < 16777216.0)) return false;
+    uint bounds = kind == PATH && shape.z == 1.0 ? (uint(shape.x) + 7) / 8 : 0;
+    return (uint(count) + DATA - 1) / DATA + bounds <= size - index - 1;
 }
 
 vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[instance_id]],
@@ -407,6 +408,23 @@ float4 canvas_color(Fragment in, const device float *numbers) {
     if (in.kind == SERIES) {
         return premultiplied(in.color, series_coverage(in.local, numbers, index, in.radii,
                                                        in.border, pixels));
+    }
+    if (in.radii.z == 1.0) {
+        uint count = uint(in.radii.x), base = index + 1 + (2 * count + DATA - 1) / DATA;
+        float reach = 0.5 * (in.border + 1.0 / pixels);
+        float nearest = 1e30;
+        for (uint i = 0; i < count; i += 8) {
+            float4 bounds = ((const device Instance *)numbers)[base + i / 8].rect;
+            if (any(in.local < bounds.xy - reach) || any(in.local > bounds.zw + reach)) continue;
+            uint prev = i ? i - 1 : (in.radii.y > 0.0 ? count - 1 : 0);
+            float2 a = float2(number(numbers, index, prev * 2), number(numbers, index, prev * 2 + 1));
+            for (uint j = i; j < min(i + 8, count); ++j) {
+                float2 b = float2(number(numbers, index, j * 2), number(numbers, index, j * 2 + 1));
+                nearest = min(nearest, squared_distance(in.local, a, b));
+                a = b;
+            }
+        }
+        return premultiplied(in.border_color, line_coverage(sqrt(nearest) * pixels, in.border * pixels));
     }
     float2 cover = path_coverage(in.local, numbers, index, uint(in.radii.x), in.radii.y > 0.0,
                                  in.border, pixels);

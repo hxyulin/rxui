@@ -1232,13 +1232,35 @@ impl Drawing {
                         }));
                         continue;
                     }
-                    out.push(Instance {
-                        space_kind: instance.space_kind | space,
-                        ..*instance
-                    });
                     let points = &self.points[points.start as usize..points.end as usize];
-                    let numbers = points.as_flattened().chunks(Instance::DATA);
-                    out.extend(numbers.map(Instance::data));
+                    let mut path = *instance;
+                    path.space_kind |= space;
+                    // Stroke-only paths can skip distant groups of eight edges in the
+                    // fragment shader. The CPU already visits individual segments.
+                    let grouped = points.len() >= 32 && instance.color == Color::NONE;
+                    if grouped {
+                        path.shape[2] = 1.;
+                    }
+                    out.push(path);
+                    out.extend(
+                        points
+                            .as_flattened()
+                            .chunks(Instance::DATA)
+                            .map(Instance::data),
+                    );
+                    if grouped {
+                        let mut a = if path.shape[1] > 0. {
+                            points[points.len() - 1]
+                        } else {
+                            points[0]
+                        };
+                        for group in points.chunks(8) {
+                            let [x, y, w, h] =
+                                around(std::iter::once(a).chain(group.iter().copied()), 0.);
+                            out.push(Instance::data(&[x, y, x + w, y + h]));
+                            a = group[group.len() - 1];
+                        }
+                    }
                 }
                 Shape::Text { at, text, style } => {
                     let font = style.font(1.);
