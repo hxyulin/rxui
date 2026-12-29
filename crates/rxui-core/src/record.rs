@@ -857,12 +857,17 @@ impl Text {
     /// The text now, for a control that needs it for something else than an element. A part or a
     /// binding that calls this follows the values behind it.
     pub fn get(&self) -> String {
+        self.with(str::to_owned)
+    }
+    /// Reads the current text without copying it into a new string. As with [`get`](Self::get),
+    /// a binding follows the values that supply the text.
+    pub fn with<R>(&self, read: impl FnOnce(&str) -> R) -> R {
         match &self.0 {
-            TextSource::Fixed(words) => words.as_str().to_owned(),
+            TextSource::Fixed(words) => read(words.as_str()),
             TextSource::Bound(run) => {
                 let mut out = Out::default();
                 run.run(&mut out);
-                out.as_str().to_owned()
+                read(out.as_str())
             }
         }
     }

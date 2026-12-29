@@ -138,3 +138,21 @@ fn an_application_can_search_itself() {
         ("about ab".into(), "about ab something else".into())
     );
 }
+
+#[test]
+fn the_empty_result_follows_its_label_while_open() {
+    let empty = Value::new("No matches".to_owned());
+    let mut t = page({
+        let all = ListValue::from(CITIES);
+        let empty = empty.clone();
+        move |ui| {
+            ui.add(combobox(&all, |city| (*city).to_owned()).empty_text(&empty));
+        }
+    });
+    t.click(Role::ComboBox);
+    t.write("x");
+    assert!(t.has("No matches"));
+    empty.set("Try another city".into());
+    t.settle();
+    assert!(t.has("Try another city"));
+}

@@ -1,20 +1,15 @@
 //! One of several options, which are in a popup.
-use super::typed::Typed;
+use super::{options::Entry, typed::Typed};
 use crate::{
-    Align, Binding, Color, Control, Cx, ElementRef, Icon, Key, KeyEvent, Listens, Role, Ui, Value,
-    theme,
+    Align, Binding, Color, Control, Cx, ElementRef, Icon, Key, KeyEvent, Listens, Role, Text, Ui,
+    Value, theme,
 };
 
 /// One of several options in a popup, from [`select`].
 pub struct Select<T: 'static> {
     chosen: Binding<T>,
-    options: Vec<Choice<T>>,
-    placeholder: String,
-}
-struct Choice<T> {
-    value: T,
-    label: String,
-    is_disabled: bool,
+    options: Vec<Entry<T>>,
+    placeholder: Option<Text>,
 }
 /// Shows the chosen option, and all of them in a popup. For many options, use a
 /// [`combobox`](super::combobox).
@@ -50,13 +45,13 @@ pub fn select<T: Clone + PartialEq + 'static>(chosen: impl Into<Binding<T>>) -> 
     Select {
         chosen: chosen.into(),
         options: Vec::new(),
-        placeholder: String::new(),
+        placeholder: None,
     }
 }
 impl<T: Clone + PartialEq + 'static> Select<T> {
-    /// Adds an option.
-    pub fn option(mut self, value: T, label: impl Into<String>) -> Self {
-        self.options.push(Choice {
+    /// Adds an option. Type-ahead searches its current label, including changes to a bound label.
+    pub fn option(mut self, value: T, label: impl Into<Text>) -> Self {
+        self.options.push(Entry {
             value,
             label: label.into(),
             is_disabled: false,
@@ -64,7 +59,7 @@ impl<T: Clone + PartialEq + 'static> Select<T> {
         self
     }
     /// Adds options from data: `.options(units.iter().map(|unit| (*unit, unit.name())))`.
-    pub fn options<L: Into<String>>(self, all: impl IntoIterator<Item = (T, L)>) -> Self {
+    pub fn options<L: Into<Text>>(self, all: impl IntoIterator<Item = (T, L)>) -> Self {
         all.into_iter()
             .fold(self, |all, (value, label)| all.option(value, label))
     }
@@ -77,8 +72,8 @@ impl<T: Clone + PartialEq + 'static> Select<T> {
     }
     /// What it shows if the value is none of the options. It is also the name for assistive
     /// technology, unless there is another one with `accessibility_label`.
-    pub fn placeholder(mut self, text: &str) -> Self {
-        text.clone_into(&mut self.placeholder);
+    pub fn placeholder(mut self, text: impl Into<Text>) -> Self {
+        self.placeholder = Some(text.into());
         self
     }
     /// Gets the choice instead of the value, and can refuse it.
@@ -130,7 +125,10 @@ impl<T: Clone + PartialEq + 'static> Scope<T> {
     fn find(&self, c: char, from: Option<usize>, cx: &mut Cx<'_, Self>) -> Option<usize> {
         let options = &self.set.options;
         let fits = |at: usize, typed: &str| {
-            !options[at].is_disabled && options[at].label.to_lowercase().starts_with(typed)
+            !options[at].is_disabled
+                && options[at]
+                    .label
+                    .with(|label| label.to_lowercase().starts_with(typed))
         };
         self.state.typed.find(c, from, options.len(), fits, cx)
     }
@@ -178,8 +176,8 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Select<T> {
         };
         ui.control(scope, |this, ui| {
             let mut trigger = ui.row();
-            if !this.set.placeholder.is_empty() {
-                trigger = trigger.accessibility_label(&this.set.placeholder);
+            if let Some(label) = &this.set.placeholder {
+                trigger = trigger.accessibility_label(label);
             }
             trigger
                 .control_height()
@@ -195,8 +193,9 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Select<T> {
                 .radius(theme::RADIUS)
                 .pressable()
                 .accessibility_role(Role::ComboBox)
-                .bind_accessibility_value(|this, out| {
-                    out.push(this.chosen().map_or("", |i| &this.set.options[i].label))
+                .bind_accessibility_value(|this, out| match this.chosen() {
+                    Some(i) => this.set.options[i].label.with(|label| out.push(label)),
+                    None => Ok(()),
                 })
                 .on_click(|this, cx| {
                     if this.state.open.get() {
@@ -227,7 +226,10 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Select<T> {
                 .show(|ui| {
                     ui.text(|this, out| {
                         let label = this.chosen().map(|i| &this.set.options[i].label);
-                        out.push(label.unwrap_or(&this.set.placeholder))
+                        match label.or(this.set.placeholder.as_ref()) {
+                            Some(text) => text.with(|s| out.push(s)),
+                            None => Ok(()),
+                        }
                     })
                     .bind_color(|this| match this.chosen() {
                         Some(_) => theme::TEXT,

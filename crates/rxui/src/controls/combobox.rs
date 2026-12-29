@@ -121,7 +121,7 @@ impl<I, T: 'static> Combobox<I, T> {
         self
     }
     /// What the popup shows without a result. The default is [`StandardText::NoResults`].
-    pub fn empty_text(mut self, text: &str) -> Self {
+    pub fn empty_text(mut self, text: impl Into<Text>) -> Self {
         self.empty = text.into();
         self
     }

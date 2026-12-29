@@ -47,3 +47,34 @@ fn a_select_without_a_choice_starts_at_the_first() {
     t.key(Key::Enter);
     assert_eq!(size.get(), 2);
 }
+
+#[test]
+fn the_popup_type_ahead_and_accessibility_follow_the_same_label() {
+    let selected = Value::new(0);
+    let prompt = Value::new("Name".to_owned());
+    let city = Value::new("Lima".to_owned());
+    let mut t = page({
+        let (selected, prompt, city) = (selected.clone(), prompt.clone(), city.clone());
+        move |ui| {
+            let menu = select(&selected)
+                .placeholder(&prompt)
+                .option(1, "Berlin")
+                .disable(1)
+                .options([(2, &city)]);
+            ui.add(menu).width(120.);
+        }
+    });
+    prompt.set("City".into());
+    t.settle();
+    t.click((Role::ComboBox, "City"));
+    city.set("Bern".into());
+    t.settle();
+    assert!(t.has((Role::Option, "Bern")));
+    t.key(Key::Escape);
+    t.key(Key::Char('b'));
+    assert_eq!(selected.get(), 2);
+    assert_eq!(t.find(Role::ComboBox).value, "Bern");
+    city.set("Cairo".into());
+    t.settle();
+    assert_eq!(t.find(Role::ComboBox).value, "Cairo");
+}
