@@ -1,6 +1,6 @@
 //! Views inside of another program, without a window.
 use rxui::{
-    Color, Entity, PointerButton, TestUi, Ui, Value, View,
+    Color, Entity, PointerButton, TestUi, Transform, Ui, Value, View,
     embed::{Embedded, Painter},
     render::{
         cpu::{CpuTarget, Format},
@@ -102,6 +102,54 @@ fn a_program_gives_the_time() {
     assert!(panel.needs_frame());
     panel.draw(&mut painter, target(&mut pixels, 10)).unwrap();
     assert!(done.get());
+}
+
+#[test]
+fn a_scaled_target_and_its_pixels_move_together() {
+    struct Shape {
+        x: Value<f32>,
+        hit: Value<Option<u32>>,
+    }
+    impl View for Shape {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|this, canvas| {
+                canvas.transformed(Transform::offset([this.x.get(), 4.]), |c| {
+                    c.target(7, |c| {
+                        c.fill_rect([0., 0., 8., 8.], 0., Color::rgb(255, 0, 0))
+                    });
+                });
+            })
+            .fill()
+            .on_pointer_down(|this, e, _| this.hit.set(e.target));
+        }
+    }
+    let x = Value::new(0.);
+    let hit = Value::new(None);
+    let view = Entity::new(Shape {
+        x: x.clone(),
+        hit: hit.clone(),
+    });
+    let mut panel = Embedded::new(&view, [40., 16.], 1.);
+    let mut painter = Painter::cpu(engine());
+    for (scale, left) in [(1, 4), (2, 24), (1, 4)] {
+        panel.resize([40., 16.], scale as f32);
+        x.set(left as f32);
+        let stride = 40 * scale * 4;
+        let mut pixels = vec![0; stride * 16 * scale];
+        panel
+            .draw(&mut painter, target(&mut pixels, 40 * scale))
+            .unwrap();
+        for px in [8, 28] {
+            let offset = (8 * stride + px * 4) * scale;
+            let inside = px == left + 4;
+            assert_eq!(pixels[offset], if inside { 255 } else { 0 });
+            hit.set(Some(99));
+            panel.pointer_moved([px as f32, 8.]);
+            panel.pointer_pressed(PointerButton::Primary);
+            panel.pointer_released(PointerButton::Primary);
+            assert_eq!(hit.get(), inside.then_some(7));
+        }
+    }
 }
 
 #[cfg(feature = "wgpu")]
