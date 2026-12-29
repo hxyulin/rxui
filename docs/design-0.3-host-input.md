@@ -41,7 +41,6 @@ ui.column()
         WindowEvent::Lock(lock) => this.lock.set(*lock),
         WindowEvent::LockRefused => this.note("no pointer lock here"),
         WindowEvent::Fullscreen(is_on) => this.is_fullscreen.set(*is_on),
-        _ => {}
     })
     .on_click(|_, cx| cx.window().unwrap().lock_pointer());
 ```

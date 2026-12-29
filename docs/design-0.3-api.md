@@ -461,6 +461,10 @@ ui.add(stepper(&self.count, "Count")).width(160.);
 Buttons and text inputs are methods of `ui`. `ui.button(..)` can be `primary()`, `quiet()` or `danger()`. See
 [Ready-made controls](#ready-made-controls) for the others.
 
+Option labels for `select`, `radio`, `segmented` and `tabs` accept `Into<Text>`.
+Pass a `&Value<String>` to keep a label live. The selected label and type-ahead search follow changes.
+`combobox` also accepts reactive text for `empty_text`.
+
 ### Own controls
 
 ```rust,ignore

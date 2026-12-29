@@ -1,23 +1,17 @@
 # From RXUI 0.2 to 0.3
 
-Part of the [0.3 design](design-0.3.md). Status: the parts of the core are built.
-[From 0.2 to 0.3](migrating-to-0.3.md) is the page for users. This one has the reasons. It is based on counts, a program with both versions, and one example that was translated.
-
-This page says what of 0.2 has an answer in 0.3, how an application can move, and what is still needed.
-[What is missing](#what-is-missing) and [Ways to migrate](#ways-to-migrate) are enough for a decision. The other
-sections are for looking up.
+This [design study](design-0.3.md) records the original counts and experiments on two 0.2 applications.
+For current requirements and example code, start with [the migration guide](migrating-to-0.3.md).
 
 ## Summary
 
-- **The core and the ready-made controls are built.** A few parts that the two applications use are
-  [missing](#what-is-missing).
 - **About 12,000 of the 57,600 lines of `rxui` can move almost unchanged.** These files hardly mention
   elements, views or layout. The rest changes with the core.
 - **Each application should move all at once, on a branch, in two passes.** The first pass translates
   and keeps plain fields. The second pass turns fields that change often into values.
 - **One window at a time works, but helps neither application.** Both have one window.
-- **Both can start now.** The HUD needs pictures from a file before it can be finished. The dashboard needs opening files
-  with other programs, and a dock.
+- **Both can start now.** The HUD can use [`Image::decode`](images.md) with `image-decoding`.
+  The dashboard can [open files](application.md#files-the-clipboard-and-other-programs) and [dock panels](docking.md).
 - **One difference is silent.** In 0.2, each listener and each `update` marks its view as changed. In 0.3,
   code that changes a plain field has to call `cx.notify()`. Debug builds warn if the call is missing.
 
@@ -80,12 +74,12 @@ are rounded, first the dashboard and then the HUD.
 | Animation | 1,160 | 10 / 0 | Built with springs | Springs |
 | Custom drawing | 290 and `rxui-draw` | 640 / 180 | Built as `ui.canvas` | Nothing |
 | Tasks | 1,080 | 150 / 0 | Built | Almost all |
-| Windows and application | 4,680 | 90 / 60 | Built for macOS, Linux and browsers. Windows is missing | Geometry, window buttons, pointer |
+| Windows and application | 4,680 | 90 / 60 | Built for macOS, Linux and browsers. Windows tested under Wine only | Geometry, window buttons, pointer |
 | File dialogs, opening files | 740 | 120 / 0 | Built | Almost all |
-| Accessibility | 1,530 | 630 / 10 | Built for macOS and Linux, missing in browsers | Mapping of roles, in part |
-| Web | 3,540 | not counted | Built, except for accessibility | Text field, roles, services |
+| Accessibility | 1,530 | 630 / 10 | Built for macOS, Linux and browsers | Mapping of roles, in part |
+| Web | 3,540 | not counted | Built, tested in Chromium | Text field, roles, services |
 | Tests | 250 | 2,660 / 40 | Built | Nothing |
-| Inspector and tools | 5,400 | 0 / 0 | Designed in [tools](design-0.3-tools.md) | Protocol, sessions, hot reload |
+| Inspector and tools | 5,400 | 0 / 0 | [Inspector](inspector.md) and [CLI](devtools-cli.md) available | Protocol, sessions, hot reload |
 | Embedding in an own wgpu program | 2,010 | 70 / 10 | Built | Nothing |
 
 `draglet` with 2,400 lines moves unchanged. `rxui-draw` does not move: the scene and the backends of
@@ -96,12 +90,9 @@ The 962 tests of `rxui` describe the behavior that has to stay. They are not tra
 
 ## What is missing
 
-| Part | Needed by | State |
-| --- | --- | --- |
-| `ui.grid()` | Neither application | Named |
-| Inspector | Development | [Designed](design-0.3-tools.md) |
-
-Neither application needs pinch, an own editor that takes an input method, or a host for Windows.
+Check the [platform limits](../README.md#what-does-not-work-yet) before choosing a target.
+For a custom viewport, start with [`ui.canvas`](drawing.md). An [offscreen wgpu viewport](images.md#a-wgpu-viewport-inside-a-desktop-window)
+also works when RXUI draws the rest of the window on the CPU or with Metal.
 
 ## Ways to migrate
 

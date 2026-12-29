@@ -20,6 +20,17 @@ stay.
 | An editor of the application with an input method | Yes | Yes, with `on_text` on a [canvas](editors.md) |
 | Rust | 1.98.1 | 1.98.1 |
 
+## Updating an early 0.3 port
+
+- `select` takes `Into<Text>` for labels, including `option` and `options`. Keep passing strings directly.
+  For a custom type with only `Into<String>`, convert it to a `String` first.
+  Use `&Value<String>` when the label can change.
+- `WheelPhase`, `WindowEvent`, `TextEvent` and `Opened` support exhaustive matches.
+  Remove unreachable fallback arms. Keep a fallback for open theme tokens such as `TextRole`.
+- For a [custom view](drawing.md), keep image handles and paths in the view and reuse them across frames.
+  If a panel already draws with wgpu, [render it offscreen](images.md#a-wgpu-viewport-inside-a-desktop-window).
+  The rest of the window keeps its selected renderer.
+
 ## Two passes
 
 Move an application on a branch, and move all of it. Cargo can link both versions into one program, but winit permits

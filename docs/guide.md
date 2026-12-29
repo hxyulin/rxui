@@ -22,7 +22,8 @@ The test in `src/main.rs` clicks the same buttons without opening a window.
 The command creates missing parent directories. Choose a destination that does not exist yet.
 The last directory becomes the package and executable name, so names such as `my-counter` work.
 The generated `Cargo.toml` records an absolute path to RXUI. On a second machine, point that dependency
-at its checkout. Once 0.3 is published, use `rxui = "0.3"` instead.
+at its checkout. With a published release candidate of the CLI, omit `--path` to pin the matching library version.
+Once 0.3 is stable, use `rxui = "0.3"`.
 
 For an existing Cargo project, run `cargo add rxui --path /path/to/rxui/crates/rxui`.
 Here is the same counter without the saved size and test.

@@ -61,7 +61,6 @@ impl Editor {
                 self.composed.set((text, selection.end, range));
             }
             TextEvent::Select { anchor, caret } => self.ends.set([anchor, caret]),
-            _ => {}
         }
     }
     fn context(&self, context: &mut TextContext) {

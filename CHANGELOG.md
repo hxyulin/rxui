@@ -11,6 +11,13 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Changed
 
+- The selected label, option list and type-ahead search follow changes to a `select` label.
+  The empty message in a `combobox` can also follow a value.
+  See [updating an early port](docs/migrating-to-0.3.md#updating-an-early-03-port) for changes to label types and event matches.
+- `rxui new` pins generated apps to the installed release candidate. Development snapshots still need `--path`.
+- Dropping a reactive source releases its captured resources without waiting for a frame.
+  A canvas can change pointer targets or release cached paths without rewriting identical geometry.
+- CPU, Metal and wgpu share frame and upload checks. CPU drawing rejects overflowing row strides.
 - On Windows, the event loop waits for new input when Wine repeatedly signals an old paint request.
 - `rxui new` rejects Windows device names such as `AUX` and `COM1` on every platform.
 - The [default themes](docs/style.md) distinguish hover, focus, selection and disabled controls.
@@ -124,7 +131,7 @@ Version 0.3 has another way to describe a view, so an application has to change 
 ### Removed
 
 - The crates `rxui-draw` and `rxui-host`. Programs that use the painter alone stay on `rxui-draw` 0.2.
-- Themes for a part of a window, pinch gestures and sequences of keys.
+- Themes for a part of a window and sequences of keys. Pinch gestures work on macOS and WebCanvas.
 - The features `layout`, `rendering`, `tasks` and `gles`.
 
 ## [0.2.0] - 2026-12-24
