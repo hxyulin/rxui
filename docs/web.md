@@ -3,6 +3,9 @@
 Two hosts can show a Rust view in a browser. Try `WebDom` for forms and lists with browser controls.
 Use [`WebCanvas`](#canvas) for RXUI drawing, custom editors, docks and GPU rendering.
 
+The manifests below use the published candidate. To build against a local checkout, replace
+`version = "=0.3.0-rc.1"` with `path = "/path/to/rxui/crates/rxui"`.
+
 ## HTML
 
 The experimental `dom` feature runs `View::build` once at startup in WebAssembly.
@@ -17,7 +20,7 @@ the browser preference when it starts. Set `.theme(Theme::light())` to choose on
 
 ```toml
 [dependencies]
-rxui = { version = "0.3", default-features = false, features = ["dom"] }
+rxui = { version = "=0.3.0-rc.1", default-features = false, features = ["dom"] }
 ```
 
 ```rust,ignore
@@ -378,7 +381,7 @@ fn main() {
 
 ```toml
 [dependencies]
-rxui = { version = "0.3", default-features = false, features = ["web"] }
+rxui = { version = "=0.3.0-rc.1", default-features = false, features = ["web"] }
 ```
 
 - **A font is necessary.** A browser gives no access to the fonts of the system.
@@ -390,11 +393,11 @@ The examples [`web_dashboard`](../crates/rxui/examples/web_dashboard.rs) and
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli
 node crates/rxui/tests/browser/serve.mjs
 ```
 
-`wasm-bindgen-cli` needs the same version as `wasm-bindgen` in `Cargo.lock`.
+The script uses a `wasm-bindgen` executable matching `Cargo.lock`.
+If necessary, it installs `wasm-bindgen-cli` under `target/web-tools`.
 
 ### The CPU or the GPU
 
