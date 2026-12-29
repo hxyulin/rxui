@@ -296,6 +296,20 @@ pub(crate) fn sender<V: 'static, M: Send + 'static>(
     limit: usize,
     f: impl Fn(&mut V, M, &mut Cx<'_, V>) + 'static,
 ) -> (Sender<M>, Closer<M>) {
+    let (sender, id) = channel(entity, limit, f);
+    let closer = Closer {
+        queue: sender.0.queue.clone(),
+        id,
+    };
+    (sender, closer)
+}
+
+/// A service reply uses the same queue, but its task owns the receiving end.
+pub(crate) fn channel<V: 'static, M: Send + 'static>(
+    entity: WeakEntity<V>,
+    limit: usize,
+    f: impl Fn(&mut V, M, &mut Cx<'_, V>) + 'static,
+) -> (Sender<M>, u64) {
     let queue = Arc::new(Queue {
         state: Mutex::new(State {
             messages: VecDeque::new(),
@@ -313,12 +327,8 @@ pub(crate) fn sender<V: 'static, M: Send + 'static>(
         f,
     });
     ENDS.with_borrow_mut(|ends| ends.insert(id, end));
-    let closer = Closer {
-        queue: queue.clone(),
-        id,
-    };
     let inbox = INBOX.with(Arc::clone);
-    (Sender(Arc::new(Side { queue, id, inbox })), closer)
+    (Sender(Arc::new(Side { queue, id, inbox })), id)
 }
 
 /// Something else than a sender whose turn comes after [`Inbox::announce`] with its number.

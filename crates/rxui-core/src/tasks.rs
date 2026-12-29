@@ -16,6 +16,7 @@ use std::{
     cell::{Cell, RefCell},
     fmt,
     future::Future,
+    io,
     panic::{AssertUnwindSafe, catch_unwind},
     pin::Pin,
     rc::Rc,
@@ -94,6 +95,42 @@ impl Attached for End {
 impl Drop for End {
     fn drop(&mut self) {
         send::remove_end(self.0);
+    }
+}
+
+/// A host replies once, possibly from another thread. Dropping the task removes the
+/// receiver and its callback, even when the host cannot stop the operation.
+pub(crate) struct Reply<T: Send>(Option<send::Sender<io::Result<T>>>);
+
+impl<T: Send + 'static> Reply<T> {
+    pub fn new<V: 'static>(
+        cx: &Cx<'_, V>,
+        done: impl FnOnce(&mut V, io::Result<T>, &mut Cx<'_, V>) + 'static,
+    ) -> (Self, Task) {
+        let done = Cell::new(Some(done));
+        let (sender, id) = send::channel(cx.entity().downgrade(), 1, move |view, result, cx| {
+            if let Some(done) = done.take() {
+                done(view, result, cx);
+            }
+        });
+        cx.entity().attach(End(id));
+        (Self(Some(sender)), Task::job(id))
+    }
+
+    pub fn send(mut self, result: io::Result<T>) {
+        if let Some(sender) = self.0.take() {
+            sender.send(result).ok();
+        }
+    }
+}
+
+impl<T: Send> Drop for Reply<T> {
+    fn drop(&mut self) {
+        if let Some(sender) = self.0.take() {
+            sender
+                .send(Err(io::Error::other("the host did not finish the request")))
+                .ok();
+        }
     }
 }
 

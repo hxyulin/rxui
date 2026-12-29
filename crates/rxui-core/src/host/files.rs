@@ -50,7 +50,7 @@ pub(super) fn show(
     let waits = thread::Builder::new()
         .name("rxui file dialog".into())
         .spawn(move || {
-            answer.send(pollster::block_on(paths));
+            answer.send(Ok(pollster::block_on(paths)));
             drop((keep, display));
         });
     if let Err(error) = waits {

@@ -551,6 +551,42 @@ impl View for Picker {
     }
 }
 #[test]
+fn file_dialog_replies_distinguish_no_selection_errors_and_cancelled_tasks() {
+    use std::io::ErrorKind;
+    let mut t = TestUi::new(Picker(Value::default()), [400., 300.]);
+    let replies = Rc::new(RefCell::new(Vec::new()));
+    let ask = |t: &mut TestUi<Picker>| {
+        let replies = replies.clone();
+        t.update(|_, cx| {
+            cx.try_pick_file(FileDialog::new(), move |_, result, _| {
+                replies
+                    .borrow_mut()
+                    .push(result.map_err(|error| error.kind()));
+            })
+        })
+    };
+    ask(&mut t).detach();
+    t.choose_files([""; 0]);
+    ask(&mut t).detach();
+    t.fail_file_dialog(ErrorKind::PermissionDenied.into());
+    drop(ask(&mut t));
+    t.choose_files(["ignored.txt"]);
+    ask(&mut t).detach();
+    t.choose_files(["picked.txt"]);
+    assert_eq!(
+        *replies.borrow(),
+        [
+            Ok(None),
+            Err(ErrorKind::PermissionDenied),
+            Ok(Some("picked.txt".into()))
+        ]
+    );
+    t.click("Many");
+    t.fail_file_dialog(ErrorKind::Unsupported.into());
+    assert!(t.view().read(|picker| picker.0.get().is_empty()));
+}
+
+#[test]
 fn a_dialog_for_files_always_has_one_answer() {
     let chosen = Value::new(vec!["old".into()]);
     let mut t = TestUi::new(Picker(chosen.clone()), [400., 300.]);

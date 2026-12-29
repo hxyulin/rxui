@@ -771,7 +771,19 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     pub fn choose_files(&mut self, paths: impl IntoIterator<Item = impl Into<PathBuf>>) {
         assert!(!self.files.is_empty(), "no dialog for files is open");
         let request = self.files.remove(0);
-        (request.answer).send(paths.into_iter().map(Into::into).collect());
+        request
+            .answer
+            .send(Ok(paths.into_iter().map(Into::into).collect()));
+        self.settle();
+    }
+    /// Answers the oldest file dialog with a host error.
+    ///
+    /// # Panics
+    /// If there is no dialog.
+    #[track_caller]
+    pub fn fail_file_dialog(&mut self, error: std::io::Error) {
+        assert!(!self.files.is_empty(), "no dialog for files is open");
+        self.files.remove(0).answer.send(Err(error));
         self.settle();
     }
     /// What the application gave to other programs so far with [`Cx::open_url`],

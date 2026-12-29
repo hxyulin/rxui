@@ -445,6 +445,10 @@ pub(crate) fn refuse_requests(who: &str) {
             Some(Request::Render(change)) => change.finish(Err(RenderingError::Unavailable(
                 format!("{who} cannot change its renderer"),
             ))),
+            Some(Request::Files(request)) => request.answer.send(Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                format!("{who} has no file dialogs"),
+            ))),
             Some(_) => log::warn!(
                 "{who} has no other windows, no dialogs for files, opens no files, and cannot quit"
             ),
@@ -575,6 +579,11 @@ impl Life {
                 // Without its window, nobody waits for the answer.
                 if window != Some(None) {
                     stage.ask_for_files(window.flatten(), *request);
+                } else {
+                    request.answer.send(Err(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "the dialog window closed",
+                    )));
                 }
             }
         }

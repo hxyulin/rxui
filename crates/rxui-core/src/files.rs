@@ -1,10 +1,11 @@
 //! Dialogs of the system for files.
 use crate::{
-    Cx, Entity, Sender,
+    Cx, Task,
     app::{self, Request},
     native::Shared,
+    tasks::Reply,
 };
-use std::{cell::RefCell, fmt, path::PathBuf, rc::Weak};
+use std::{fmt, io, path::PathBuf, rc::Weak};
 
 /// What a dialog for files shows. See [`Cx::pick_file`].
 ///
@@ -79,39 +80,18 @@ pub(crate) struct FileRequest {
     )]
     pub kind: FileKind,
     pub window: Option<Weak<Shared>>,
-    pub answer: Answer,
+    pub answer: Reply<Vec<PathBuf>>,
 }
 impl fmt::Debug for FileRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("FileRequest").field(&self.dialog).finish()
     }
 }
-/// Takes the paths from any thread. Without any, the user chose nothing.
-pub(crate) struct Answer(Option<Sender<Vec<PathBuf>>>);
-impl Answer {
-    pub fn send(mut self, paths: Vec<PathBuf>) {
-        if let Some(sender) = self.0.take() {
-            // The application can have quit.
-            sender.send(paths).ok();
-        }
-    }
-}
-impl Drop for Answer {
-    /// The dialog did not open or failed. The application still gets an answer.
-    fn drop(&mut self) {
-        if let Some(sender) = self.0.take() {
-            sender.send(Vec::new()).ok();
-        }
-    }
-}
-thread_local! {
-    /// What gets the answers of the open dialogs.
-    static OPEN: RefCell<Vec<Entity<()>>> = const { RefCell::new(Vec::new()) };
-}
-
 impl<V: 'static> Cx<'_, V> {
     /// Lets the user choose a file, in the dialog of the system. `f` gets its path later, or `None`
     /// if the user chose nothing, if the system has no such dialog, or if the window is gone.
+    ///
+    /// Use [`Self::try_pick_file`] to handle host errors or cancel the callback.
     ///
     /// The dialog belongs to the [window](Self::window) of the listener, which takes no input until
     /// the answer. RXUI does not read the file. `f` runs on the UI thread, so a large file needs a
@@ -147,9 +127,8 @@ impl<V: 'static> Cx<'_, V> {
         dialog: FileDialog,
         f: impl FnOnce(&mut V, Option<PathBuf>, &mut Cx<'_, V>) + 'static,
     ) {
-        self.ask_for_files(dialog, FileKind::One, |v, paths, cx| {
-            f(v, paths.into_iter().next(), cx);
-        });
+        self.try_pick_file(dialog, |v, result, cx| f(v, result.unwrap_or_default(), cx))
+            .detach();
     }
     /// Lets the user choose several files, see [`Self::pick_file`]. The list is empty if the user
     /// chose nothing.
@@ -158,7 +137,8 @@ impl<V: 'static> Cx<'_, V> {
         dialog: FileDialog,
         f: impl FnOnce(&mut V, Vec<PathBuf>, &mut Cx<'_, V>) + 'static,
     ) {
-        self.ask_for_files(dialog, FileKind::Many, f);
+        self.try_pick_files(dialog, |v, result, cx| f(v, result.unwrap_or_default(), cx))
+            .detach();
     }
     /// Lets the user choose a directory, see [`Self::pick_file`].
     pub fn pick_folder(
@@ -166,9 +146,8 @@ impl<V: 'static> Cx<'_, V> {
         dialog: FileDialog,
         f: impl FnOnce(&mut V, Option<PathBuf>, &mut Cx<'_, V>) + 'static,
     ) {
-        self.ask_for_files(dialog, FileKind::Folder, |v, paths, cx| {
-            f(v, paths.into_iter().next(), cx);
-        });
+        self.try_pick_folder(dialog, |v, result, cx| f(v, result.unwrap_or_default(), cx))
+            .detach();
     }
     /// Lets the user choose where to save a file, see [`Self::pick_file`]. The system asks before
     /// the user chooses a file that exists. RXUI writes nothing. The path has the extension that
@@ -178,45 +157,86 @@ impl<V: 'static> Cx<'_, V> {
         dialog: FileDialog,
         f: impl FnOnce(&mut V, Option<PathBuf>, &mut Cx<'_, V>) + 'static,
     ) {
-        self.ask_for_files(dialog, FileKind::Save, |v, paths, cx| {
-            f(v, paths.into_iter().next(), cx);
-        });
+        self.try_save_file(dialog, |v, result, cx| f(v, result.unwrap_or_default(), cx))
+            .detach();
+    }
+
+    /// Like [`Self::pick_file`], with a reply that can report host errors.
+    ///
+    /// `Ok(None)` means no selection. This includes cancellation and failures the native
+    /// dialog library reports as no selection. A host without dialogs returns
+    /// [`io::ErrorKind::Unsupported`]. Closing the originating window returns
+    /// [`io::ErrorKind::Interrupted`] if the entity still exists.
+    ///
+    /// Keep the task or call [`Task::detach`]. Dropping it cancels the callback, even if
+    /// the system keeps the dialog open. Ending the entity also cancels the callback.
+    pub fn try_pick_file(
+        &mut self,
+        dialog: FileDialog,
+        done: impl FnOnce(&mut V, io::Result<Option<PathBuf>>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        self.ask_for_file(dialog, FileKind::One, done)
+    }
+    /// Like [`Self::try_pick_file`], with an empty list for no selection.
+    pub fn try_pick_files(
+        &mut self,
+        dialog: FileDialog,
+        done: impl FnOnce(&mut V, io::Result<Vec<PathBuf>>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        self.ask_for_files(dialog, FileKind::Many, done)
+    }
+    /// Like [`Self::try_pick_file`], for a directory.
+    pub fn try_pick_folder(
+        &mut self,
+        dialog: FileDialog,
+        done: impl FnOnce(&mut V, io::Result<Option<PathBuf>>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        self.ask_for_file(dialog, FileKind::Folder, done)
+    }
+    /// Like [`Self::try_pick_file`], for a save destination. RXUI writes nothing.
+    pub fn try_save_file(
+        &mut self,
+        dialog: FileDialog,
+        done: impl FnOnce(&mut V, io::Result<Option<PathBuf>>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        self.ask_for_file(dialog, FileKind::Save, done)
+    }
+    fn ask_for_file(
+        &mut self,
+        dialog: FileDialog,
+        kind: FileKind,
+        done: impl FnOnce(&mut V, io::Result<Option<PathBuf>>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        self.ask_for_files(dialog, kind, move |v, paths, cx| {
+            done(v, paths.map(|paths| paths.into_iter().next()), cx);
+        })
     }
     fn ask_for_files(
         &mut self,
         dialog: FileDialog,
         kind: FileKind,
-        f: impl FnOnce(&mut V, Vec<PathBuf>, &mut Cx<'_, V>) + 'static,
-    ) {
-        let asker = self.entity().downgrade();
+        done: impl FnOnce(&mut V, io::Result<Vec<PathBuf>>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
         let window = self.window().map(|window| window.target());
         let origin = window.clone();
-        let f = RefCell::new(Some(f));
-        // It ends with the answer, and a sender of the asker would stay.
-        let inbox = Entity::new(());
-        let own = inbox.downgrade();
-        let sender = inbox.update(|(), cx| {
-            cx.sender(move |(), paths, _| {
-                if let Some(own) = own.upgrade() {
-                    OPEN.with_borrow_mut(|all| all.retain(|one| *one != own));
-                }
-                if let (Some(f), Some(asker)) = (f.take(), asker.upgrade()) {
-                    // A shared view can outlive the window that opened the dialog.
-                    let paths = if origin.as_ref().is_some_and(|w| w.strong_count() == 0) {
-                        Vec::new()
-                    } else {
-                        paths
-                    };
-                    asker.update(|v, cx| f(v, paths, cx));
-                }
-            })
+        let (answer, task) = Reply::new(self, move |view, result, cx| {
+            // A shared view can outlive the window that opened the dialog.
+            let result = if origin.as_ref().is_some_and(|w| w.strong_count() == 0) {
+                Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "the dialog window closed",
+                ))
+            } else {
+                result
+            };
+            done(view, result, cx);
         });
-        OPEN.with_borrow_mut(|all| all.push(inbox));
         app::request(Request::Files(Box::new(FileRequest {
             dialog,
             kind,
             window,
-            answer: Answer(Some(sender)),
+            answer,
         })));
+        task
     }
 }
