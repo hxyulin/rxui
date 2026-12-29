@@ -88,6 +88,42 @@ Try the selector in `cargo run -p rxui --example dashboard`. On Linux and Window
 
 Two windows can show the same entity. Each has elements of its own, and both follow its values.
 
+### Reporting startup and window errors
+
+On the development branch after 0.3.0-rc.1, `App::try_run` lets startup code use `?`.
+Returning an error discards pending window requests and ends the application with
+`AppError::Startup`. Its source is the original error.
+
+```rust,no_run
+use rxui::*;
+
+struct Notes(String);
+
+impl View for Notes {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.label(self.0.clone());
+    }
+}
+
+fn main() -> Result<(), AppError> {
+    App::new("org.example.notes").try_run(|cx| {
+        let notes = Entity::new(Notes(std::fs::read_to_string("notes.txt")?));
+        cx.try_open_window(WindowOptions::new("Notes"), &notes, |_, result, _| {
+            if let Err(error) = result {
+                eprintln!("Could not show notes. {error}");
+            }
+        });
+        Ok(())
+    })
+}
+```
+
+`try_open_window` returns a handle immediately. The callback receives the result after the
+host tries to create the window. The first desktop window must still open for the app to run.
+If a later window fails, its callback can show the problem in an existing window.
+Use `TestUi::fail_next_window(error)` to exercise that path. A browser or embedded host
+reports `Unsupported`.
+
 ## Closing
 
 `on_close_request` runs before a window closes and before the application quits:

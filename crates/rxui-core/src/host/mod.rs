@@ -113,6 +113,8 @@ pub enum AppError {
     Unsupported,
     /// Starting or contacting the single instance failed.
     Instance(std::io::Error),
+    /// The startup callback of [`App::try_run`] returned this error.
+    Startup(SystemError),
     /// The event loop failed.
     EventLoop(SystemError),
     /// The system could not create a window.
@@ -132,6 +134,7 @@ impl fmt::Display for AppError {
             Self::Instance(error) => {
                 write!(f, "could not start or contact the application: {error}")
             }
+            Self::Startup(error) => write!(f, "application startup failed: {error}"),
             Self::EventLoop(error) => write!(f, "the event loop failed: {error}"),
             Self::Window(error) => write!(f, "no window: {error}"),
             Self::Graphics(error) => write!(f, "drawing failed: {error}"),
@@ -143,7 +146,7 @@ impl fmt::Display for AppError {
 impl std::error::Error for AppError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::EventLoop(error) | Self::Window(error) => Some(&**error),
+            Self::Startup(error) | Self::EventLoop(error) | Self::Window(error) => Some(&**error),
             Self::Instance(error) => Some(error),
             Self::Graphics(error) => Some(error),
             Self::Unsupported | Self::NoSurface | Self::InvalidFont(_) => None,
@@ -206,7 +209,7 @@ pub enum Report {
 }
 
 type Reporter = Box<dyn FnMut(Report)>;
-type Start = Box<dyn FnOnce(&mut Cx<'_, ()>)>;
+type Start = Box<dyn FnOnce(&mut Cx<'_, ()>) -> Result<(), SystemError>>;
 
 #[cfg(target_os = "macos")]
 type OpenFiles = Box<dyn FnMut(Vec<std::path::PathBuf>, &mut Cx<'_, ()>)>;
@@ -405,7 +408,10 @@ impl Host {
     ///
     /// Fails if the first window cannot open, or if drawing fails again and again.
     pub fn run(self, start: impl FnOnce(&mut Cx<'_, ()>) + 'static) -> Result<(), AppError> {
-        self.run_boxed(Box::new(start))
+        self.run_boxed(Box::new(move |cx| {
+            start(cx);
+            Ok(())
+        }))
     }
     /// Without a type of the application, this is compiled with the crate and not with each program.
     fn run_boxed(self, start: Start) -> Result<(), AppError> {

@@ -222,6 +222,19 @@ impl App {
     pub fn run(self, start: impl FnOnce(&mut Cx<'_, ()>) + 'static) -> Result<(), AppError> {
         self.host()?.run(start)
     }
+    /// Like [`Self::run`], with a startup callback that can fail.
+    /// If it fails, RXUI discards pending window requests and exits the event loop.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::Startup`] for an error from the callback. Host errors,
+    /// including refusal of the first window after startup, are the same as in [`Self::run`].
+    pub fn try_run(
+        self,
+        start: impl FnOnce(&mut Cx<'_, ()>) -> Result<(), super::SystemError> + 'static,
+    ) -> Result<(), AppError> {
+        self.host()?.run_boxed(Box::new(start))
+    }
     /// Prepares everything, and returns what [`Self::run`] uses. An application only needs this to
     /// measure frames or to control the windows from another thread.
     ///

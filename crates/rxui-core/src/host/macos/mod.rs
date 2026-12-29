@@ -722,6 +722,9 @@ impl State {
             })
     }
     fn documents(&mut self, files: Vec<std::path::PathBuf>) {
+        if self.shell.life.is_over {
+            return;
+        }
         if self.shell.start.is_some() {
             self.shell.pending_files.push(files);
         } else if let Some(open) = &mut self.shell.open_files {

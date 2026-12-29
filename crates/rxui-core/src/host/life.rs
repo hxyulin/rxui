@@ -117,11 +117,23 @@ impl Stage for Desk<'_> {
         super::system::open(what, reply);
     }
 }
+/// A failed startup must release its requests before any window can appear.
+fn run_start(root: &crate::Entity<()>, run: super::Start) -> Result<(), AppError> {
+    root.update(|(), cx| run(cx)).map_err(|error| {
+        app::forget_requests();
+        AppError::Startup(error)
+    })
+}
+
 /// Runs the function that starts the application.
 pub(super) fn start(screens: &mut State, event_loop: &ActiveEventLoop) {
-    if let Some(run) = screens.shell().start.take() {
-        let root = screens.shell().root.clone();
-        root.update(|(), cx| run(cx));
+    let shell = screens.shell();
+    if let Some(run) = shell.start.take()
+        && let Err(error) = run_start(&shell.root, run)
+    {
+        shell.life.is_over = true;
+        shell.check(event_loop, Err(error));
+        return;
     }
     serve(screens, event_loop);
 }
@@ -223,4 +235,54 @@ pub(super) fn attributes(
         attributes = attributes.with_max_inner_size(size(max));
     }
     (shell.places).restore(&shell.id, options, attributes, event_loop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AppError, app, run_start};
+    use crate::{Entity, Ui, View, WindowOptions};
+    use std::{error::Error, io};
+
+    struct Page;
+    impl View for Page {
+        fn build(&self, _: &mut Ui<'_, Self>) {
+            panic!("startup failed before opening windows");
+        }
+    }
+
+    #[test]
+    fn failed_startup_releases_unopened_windows_and_preserves_the_cause() {
+        let root = Entity::new(());
+        let page = Entity::new(Page);
+        let weak = page.downgrade();
+        let error = run_start(
+            &root,
+            Box::new(move |cx| {
+                cx.try_open_window(WindowOptions::new("Page"), &page, |_, _, _| {
+                    panic!("aborted")
+                });
+                Err(io::Error::new(io::ErrorKind::PermissionDenied, "session").into())
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(error, AppError::Startup(_)));
+        let cause = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
+        assert_eq!(cause.kind(), io::ErrorKind::PermissionDenied);
+        assert!(!app::has_requests());
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn successful_startup_leaves_requests_for_the_host() {
+        run_start(
+            &Entity::new(()),
+            Box::new(|cx| {
+                cx.quit();
+                Ok(())
+            }),
+        )
+        .unwrap();
+        assert!(app::has_requests());
+        app::forget_requests();
+    }
 }
