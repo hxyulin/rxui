@@ -30,6 +30,10 @@ and run `cargo fmt`. On push, they run clippy with warnings denied.
 
 ## Check a release candidate
 
+Run the [workspace checks](#validate-a-change) from a complete checkout. The core tests
+use fonts from `crates/rxui/tests/fonts`. The guide tests compile pages from `docs`.
+An individual crate archive omits some of these inputs.
+
 On Linux or macOS with `jq`, run `crates/rxui-cli/tests/packaged.sh` from a clean checkout
 to check a release. It installs the CLI into a temporary directory, creates a counter from the
 four RXUI packages and the independent `draglet` package, tests it and builds a local bundle.
@@ -42,7 +46,11 @@ Run `crates/rxui-cli/tests/packaged.sh` there. It checks the installed CLI versi
 For an RC it also checks that `rxui new` writes the exact version without `--path` before
 patching in the unpacked crates.
 
-When publishing, make sure the required `draglet` version is already on crates.io.
+Before publishing, check that the public `main` branch contains the candidate's
+[guide](docs/guide.md) and [migration notes](docs/migrating-to-0.3.md). The crate READMEs
+and API documentation link there. Follow those links from the package preview.
+
+Make sure the required `draglet` version is already on crates.io.
 Release `rxui-text`, then `rxui-core`, then `rxui`. Wait for each version to appear in the
 registry before releasing its dependent. Release `rxui-cli` last so that a newly generated
 application can resolve the exact `rxui` version immediately.
