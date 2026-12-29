@@ -383,9 +383,12 @@ fn file_drops_require_an_eligible_target_at_release() {
     impl View for Form {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.column().show(|ui| {
-                ui.when(|this| this.moved.get(), |_, ui| {
-                    ui.block().height(50.);
-                });
+                ui.when(
+                    |this| this.moved.get(),
+                    |_, ui| {
+                        ui.block().height(50.);
+                    },
+                );
                 ui.block()
                     .key("target")
                     .width(100.)
@@ -427,14 +430,23 @@ fn an_old_offer_does_not_finish_a_newer_one_in_another_window() {
     let first = windows.open(&page, [400., 300.], 1.);
     let second = windows.open(&page, [400., 300.], 1.);
     for late in [false, true] {
-        windows.get(first).unwrap().files_over(vec!["/first".into()], None);
-        windows.get(second).unwrap().files_over(vec!["/second".into()], None);
+        windows
+            .get(first)
+            .unwrap()
+            .files_over(vec!["/first".into()], None);
+        windows
+            .get(second)
+            .unwrap()
+            .files_over(vec!["/second".into()], None);
         if late {
             assert!(!windows.get(first).unwrap().drop_drag());
             assert!(!windows.get(first).unwrap().cancel_drag());
         }
         assert!(windows.drop_drag());
-        assert_eq!(page.read(|p| p.log.update(std::mem::take)), [r#"files ["/second"]"#]);
+        assert_eq!(
+            page.read(|p| p.log.update(std::mem::take)),
+            [r#"files ["/second"]"#]
+        );
     }
 }
 

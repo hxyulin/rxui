@@ -237,13 +237,16 @@ mod page {
                 // must follow the entity on their own.
                 ui.button("Flag")
                     .bind_accessibility_label(|this, out| write!(out, "Flagged {}", this.flagged))
-                    .bind_accessibility_description(|this, out| write!(out, "Review {}", this.flagged))
+                    .bind_accessibility_description(|this, out| {
+                        write!(out, "Review {}", this.flagged)
+                    })
                     .bind_accessibility_invalid(|this| this.flagged)
                     .on_click(|this, cx| {
                         this.flagged = !this.flagged;
                         cx.notify();
                     });
-                ui.label("Flag status").bind_accessibility_hidden(|this| this.flagged);
+                ui.label("Flag status")
+                    .bind_accessibility_hidden(|this| this.flagged);
                 ui.each_by(&self.recipients, String::clone, |ui| {
                     ui.button("Remove")
                         .bind_accessibility_label(|this, name, out| {

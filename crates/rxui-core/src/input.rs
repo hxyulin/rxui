@@ -838,7 +838,8 @@ impl Window {
             }
             // Key capture and focused delivery are separate steps. Prevention
             // still allows the other listeners in the current step.
-            if event.stopped.get() || (reach == Reach::Focused && !capture && event.prevented.get()) {
+            if event.stopped.get() || (reach == Reach::Focused && !capture && event.prevented.get())
+            {
                 return false;
             }
             let of_control = self.call(e, on, capture, event);

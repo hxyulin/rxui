@@ -384,7 +384,9 @@ fn focus_loss_without_pointer_lock_ends_keys_and_capture() {
             ui.button("Draw")
                 .on_raw_key(|this, e, _| this.0.borrow_mut().push(format!("key {}", e.is_pressed)))
                 .on_pointer_down(|_, _, cx| cx.capture_pointer())
-                .on_pointer_up(|this, e, _| this.0.borrow_mut().push(format!("up {}", e.is_cancelled)));
+                .on_pointer_up(|this, e, _| {
+                    this.0.borrow_mut().push(format!("up {}", e.is_cancelled))
+                });
         }
     }
     let log = Log::default();

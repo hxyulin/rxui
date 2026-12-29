@@ -174,7 +174,10 @@ fn debian_payload_is_readable_outside_the_build_account() {
     }
     deb_permissions(dir.path(), &exe).unwrap();
     for (path, mode) in [(share, 0o755), (asset, 0o644), (exe, 0o755)] {
-        assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o7777, mode);
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o7777,
+            mode
+        );
     }
 }
 
