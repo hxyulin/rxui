@@ -36,6 +36,8 @@ impl Drop for Edit<'_> {
 struct Inner<T> {
     follow: Follow,
     value: RefCell<T>,
+    // Shared by all writers, without keeping an idle slot alive after a sweep.
+    writer: Cell<std::sync::Weak<Slot<T>>>,
 }
 impl<T> Followed for Inner<T> {
     fn follow(&self) -> &Follow {
@@ -87,6 +89,7 @@ impl<T: 'static> Value<T> {
         let inner = Rc::new(Inner {
             follow: Follow::new(),
             value: RefCell::new(value),
+            writer: Cell::default(),
         });
         trace::note_source::<Self>(&inner);
         Self(inner)
@@ -167,19 +170,37 @@ impl<T: 'static> Value<T> {
         let value = self.clone();
         derive(move || value.with(&f))
     }
-    /// Returns a handle for other threads, which replaces the value. If each message counts, use
+    /// Returns a handle for other threads. All writers of this value share the newest update.
+    /// If each message counts, use
     /// [`Cx::sender`](crate::Cx::sender).
     pub fn writer(&self) -> Writer<T>
     where
         T: PartialEq + Send,
     {
+        let weak = self.0.writer.take();
+        let slot = if let Some(slot) = weak.upgrade() {
+            self.0.writer.set(weak);
+            slot
+        } else {
+            self.register_writer()
+        };
+        Writer {
+            slot,
+            inbox: INBOX.with(Arc::clone),
+        }
+    }
+    fn register_writer(&self) -> Arc<Slot<T>>
+    where
+        T: PartialEq + Send,
+    {
         let slot = Arc::new(Slot {
+            id: follow::new_key(),
             newest: Mutex::new(None),
             #[cfg(feature = "devtools")]
             site: Mutex::new(None),
             queued: AtomicBool::new(false),
         });
-        let id = follow::new_key();
+        self.0.writer.set(Arc::downgrade(&slot));
         let end: Rc<dyn Drain> = Rc::new(WriterEnd {
             slot: slot.clone(),
             value: Rc::downgrade(&self.0),
@@ -196,13 +217,9 @@ impl<T: 'static> Value<T> {
                         .map(|(_, end)| end),
                 );
             }
-            writers.insert(id, end)
+            writers.insert(slot.id, end)
         });
-        Writer {
-            slot,
-            id,
-            inbox: INBOX.with(Arc::clone),
-        }
+        slot
     }
     /// A copy, without following the value.
     pub(crate) fn now(&self) -> T
@@ -463,6 +480,7 @@ impl<T: Clone + PartialEq + 'static> Derived<Vec<T>> {
 }
 
 struct Slot<T> {
+    id: u64,
     newest: Mutex<Option<T>>,
     /// Where the writer was called last.
     #[cfg(feature = "devtools")]
@@ -553,14 +571,12 @@ thread_local! {
 /// ```
 pub struct Writer<T> {
     slot: Arc<Slot<T>>,
-    id: u64,
     inbox: Arc<Inbox>,
 }
 impl<T> Clone for Writer<T> {
     fn clone(&self) -> Self {
         Self {
             slot: self.slot.clone(),
-            id: self.id,
             inbox: self.inbox.clone(),
         }
     }
@@ -593,7 +609,7 @@ impl<T: Send> Writer<T> {
             .queued
             .lock()
             .expect("lock poisoned")
-            .push(self.id);
+            .push(self.slot.id);
         self.inbox.wake();
     }
 }
@@ -766,6 +782,24 @@ mod tests {
         assert_eq!(Rc::strong_count(&guard), 1);
         follow::sweep(|_| false, |_| unreachable!());
     }
+    #[test]
+    fn independent_writers_share_the_newest_update_across_frames() {
+        let value = Value::new(0);
+        let a = value.writer();
+        let b = value.clone().writer();
+        a.set(1);
+        b.set(2);
+        a.set(3);
+        settle_values();
+        assert_eq!(value.get(), 3);
+        b.set(4);
+        a.set(5);
+        b.clone().set(6);
+        drop((a, b));
+        settle_values();
+        assert_eq!(value.get(), 6);
+    }
+
     #[test]
     fn a_writer_keeps_the_newest_value_and_wakes_once() {
         use std::sync::atomic::AtomicUsize;
