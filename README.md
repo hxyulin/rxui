@@ -17,9 +17,10 @@
   <img alt="The gallery with buttons, choices, numbers, fields and messages" src="docs/images/gallery-controls-light.png">
 </picture>
 
-This is RXUI 0.3, which is not released yet. Version 0.2 is on [crates.io](https://crates.io/crates/rxui).
+This checkout targets **RXUI 0.3.0-rc.1**. If you use 0.2, see the [migration guide](docs/migrating-to-0.3.md).
 
-From this checkout, create a desktop app with its own test.
+Create a desktop app with its own test from this checkout. The [guide](docs/guide.md#the-first-program)
+also covers installation from crates.io once the candidate is published.
 
 ```sh
 cargo install --locked --path crates/rxui-cli

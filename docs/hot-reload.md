@@ -9,11 +9,7 @@ command ends with a message.
 
 ## Running an application
 
-```sh
-cargo install rxui-cli
-cd my-app
-rxui dev
-```
+[Install the CLI matching your RXUI version](guide.md#the-first-program). Then run `rxui dev` in your application directory.
 
 The application needs no change. `rxui dev` turns on the `hot-reload` feature of `rxui`
 for its own build. If your application gets `rxui` through another crate, give that crate

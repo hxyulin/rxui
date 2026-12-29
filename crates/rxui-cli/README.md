@@ -5,7 +5,7 @@ The `rxui` command creates and bundles desktop applications. It also applies edi
 
 ## Starting an application
 
-For the unreleased 0.3 version, run these commands from the repository root.
+To use a local RXUI checkout, run these commands from the repository root.
 
 ```sh
 cargo install --locked --path crates/rxui-cli
@@ -16,10 +16,10 @@ cargo run
 rxui bundle
 ```
 
-With a published release candidate, run `rxui new ../counter` without `--path`.
-The generated manifest pins RXUI to the same candidate as the CLI.
+Once the release candidate is published, install it with `cargo install rxui-cli --version 0.3.0-rc.1 --locked`.
+Run `rxui new counter` without `--path` to pin the library to the same candidate.
 
-The last command builds a local release for the current system. See the
+`rxui bundle` builds a local release for the current system. See the
 [guide](https://github.com/hxyulin/rxui/blob/develop/docs/guide.md#build-a-local-release)
 for the app ID, output paths and distribution steps.
 
