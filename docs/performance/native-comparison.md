@@ -51,6 +51,42 @@ This compares whole frameworks. Their text and layout code differs too:
 
 Each program uses the default font of its framework.
 
+## RXUI 0.2 and 0.3 before rc.1
+
+On 2026-12-29 the same Linux machine ran tag `v0.2.0` (`204d5cf3`) and the 0.3 development
+snapshot `62c94a2e`. This snapshot precedes the RC version change and the final API fixes.
+Both builds used Rust 1.101.0, thin LTO and one codegen unit. A dedicated KWin session ran at
+60 Hz with scale 2. The window had 2200 × 1040 physical pixels. Each program updated at 120 Hz.
+The three runs of each workload rotated the order of the applications. Each run recorded 2.5 seconds
+after 2.5 seconds of warmup. A separate run counted Wayland surface commits.
+
+| Application CPU time per frame, ms | 0.2 wgpu | 0.3 CPU | 0.3 wgpu |
+| --- | ---: | ---: | ---: |
+| One fixed label changes | 1.228 | 0.287 | 0.570 |
+| All 400 change | 3.288 | 0.879 | 0.885 |
+| One changes width | 1.434 | 0.343 | 0.668 |
+| All 400 change width | 4.170 | 1.097 | 0.530 |
+
+These are medians of `perf` task-clock time divided by the measured frame rate.
+The CPU renderer reached 59.6 commits/s when one label changed width. All other cases reached 60.
+The compositor and GPU have separate work. These numbers do not measure input latency or GPU time.
+
+| User-space CPU instructions per frame, millions | 0.2 wgpu | 0.3 CPU | 0.3 wgpu |
+| --- | ---: | ---: | ---: |
+| One fixed label changes | 3.425 | 0.111 | 0.254 |
+| All 400 change | 20.903 | 5.905 | 2.615 |
+| One changes width | 4.428 | 0.237 | 0.311 |
+| All 400 change width | 48.218 | 8.510 | 4.194 |
+
+On the same wgpu path, 0.3 used 53–87% less application CPU time per frame across these cases.
+The CPU renderer had the lowest median time for individual labels. Treat the two 0.3 renderers as
+tied for 400 fixed labels. With wgpu the three observations ranged from 0.591 to 0.932 ms per frame.
+The working memory estimate in that case was 267 MB for 0.2, 32 MB for 0.3 CPU and 129 MB for 0.3 wgpu.
+These workloads measure label updates. They do not predict 3D or video throughput.
+
+Recompute the tables from [all 36 samples](native-comparison/runs-0.2-0.3-linux.csv) in the
+`native-comparison` directory with `python3 summary.py linux runs-0.2-0.3-linux.csv`.
+
 ## Linux
 
 A Ryzen 9 9950X3D with a GeForce RTX 5090, in a KDE session of its own without a screen, at 60 frames per
