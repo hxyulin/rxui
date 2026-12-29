@@ -15,12 +15,19 @@ done
 cd "$scratch"
 cargo install --debug --locked --path "rxui-cli-$version" --root "$scratch"
 bin="$scratch/bin/rxui"
-"$bin" new counter --path "rxui-$version"
+case "$version" in
+    *-rc.*)
+        "$bin" new counter
+        grep -Fqx "rxui = \"=$version\"" counter/Cargo.toml
+        ;;
+    *) "$bin" new counter --path "rxui-$version" ;;
+esac
 cd counter
 # The exact library dependencies are not on crates.io yet.
 cat >>Cargo.toml <<PATCH
 
 [patch.crates-io]
+rxui = { path = "../rxui-$version" }
 rxui-core = { path = "../rxui-core-$version" }
 rxui-text = { path = "../rxui-text-$version" }
 PATCH

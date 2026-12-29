@@ -143,6 +143,27 @@ fn name(path: &Path) -> Result<&str, Failure> {
     Ok(name)
 }
 
+// A published candidate must select the matching library even after a newer
+// candidate or the stable release appears. Local snapshots require --path.
+fn registry_dependency(version: &str) -> Result<String, Failure> {
+    match version.split_once('-') {
+        None => Ok(format!("\"{version}\"")),
+        Some((_, pre)) if pre.starts_with("rc.") => Ok(format!("\"={version}\"")),
+        _ => Err("this CLI is a development build. Pass --path /path/to/rxui/crates/rxui".into()),
+    }
+}
+
+#[test]
+fn starter_matches_the_cli_release_channel() {
+    assert!(registry_dependency("0.3.0-dev").is_err());
+    assert!(registry_dependency("0.3.0-dev.1").is_err());
+    assert_eq!(
+        registry_dependency("0.3.0-rc.1").unwrap(),
+        r#""=0.3.0-rc.1""#
+    );
+    assert_eq!(registry_dependency("0.3.0").unwrap(), r#""0.3.0""#);
+}
+
 fn new(dir: &Path, library: Option<&Path>) -> Result<PathBuf, Failure> {
     let name = name(dir)?;
     let id = format!("org.example.{}", name.replace('_', "-"));
@@ -170,12 +191,7 @@ fn new(dir: &Path, library: Option<&Path>) -> Result<PathBuf, Failure> {
                 serde_json::to_string(&path)?
             )
         }
-        None if version.contains('-') => {
-            return Err(
-                "this CLI is a development build. Pass --path /path/to/rxui/crates/rxui".into(),
-            );
-        }
-        None => format!("\"{version}\""),
+        None => registry_dependency(version)?,
     };
     let manifest = format!(
         r#"[package]

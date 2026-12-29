@@ -16,6 +16,9 @@ cargo run
 rxui bundle
 ```
 
+With a published release candidate, run `rxui new ../counter` without `--path`.
+The generated manifest pins RXUI to the same candidate as the CLI.
+
 The last command builds a local release for the current system. See the
 [guide](https://github.com/hxyulin/rxui/blob/develop/docs/guide.md#build-a-local-release)
 for the app ID, output paths and distribution steps.
