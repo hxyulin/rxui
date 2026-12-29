@@ -293,6 +293,15 @@ impl Painter {
         let fill = ink(instance.color);
         match kind(instance) {
             Kind::Empty => {}
+            Kind::Triangle => {
+                let points = instance.triangle().map(|p| place.at(p));
+                let colors = [
+                    fill,
+                    ink(instance.border_color),
+                    ink(instance.third_color()),
+                ];
+                triangle(light, points, colors, area, canvas);
+            }
             Kind::Glyph => self.glyph(scene, stock, index, area, canvas, false),
             Kind::ColorGlyph => {
                 if glyphs.color.is_empty() {
@@ -798,6 +807,43 @@ fn ink_of(scene: &CpuScene, light: &Light, paint: Color, opacity: f32, canvas: &
     Ink {
         light: canvas.ordered(ink.light),
         alpha: part(ink.alpha, share(opacity)),
+    }
+}
+/// Pixel-center coverage with the same top-left rule as a triangle strip on the GPU.
+fn triangle(
+    light: &Light,
+    [a, b, c]: [[f32; 2]; 3],
+    inks: [Ink; 3],
+    Area([left, top, right, bottom]): Area,
+    canvas: &mut Canvas<'_>,
+) {
+    use crate::canvas::edge;
+    let size = edge(a, b, c);
+    if size <= 0. || !size.is_finite() {
+        return;
+    }
+    let colors = inks.map(|ink| {
+        ink.light
+            .map(|v| v as f64 * ink.alpha as f64 / (ONE as f64 * size))
+    });
+    let edges = [(b, c), (c, a), (a, b)];
+    let inclusive = edges.map(|(u, v)| v[1] < u[1] || (v[1] == u[1] && v[0] > u[0]));
+    for y in top..bottom {
+        let row = canvas.row(y, left, right);
+        for (x, pixel) in (left..right).zip(row) {
+            let p = [x as f32 + 0.5, y as f32 + 0.5];
+            let weights = edges.map(|(u, v)| edge(u, v, p));
+            if (0..3).any(|i| weights[i] < 0. || (weights[i] == 0. && !inclusive[i])) {
+                continue;
+            }
+            let rgba = std::array::from_fn(|i| {
+                let sum = colors[0][i] * weights[0]
+                    + colors[1][i] * weights[1]
+                    + colors[2][i] * weights[2];
+                (sum + 0.5).min(65535.) as u32
+            });
+            *pixel = light.add(*pixel, &rgba);
+        }
     }
 }
 /// A color of a gradient. The colors mix after they were multiplied with their alpha.

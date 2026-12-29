@@ -28,6 +28,13 @@ pub struct Instance {
     pub space_kind: u32,
 }
 impl Instance {
+    pub(crate) fn triangle(&self) -> [[f32; 2]; 3] {
+        let [x, y, u, v] = self.rect;
+        [[x, y], [u, v], [self.shape[0], self.shape[1]]]
+    }
+    pub(crate) fn third_color(&self) -> Color {
+        Color(self.shape[2] as u32 | (self.shape[3] as u32) << 16)
+    }
     /// Packs the index of a space and a kind for [`Self::space_kind`].
     pub const fn pack(space: u32, kind: Kind) -> u32 {
         space & 0x00ff_ffff | (kind as u32) << 24
@@ -94,6 +101,10 @@ pub enum Kind {
     /// `border_color` have the bits of two floats: the share of the width and of the height of the
     /// image that shows, which is its middle.
     Image = 10,
+    /// Triangle with the first two positions in `rect` and the third in `shape.xy`.
+    /// The first two colors use the usual fields. The third color is stored in
+    /// `shape.zw` as two exact 16-bit integers, low half first.
+    Triangle = 11,
 }
 /// The smallest value of a [`Kind::Series`] that means that there is no sample.
 pub const GAP: f32 = 1e30;

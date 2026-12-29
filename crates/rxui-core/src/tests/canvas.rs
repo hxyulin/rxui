@@ -626,3 +626,41 @@ fn nested_canvas_clips_follow_targets_and_restore_the_parent() {
     assert_eq!(t.read(|s| s.0.get()), Some(3));
     assert_eq!(t.picture(1.).pixel([5, 5]), red);
 }
+
+#[test]
+fn mesh_shared_edges_blend_once_and_targets_follow_triangles() {
+    use crate::MeshVertex;
+    struct Panel(Value<Option<u32>>);
+    impl View for Panel {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                c.fill_rect([0., 0., 64., 64.], 0., Color::rgb(0, 0, 0));
+                let vertices = [[0., 0.], [40., 0.], [40., 40.], [0., 40.], [f32::NAN, 0.]]
+                    .map(|p| MeshVertex::new(p, Color::rgba(255, 0, 0, 128)));
+                c.transformed(Transform::offset([10., 10.]), |c| {
+                    c.target(1, |c| {
+                        c.mesh(&vertices, &[0, 1, 2, 1, 1, 2, 0, 4, 1, 0, 8, 9, 0, 1])
+                    });
+                    c.target(2, |c| c.mesh(&vertices, &[0, 3, 2]));
+                });
+            })
+            .fill()
+            .on_pointer_down(|s, e, _| s.0.set(e.target));
+        }
+    }
+    let mut t = crate::TestUi::new(Panel(Value::default()), [64., 64.]);
+    let p = t.picture(1.);
+    let red = p.pixel([35, 20]);
+    assert!((185..=190).contains(&red[0]), "{red:?}");
+    for i in 10..50 {
+        assert_eq!(p.pixel([i, i]), red);
+    }
+    for (at, want) in [
+        ([30., 20.], Some(1)),
+        ([20., 30.], Some(2)),
+        ([5., 10.], None),
+    ] {
+        t.click_at(at);
+        assert_eq!(t.read(|s| s.0.get()), want);
+    }
+}

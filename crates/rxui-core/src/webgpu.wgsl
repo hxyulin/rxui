@@ -29,6 +29,7 @@ const PATH = 7u;
 const SERIES = 8u;
 const GRADIENT = 9u;
 const IMAGE = 10u;
+const TRIANGLE = 11u;
 // Numbers of an instance, and those that belong to the shape before it.
 const WORDS = 12u;
 const DATA = 11u;
@@ -86,7 +87,7 @@ struct Fragment {
     @location(1) @interpolate(flat) half_size: vec2f,
     @location(2) @interpolate(flat) radii: vec4f,
     @location(3) @interpolate(flat) color: vec4f,
-    @location(4) @interpolate(flat) border_color: vec4f,
+    @location(4) border_color: vec4f,
     @location(5) @interpolate(flat) border: f32,
     @location(6) @interpolate(flat) kind: u32,
 };
@@ -103,12 +104,24 @@ fn instance_corner(vertex_index: u32, index: u32, rect: vec4f, shape: vec4f, pai
     var out: Fragment;
     let kind = space_kind >> 24u;
     let space_index = space_kind & 0xffffffu;
-    if kind == 0u || kind > IMAGE || space_index >= frame.spaces { return out; }
+    if kind == 0u || kind > TRIANGLE || space_index >= frame.spaces { return out; }
     let space = space_at(space_index);
     let corner = vec2f(f32(vertex_index & 1u), f32(vertex_index >> 1u));
     let pixels = space.scale * frame.scale;
     var low = (space.offset + rect.xy * space.scale) * frame.scale;
     out.kind = kind;
+    if kind == TRIANGLE {
+        // A, B, C, C gives the four-vertex strip a degenerate second triangle.
+        // Clamp in the fragment stage, since moving a corner would distort the mesh.
+        let third = u32(shape.z) | (u32(shape.w) << 16u);
+        let paint = select(select(paints.x, paints.y, vertex_index == 1u), third, vertex_index >= 2u);
+        let p = select(select(rect.xy, rect.zw, vertex_index == 1u), shape.xy, vertex_index >= 2u);
+        out.position = clip_position((space.offset + p * space.scale) * frame.scale);
+        out.border_color = premultiplied(paint_color(paint), space.opacity);
+        out.radii = vec4f(floor(space.clip.xy * frame.scale + 1.0 / 256.0),
+                          ceil(space.clip.zw * frame.scale - 1.0 / 256.0));
+        return out;
+    }
     out.color = paint_color(paints.x);
     out.color.a *= space.opacity;
     if kind >= LINE && kind < GRADIENT {
@@ -356,6 +369,10 @@ fn image_color(in: Fragment) -> vec4f {
     return instance_color(in);
 }
 fn instance_color(in: Fragment) -> vec4f {
+    if in.kind == TRIANGLE {
+        let p = in.position.xy;
+        return select(vec4f(0.0), in.border_color, all(p >= in.radii.xy) && all(p < in.radii.zw));
+    }
     if in.kind >= LINE && in.kind < GRADIENT { return canvas_color(in); }
     if in.kind == GLYPH {
         // Each pixel is in the middle of a texel, so a filter could only add an error.

@@ -230,3 +230,41 @@ fn curves_match_at_different_scales() {
         assert_eq!(at(50.), [255; 4]);
     }
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn clipped_mesh_and_gradient_match_at_different_scales() {
+    use rxui::{Gradient, MeshVertex};
+    struct Mesh;
+    impl View for Mesh {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                c.fill_gradient(
+                    [0., 0., 240., 240.],
+                    10.,
+                    Gradient::down(Color::rgb(25, 50, 80), Color::rgb(20, 40, 60)),
+                );
+                let vertices = [
+                    MeshVertex::new([0., 0.], Color::rgb(255, 0, 0)),
+                    MeshVertex::new([160., 0.], Color::rgba(0, 255, 0, 150)),
+                    MeshVertex::new([160., 160.], Color::rgb(0, 0, 255)),
+                    MeshVertex::new([0., 160.], WHITE),
+                ];
+                c.clipped([32., 32., 128., 120.], |c| {
+                    c.transformed(Transform::offset([16., 16.]), |c| {
+                        c.mesh(&vertices, &[0, 1, 2, 0, 3, 2])
+                    })
+                });
+            })
+            .fill();
+        }
+    }
+    for scale in [1., 1.25, 2.] {
+        let mut shown = Shown::new(&Entity::new(Mesh), scale);
+        shown.draw();
+        let p = shown.compare(&format!("mesh-{scale}"));
+        let at = |x: f32, y: f32| pixel(&p, shown.size[0], [x, y].map(|v| (v * scale) as u32));
+        assert!(at(40., 40.)[0] > at(140., 140.)[0]);
+        assert_eq!(at(24., 40.), at(200., 40.));
+    }
+}

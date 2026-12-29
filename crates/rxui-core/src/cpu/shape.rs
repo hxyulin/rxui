@@ -46,6 +46,7 @@ pub(super) fn kind(instance: &Instance) -> Kind {
         8 => Kind::Series,
         9 => Kind::Gradient,
         10 => Kind::Image,
+        11 => Kind::Triangle,
         _ => Kind::Empty,
     }
 }

@@ -25,6 +25,29 @@ type Point = [f32; 2];
 /// Writes the shapes of a canvas.
 pub(crate) type Draw = Rc<dyn Fn(&mut Canvas<'_>)>;
 
+/// Position and paint of one corner of an indexed triangle mesh.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshVertex {
+    /// Position in canvas coordinates.
+    pub position: [f32; 2],
+    /// Straight sRGB or a theme color.
+    pub color: Color,
+}
+impl MeshVertex {
+    /// Makes a colored vertex.
+    pub const fn new(position: [f32; 2], color: Color) -> Self {
+        Self { position, color }
+    }
+}
+
+/// Oriented double area. Use double precision for consistent shared edges.
+pub(crate) fn edge(a: Point, b: Point, p: Point) -> f64 {
+    let [ax, ay] = a.map(f64::from);
+    let [bx, by] = b.map(f64::from);
+    let [x, y] = p.map(f64::from);
+    (bx - ax) * (y - ay) - (by - ay) * (x - ax)
+}
+
 /// How a line looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stroke {
@@ -475,6 +498,40 @@ impl<'a> Canvas<'a> {
             },
         );
     }
+    /// Draws indexed triangles in order. Each triple of indices can use either winding.
+    /// Colors interpolate in premultiplied linear light. Edges use pixel centers so adjacent
+    /// triangles can share a translucent edge. Invalid or incomplete triangles are skipped.
+    pub fn mesh(&mut self, vertices: &[MeshVertex], indices: &[u32]) {
+        for face in indices.chunks_exact(3) {
+            let [Some(a), Some(b), Some(c)] =
+                [face[0], face[1], face[2]].map(|i| vertices.get(i as usize))
+            else {
+                continue;
+            };
+            let [a, mut b, mut c] =
+                [a, b, c].map(|v| MeshVertex::new(self.transform.apply(v.position), v.color));
+            let area = edge(a.position, b.position, c.position);
+            if !area.is_finite() || area == 0. {
+                continue;
+            }
+            if area < 0. {
+                std::mem::swap(&mut b, &mut c);
+            }
+            let [x, y] = a.position;
+            let [u, v] = b.position;
+            let [s, t] = c.position;
+            self.add(
+                Kind::Triangle,
+                Instance {
+                    rect: [x, y, u, v],
+                    shape: [s, t, (c.color.0 & 65535) as f32, (c.color.0 >> 16) as f32],
+                    color: a.color,
+                    border_color: b.color,
+                    ..Instance::default()
+                },
+            );
+        }
+    }
     /// Fills a rounded rectangle with a horizontal or vertical gradient in linear light.
     /// As with an image, a rotation moves the center but the sides stay axis aligned.
     pub fn fill_gradient(&mut self, rect: [f32; 4], radius: f32, gradient: crate::Gradient) {
@@ -907,6 +964,10 @@ impl Drawing {
         let p = [at[0] - x, at[1] - y];
         let reach = instance.border.abs().max(EASY) / 2.;
         match instance.space_kind >> 24 {
+            kind if kind == Kind::Triangle as u32 => {
+                let [a, b, c] = instance.triangle();
+                edge(a, b, at) >= 0. && edge(b, c, at) >= 0. && edge(c, a, at) >= 0.
+            }
             kind if kind == Kind::Line as u32 => {
                 let [ax, ay, bx, by] = instance.shape;
                 distance(p, [ax, ay], [bx, by]) <= reach

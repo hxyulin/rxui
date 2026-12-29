@@ -34,7 +34,7 @@ struct Video {
 };
 constant uint BOX = 1, SHADOW = 2, GLYPH = 3, COLOR_GLYPH = 4;
 constant uint LINE = 5, ARC = 6, PATH = 7, SERIES = 8, GRADIENT = 9;
-constant uint IMAGE = 10;
+constant uint IMAGE = 10, TRIANGLE = 11;
 // Numbers of an instance, and those that belong to the shape before it.
 constant uint WORDS = 12, DATA = 11;
 constant float GAP = 1e30;
@@ -104,7 +104,7 @@ struct Fragment {
     float2 half_size [[flat]];
     float4 radii [[flat]];
     float4 color [[flat]];
-    float4 border_color [[flat]];
+    float4 border_color;
     float border [[flat]];
     uint kind [[flat]];
 #ifdef ROUND_CLIPS
@@ -143,7 +143,7 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
     const device Instance &instance = instances[index];
     uint kind = instance.space_kind >> 24;
     uint space_index = instance.space_kind & 0xffffff;
-    if (kind == 0 || kind > IMAGE || space_index >= frame.spaces) return out;
+    if (kind == 0 || kind > TRIANGLE || space_index >= frame.spaces) return out;
     Space space = spaces[space_index];
     float2 corner = float2(vertex_index & 1, vertex_index >> 1);
     float pixels = space.scale * frame.scale;
@@ -153,6 +153,19 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
 #ifdef ROUND_CLIPS
     out.rounds = round_list(space_index, rounds);
 #endif
+    if (kind == TRIANGLE) {
+        // The second triangle in the strip is degenerate. Clip after interpolation.
+        uint third = uint(instance.shape.z) | (uint(instance.shape.w) << 16);
+        uint paint = vertex_index >= 2 ? third : (vertex_index == 1 ? instance.border_color : instance.color);
+        float2 p = vertex_index >= 2 ? instance.shape.xy : (vertex_index == 1 ? rect.zw : rect.xy);
+        out.position = clip_position((space.offset + p * space.scale) * frame.scale, frame);
+        float4 color = paint_color(paint, frame, colors);
+        float alpha = color.a * space.opacity;
+        out.border_color = float4(color.rgb * alpha, alpha);
+        out.radii = float4(floor(space.clip.xy * frame.scale + 1.0 / 256.0),
+                           ceil(space.clip.zw * frame.scale - 1.0 / 256.0));
+        return out;
+    }
     out.color = paint_color(instance.color, frame, colors);
     out.color.a *= space.opacity;
     if (kind >= LINE && kind < GRADIENT) {
@@ -393,6 +406,10 @@ float4 image_color(Fragment in, texture2d<float> image) {
 
 float4 instance_color(Fragment in, const device float *numbers, texture2d<float> mask,
                       texture2d<float> color_glyphs) {
+    if (in.kind == TRIANGLE) {
+        float2 p = in.position.xy;
+        return all(p >= in.radii.xy) && all(p < in.radii.zw) ? in.border_color : float4(0);
+    }
     if (in.kind >= LINE && in.kind < GRADIENT) return canvas_color(in, numbers);
     constexpr sampler linear_sampler(filter::linear, address::clamp_to_edge);
     if (in.kind == GLYPH) {
