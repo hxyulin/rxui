@@ -32,6 +32,13 @@ On Linux or macOS with `jq`, run `crates/rxui-cli/tests/packaged.sh` from a clea
 to check a release. It installs the CLI into a temporary directory, creates a counter from the
 four packaged crates, tests it and builds a local bundle. Use `--allow-dirty` to try local edits.
 
+To rehearse a candidate without changing a development checkout, export the committed tree to
+a temporary directory. Set the workspace version, both exact workspace requirements and the four
+local entries in `Cargo.lock` to the candidate version, for example `0.3.0-rc.1`.
+Run `crates/rxui-cli/tests/packaged.sh` there. For an RC the script also checks that `rxui new`
+writes the exact version without `--path` before patching in the unpacked crates.
+This does not publish anything.
+
 ## Crates
 
 `crates/rxui-core` has the state, layout, text, drawing and windows. `crates/rxui` has the ready-made controls on top of
@@ -105,6 +112,10 @@ Windows and native interaction still need a manual check on the affected system.
 request.
 
 ## Performance changes
+
+Run `crates/rxui/tests/release_budget.sh` on an idle Apple Silicon Mac with `jq` before tagging a release.
+It checks [core and whole-frame instructions, live heap and executable size](docs/performance/frames-0.3.md#release-budgets).
+Investigate a failure on the same machine and toolchain before changing the limits.
 
 The tools whose names end with `_cost` count instructions, for example:
 

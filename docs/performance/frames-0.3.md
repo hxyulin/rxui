@@ -6,6 +6,30 @@ instructions of the whole process per frame, as medians. They come from the tool
 `core_cost` with one codegen unit. Small differences of up to 0.005 are noise. With wgpu on macOS they
 are up to 0.04.
 
+## Release budgets
+
+Run `crates/rxui/tests/release_budget.sh` from the workspace root on Apple Silicon with `jq`.
+The script builds the default features with one release codegen unit.
+It also runs [the complete 400-label CPU frame](#changing-400-labels-on-axiom) in three processes.
+At least two process medians must meet the existing three-million-instruction target.
+The baseline is `cb9d03d2` on an M5 Max with Rust 1.101.0.
+
+| Measure | Baseline | Limit |
+| --- | ---: | ---: |
+| Change one of 400 labels, thousands of instructions | 9.9 | 12 |
+| Change all 400, thousands of instructions | 674.6 | 760 |
+| Live heap bytes per row when adding 25,600 rows | 454 | 510 |
+| `counter` executable bytes | 7,107,440 | 8,000,000 |
+
+On 2026-12-29 at `afe09d29`, all three full CPU frames measured 2.952 million instructions
+as process medians. The two core medians and bytes per row matched the baseline at the precision shown.
+The counter grew by 224 bytes to 7,107,664 bytes.
+
+`core_cost` uses fixed-width glyphs and measures only the core. It includes the cost of reading
+the instruction counter. The row figure is the increase in live allocations after showing the rows,
+divided by the row count. The executable excludes the app bundle. A missing or zero measurement fails
+the check. Compare with the same compiler and linker when investigating a size change.
+
 ## Whole frames
 
 On an M5 Max:

@@ -4,6 +4,18 @@ Part of the [0.3 design](design-0.3.md). `crates/rxui-core` and `crates/rxui` ar
 and 0.3 does not have yet. All paths of code are on the branch `main`, and
 `git show main:<path>` reads them.
 
+## Before a release candidate
+
+1. Follow the [migration guide](migrating-to-0.3.md) for an existing app or the [starter guide](guide.md)
+   for a new app. Exercise keyboard navigation, the text editor and file opening on each target desktop.
+2. Run the [workspace checks](../CONTRIBUTING.md#validate-a-change), including Chromium on CPU, WebGL2 and WebGPU.
+   On a Mac run `cargo test -p rxui --features wgpu --test metal_webgpu -- --ignored --test-threads=1`
+   to compare native backends and test device recovery.
+3. Run the [release budgets](performance/frames-0.3.md#release-budgets) on Apple Silicon.
+   [Rehearse packaging](../CONTRIBUTING.md) on macOS and Linux.
+4. Keep Windows marked experimental pending a native run. Wine exercises the Windows build.
+   Test with screen readers on real desktops. Wayland file drops remain unsupported.
+
 ## Tools
 
 [Hot reload](hot-reload.md), the [inspector](inspector.md) and the [command](devtools-cli.md) are back. These parts of
