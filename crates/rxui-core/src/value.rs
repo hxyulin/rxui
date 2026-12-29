@@ -178,7 +178,11 @@ impl<T: 'static> Value<T> {
         T: PartialEq + Send,
     {
         let weak = self.0.writer.take();
-        let slot = if let Some(slot) = weak.upgrade() {
+        // An in-progress drain can keep the slot alive after a sweep removed
+        // its registry entry. A destructor may ask for another writer then.
+        let slot = if let Some(slot) = weak.upgrade()
+            && WRITERS.with_borrow(|writers| writers.contains_key(&slot.id))
+        {
             self.0.writer.set(weak);
             slot
         } else {
@@ -782,6 +786,30 @@ mod tests {
         assert_eq!(Rc::strong_count(&guard), 1);
         follow::sweep(|_| false, |_| unreachable!());
     }
+    #[test]
+    fn a_write_from_drop_survives_cleanup_during_delivery() {
+        #[derive(PartialEq)]
+        struct Step(u32);
+        thread_local! {
+            static VALUE: Value<Step> = Value::new(Step(0));
+        }
+        impl Drop for Step {
+            fn drop(&mut self) {
+                if self.0 == 0 {
+                    // Fill the registry until it sweeps the writer being drained.
+                    for _ in 0..32 {
+                        drop(Value::new(0).writer());
+                    }
+                    VALUE.with(|v| v.writer().set(Step(2)));
+                }
+            }
+        }
+        VALUE.with(|v| v.writer().set(Step(1)));
+        settle_values();
+        settle_values();
+        VALUE.with(|v| assert_eq!(v.with(|step| step.0), 2));
+    }
+
     #[test]
     fn independent_writers_share_the_newest_update_across_frames() {
         let value = Value::new(0);
