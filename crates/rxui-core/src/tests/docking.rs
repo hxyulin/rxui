@@ -39,10 +39,11 @@ impl Stage for Desk {
     fn contents(&mut self) -> &mut Windows {
         &mut self.windows
     }
-    fn open(&mut self, opening: Opening) {
+    fn open(&mut self, opening: Opening) -> std::io::Result<()> {
         let size = opening.options.size;
         let id = opening.open(&mut self.windows, size, 2.);
         self.add(id);
+        Ok(())
     }
     fn close(&mut self, id: WindowId) {
         Desk::close(self, id);

@@ -26,7 +26,7 @@ use crate::{
 use std::{
     cell::RefCell,
     collections::VecDeque,
-    fmt,
+    fmt, io,
     rc::{Rc, Weak},
 };
 
@@ -338,9 +338,12 @@ impl WindowOptions {
     }
 }
 
+type WindowReply = Box<dyn FnOnce(io::Result<WindowHandle>)>;
+
 /// A window that the application wants, until the host opens it.
 pub(crate) struct Opening {
     pub options: WindowOptions,
+    done: Option<WindowReply>,
     content: Fill,
     /// The number of the queue. The [`Window`] has it once it exists.
     id: Option<u16>,
@@ -356,6 +359,7 @@ impl Opening {
         let (shared, place) = native::enter(id);
         Self {
             options,
+            done: None,
             content: build(view),
             id: Some(id),
             #[cfg(feature = "devtools")]
@@ -445,6 +449,16 @@ pub(crate) fn refuse_requests(who: &str) {
             Some(Request::Render(change)) => change.finish(Err(RenderingError::Unavailable(
                 format!("{who} cannot change its renderer"),
             ))),
+            Some(Request::Open(mut opening)) => {
+                let done = opening.done.take();
+                drop(opening);
+                let error = format!("{who} cannot open another window");
+                if let Some(done) = done {
+                    done(Err(io::Error::new(io::ErrorKind::Unsupported, error)));
+                } else {
+                    log::warn!("{error}");
+                }
+            }
             Some(Request::Show(_, reply)) => reply.finish(Err(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
                 format!("{who} cannot open files"),
@@ -485,7 +499,7 @@ pub(crate) trait Stage {
     }
     fn contents(&mut self) -> &mut Windows;
     /// Shows a window, or reports why it cannot.
-    fn open(&mut self, opening: Opening);
+    fn open(&mut self, opening: Opening) -> io::Result<()>;
     fn close(&mut self, id: WindowId);
     fn bring_to_front(&mut self, id: WindowId);
     /// Shows a dialog above a window, or above nothing.
@@ -549,9 +563,15 @@ impl Life {
         };
         match request {
             Request::Render(change) => stage.render(change),
-            Request::Open(opening) => {
-                stage.open(*opening);
+            Request::Open(mut opening) => {
+                let done = opening.done.take().map(|done| (done, opening.handle()));
+                let result = stage.open(*opening);
                 self.opened += 1;
+                if let Some((done, handle)) = done {
+                    done(result.map(|()| handle));
+                } else if let Err(error) = result {
+                    log::error!("a window did not open: {error}");
+                }
             }
             Request::Close(window) => {
                 if let Some(id) = find(window) {
@@ -625,7 +645,8 @@ impl<V: 'static> Cx<'_, V> {
     ///
     /// The window appears after the current listener. If the system refuses it, RXUI logs that, and
     /// the window counts as closed. The window keeps the view. In a browser, a page has one window,
-    /// so this only writes to the log.
+    /// so this only writes to the log. Use [`Self::try_open_window`] to handle refusal.
+    /// Failure of the first desktop window also ends the application.
     ///
     /// All windows share their elements, so a [`Movable`](crate::Movable) can go to the new one.
     ///
@@ -658,7 +679,37 @@ impl<V: 'static> Cx<'_, V> {
         options: WindowOptions,
         view: &Entity<W>,
     ) -> WindowHandle {
-        let opening = Opening::new(options, view);
+        self.ask_for_window(options, view, None)
+    }
+    /// Requests a window like [`Self::open_window`] and returns its handle immediately.
+    /// After the listener, `done` gets the accepted handle or the reason for refusal.
+    /// A browser or embedded view reports [`io::ErrorKind::Unsupported`].
+    ///
+    /// Failure of the first desktop window still ends the application with an error.
+    /// Later refusals leave other windows open. If this entity ends or the application
+    /// quits before the host serves the request, the callback does not run.
+    pub fn try_open_window<W: View>(
+        &mut self,
+        options: WindowOptions,
+        view: &Entity<W>,
+        done: impl FnOnce(&mut V, io::Result<WindowHandle>, &mut Cx<'_, V>) + 'static,
+    ) -> WindowHandle {
+        let entity = self.entity().downgrade();
+        let done = move |result| {
+            if let Some(entity) = entity.upgrade() {
+                entity.update(|view, cx| done(view, result, cx));
+            }
+        };
+        self.ask_for_window(options, view, Some(Box::new(done)))
+    }
+    fn ask_for_window<W: View>(
+        &mut self,
+        options: WindowOptions,
+        view: &Entity<W>,
+        done: Option<WindowReply>,
+    ) -> WindowHandle {
+        let mut opening = Opening::new(options, view);
+        opening.done = done;
         let handle = opening.handle();
         request(Request::Open(Box::new(opening)));
         handle

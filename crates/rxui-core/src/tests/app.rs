@@ -79,6 +79,79 @@ fn page() -> (TestUi<Page>, Log) {
 }
 
 #[test]
+fn a_window_reply_reports_refusal_and_acceptance_after_the_listener() {
+    use std::io::ErrorKind;
+    let (mut t, log) = page();
+    let child = Page::asked("second", &log);
+    t.fail_next_window(ErrorKind::PermissionDenied.into());
+    let refused = t.update(|_, cx| {
+        let handle = cx.try_open_window(WindowOptions::new("Second"), &child, |page, result, _| {
+            assert_eq!(result.unwrap_err().kind(), ErrorKind::PermissionDenied);
+            page.note("refused");
+        });
+        assert!(handle.is_open());
+        assert!(log.borrow().is_empty());
+        handle
+    });
+    assert_eq!(take(&log), "first refused");
+    assert!(!refused.is_open());
+    assert_eq!(t.windows().len(), 1);
+    let opened = t.update(|_, cx| {
+        cx.try_open_window(WindowOptions::new("Second"), &child, |page, result, _| {
+            let window = result.unwrap();
+            assert!(window.is_open());
+            page.note("opened");
+            window.close();
+        })
+    });
+    assert_eq!(take(&log), "first opened");
+    assert!(!opened.is_open());
+    assert_eq!(t.windows().len(), 1);
+}
+
+#[test]
+fn a_host_with_one_window_rejects_another_and_releases_its_view() {
+    let (t, log) = page();
+    let child = Page::asked("second", &log);
+    let weak = child.downgrade();
+    let handle = t.view().update(|_, cx| {
+        cx.try_open_window(WindowOptions::new("Second"), &child, |page, result, _| {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+            page.note("unsupported");
+        })
+    });
+    drop(child);
+    crate::app::refuse_requests("a page");
+    assert_eq!(take(&log), "first unsupported");
+    assert!(!handle.is_open());
+    assert!(weak.upgrade().is_none());
+    assert_eq!(t.windows().len(), 1);
+}
+
+#[test]
+fn window_replies_end_with_the_requester_or_the_application() {
+    let (mut t, log) = page();
+    let child = Page::asked("second", &log);
+    let requester = Entity::new(());
+    requester.update(|_, cx| {
+        cx.try_open_window(WindowOptions::new("Second"), &child, |_, _, _| {
+            panic!("gone")
+        });
+    });
+    drop(requester);
+    t.settle();
+    assert_eq!(t.windows().len(), 2);
+    let handle = t.update(|_, cx| {
+        cx.quit();
+        cx.try_open_window(WindowOptions::new("Late"), &child, |_, _, _| {
+            panic!("too late")
+        })
+    });
+    assert!(!handle.is_open());
+    assert!(t.has_quit());
+}
+
+#[test]
 fn callbacks_read_the_same_clock_that_schedules_them() {
     let (mut t, _) = page();
     let elapsed = Value::new(Duration::ZERO);

@@ -554,6 +554,7 @@ pub struct TestUi<V: 'static, E = FixedText> {
     /// Dialogs for files that wait for an answer.
     files: Vec<FileRequest>,
     opened: Vec<Opened>,
+    window_error: Option<std::io::Error>,
     engine: E,
     time: Duration,
     /// Warnings of this thread before the test.
@@ -574,7 +575,10 @@ impl<V: View, E: TextEngine> Stage for TestUi<V, E> {
     fn contents(&mut self) -> &mut Windows {
         &mut self.windows
     }
-    fn open(&mut self, opening: Opening) {
+    fn open(&mut self, opening: Opening) -> std::io::Result<()> {
+        if let Some(error) = self.window_error.take() {
+            return Err(error);
+        }
         let (size, title) = (opening.options.size, opening.options.title.get());
         let is_fullscreen = opening.options.is_fullscreen;
         let position = opening.options.position;
@@ -584,6 +588,7 @@ impl<V: View, E: TextEngine> Stage for TestUi<V, E> {
         self.on(id).set_placement(position, is_maximized);
         let wishes = self.wishes_of(id);
         (wishes.title, wishes.is_fullscreen) = (title, is_fullscreen);
+        Ok(())
     }
     fn close(&mut self, id: WindowId) {
         self.windows.close(id);
@@ -654,6 +659,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             },
             files: Vec::new(),
             opened: Vec::new(),
+            window_error: None,
             engine,
             time: timer::now(),
             #[cfg(debug_assertions)]
@@ -708,6 +714,11 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.prepare(id);
         self.settle();
         id
+    }
+    /// Refuses the next window requested by the application with this error.
+    /// Windows that the test opens directly with [`Self::open`] are unaffected.
+    pub fn fail_next_window(&mut self, error: std::io::Error) {
+        self.window_error = Some(error);
     }
     fn prepare(&mut self, id: WindowId) {
         let time = self.time;

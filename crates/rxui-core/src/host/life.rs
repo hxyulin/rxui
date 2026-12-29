@@ -52,7 +52,7 @@ impl Stage for Desk<'_> {
     fn contents(&mut self) -> &mut Windows {
         &mut self.screens.shell().contents.0
     }
-    fn open(&mut self, opening: Opening) {
+    fn open(&mut self, opening: Opening) -> std::io::Result<()> {
         let name = opening.options.saved_as.clone();
         let before: Vec<_> = self.contents().ids().collect();
         let result = self.screens.open(self.event_loop, opening);
@@ -66,15 +66,18 @@ impl Stage for Desk<'_> {
                 let shell = self.screens.shell();
                 shell.places.opened(&shell.id, content, name);
             }
-            return;
+            return Ok(());
         };
         for id in new {
             Stage::close(self, id);
         }
         if is_first {
+            // Preserve the original error for App::run.
+            let message = error.to_string();
             self.screens.shell().check(self.event_loop, Err(error));
+            Err(std::io::Error::other(message))
         } else {
-            log::error!("a window did not open: {error}");
+            Err(std::io::Error::other(error))
         }
     }
     fn close(&mut self, id: ContentId) {
