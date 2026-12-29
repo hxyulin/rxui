@@ -32,7 +32,10 @@ pub(crate) fn is_standard(site: Site) -> bool {
 /// Whether RXUI itself wrote it: the core, or a ready-made control.
 pub(crate) fn is_internal(site: Site) -> bool {
     let own = file!();
-    let Some(core) = own.strip_suffix("devtools/names.rs") else {
+    let Some(core) = own
+        .strip_suffix("devtools/names.rs")
+        .or_else(|| own.strip_suffix(r"devtools\names.rs"))
+    else {
         return false;
     };
     let file = site.location().file();
@@ -127,6 +130,6 @@ mod tests {
         assert_eq!(set(speed.set()).as_deref(), Some("speed"));
         let made_here = Site::here();
         assert_eq!(made(made_here).as_deref(), Some("made_here"));
-        assert!(!is_internal(made_here) || !file!().contains("tests"));
+        assert!(is_internal(made_here));
     }
 }

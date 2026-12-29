@@ -425,7 +425,7 @@ fn warnings_have_the_place_in_the_code() {
     let [warning] = &t.warnings()[..] else {
         panic!("{:?}", t.warnings());
     };
-    assert!(warning.place.contains("tests/test_ui.rs:"), "{warning}");
+    assert!(warning.place.contains(concat!(file!(), ":")), "{warning}");
     assert!(warning.message.contains("a plain field"));
     // Another test of the same thread starts without it.
     assert_eq!(TestUi::new(Plain(0), [9., 9.]).warnings(), []);

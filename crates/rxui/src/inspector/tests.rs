@@ -108,12 +108,12 @@ fn the_tree_shows_why_an_element_looks_as_it_does() {
     let mut test = Test::new(3);
     test.t.click((Role::TreeItem, "label #speed"));
     assert!(test.has_part("from speed at"), "{:?}", test.t.texts());
-    assert!(test.has_part("inspector/tests.rs:"));
+    assert!(test.has_part(concat!(file!(), ":")));
     assert!(test.has_part("speed.set at"));
 
     // A ready-made control is where the application adds it.
     test.t.click((Role::TreeItem, "toolbar"));
-    assert!(test.has_part("inspector/tests.rs:"), "{:?}", test.t.texts());
+    assert!(test.has_part(concat!(file!(), ":")), "{:?}", test.t.texts());
     test.t.click((Role::TreeItem, "label #speed"));
 
     // The next change shows without a hand of the user.

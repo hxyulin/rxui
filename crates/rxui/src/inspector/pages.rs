@@ -401,7 +401,7 @@ impl Panel {
 
 /// The file and the folder around it, because a narrow column cuts off the end.
 fn short_place(place: &str) -> &str {
-    let mut ends = place.rmatch_indices('/');
+    let mut ends = place.rmatch_indices(['/', '\\']);
     ends.nth(1).map_or(place, |(at, _)| &place[at + 1..])
 }
 fn details(ui: &mut Ui<'_, Panel>, shown: &Shown) {
