@@ -54,10 +54,17 @@ Before publishing, check that the public `main` branch contains the candidate's
 [guide](docs/guide.md) and [migration notes](docs/migrating-to-0.3.md). The crate READMEs
 and API documentation link there. Follow those links from the package preview.
 
-Make sure the required `draglet` version is already on crates.io.
-Release `rxui-text`, then `rxui-core`, then `rxui`. Wait for each version to appear in the
-registry before releasing its dependent. Release `rxui-cli` last so that a newly generated
-application can resolve the exact `rxui` version immediately.
+Make sure the required `draglet` version is already on crates.io. From the clean candidate
+checkout, check all four RXUI archives without uploading them.
+
+```sh
+cargo publish --dry-run --locked -p rxui-text -p rxui-core -p rxui -p rxui-cli
+```
+
+For the release, publish `rxui-text`, then `rxui-core`, then `rxui`. Wait for each version to
+appear in the registry before releasing its dependent. **Publish `rxui-cli` separately and last.**
+The CLI writes an exact RXUI version into new applications but has no Cargo dependency on RXUI.
+A combined publish can upload the CLI first and leave new applications unable to build.
 
 ## Crates
 
