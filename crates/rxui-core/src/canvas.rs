@@ -1048,6 +1048,43 @@ impl<'a> Canvas<'a> {
 /// Lines are at least this wide for the pointer.
 const EASY: f32 = 8.;
 
+/// Each cell stores which groups of segments can touch it. A group has four
+/// endpoints up to 128 points and eight thereafter. Retained layers can move
+/// the grid with the shape, without rebuilding or uploading it during a pan.
+fn write_stroke_grid(path: &Instance, points: &[Point], out: &mut Vec<Instance>) {
+    let mut grid = [0u32; 64];
+    let reach = path.border * 0.5 + 0.501;
+    let cell = |v: f32, factor: f32| ((v * factor) as usize).min(7);
+    let [_, closed, sx, sy] = path.shape;
+    let group = if points.len() <= 128 { 4 } else { 8 };
+    let mut a = if closed > 0. {
+        points[points.len() - 1]
+    } else {
+        points[0]
+    };
+    for (i, &b) in points.iter().enumerate() {
+        let x0 = cell(a[0].min(b[0]) - reach, sx);
+        let x1 = cell(a[0].max(b[0]) + reach, sx);
+        let y0 = cell(a[1].min(b[1]) - reach, sy);
+        let y1 = cell(a[1].max(b[1]) + reach, sy);
+        for y in y0..=y1 {
+            for mask in &mut grid[8 * y + x0..=8 * y + x1] {
+                *mask |= 1 << (i / group);
+            }
+        }
+        a = b;
+    }
+    // WebGL may canonicalize NaNs. Store two exact 16-bit numbers per cell.
+    for row in grid.chunks(5) {
+        let mut data = [0.; 10];
+        for (&mask, pair) in row.iter().zip(data.chunks_exact_mut(2)) {
+            pair[0] = (mask & 65535) as f32;
+            pair[1] = (mask >> 16) as f32;
+        }
+        out.push(Instance::data(&data));
+    }
+}
+
 impl Drawing {
     /// The number of the topmost shape with one at a place.
     pub fn target_at(&self, at: Point) -> Option<u32> {
@@ -1249,11 +1286,13 @@ impl Drawing {
                     let points = &self.points[points.start as usize..points.end as usize];
                     let mut path = *instance;
                     path.space_kind |= space;
-                    // Stroke-only paths can skip distant groups of eight edges in the
-                    // fragment shader. The CPU already visits individual segments.
-                    let grouped = points.len() >= 32 && instance.color == Color::NONE;
+                    let grouped = points.len() >= 32
+                        && instance.color == Color::NONE
+                        && path.rect[2] > 0.
+                        && path.rect[3] > 0.;
                     if grouped {
-                        path.shape[2] = 1.;
+                        path.shape[2] = 8. / path.rect[2];
+                        path.shape[3] = 8. / path.rect[3];
                     }
                     out.push(path);
                     out.extend(
@@ -1263,17 +1302,7 @@ impl Drawing {
                             .map(Instance::data),
                     );
                     if grouped {
-                        let mut a = if path.shape[1] > 0. {
-                            points[points.len() - 1]
-                        } else {
-                            points[0]
-                        };
-                        for group in points.chunks(8) {
-                            let [x, y, w, h] =
-                                around(std::iter::once(a).chain(group.iter().copied()), 0.);
-                            out.push(Instance::data(&[x, y, x + w, y + h]));
-                            a = group[group.len() - 1];
-                        }
+                        write_stroke_grid(&path, points, out);
                     }
                 }
                 Shape::Text { at, text, style } => {

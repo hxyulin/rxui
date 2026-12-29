@@ -67,8 +67,10 @@ Its inner edges have the inside on both sides, so the distance to them gave visi
 A path or series needs its points. They follow its instance in the same buffer, in entries of the
 kind `Empty`, which draw nothing. An entry has room for eleven numbers.
 
-For long analytic strokes, the GPU checks bounds for groups of eight segments.
-It skips groups too far from the pixel to contribute to coverage.
+For analytic strokes of 32 or more points the retained buffer includes an 8 × 8
+grid. Each cell has a mask of nearby segment groups. The shader tests just these
+groups at display scales of 1× and above. At smaller scales, the smoothing region
+can extend beyond the grid padding, so the shader tests the whole stroke.
 
 The fragment shader reads these entries. So the wgpu backend binds the instance buffer as storage
 for the fragment stage too. The shaders do not draw a shape whose points are not all in the buffer.

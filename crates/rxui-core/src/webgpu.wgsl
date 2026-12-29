@@ -351,18 +351,22 @@ fn canvas_color(in: Fragment) -> vec4f {
         return premultiplied(in.color,
             series_coverage(in.local, index, in.radii, in.border, pixels));
     }
-    if in.radii.z == 1.0 {
+    if in.radii.z > 0.0 && pixels >= 1.0 && in.radii.x <= 256.0 {
         let count = u32(in.radii.x);
         let base = index + 1u + (2u * count + DATA - 1u) / DATA;
-        let reach = 0.5 * (in.border + 1.0 / pixels);
+        let cell = vec2u(clamp(in.local * in.radii.zw, vec2f(0.0), vec2f(7.0)));
+        let tile = cell.y * 8u + cell.x;
+        let at = (base + tile / 5u) * WORDS + (tile % 5u) * 2u;
+        var mask = u32(number_at(at)) | (u32(number_at(at+1u)) << 16u);
+        let group = select(8u, 4u, count <= 128u);
         var nearest = 1e30;
-        for (var i = 0u; i < count; i += 8u) {
-            let at = (base + i / 8u) * WORDS;
-            let bounds = vec4f(number_at(at), number_at(at+1u), number_at(at+2u), number_at(at+3u));
-            if any(in.local < bounds.xy - reach) || any(in.local > bounds.zw + reach) { continue; }
+        while mask != 0u {
+            let i = firstTrailingBit(mask) * group;
+            mask &= mask - 1u;
+            if i >= count { break; }
             let prev = select(i - 1u, select(0u, count - 1u, in.radii.y > 0.0), i == 0u);
             var a = vec2f(number(index, prev * 2u), number(index, prev * 2u + 1u));
-            for (var j = i; j < min(i + 8u, count); j += 1u) {
+            for (var j = i; j < min(i + group, count); j += 1u) {
                 let b = vec2f(number(index, j * 2u), number(index, j * 2u + 1u));
                 nearest = min(nearest, squared_distance(in.local, a, b));
                 a = b;

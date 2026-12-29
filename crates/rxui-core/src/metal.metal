@@ -148,7 +148,7 @@ bool is_complete(const device float *numbers, uint index, uint kind, float4 shap
         count = ring + float(DATA);
     }
     if (!(count >= 2.0 && count < 16777216.0)) return false;
-    uint bounds = kind == PATH && shape.z == 1.0 ? (uint(shape.x) + 7) / 8 : 0;
+    uint bounds = kind == PATH && shape.z > 0.0 ? 13 : 0;
     return (uint(count) + DATA - 1) / DATA + bounds <= size - index - 1;
 }
 
@@ -409,16 +409,22 @@ float4 canvas_color(Fragment in, const device float *numbers) {
         return premultiplied(in.color, series_coverage(in.local, numbers, index, in.radii,
                                                        in.border, pixels));
     }
-    if (in.radii.z == 1.0) {
+    // The grid allows half a logical unit for the AA fringe.
+    if (in.radii.z > 0.0 && pixels >= 1.0 && in.radii.x <= 256.0) {
         uint count = uint(in.radii.x), base = index + 1 + (2 * count + DATA - 1) / DATA;
-        float reach = 0.5 * (in.border + 1.0 / pixels);
+        uint2 cell = uint2(clamp(in.local * in.radii.zw, 0.0, 7.0));
+        uint tile = cell.y * 8 + cell.x;
+        uint at = (base + tile / 5) * WORDS + (tile % 5) * 2;
+        uint mask = uint(numbers[at]) | (uint(numbers[at + 1]) << 16);
+        uint group = count <= 128 ? 4 : 8;
         float nearest = 1e30;
-        for (uint i = 0; i < count; i += 8) {
-            float4 bounds = ((const device Instance *)numbers)[base + i / 8].rect;
-            if (any(in.local < bounds.xy - reach) || any(in.local > bounds.zw + reach)) continue;
+        while (mask) {
+            uint i = ctz(mask) * group;
+            mask &= mask - 1;
+            if (i >= count) break;
             uint prev = i ? i - 1 : (in.radii.y > 0.0 ? count - 1 : 0);
             float2 a = float2(number(numbers, index, prev * 2), number(numbers, index, prev * 2 + 1));
-            for (uint j = i; j < min(i + 8, count); ++j) {
+            for (uint j = i; j < min(i + group, count); ++j) {
                 float2 b = float2(number(numbers, index, j * 2), number(numbers, index, j * 2 + 1));
                 nearest = min(nearest, squared_distance(in.local, a, b));
                 a = b;

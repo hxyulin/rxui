@@ -489,3 +489,39 @@ fn smoothed_tessellation_matches_at_sloping_edges() {
         shown.compare("smooth-slope");
     }
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn retained_stroke_grid_follows_a_pan() {
+    struct Outlines(rxui::Value<[f32; 2]>);
+    impl View for Outlines {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas_layers().translate(&self.0).fill().layer(|_, c| {
+                for (i, n) in [32, 127, 129, 256].into_iter().enumerate() {
+                    let points: Vec<_> = (0..n)
+                        .map(|j| {
+                            let a = std::f32::consts::TAU * j as f32 / n as f32;
+                            let r = 39. + 8. * (a * 8.).sin();
+                            [60. + 110. * i as f32 + r * a.cos(), 88. + r * a.sin()]
+                        })
+                        .collect();
+                    if i % 2 == 0 {
+                        c.polyline(&points, Stroke::new(1.25, WHITE));
+                    } else {
+                        c.polygon(&points, Stroke::new(2., WHITE));
+                    }
+                }
+            });
+        }
+    }
+    for scale in [0.75, 1., 2.] {
+        let view = Entity::new(Outlines(rxui::Value::default()));
+        let mut shown = Shown::new(&view, scale);
+        shown.draw();
+        shown.compare("stroke-grid");
+        view.read(|s| s.0.set([8.25, 52.]));
+        shown.draw();
+        assert!(shown.window.scene().writes.is_empty());
+        shown.compare("stroke-grid-pan");
+    }
+}
