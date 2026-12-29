@@ -378,6 +378,15 @@ fn a_capture_ends_with_its_own_button() {
         w.pointer_moved([210., 200.]);
         assert_eq!(take(&log), "up Secondary move true up Primary");
     }
+    let w = &mut t.window;
+    w.pointer_moved([10., 10.]);
+    take(&log);
+    w.pointer_pressed(PointerButton::Primary);
+    w.pointer_left();
+    w.pointer_released(PointerButton::Primary);
+    w.pointer_released(PointerButton::Primary);
+    w.pointer_moved([210., 200.]);
+    assert_eq!(take(&log), "up Primary");
 }
 
 #[test]

@@ -275,6 +275,7 @@ impl<B: Backend> Embedded<B> {
         self.window.pointer_pressed(button);
     }
     /// A button went up. The view needs this also if the pointer is outside.
+    /// Without a position after [`Self::pointer_left`], the press is cancelled.
     pub fn pointer_released(&mut self, button: PointerButton) {
         self.window.pointer_released(button);
     }

@@ -1073,7 +1073,7 @@ impl Window {
         #[cfg(feature = "devtools")]
         self.note_input();
         let Some(position) = self.pointer.position else {
-            return;
+            return self.pointer_cancelled(button);
         };
         if button == PointerButton::Primary && self.release_bar() {
             return;
