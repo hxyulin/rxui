@@ -189,6 +189,8 @@ impl<V: 'static> Cx<'_, V> {
         f: impl FnOnce(&mut V, Vec<PathBuf>, &mut Cx<'_, V>) + 'static,
     ) {
         let asker = self.entity().downgrade();
+        let window = self.window().map(|window| window.target());
+        let origin = window.clone();
         let f = RefCell::new(Some(f));
         // It ends with the answer, and a sender of the asker would stay.
         let inbox = Entity::new(());
@@ -199,6 +201,12 @@ impl<V: 'static> Cx<'_, V> {
                     OPEN.with_borrow_mut(|all| all.retain(|one| *one != own));
                 }
                 if let (Some(f), Some(asker)) = (f.take(), asker.upgrade()) {
+                    // A shared view can outlive the window that opened the dialog.
+                    let paths = if origin.as_ref().is_some_and(|w| w.strong_count() == 0) {
+                        Vec::new()
+                    } else {
+                        paths
+                    };
                     asker.update(|v, cx| f(v, paths, cx));
                 }
             })
@@ -207,7 +215,7 @@ impl<V: 'static> Cx<'_, V> {
         app::request(Request::Files(Box::new(FileRequest {
             dialog,
             kind,
-            window: self.window().map(|window| window.target()),
+            window,
             answer: Answer(Some(sender)),
         })));
     }

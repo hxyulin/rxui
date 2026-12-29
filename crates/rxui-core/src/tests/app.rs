@@ -505,6 +505,18 @@ fn a_dialog_for_files_always_has_one_answer() {
     assert!(t.has_quit());
 }
 #[test]
+fn a_dialog_cancels_when_its_window_closes_but_the_view_lives_on() {
+    let chosen = Value::new(vec!["waiting".into()]);
+    let picker = Entity::new(Picker(chosen.clone()));
+    let mut t = TestUi::of(&picker, [400., 300.]);
+    let second = t.open(&picker, [400., 300.]);
+    t.click("Many");
+    assert!(t.request_close());
+    t.switch_to(second);
+    t.choose_files(["late.txt"]);
+    assert!(chosen.get().is_empty());
+}
+#[test]
 fn a_dialog_for_files_ends_with_the_view_that_wanted_it() {
     let chosen = Value::new(Vec::new());
     let mut t = TestUi::new(Picker(Value::default()), [400., 300.]);
