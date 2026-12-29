@@ -17,6 +17,7 @@ done
 cd "$scratch"
 cargo install --debug --locked --path "rxui-cli-$version" --root "$scratch"
 bin="$scratch/bin/rxui"
+test "$("$bin" --version)" = "rxui $version"
 case "$version" in
     *-rc.*)
         "$bin" new counter

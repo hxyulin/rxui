@@ -10,6 +10,18 @@ fn rxui() -> Command {
 }
 
 #[test]
+fn reports_the_installed_release() {
+    for flag in ["--version", "-V"] {
+        let result = rxui().arg(flag).output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&result.stdout).trim(),
+            concat!("rxui ", env!("CARGO_PKG_VERSION"))
+        );
+    }
+}
+
+#[test]
 fn flux_explains_its_arguments_and_missing_build_tools() {
     let help = rxui().args(["web", "--help"]).output().unwrap();
     assert!(help.status.success());

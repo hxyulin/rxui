@@ -33,14 +33,23 @@ fn main() -> std::process::ExitCode {
     return run::main();
     #[cfg(not(unix))]
     {
-        println!("{}", project::HELP);
         match std::env::args_os()
             .nth(1)
             .and_then(|s| s.into_string().ok())
             .as_deref()
         {
-            None | Some("-h" | "--help" | "help") => std::process::ExitCode::SUCCESS,
-            _ => std::process::ExitCode::from(2),
+            Some("--version" | "-V") => {
+                println!("rxui {}", env!("CARGO_PKG_VERSION"));
+                std::process::ExitCode::SUCCESS
+            }
+            None | Some("-h" | "--help" | "help") => {
+                println!("{}", project::HELP);
+                std::process::ExitCode::SUCCESS
+            }
+            _ => {
+                eprintln!("{}", project::HELP);
+                std::process::ExitCode::from(2)
+            }
         }
     }
 }
