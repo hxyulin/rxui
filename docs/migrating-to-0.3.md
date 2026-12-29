@@ -6,6 +6,7 @@ stay.
 
 Follow the [installation instructions](guide.md#the-first-program) for the checkout or the published
 release candidate. Keep the CLI and library on the same version.
+The [0.2 branch](https://github.com/hxyulin/rxui/tree/release/0.2) keeps the previous guide and examples.
 
 **Windows support is experimental.** The [Windows host](design-0.3-windows.md) has only been tested under Wine.
 If your application depends on Windows, test it on a native desktop before migrating.
@@ -25,6 +26,9 @@ If your application depends on Windows, test it on a native desktop before migra
 
 ## Updating an early 0.3 port
 
+- A floating-point `number_field` keeps fractions by default. Use `.decimals(0)` for whole numbers.
+- Interrupted slider, split and column drags restore the starting value and skip `on_commit`.
+  Check `PointerEvent::is_cancelled` in custom controls before committing a drag.
 - `select` takes `Into<Text>` for labels, including `option` and `options`. Keep passing strings directly.
   For a custom type with only `Into<String>`, convert it to a `String` first.
   Use `&Value<String>` when the label can change.

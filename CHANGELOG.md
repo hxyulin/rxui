@@ -9,11 +9,20 @@ version may contain breaking changes. The independently versioned
 The first release candidate targets macOS, Linux and the web. Windows support is experimental.
 Wayland file drops require the independently versioned `draglet` 0.2.1.
 
-Version 0.3 has another way to describe a view, so an application has to change its views.
-[From 0.2 to 0.3](docs/migrating-to-0.3.md) describes how.
+Version 0.3 replaces `View::view` with `View::build` and reactive values.
+[From 0.2 to 0.3](docs/migrating-to-0.3.md) walks through the changes to an existing application.
 
 ### Changed
 
+- Closing a window cancels its pending file selection even when another window shows the same view.
+  Close handlers installed after a view appears now account for every window showing it.
+- The editor example asks about new edits after a different window cancels Quit.
+- Interrupted slider, split, table and dock drags restore the previous value without committing.
+  A cancelled middle click leaves the dock tab open.
+- `Embedded::wakes_at` includes animations, transitions and the deadline to hide overlay scrollbars.
+- Canvas images and textured meshes select detail levels using the scale of their drawing space.
+- Wayland file drops honor a refusal at the last pointer position and preserve an early copy action.
+- On macOS, RXUI can reuse its own Finder document handler.
 - `App::run_single` handles long state directory paths on macOS and Linux.
 - Floating-point `number_field` values keep fractions unless you set a step or precision.
   Set `.decimals(0)` to round to whole numbers.

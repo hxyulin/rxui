@@ -9,6 +9,7 @@
   <a href="docs/guide.md">Guide</a> ·
   <a href="crates/rxui/examples">Examples</a> ·
   <a href="docs/migrating-to-0.3.md">From 0.2 to 0.3</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -17,10 +18,24 @@
   <img alt="The gallery with buttons, choices, numbers, fields and messages" src="docs/images/gallery-controls-light.png">
 </picture>
 
-This checkout targets **RXUI 0.3.0-rc.1**. If you use 0.2, see the [migration guide](docs/migrating-to-0.3.md).
+**RXUI 0.3.0-rc.1 is available from source.** The [0.2 branch](https://github.com/hxyulin/rxui/tree/release/0.2)
+keeps the previous API and its documentation. See the [migration guide](docs/migrating-to-0.3.md)
+before upgrading an existing app.
 
-Create a desktop app with its own test from this checkout. The [guide](docs/guide.md#the-first-program)
-also covers installation from crates.io once the candidate is published.
+In 0.3, `View::build` creates the elements of a view once. A button can change a `Value`
+and update just the text, drawing or layout that reads it. Use the same view in
+[a desktop window](docs/application.md), [a browser](docs/web.md) or [a host application](docs/embedding.md).
+
+## Try RXUI
+
+Use Rust 1.98.1 or newer. From the repository root, run the controls gallery on macOS or Linux.
+
+```sh
+cargo run --locked -p rxui --example gallery
+```
+
+To create a desktop app with a headless test, install the matching CLI and create a new directory
+next to the checkout. Choose a different name if `../counter` already exists.
 
 ```sh
 cargo install --locked --path crates/rxui-cli
@@ -30,8 +45,12 @@ cargo test
 cargo run
 ```
 
-After closing the window, run `rxui bundle` for a [local release](docs/guide.md#build-a-local-release).
-Here is the core of the app.
+Close the window and run `rxui bundle` to [build a local release](docs/guide.md#build-a-local-release).
+The [guide](docs/guide.md#the-first-program) also covers adding RXUI to an existing Cargo project.
+
+## How a view works
+
+The buttons below change the count. Only the number between them reads it.
 
 ```rust,no_run
 use rxui::*;
@@ -63,9 +82,7 @@ fn main() -> Result<(), AppError> {
 }
 ```
 
-A view creates its elements once, in `build`. After that, a `Value` updates what follows it, and nothing else runs.
-
-RXUI contains:
+## Building an application
 
 - buttons, inputs, sliders, selects, tabs, menus, dialogs, toasts and other [controls](docs/controls.md),
 - [lists, tables and trees](docs/lists.md) that create elements only for visible rows,
@@ -87,20 +104,24 @@ RXUI contains:
 | Browsers | Canvas and experimental [HTML controls](docs/web.md#html). Tested in Chromium only |
 | Microsoft Windows 10 22H2 and 11 | Experimental. Tested [under Wine](docs/design-0.3-windows.md) only |
 
-The CPU draws by default. The GPU is a choice, with Metal on macOS and wgpu on Linux and Windows.
-Desktop apps can [switch while running](docs/application.md#the-cpu-or-the-gpu) or select `Rendering::Adaptive`.
-[The CPU and the GPU](docs/performance/cpu-and-gpu-0.3.md) compares them.
-A [custom wgpu viewport](docs/images.md#a-wgpu-viewport-inside-a-desktop-window) works alongside native Metal or CPU drawing.
+[Accessibility tests](docs/accessibility.md#check-linux-accessibility-through-at-spi) cover the tree and Linux AT-SPI actions.
+Hands-on screen reader testing is limited.
 
-See [custom content and live updates](docs/custom-content.md) for rendering choices, input and resource lifetime.
+## Rendering and custom content
 
-On macOS, [register document types](docs/application.md#files-the-clipboard-and-other-programs) to open files from Finder.
+Desktop apps start on the CPU by default. They can [switch while running](docs/application.md#the-cpu-or-the-gpu)
+or let `Rendering::Adaptive` choose. GPU rendering uses Metal on macOS and the `wgpu` feature on Linux and Windows.
+A live video stream holds the current renderer until you drop the stream.
 
-## What does not work yet
+| What you want to draw | Where to start |
+| --- | --- |
+| Charts, paths, text or interactive overlays | Use [Canvas](docs/drawing.md) with the window's renderer. |
+| A scene from your own wgpu renderer | Display a [texture snapshot](docs/images.md#a-wgpu-viewport-inside-a-desktop-window) in a CPU or Metal window. Each snapshot copies the texture and waits for completion. |
+| RXUI controls inside another application | Use [Embedded](docs/embedding.md) to draw into memory or a wgpu texture. Your host supplies input and time. |
 
-- [Accessibility tests](docs/accessibility.md#check-linux-accessibility-through-at-spi) cover the tree and Linux AT-SPI actions. Hands-on screen reader testing is limited.
-
-The pages list more limits of each part. The API can change with each minor version until 1.0.
+[Custom content and live updates](docs/custom-content.md) covers coordinates, background work and resource lifetime.
+For measurements, see the [CPU and GPU comparison](docs/performance/cpu-and-gpu-0.3.md) and
+[0.2 versus 0.3](docs/performance/native-comparison.md#rxui-02-and-03-before-rc1).
 
 ## Features
 
@@ -122,11 +143,11 @@ Start with the [guide](docs/guide.md). It goes from the program above to an appl
 a page for each topic. [From 0.2 to 0.3](docs/migrating-to-0.3.md) is for applications that use 0.2. The
 [design](docs/design-0.3.md) is for people who work on RXUI itself.
 
-Run an example with `cargo run -p rxui --example gallery`:
+Run any desktop example with `cargo run -p rxui --example <name>`. Some examples need the features listed below.
 
 | Example | Shows |
 | --- | --- |
-| [`counter`](crates/rxui/examples/counter.rs) | The program above |
+| [`counter`](crates/rxui/examples/counter.rs) | The counter above |
 | [`gallery`](crates/rxui/examples/gallery) | All ready-made controls, in all themes |
 | [`dashboard`](crates/rxui/examples/dashboard.rs) | Live charts, a table, a dock and a renderer selector |
 | [`notes`](crates/rxui/examples/notes.rs) | A window for each item of a list. The guide explains it |
@@ -136,7 +157,7 @@ Run an example with `cargo run -p rxui --example gallery`:
 | [`tasks`](crates/rxui/examples/tasks.rs), [`contacts`](crates/rxui/examples/contacts.rs) | A list with a search, a dialog, and undo |
 | [`lists`](crates/rxui/examples/lists.rs) | A tree, long lists, and rows of different heights |
 | [`chat`](crates/rxui/examples/chat.rs) | Text that wraps, links, and a list that stays at its end |
-| [`sign_up`](crates/rxui/examples/sign_up.rs), [`settings`](crates/rxui/examples/settings.rs) | A form that checks its fields, and a dialog with an own control |
+| [`sign_up`](crates/rxui/examples/sign_up.rs), [`settings`](crates/rxui/examples/settings.rs) | Form validation and a dialog with a custom control |
 | [`command_palette`](crates/rxui/examples/command_palette.rs) | Commands that a few letters find |
 | [`monitor`](crates/rxui/examples/monitor.rs) | A chart and an alarm with numbers from a thread |
 | [`images`](crates/rxui/examples/images.rs), [`animation`](crates/rxui/examples/animation.rs) | Pictures from tasks, and springs |

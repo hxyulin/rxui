@@ -3,6 +3,7 @@
 User interfaces for desktop applications and browsers. A view creates its elements once. After that, a `Value`
 updates what shows it.
 
+For a source checkout, run `cargo add rxui --path /path/to/rxui/crates/rxui` in your app.
 Once the candidate is published, put `rxui = "=0.3.0-rc.1"` in `[dependencies]`.
 
 ```rust,no_run
@@ -40,7 +41,9 @@ Windows support is experimental and has only been tested under Wine.
 
 - The [guide](https://github.com/hxyulin/rxui/blob/main/docs/guide.md) starts here and links a page for each topic.
 - The [repository README](https://github.com/hxyulin/rxui/blob/main/README.md) has pictures, features and limits.
-- The [examples](https://github.com/hxyulin/rxui/blob/main/crates/rxui/examples) are complete programs with tests.
+- The [examples](https://github.com/hxyulin/rxui/tree/main/crates/rxui/examples) are complete programs with tests.
+- [Custom content](https://github.com/hxyulin/rxui/blob/main/docs/custom-content.md) covers canvas drawing,
+  texture snapshots and embedding.
 - [From 0.2 to 0.3](https://github.com/hxyulin/rxui/blob/main/docs/migrating-to-0.3.md) is for applications that use
   0.2.
 

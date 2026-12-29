@@ -296,6 +296,7 @@ fn a_note_can_be_added() {
 | Movement | [Animation](animation.md) |
 | Charts and other drawings | [Drawing](drawing.md) |
 | An editor for code, or a terminal | [An editor of your own](editors.md) |
+| Rendering choices, pointer coordinates and background updates | [Custom content](custom-content.md) |
 | Pictures, video and custom wgpu content | [Images and video](images.md), [viewport example](../crates/rxui/examples/viewport.rs) |
 | Panels that the user can arrange | [Docking](docking.md) |
 | Windows, closing, menus, files and the clipboard | [Application](application.md) |
@@ -304,7 +305,7 @@ fn a_note_can_be_added() {
 | Edits in a running application | [Hot reload](hot-reload.md) |
 | Why something looks as it does, or is slow | [Inspector](inspector.md) |
 | Driving an application from a shell or an agent | [The `rxui` command](devtools-cli.md) |
-| A canvas of a page | [Browsers](web.md) |
+| Browser canvas and experimental HTML controls | [Browsers](web.md) |
 | A view inside of another program | [Embedding](embedding.md) |
 
 The [examples](../crates/rxui/examples) are complete programs, and each has a test.

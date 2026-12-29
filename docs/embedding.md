@@ -63,7 +63,9 @@ cargo run -p rxui --features wgpu --example embed
 
 - **The texture** has the format `Rgba8UnormSrgb` or `Bgra8UnormSrgb`, and the size of `panel.physical_size()`. Its colors
   are multiplied with alpha. An unchanged panel needs no new picture.
-- **`wakes_at()`** tells when the view needs a frame without an event, for example while something moves.
+- **`wakes_at()`** gives the next deadline for timers, caret blinking, animations and hiding overlay scrollbars.
+  At that time, call `set_time` with the current time, check `needs_frame()` and draw if needed.
+  Read the next deadline after drawing. Use `embed::set_waker` for updates from worker threads.
 - **`cursor()`** is the wanted shape of the pointer.
 - **`resize(size, scale)`** follows the window, and the program then makes a new texture.
 - **`Painter::cpu(engine)`** draws into memory, and needs no feature.
