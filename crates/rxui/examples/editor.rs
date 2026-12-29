@@ -54,6 +54,8 @@ impl Document {
             let path = Value::new(path);
             let saved = Value::new(text.clone());
             let text = Value::new(text);
+            // Another window can cancel Quit after this one chose Discard.
+            cx.on_change(&text, |this, _, _| this.is_given_up = false);
             let is_modified = (&text, &saved).derive(|text, saved| text != saved);
             let title = (&path, &is_modified).derive(|path, is_modified| {
                 let name = path.as_ref().and_then(|path| path.file_name());
@@ -265,6 +267,30 @@ mod tests {
         t.click("Discard");
         t.settle();
         assert_eq!(t.windows().len(), 0);
+    }
+
+    #[test]
+    fn discarding_during_a_cancelled_quit_does_not_discard_later_edits() {
+        let mut t = start();
+        t.click((Role::TextArea, "Text"));
+        t.write("First");
+        t.key(Key::Char('n').with_command());
+        let [first, second] = t.windows()[..].try_into().unwrap();
+        t.window_event(WindowEvent::Focus(false));
+        t.switch_to(second);
+        t.window_event(WindowEvent::Focus(true));
+        t.click((Role::TextArea, "Text"));
+        t.write("Second");
+        assert!(!t.request_quit());
+        t.click("Discard");
+        t.switch_to(first);
+        t.click("Cancel");
+        t.switch_to(second);
+        t.click((Role::TextArea, "Text"));
+        t.write("New edits");
+        assert!(!t.request_close());
+        t.click("Cancel");
+        assert_eq!(t.windows(), [first, second]);
     }
 
     #[test]
