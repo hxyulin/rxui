@@ -401,6 +401,11 @@ node crates/rxui/tests/browser/serve.mjs
 The CPU draws by default. The feature `wgpu` adds WebGPU, and `webgl` adds WebGL2 for browsers without it. WebGL2
 makes the download much larger. `.rendering(Rendering::Gpu)` then tries WebGPU, WebGL2 and the CPU in this order.
 
+Use the same [canvas drawing API](drawing.md) on all three backends. The [Chromium tests](../crates/rxui/tests/browser/check.mjs)
+check clipped meshes, pointer targets, gradient stops and dense strokes on each backend.
+Run `node crates/rxui/tests/browser/check.mjs "native painter"` after the [browser setup](../CONTRIBUTING.md#validate-a-change)
+to isolate those checks.
+
 For a small download, build with `opt-level = "s"`, `lto = "fat"` and `codegen-units = 1`.
 
 ### What is different in a page
