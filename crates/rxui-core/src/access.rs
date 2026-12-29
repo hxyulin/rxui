@@ -620,7 +620,7 @@ macro_rules! bindings {
             pub fn $name(self, f: impl Fn(&V) -> bool + 'static) -> Self {
                 let entity = self.view().clone();
                 let make: fn(bool) -> Fact = $make;
-                self.say(make(true), FactRun::Shared(Rc::new(move |_| make(entity.peek(&f)))))
+                self.say(make(true), FactRun::Shared(Rc::new(move |_| make(entity.read(&f)))))
             })*
             $($(#[$text_doc])+
             #[track_caller]
@@ -632,7 +632,7 @@ macro_rules! bindings {
                 let entity = self.view().clone();
                 self.say(Fact::$fact, FactRun::Shared(Rc::new(move |out| {
                     entity
-                        .peek(|view| f(view, out))
+                        .read(|view| f(view, out))
                         .expect("formatting a text works");
                     Fact::$fact
                 })))
@@ -645,7 +645,7 @@ macro_rules! bindings {
             ) -> Self {
                 let entity = self.view().clone();
                 self.fact(FactRun::Shared(Rc::new(move |_| {
-                    Fact::Checked(entity.peek(&f).into())
+                    Fact::Checked(entity.read(&f).into())
                 })))
             }
             /// See [`Self::accessibility_expanded`]. The function gives a `bool`, or an
@@ -657,7 +657,7 @@ macro_rules! bindings {
             ) -> Self {
                 let entity = self.view().clone();
                 self.fact(FactRun::Shared(Rc::new(move |_| {
-                    Fact::Expanded(entity.peek(&f).into())
+                    Fact::Expanded(entity.read(&f).into())
                 })))
             }
             /// See [`Self::accessibility_number`].
@@ -671,7 +671,7 @@ macro_rules! bindings {
                 self.access().range = Some([least, most, step].map(f64::from));
                 let entity = self.view().clone();
                 self.fact(FactRun::Shared(Rc::new(move |_| {
-                    Fact::Number(f64::from(entity.peek(&f)))
+                    Fact::Number(f64::from(entity.read(&f)))
                 })))
             }
         }

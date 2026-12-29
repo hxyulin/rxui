@@ -232,6 +232,13 @@ async function checkEditing(page) {
         assert.equal(await message.evaluate(el => el === document.activeElement), true);
         await ax.detach();
         // Removing the click target also invalidates its own accessible name.
+        const flag = value => page.getByRole("button", { name: "Flagged " + value, exact: true });
+        for (const value of [true, false]) {
+            await flag(!value).click();
+            assert.equal(await flag(value).getAttribute("aria-description"), "Review " + value);
+            assert.equal(await flag(value).getAttribute("aria-invalid"), String(value));
+            assert.equal(await page.getByText("Flag status").getAttribute("aria-hidden"), String(value));
+        }
         const remove = name => page.getByRole("button", { name, exact: true });
         await remove("Remove Ada of 2").click();
         await remove("Remove Bea of 1").click();

@@ -215,6 +215,7 @@ mod page {
     }
 
     struct Message {
+        flagged: bool,
         text: Value<String>,
         disabled: Value<bool>,
         submits: Value<u32>,
@@ -232,6 +233,17 @@ mod page {
                 });
                 ui.text_input_with(|_, out| write!(out, "Reference text"))
                     .accessibility_label("Reference");
+                // No visual binding reads this field. The accessibility facts
+                // must follow the entity on their own.
+                ui.button("Flag")
+                    .bind_accessibility_label(|this, out| write!(out, "Flagged {}", this.flagged))
+                    .bind_accessibility_description(|this, out| write!(out, "Review {}", this.flagged))
+                    .bind_accessibility_invalid(|this| this.flagged)
+                    .on_click(|this, cx| {
+                        this.flagged = !this.flagged;
+                        cx.notify();
+                    });
+                ui.label("Flag status").bind_accessibility_hidden(|this| this.flagged);
                 ui.each_by(&self.recipients, String::clone, |ui| {
                     ui.button("Remove")
                         .bind_accessibility_label(|this, name, out| {
@@ -272,6 +284,7 @@ mod page {
     #[wasm_bindgen]
     pub fn start_editing(id: &str) -> Result<Editing, JsValue> {
         let view = Entity::new(Message {
+            flagged: false,
             text: Value::new("A🌏B".into()),
             disabled: Value::new(false),
             submits: Value::new(0),
