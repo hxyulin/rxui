@@ -11,6 +11,18 @@ version may contain breaking changes. The independently versioned
   Drop previews account for the divider.
 - [Service callbacks](docs/application.md#handling-service-errors) report file dialog errors,
   clipboard writes and requests to open or reveal files and URLs. Dropping the task cancels the reply.
+- [Inline dock panels](docs/docking.md#inline-panels) can use `Content` as a view.
+  `DockState::set_layout_hiding_missing` keeps omitted panels closed when importing an open-only layout.
+- [Row buttons](docs/controls.md#buttons-with-custom-content) support custom content and accessible names.
+  A row or column with `roving_focus()` gives its buttons a single Tab stop and arrow navigation.
+- [`App::try_run` and `Cx::try_open_window`](docs/application.md#reporting-startup-and-window-errors)
+  report startup failures and window refusals. Desktop menu bars can minimize and zoom windows.
+- [`Cx::observe`](docs/state.md) follows a child entity's explicit notifications.
+  [`rxui::sleep`](docs/tasks.md#waiting-inside-a-future) waits inside a desktop or browser task.
+- [`Affine`](docs/drawing.md) projects points and paths with six coefficients.
+  [`TestUi::semantic_action`](docs/testing.md) exercises advertised accessibility actions.
+- [WebCanvas](docs/web.md#canvas) can require a specific backend.
+  `WebApp` reports the active backend and accepts explicit frame requests.
 
 ## [0.3.0-rc.1] - 2026-12-30
 

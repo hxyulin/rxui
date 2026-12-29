@@ -32,6 +32,22 @@ when migrating a `DialogTask` or reporting a copy or launch error. Keep the retu
 a stale reply. [Dock sizing](docking.md#settings-of-the-dock) can now match an existing workspace
 without changing the whole theme. A theme change from JavaScript wakes an idle WebCanvas automatically.
 
+| Migrating a 0.2 feature | On the development branch after 0.3.0-rc.1 |
+| --- | --- |
+| Fallible startup and new windows | Use [`App::try_run` and `cx.try_open_window`](application.md#reporting-startup-and-window-errors). A window request can fail after startup returns. |
+| A button containing a row, or a `kbd` caption | Give [`ui.row_button`](controls.md#buttons-with-custom-content) an accessible name. Show `command.hint()` for a shortcut. Use `roving_focus()` on a toolbar for one Tab stop. |
+| A panel that reads its parent's state | Keep [the dock and its registrations](docking.md#inline-panels) outside the page switch. Use `Entity::new(ui.content(...))` for the panel view. |
+| Editing across page switches | Keep the editor in a `Movable` to retain selection and undo. Reusing a key after unmount creates a fresh input. If you use `on_propose`, write accepted text into the bound value. |
+| A child subscription | `cx.observe(&child, ...)` coalesces the child's explicit `cx.notify()` calls. Use `cx.on_change` for an individual value. |
+| `LocalTask` and worker delays | Keep the `Task` from `cx.spawn_local` and use [`rxui::sleep`](tasks.md#waiting-inside-a-future) inside a future. Use `cx.after` with the test clock. |
+| A browser that requires WebGPU | Enable `web` and `wgpu`, then call [`require_backend(WebBackend::WebGpu)`](web.md#canvas). A GPU preference permits fallback. |
+| Six-coefficient projection | Use `Affine::apply` on points or `CanvasPath::transformed` on paths. Stroke widths stay in drawing coordinates. |
+
+For [tests](testing.md), use `Key` for keyboard input and `TestUi::write`, `compose` and `commit` for
+text and input methods. Find controls by `Role` and name. Use `TestElement::rect` for geometry and
+`TestUi::semantic_action` for accessibility actions with the `accessibility` feature.
+`TestUi::picture(scale)` renders a CPU image. Check GPU presentation separately on the target device.
+
 - A floating-point `number_field` keeps fractions by default. Use `.decimals(0)` for whole numbers.
 - Interrupted slider, split and column drags restore the starting value and skip `on_commit`.
   Check `PointerEvent::is_cancelled` in custom controls before committing a drag.
