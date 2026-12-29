@@ -2,6 +2,55 @@
 use super::*;
 use crate::{Command, Key, KeyEvent, PointerButton, TestUi, Ui, Value};
 
+#[test]
+fn prevention_stops_the_next_key_step_and_forwarding() {
+    struct Parent(crate::ElementRef, Command, Value<usize>);
+    impl View for Parent {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.row()
+                .reference(&self.0)
+                .on_command(&self.1, |this, _| this.2.update(|n| *n += 1))
+                .show(|_| {});
+        }
+    }
+    struct Child(Value<usize>);
+    impl View for Child {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column()
+                .on_key_capture(|_, e, cx| {
+                    if e.key == Key::F(1) {
+                        cx.prevent_default();
+                    }
+                })
+                .on_key(|_, e, cx| {
+                    if e.key == Key::F(2) {
+                        cx.prevent_default();
+                    }
+                })
+                .show(|ui| {
+                    ui.button("Focused")
+                        .on_key(|this, _, _| this.0.update(|n| *n += 1))
+                        .on_shortcut(Key::F(1), |this, _| this.0.update(|n| *n += 10));
+                });
+        }
+    }
+    let outer = crate::ElementRef::new();
+    let commands = Value::new(0);
+    let keys = Value::new(0);
+    let command = Command::new("Parent").with_shortcut(Key::F(2));
+    let mut t = TestUi::new(Parent(outer.clone(), command, commands.clone()), [200.; 2]);
+    let child = t.open(&Entity::new(Child(keys.clone())), [200.; 2]);
+    t.switch_to(child);
+    t.window().outer = Some(outer);
+    t.click("Focused");
+    assert!(t.key(Key::F(1)));
+    assert_eq!(keys.get(), 0);
+    assert!(t.key(Key::F(2)));
+    assert_eq!((keys.get(), commands.get()), (1, 0));
+    assert!(t.window().outer_command_key(Key::F(2).into()));
+    assert_eq!(commands.get(), 1);
+}
+
 struct Page {
     save: Command,
     help: Command,
