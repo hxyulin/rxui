@@ -31,7 +31,6 @@ use std::{
 /// All positions are bytes of the document, as the application counts them in
 /// [`TextContext`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum TextEvent {
     /// Replace a part of the document, and put the caret after the new text. This is a typed
     /// letter, the result of an input method, an emoji or a dictated sentence. What was composed

@@ -8,7 +8,6 @@ use std::path::PathBuf;
 /// What the application gave to another program, see
 /// [`TestUi::opened`](crate::TestUi::opened).
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Opened {
     /// [`Cx::open_url`] with this address.
     Url(String),

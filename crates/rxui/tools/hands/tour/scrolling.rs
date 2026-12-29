@@ -23,7 +23,7 @@ fn name(phase: WheelPhase) -> &'static str {
         WheelPhase::Ended => "ended",
         WheelPhase::Momentum => "momentum",
         WheelPhase::MomentumEnded => "momentum ended",
-        _ => "no phase",
+        WheelPhase::None => "no phase",
     }
 }
 

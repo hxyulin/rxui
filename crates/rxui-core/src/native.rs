@@ -57,7 +57,6 @@ impl MotionEvent {
 /// A panel that moved to another window also hears what differs there, see
 /// [`Movable`](crate::Movable).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum WindowEvent {
     /// The window got the keyboard focus, or lost it. All held keys and buttons were released
     /// before the loss.

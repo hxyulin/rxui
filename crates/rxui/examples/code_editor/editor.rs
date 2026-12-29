@@ -172,7 +172,6 @@ impl Editor {
                 range,
             } => self.composed.set((text, selection.end, range)),
             TextEvent::Select { anchor, caret } => self.select([anchor, caret]),
-            _ => {}
         }
     }
     /// Tells the system the line with the caret.

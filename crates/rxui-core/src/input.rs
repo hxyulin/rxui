@@ -84,7 +84,6 @@ impl PointerEvent {
 ///
 /// Without phases, a pause of 150 ms is a good end of a gesture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[non_exhaustive]
 pub enum WheelPhase {
     /// The system tells nothing about a gesture.
     #[default]

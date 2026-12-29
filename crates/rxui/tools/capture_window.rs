@@ -105,7 +105,6 @@ impl View for Capture {
                     }
                     WindowEvent::LockRefused => this.refused.set(true),
                     WindowEvent::Fullscreen(is_on) => this.is_fullscreen.set(is_on),
-                    _ => {}
                 }
             })
             .show(|ui| {
