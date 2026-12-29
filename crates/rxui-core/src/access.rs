@@ -374,7 +374,10 @@ fn fact<T: Clone + 'static>(value: Prop<T>, make: fn(T) -> Fact) -> FactRun {
     })
 }
 
-/// Elements with a meaning of their own. Groups, such as `ui.part`, have none.
+/// An element kind with its own place in the layout. Groups such as `ui.part` have none.
+///
+/// Use `K: kinds::Placed` in helpers that set a tooltip or accessibility label on
+/// an `Element<'_, U, K>`. Only RXUI implements this trait.
 pub trait Placed: crate::seal::Sealed {}
 impl Placed for kinds::Line {}
 impl crate::seal::Sealed for kinds::Line {}

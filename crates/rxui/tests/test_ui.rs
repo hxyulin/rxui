@@ -6,6 +6,28 @@ use rxui::{
 };
 use std::{panic::catch_unwind, time::Duration};
 
+#[test]
+fn a_generic_helper_can_label_different_element_kinds() {
+    use rxui::{AnyUi, Element, kinds::Placed};
+
+    fn name<U: AnyUi, K: Placed>(element: Element<'_, U, K>, label: &str) {
+        element.accessibility_label(label);
+    }
+
+    struct Form;
+    impl View for Form {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().show(|ui| {
+                name(ui.text_input(Value::new(String::new())), "Search");
+                name(ui.button("+"), "Add");
+            });
+        }
+    }
+    let t = TestUi::new(Form, [240., 120.]);
+    assert!(t.has((Role::TextInput, "Search")));
+    assert!(t.has((Role::Button, "Add")));
+}
+
 struct Names {
     names: ListValue<String>,
     text: Value<String>,

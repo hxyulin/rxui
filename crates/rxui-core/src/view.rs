@@ -180,6 +180,8 @@ fn count(n: usize) -> u16 {
 
 /// The kinds of elements, for [`Element`].
 pub mod kinds {
+    pub use crate::access::Placed;
+
     macro_rules! kinds {
         ($($(#[$doc:meta])* $name:ident),*) => {$(
             $(#[$doc])*
