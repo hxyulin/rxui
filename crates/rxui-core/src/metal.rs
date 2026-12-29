@@ -19,7 +19,7 @@ use crate::{
     scene::{
         Backend, Counts, Draw, Frame, GlyphTexture, GlyphUpload, Instance, Nv12, Space, VideoId,
     },
-    valid::{image_levels_are_valid, spaces_are_valid, tables_are_complete},
+    valid::{frame_is_valid, glyphs_are_valid, tables_are_complete},
 };
 use buffer::SharedBuffer;
 use glyphs::Glyphs;
@@ -48,6 +48,8 @@ type Encoder = ProtocolObject<dyn MTLRenderCommandEncoder>;
 
 /// Frames that the GPU can have at the same time, as a `CAMetalLayer` has images.
 const BUFFERS: usize = 3;
+/// The largest texture side supported by every Mac.
+const TEXTURE_LIMIT: u32 = 16384;
 /// Offsets of tables need this alignment on some Macs.
 const TABLE_ALIGNMENT: usize = 256;
 const INSTANCE: usize = size_of::<Instance>();
@@ -484,7 +486,9 @@ impl Metal {
             return Err(error);
         }
         check_target(&self.device, frame, &target)?;
-        check_frame(frame)?;
+        if !frame_is_valid(frame) {
+            return Err(MetalError::InvalidFrame);
+        }
         if !scene.valid {
             if !tables_are_complete(frame) {
                 return Err(MetalError::IncompleteFrame);
@@ -524,7 +528,7 @@ impl Metal {
             counts.bytes += pixels.sum::<u64>();
             images::texture(&self.device, image, first, levels)
         };
-        (self.images).follow(frame.draws, &mut scene.images, images::LIMIT, make)?;
+        (self.images).follow(frame.draws, &mut scene.images, TEXTURE_LIMIT, make)?;
         let commands = self.queue.commandBuffer().ok_or(MetalError::OutOfMemory)?;
         self.encode(scene, next, frame, &target, &commands, &mut counts)?;
         if let Some(drawable) = target.present {
@@ -675,7 +679,9 @@ impl Metal {
         Ok(())
     }
     fn write_glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) -> Result<(), MetalError> {
-        check_glyphs(size, glyphs)?;
+        if !glyphs_are_valid(size, glyphs, TEXTURE_LIMIT) {
+            return Err(MetalError::InvalidFrame);
+        }
         if size != self.glyph_size {
             // Running frames keep the old textures alive.
             self.glyph_size = size;
@@ -810,7 +816,7 @@ impl Metal {
                         // SAFETY: As above. The texture can be sampled as floats.
                         unsafe { encoder.setFragmentTexture_atIndex(Some(texture), 1) };
                     }
-                    // SAFETY: `check_frame` made sure that the range is within
+                    // SAFETY: `frame_is_valid` made sure that the range is within
                     // `frame.instances`, which the buffer holds.
                     unsafe {
                         encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
@@ -980,48 +986,6 @@ fn check_target(
         && std::ptr::eq(&*texture.device(), device);
     valid.then_some(()).ok_or(MetalError::InvalidTarget)
 }
-/// Everything that the GPU would read or write outside of a buffer or texture.
-fn check_frame(frame: &Frame<'_>) -> Result<(), MetalError> {
-    let writes = frame.writes.iter().all(|write| {
-        let count = write.data.end.checked_sub(write.data.start);
-        let end = count.and_then(|count| write.at.checked_add(count));
-        end.is_some_and(|end| end <= frame.instances) && write.data.end as usize <= frame.data.len()
-    });
-    let draws = frame.draws.iter().all(|draw| match draw {
-        Draw::Instances(range) => range.start <= range.end && range.end <= frame.instances,
-        Draw::Video { .. } => true,
-        Draw::Image {
-            image,
-            instances,
-            levels,
-        } => {
-            !instances.is_empty()
-                && instances.end <= frame.instances
-                && image_levels_are_valid(image, levels)
-        }
-    });
-    (writes && draws && spaces_are_valid(frame))
-        .then_some(())
-        .ok_or(MetalError::InvalidFrame)
-}
-fn check_glyphs(size: u32, glyphs: &[GlyphUpload]) -> Result<(), MetalError> {
-    let valid = glyphs.iter().all(|glyph| {
-        let [x, y, w, h] = glyph.rect;
-        let texel = match glyph.texture {
-            GlyphTexture::Mask => 1,
-            GlyphTexture::Color => 4,
-        };
-        w > 0
-            && h > 0
-            && x.checked_add(w).is_some_and(|right| right <= size)
-            && y.checked_add(h).is_some_and(|bottom| bottom <= size)
-            && glyph.pixels.len() == w as usize * h as usize * texel
-    });
-    (valid && size <= 16384)
-        .then_some(())
-        .ok_or(MetalError::InvalidFrame)
-}
-
 /// A texture for the shaders to read, which is a view of a buffer.
 fn linear_texture(
     buffer: &SharedBuffer,

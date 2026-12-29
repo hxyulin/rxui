@@ -38,7 +38,7 @@ impl Atlas {
             .max(1);
         let stride = (side * texel).next_multiple_of(alignment);
         let buffer = SharedBuffer::new(device, stride * side)?;
-        // `check_glyphs` limits the size to what every Mac supports.
+        // `glyphs_are_valid` limits the size to what every Mac supports.
         let texture = linear_texture(&buffer, format, [side, side], 0, stride)?;
         Ok(Self {
             last_read: 0,

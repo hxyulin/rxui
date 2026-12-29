@@ -1,5 +1,5 @@
 //! A target without a window.
-use super::{Metal, MetalError, MetalTarget, Texture};
+use super::{Metal, MetalError, MetalTarget, TEXTURE_LIMIT, Texture};
 use objc2_metal::{
     MTLDevice, MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize, MTLStorageMode, MTLTexture,
     MTLTextureDescriptor, MTLTextureUsage,
@@ -19,7 +19,7 @@ impl OffscreenTexture {
     ///
     /// Fails if the size is not supported or if there is no memory.
     pub fn new(metal: &Metal, size: [u32; 2]) -> Result<Self, MetalError> {
-        if size.iter().any(|&side| side == 0 || side > 16384) {
+        if size.iter().any(|&side| side == 0 || side > TEXTURE_LIMIT) {
             return Err(MetalError::InvalidTarget);
         }
         let size = size.map(|v| v as usize);

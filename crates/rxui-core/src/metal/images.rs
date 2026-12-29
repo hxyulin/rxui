@@ -1,14 +1,11 @@
 //! Textures of images.
-use super::{Device, MetalError, Texture};
+use super::{Device, MetalError, TEXTURE_LIMIT, Texture};
 use crate::image::Image;
 use objc2_metal::{
     MTLDevice, MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize, MTLTexture, MTLTextureDescriptor,
     MTLTextureUsage,
 };
 use std::ptr::NonNull;
-
-/// The largest texture that every Mac supports.
-pub(super) const LIMIT: u32 = 16384;
 
 /// Retain an immutable snapshot made by wgpu on the same Metal device.
 #[cfg(feature = "wgpu")]
@@ -24,7 +21,7 @@ pub(super) fn shared(device: &Device, image: &Image) -> Option<Texture> {
     std::ptr::eq(&*raw.device(), device).then(|| raw.retain())
 }
 
-/// Makes a texture of some levels of an image, of which none is larger than [`LIMIT`]. The CPU
+/// Makes a texture of some levels of an image, of which none is larger than [`TEXTURE_LIMIT`]. The CPU
 /// writes the pixels. A blit encoder would make the driver hold much more memory, see `glyphs`.
 pub(super) fn texture(
     device: &Device,
@@ -33,7 +30,7 @@ pub(super) fn texture(
     count: u32,
 ) -> Result<Texture, MetalError> {
     let ([width, height], _) = image.level(first);
-    if width.max(height) > LIMIT {
+    if width.max(height) > TEXTURE_LIMIT {
         return Err(MetalError::InvalidFrame);
     }
     // SAFETY: Every Mac supports this size, which was compared above.

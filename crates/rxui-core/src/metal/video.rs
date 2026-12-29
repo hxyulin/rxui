@@ -1,6 +1,6 @@
 //! Pictures of video streams, in memory that the GPU reads without a copy.
-use super::{Device, MetalError, Texture, buffer::SharedBuffer, linear_texture};
-use crate::scene::Nv12;
+use super::{Device, MetalError, TEXTURE_LIMIT, Texture, buffer::SharedBuffer, linear_texture};
+use crate::{scene::Nv12, valid::picture_is_valid};
 use objc2_metal::{MTLDevice, MTLPixelFormat};
 use std::{any::Any, fmt, sync::Arc};
 
@@ -74,7 +74,7 @@ impl Picture {
         let planes = planes(device, size);
         let [_, last] = planes;
         let buffer = SharedBuffer::new(device, last.offset + last.stride * last.height)?;
-        // `check` limits the size to what every Mac supports.
+        // `picture_is_valid` limits the size to what every Mac supports.
         let texture = |plane: Plane| {
             let size = [plane.width, plane.height];
             linear_texture(&buffer, plane.format, size, plane.offset, plane.stride)
@@ -87,25 +87,11 @@ impl Picture {
         })
     }
 }
-fn check(picture: &Nv12<'_>) -> Result<(), MetalError> {
-    let [width, height] = picture.size;
-    let valid = |side: u32| side > 0 && side.is_multiple_of(2) && side <= 16384;
-    let bytes = width as usize * height as usize;
-    if !valid(width)
-        || !valid(height)
-        || picture.luma.len() != bytes
-        || picture.chroma.len() != bytes / 2
-    {
-        return Err(MetalError::InvalidPicture);
-    }
-    Ok(())
-}
 impl Video {
     pub fn new(device: &Device, picture: &Nv12<'_>) -> Result<Self, MetalError> {
-        check(picture)?;
         let mut video = Self {
             size: picture.size,
-            pictures: vec![Picture::new(device, picture.size)?],
+            pictures: Vec::new(),
             current: 0,
             lent: None,
         };
@@ -129,11 +115,13 @@ impl Video {
         picture: &Nv12<'_>,
         finished: u64,
     ) -> Result<(), MetalError> {
-        check(picture)?;
         if picture.size != self.size {
             // Running frames keep the old textures alive.
             *self = Self::new(device, picture)?;
             return Ok(());
+        }
+        if !picture_is_valid(picture, TEXTURE_LIMIT) {
+            return Err(MetalError::InvalidPicture);
         }
         let free = self.pictures.iter().position(|p| p.frame <= finished);
         let index = match free {
