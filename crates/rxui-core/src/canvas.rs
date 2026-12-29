@@ -1570,15 +1570,11 @@ impl Drawing {
         }
         shaped
     }
-    /// All images, with the number of their instance and the instance itself.
-    pub fn images(&self) -> impl Iterator<Item = (u32, &Instance, &Image)> {
+    /// All images with their slot in the instances emitted by `write`.
+    pub fn images(&self) -> impl Iterator<Item = (u32, &Image)> {
         let shapes = self.shapes.iter().filter(|_| self.has_images);
         shapes.filter_map(|shape| match shape {
-            Shape::Image {
-                instance,
-                image,
-                slot,
-            } => Some((*slot, instance, image)),
+            Shape::Image { image, slot, .. } => Some((*slot, image)),
             _ => None,
         })
     }

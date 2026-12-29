@@ -185,6 +185,36 @@ fn a_level_follows_the_size_on_the_screen() {
     assert_eq!(levels(0.1, 1.), 4..5);
 }
 #[test]
+fn canvas_levels_follow_the_scaled_space_on_resize() {
+    let view = page(|ui, _| {
+        ui.scaled([16., 16.]).fill().show(|ui| {
+            ui.canvas(|this, canvas| {
+                canvas.image(&this.pictures[0], [0., 0., 4., 2.], 0.);
+                let points = [[0., 4.], [16., 4.], [0., 12.]];
+                let vertices = points.map(|p| crate::TextureVertex::new(p, [0., 0.]));
+                canvas.textured_mesh(&this.pictures[1], &vertices, &[0, 1, 2]);
+            })
+            .fill();
+        });
+    });
+    let mut t = Test::of(&view, [64., 64.]);
+    for (side, expected) in [(64., [0..1, 0..1]), (8., [3..4, 1..2]), (16., [2..3, 0..1])] {
+        t.window.resize([side; 2], 1.);
+        t.frame();
+        let levels: Vec<_> = t
+            .screen
+            .draws
+            .iter()
+            .filter_map(|draw| match draw {
+                Draw::Image { levels, .. } => Some(levels.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(levels, expected, "side {side}");
+    }
+}
+
+#[test]
 fn all_that_gives_an_image_works() {
     let given = image(4, 4);
     let value = Value::new(given.clone());

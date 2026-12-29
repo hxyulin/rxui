@@ -995,7 +995,8 @@ impl Tree {
                 drawing.write(text, (space, &mut scene.table), raster, first, glyphs, data);
             let images = drawing.images();
             let cuts: Vec<_> = images
-                .map(|(slot, i, image)| Cut::image(slot, i, image))
+                // Only the emitted instance has the final canvas or clip space.
+                .map(|(slot, image)| Cut::image(slot, &data[first + slot as usize], image))
                 .collect();
             if !cuts.is_empty() {
                 self.scene.cuts.insert(e, cuts);
