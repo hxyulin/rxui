@@ -14,10 +14,12 @@ def start(app, mode, log=None):
     env = {**os.environ, "MODE": mode, **({"WAYLAND_DEBUG": "1"} if log else {})}
     errors = open(log, "w") if log else subprocess.DEVNULL
     process = subprocess.Popen(["./" + app], env=env, stdout=subprocess.PIPE, stderr=errors)
-    if not select.select([process.stdout], [], [], 8)[0]:
-        process.kill()
+    if not select.select([process.stdout], [], [], 8)[0] or not process.stdout.read(1):
+        stop(process)
         sys.exit(f"{app} showed no window")
     time.sleep(2.5)
+    if process.poll() is not None:
+        sys.exit(f"{app} exited during warmup with {process.returncode}")
     return process
 
 
@@ -75,15 +77,17 @@ def memory_mb(pid):
 def run(app, mode, seconds):
     process = start(app, mode)
     pid = process.pid
-    before = cpu_ms(kwin), driver_ms()
-    command = ["perf", "stat", "-x,", "-e", "instructions:u,task-clock", "-p", str(pid), "sleep", str(seconds)]
-    out = subprocess.run(command, capture_output=True, text=True).stderr
-    after = cpu_ms(kwin), driver_ms()
-    numbers = [float(line.split(",")[0]) for line in out.splitlines() if line[:1].isdigit()]
-    if len(numbers) != 2:
-        sys.exit(f"perf did not count: {out}")
-    memory = memory_mb(pid), gpu_mb(pid), gpu_mb(kwin)
-    stop(process)
+    try:
+        before = cpu_ms(kwin), driver_ms()
+        command = ["perf", "stat", "-x,", "-e", "instructions:u,task-clock", "-p", str(pid), "sleep", str(seconds)]
+        out = subprocess.run(command, capture_output=True, text=True).stderr
+        after = cpu_ms(kwin), driver_ms()
+        numbers = [float(line.split(",")[0]) for line in out.splitlines() if line[:1].isdigit()]
+        if len(numbers) != 2:
+            sys.exit(f"perf did not count: {out}")
+        memory = memory_mb(pid), gpu_mb(pid), gpu_mb(kwin)
+    finally:
+        stop(process)
     compositor, driver = ((b - a) / seconds for a, b in zip(before, after))
     return numbers[0] / 1e6 / seconds, numbers[1] / seconds, compositor, driver, *memory
 
@@ -92,7 +96,9 @@ apps, modes, kwin = sys.argv[1].split(","), sys.argv[2].split(","), sys.argv[5]
 seconds, repeats = float(sys.argv[3]), int(sys.argv[4])
 for mode in modes:
     shown = {app: frames(app, mode, seconds) for app in apps}
-    for _ in range(repeats):
-        for app in apps:
+    for repeat in range(repeats):
+        # Rotate first place so a cold machine does not always favor the same app.
+        offset = repeat % len(apps)
+        for app in apps[offset:] + apps[:offset]:
             values = run(app, mode, seconds)
             print(mode, app, f"{shown[app]:.1f}", *(f"{v:.3f}" for v in values), sep=",", flush=True)
