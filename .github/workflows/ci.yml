@@ -95,6 +95,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - run: rustup target add aarch64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -p rxui -p rxui-core --all-targets --all-features --locked -- -D warnings
       - run: cargo check -p rxui -p rxui-core --all-features --target aarch64-pc-windows-msvc --locked
