@@ -209,6 +209,7 @@ impl TextStyle {
 }
 
 /// Moves, turns and scales shapes. All sides keep their proportions.
+/// For shear or independent scales on each axis, project the geometry with [`Affine`].
 ///
 /// `a * b` does `b` first.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -268,6 +269,59 @@ impl Mul for Transform {
             turn: [a * c - b * d, a * d + b * c],
             offset: self.apply(inner.offset),
         }
+    }
+}
+
+/// Maps points and [paths](CanvasPath::transformed) between coordinate systems.
+/// This can shear, reflect and scale each axis independently. As with [`Transform`],
+/// `a * b` applies `b` first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Affine([f32; 6]);
+impl Affine {
+    /// The two axis vectors followed by the origin, in SVG order.
+    /// `[a, b, c, d, e, f]` sends `[x, y]` to `[a*x + c*y + e, b*x + d*y + f]`.
+    pub const fn new(coefficients: [f32; 6]) -> Self {
+        Self(coefficients)
+    }
+
+    /// Maps a point, such as a vertex of a polygon or a mesh.
+    pub fn apply(self, [x, y]: Point) -> Point {
+        let [a, b, c, d, e, f] = self.0;
+        [a * x + c * y + e, b * x + d * y + f]
+    }
+
+    /// Maps back to the original coordinates, for example from a pointer to a model.
+    /// Returns `None` for a singular map or nonfinite coefficients in either direction.
+    pub fn inverse(self) -> Option<Self> {
+        // Compute the determinant in double precision even for very large or tiny axes.
+        let inverse = self.matrix().inverse().as_coeffs().map(|v| v as f32);
+        (is_finite(&self.0) && is_finite(&inverse)).then_some(Self(inverse))
+    }
+
+    fn matrix(self) -> kurbo::Affine {
+        kurbo::Affine::new(self.0.map(f64::from))
+    }
+}
+impl From<[f32; 6]> for Affine {
+    fn from(coefficients: [f32; 6]) -> Self {
+        Self::new(coefficients)
+    }
+}
+impl From<Transform> for Affine {
+    fn from(transform: Transform) -> Self {
+        let [c, s] = transform.turn;
+        let [x, y] = transform.offset;
+        Self([c, s, -s, c, x, y])
+    }
+}
+impl Mul for Affine {
+    type Output = Self;
+    fn mul(self, inner: Self) -> Self {
+        Self(
+            (self.matrix() * inner.matrix())
+                .as_coeffs()
+                .map(|v| v as f32),
+        )
     }
 }
 

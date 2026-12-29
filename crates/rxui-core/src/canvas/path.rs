@@ -1,5 +1,5 @@
 //! A contour kept in logical coordinates, flattened at the scale of the canvas.
-use super::{Canvas, Color, MeshVertex, Point, Stroke, is_finite};
+use super::{Affine, Canvas, Color, MeshVertex, Point, Stroke, is_finite};
 
 /// One continuous contour of straight lines and Bézier curves.
 ///
@@ -62,6 +62,24 @@ impl CanvasPath {
         Self {
             start,
             segments: Vec::new(),
+        }
+    }
+
+    /// Projects the contour, including its Bézier controls, before subdivision.
+    /// Pass an [`Affine`], a [`Transform`](super::Transform) or six SVG coefficients.
+    /// Stroke widths and dash lengths are measured in the new coordinates.
+    /// An enclosing [`Canvas::transformed`] still applies to the result.
+    #[must_use]
+    pub fn transformed(&self, transform: impl Into<Affine>) -> Self {
+        let transform = transform.into();
+        let map = |point| transform.apply(point);
+        let segments = self.segments.iter().map(|segment| match *segment {
+            Segment::Line(p) => Segment::Line(map(p)),
+            Segment::Cubic(a, b, p) => Segment::Cubic(map(a), map(b), map(p)),
+        });
+        Self {
+            start: map(self.start),
+            segments: segments.collect(),
         }
     }
 
@@ -505,6 +523,49 @@ impl Canvas<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn affine_projection_maps_bezier_controls_before_flattening() {
+        let mut path = CanvasPath::new([0., 0.]);
+        path.cubic_to([1., 0.], [1., 1.], [0., 1.]);
+        path.close();
+        let projected = path.transformed([80., 20., -5., 10., 9., 3.]);
+        let mut expected = CanvasPath::new([9., 3.]);
+        expected.cubic_to([89., 23.], [84., 33.], [4., 13.]);
+        expected.close();
+        assert_eq!(projected, expected);
+        assert!(projected.flatten(1.).len() > path.flatten(1.).len());
+        let invalid = path.transformed([1., 0., 0., 1., 0., f32::NAN]);
+        assert!(invalid.flatten(1.).is_empty());
+    }
+
+    #[test]
+    fn affine_inverse_and_composition_handle_reflection_and_extreme_scales() {
+        use super::super::Transform;
+        let outer = Transform::offset([12., 15.]) * Transform::rotation(0.5);
+        let inner = Affine::new([2., 1., 0.5, -3., 9., 11.]);
+        let both = Affine::from(outer) * inner;
+        let close = |a: Point, b: Point| {
+            for (x, y) in a.into_iter().zip(b) {
+                assert!((x - y).abs() < 0.00001, "{x} != {y}");
+            }
+        };
+        for p in [[0., 0.], [1., 0.], [0., 1.], [8., -3.]] {
+            close(both.apply(p), outer.apply(inner.apply(p)));
+            close(both.inverse().unwrap().apply(both.apply(p)), p);
+        }
+        for s in [1e20, 1e-25] {
+            let map = Affine::new([s, 0., 0., s, 0., 0.]);
+            close(map.inverse().unwrap().apply([s, s]), [1., 1.]);
+        }
+        for bad in [
+            [1., 2., 2., 4., 1., 3.],
+            [1., 0., 0., 1., 0., f32::INFINITY],
+            [1e-40, 0., 0., 1., 0., 0.],
+        ] {
+            assert_eq!(Affine::new(bad).inverse(), None);
+        }
+    }
 
     #[test]
     fn curvature_and_scale_determine_detail() {

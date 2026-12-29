@@ -519,6 +519,51 @@ fn a_display_change_only_reruns_canvases_that_read_the_scale() {
 }
 
 #[test]
+fn affine_faces_share_projected_geometry_for_fills_clips_strokes_and_picking() {
+    use crate::{CanvasPath, TestUi};
+    struct Face(Value<Option<u32>>);
+    impl View for Face {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                let mut square = CanvasPath::new([-1., -1.]);
+                square.line_to([1., -1.]);
+                square.line_to([1., 1.]);
+                square.line_to([-1., 1.]);
+                square.close();
+                let face = square.transformed([14., 4., -6., -10., 30., 30.]);
+                c.transformed(Transform::offset([10., 10.]) * Transform::scale(2.), |c| {
+                    c.target(1, |c| c.fill_path(&face, RED));
+                    c.clipped_path(&face, |c| {
+                        c.target(2, |c| {
+                            c.fill_rect([30., 0., 40., 60.], 0., Color::rgb(0, 0, 255));
+                        });
+                    });
+                    c.target(3, |c| {
+                        c.stroke_path(&face, Stroke::new(2., Color::rgb(0, 255, 0)));
+                    });
+                });
+            })
+            .fill()
+            .on_pointer_down(|s, e, _| s.0.set(e.target));
+        }
+    }
+    let mut t = TestUi::new(Face(Value::default()), [140., 140.]);
+    let image = t.picture(1.);
+    let background = image.pixel([1, 1]);
+    for ([x, y], rgb, hit) in [
+        ([60, 69], [255, 0, 0, 255], Some(1)),
+        ([84, 75], [0, 0, 255, 255], Some(2)),
+        ([42, 62], [0, 255, 0, 255], Some(3)),
+        // Inside the projected bounding box but outside the face.
+        ([100, 50], background, None),
+    ] {
+        assert_eq!(image.pixel([x, y]), rgb, "{x},{y}");
+        t.click_at([x as f32 + 0.5, y as f32 + 0.5]);
+        assert_eq!(t.read(|s| s.0.get()), hit, "{x},{y}");
+    }
+}
+
+#[test]
 fn transformed_curve_hits_match_the_fill_and_stroke() {
     use crate::{CanvasPath, TestUi};
     struct Curve(Value<Option<u32>>);

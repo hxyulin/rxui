@@ -141,7 +141,7 @@ pub use animation::{Animate, Pose, Spring};
 pub use app::{Rendering, RenderingError, WindowOptions};
 pub use binding::Binding;
 pub use canvas::{
-    Canvas, CanvasPath, MeshVertex, Plot, Stroke, StrokeJoin, SvgPathError, TextStyle,
+    Affine, Canvas, CanvasPath, MeshVertex, Plot, Stroke, StrokeJoin, SvgPathError, TextStyle,
     TextureVertex, Transform,
 };
 pub use close::CloseRequest;

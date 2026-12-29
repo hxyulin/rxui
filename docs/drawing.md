@@ -181,6 +181,33 @@ The canvas chooses how many straight segments to draw from the curvature, transf
 and display scale. Each curve gets up to 4,096 steps at extreme zoom.
 Use separate paths for independent shapes.
 
+## Projecting a face
+
+Use `CanvasPath::transformed` when the two axes have different scales or meet at an
+angle. The six numbers are the two projected axis vectors followed by the origin,
+in SVG order. Here the same square can represent a face of a model at any angle.
+
+```rust
+use rxui::*;
+
+fn draw_face(c: &mut Canvas, square: &CanvasPath, id: u32) {
+    let projection = Affine::new([40., 12., -18., 24., 80., 50.]);
+    let face = square.transformed(projection);
+    c.target(id, |c| {
+        c.fill_path(&face, theme::SURFACE);
+        c.stroke_path(&face, Stroke::new(1., theme::ACCENT));
+    });
+}
+```
+
+You can also pass the array directly to `transformed`. The projection moves Bézier
+controls before subdivision. Stroke widths and dashes use the projected coordinates.
+An outer `c.transformed` still applies to the whole drawing, including the stroke.
+Use `projection.apply(point)` for polygon or mesh vertices. To convert a pointer
+to model coordinates, compose the maps in drawing order and call `inverse()`.
+For example, `(Affine::from(camera) * projection).inverse()` includes the outer
+camera transform. A face seen exactly edge-on has no inverse.
+
 ## SVG paths and dashes
 
 Pass the SVG path's `d` attribute to `CanvasPath::from_svg`. Each move starts a
