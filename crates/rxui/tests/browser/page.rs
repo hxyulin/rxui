@@ -131,6 +131,46 @@ impl View for Shapes {
     }
 }
 
+/// Exercise retained painter data in a browser, including WebGL2 texture reads.
+#[derive(Default)]
+struct Artwork(Value<bool>);
+impl View for Artwork {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        use rxui::{CanvasPath, TextureVertex};
+        let disk = CanvasPath::from_svg("M10 60a50 50 0 1 0 100 0a50 50 0 1 0 -100 0Z")
+            .expect("valid disk");
+        let image = Image::from_rgba([1, 1], vec![0, 255, 0, 255]).expect("one texel");
+        let quad = [[0., 0.], [120., 0.], [120., 120.], [0., 120.]]
+            .map(|p| TextureVertex::new(p, [0., 0.]));
+        let circle: Vec<_> = (0..500)
+            .map(|i| {
+                let t = i as f32 * std::f32::consts::TAU / 500.;
+                [60. + 40. * t.cos(), 200. + 40. * t.sin()]
+            })
+            .collect();
+        ui.canvas(move |s, c| {
+            let red = Color::hex(0xff0000);
+            let blue = Color::hex(0x0000ff);
+            c.clipped_path(&disk[0], |c| {
+                c.target(1, |c| c.textured_mesh(&image, &quad, &[0, 1, 2, 0, 2, 3]));
+            });
+            c.fill_gradient_stops(
+                [140., 10., 100., 100.],
+                0.,
+                Gradient::radial(red, blue),
+                &[(0.5, Color::hex(0x00ff00))],
+            );
+            c.polygon(&circle, Stroke::new(6., if s.0.get() { blue } else { red }));
+        })
+        .fill()
+        .on_pointer_down(|s, event, _| {
+            if event.target == Some(1) {
+                s.0.update(|v| *v = !*v);
+            }
+        });
+    }
+}
+
 /// Writes down what the window and the system tell. The keys L, U and F lock and unlock the pointer
 /// and change fullscreen, and C and V use the clipboard. S follows the settings.
 /// After D, it does not want to close.
@@ -196,7 +236,7 @@ impl View for Native {
 #[cfg(target_arch = "wasm32")]
 mod page {
     use super::{
-        Form, Grid, Native, Rows, Shapes, access, code_editor, controls_states, dashboard,
+        Artwork, Form, Grid, Native, Rows, Shapes, access, code_editor, controls_states, dashboard,
         data_page,
     };
     use rxui::{
@@ -274,6 +314,7 @@ mod page {
             }
             "dock" => canvas.mount(|| Entity::new(access::Docks::new())).await,
             "list" => canvas.mount(|| Entity::new(Rows(rows()))).await,
+            "artwork" => canvas.mount(|| Entity::new(Artwork::default())).await,
             "shapes" => {
                 let series = Series::new(16);
                 (0..16).for_each(|_| series.push(1.));

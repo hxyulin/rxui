@@ -431,6 +431,21 @@ const cases = [
     await t.run(() => page.send(2));
     await t.expect("first", "second", 60_003);
   }],
+  ["native painter clips both mesh triangles and picks only visible pixels", async (t) => {
+    const places = [[35, 60], [85, 60], [14, 14], [190, 60], [215, 60], [239, 10],
+      [100, 200], [60, 240], [20, 200], [60, 160]];
+    const sample = async () => {
+      const colors = await t.colors(...places.map(([x, y]) => [x * 2, y * 2]));
+      return colors.map((rgb) => rgb.map((v) => v > 220 ? "1" : "0").join(""));
+    };
+    const fixed = ["010", "010", "000", "100", "010", "001"];
+    const initial = [...fixed, ...Array(4).fill("100")];
+    equal("clip, gradient stops and dense outline", await sample(), initial);
+    await t.click(14, 14);
+    equal("clipped corner", await sample(), initial);
+    await t.drawsAfter("press inside the mask", () => t.click(60, 35));
+    equal("recolored outline", await sample(), [...fixed, ...Array(4).fill("001")]);
+  }, { view: "artwork" }],
   ["a canvas shows its shapes", async (t) => {
     // The canvas starts 10 pixels below the top, and a screenshot has 2 pixels for each.
     const inCanvas = (places) => places.map(([x, y]) => [x * 2, (y + 10) * 2]);
@@ -579,9 +594,9 @@ try {
         viewport: { width, height }, deviceScaleFactor: 2, hasTouch: options.touch,
         permissions: ["clipboard-read", "clipboard-write"],
       });
+      const errors = [];
       try {
         const page = await context.newPage();
-        const errors = [];
         page.on("pageerror", (error) => errors.push(String(error)));
         page.on("console", (message) => {
           if (message.type() === "error") errors.push(message.text());
@@ -591,11 +606,15 @@ try {
         await page.waitForFunction(() => window.page && seen.frames > 0, null,
           { polling: 20, timeout: 10_000 });
         equal("backend", await page.evaluate(() => page.drawn), gpu ? "gpu" : "cpu");
+        if (backend === "webgpu") {
+          equal("WebGPU device", await page.evaluate(() => seen.devices.length > 0), true);
+        }
         await steps(new Check(page, backend));
-        if (errors.length) throw new Error(`errors in the console: ${errors.join("; ")}`);
+        if (errors.length) throw new Error("errors in the console");
         console.log(`ok    ${backend}: ${name}`);
       } catch (error) {
         failed++;
+        if (errors.length) console.log(errors.join("\n"));
         console.log(`FAIL  ${backend}: ${name}\n      ${error.message}`);
       } finally {
         await context.close();

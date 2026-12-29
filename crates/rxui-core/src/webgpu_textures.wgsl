@@ -18,3 +18,10 @@ fn number_at(index: u32) -> f32 {
     let texel = index / 4u;
     return textureLoad(numbers, vec2u(texel % 1536u, texel / 1536u), 0)[index % 4u];
 }
+
+// WebGL2 lacks findLSB. For a nonzero mask the isolated lowest bit is a
+// power of two, exactly representable even at bit 31. Read its f32 exponent.
+fn first_group(mask: u32) -> u32 {
+    let low = mask & (0u - mask);
+    return (bitcast<u32>(f32(low)) >> 23u) - 127u;
+}

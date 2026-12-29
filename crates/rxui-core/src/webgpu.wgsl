@@ -364,7 +364,7 @@ fn canvas_color(in: Fragment) -> vec4f {
         let group = select(8u, 4u, count <= 128u);
         var nearest = 1e30;
         while mask != 0u {
-            let i = firstTrailingBit(mask) * group;
+            let i = first_group(mask) * group;
             mask &= mask - 1u;
             if i >= count { break; }
             let prev = select(i - 1u, select(0u, count - 1u, in.radii.y > 0.0), i == 0u);

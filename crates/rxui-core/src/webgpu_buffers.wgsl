@@ -7,3 +7,5 @@ fn color_at(index: u32) -> vec4f { return colors[index]; }
 
 @group(0) @binding(4) var<storage, read> numbers: array<f32>;
 fn number_at(index: u32) -> f32 { return numbers[index]; }
+
+fn first_group(mask: u32) -> u32 { return firstTrailingBit(mask); }
