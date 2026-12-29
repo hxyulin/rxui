@@ -364,6 +364,8 @@ pub(crate) struct Tree {
     pub link_places: FxHashMap<u32, Vec<(u32, [f32; 4])>>,
     /// The link that has the focus in the element that has it. Each window has its own.
     pub focused_link: Option<u32>,
+    /// The last button to have focus in each roving group.
+    pub roving: FxHashMap<u32, Named>,
     /// Elements whose size decides their content and has changed.
     pub resized: Vec<u32>,
     /// Scroll areas whose offset was too large within one of the limits of a layout.
@@ -456,6 +458,7 @@ impl Tree {
             fitted: FxHashMap::default(),
             link_places: FxHashMap::default(),
             focused_link: None,
+            roving: FxHashMap::default(),
             resized: Vec::new(),
             overscrolled: Vec::new(),
             changed_areas: Vec::new(),
@@ -682,6 +685,9 @@ impl Tree {
         }
         if !self.link_places.is_empty() {
             self.link_places.remove(&e);
+        }
+        if !self.roving.is_empty() {
+            self.roving.remove(&e);
         }
         self.access.forget(e);
         if !self.motions.is_empty() {

@@ -415,6 +415,8 @@ impl Look {
     pub const NO_TAB: u32 = 1 << 16;
     /// Pointer targets come from the uppermost canvas layer with a hit.
     pub const CANVAS_LAYERS: u32 = 1 << 17;
+    /// Arrow keys move between the buttons in this row or column.
+    pub const ROVING: u32 = 1 << 18;
     /// A press on it leaves the focus where it is.
     pub const KEEPS_FOCUS: u32 = 64;
     /// The user can select the texts inside.

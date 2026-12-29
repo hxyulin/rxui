@@ -280,10 +280,50 @@ impl Tree {
         self.heads[e as usize].kind == Kind::Button
             || self.style(e).look.focusable & Look::PRESSABLE != 0
     }
+    fn is_tab_stop(&self, e: u32) -> bool {
+        self.is_focusable(e) && self.style(e).look.focusable & Look::NO_TAB == 0
+    }
+    fn roving_group(&self, e: u32) -> Option<u32> {
+        if !self.is_pressable(e) || self.style(e).look.focusable & Look::NO_TAB != 0 {
+            return None;
+        }
+        let parent = self.parent(e);
+        (parent != NONE && self.style(parent).look.focusable & Look::ROVING != 0).then_some(parent)
+    }
+    /// Use the same traversal as Tab so a conditional part or a keyed list of buttons works too.
+    fn group_button(&self, group: u32, from: u32, back: bool) -> Option<u32> {
+        let mut e = from;
+        loop {
+            e = if back {
+                self.before(e, group)
+            } else {
+                self.after(e, group)
+            };
+            if e != group && self.is_pressable(e) && self.parent(e) == group && self.is_tab_stop(e)
+            {
+                return Some(e);
+            }
+            if e == from {
+                return None;
+            }
+        }
+    }
+    fn group_stop(&self, group: u32) -> Option<u32> {
+        if let Some(&(e, birth)) = self.roving.get(&group)
+            && self.is_live(e, birth)
+            && self.roving_group(e) == Some(group)
+            && self.is_tab_stop(e)
+        {
+            return Some(e);
+        }
+        self.group_button(group, group, false)
+    }
     /// The next element that can get the focus, in the order of the tree. At the end of `root`, it
     /// starts again if `wraps` is set.
     pub(crate) fn next_focus(&self, from: u32, root: u32, back: bool, wraps: bool) -> Option<u32> {
         let mut e = from;
+        // When entering backwards, find the first enabled button only once.
+        let mut current = (NONE, None);
         loop {
             e = match back {
                 false => self.after(e, root),
@@ -292,8 +332,16 @@ impl Tree {
             if e == root && !wraps {
                 return None;
             }
-            if self.is_focusable(e) && self.style(e).look.focusable & Look::NO_TAB == 0 {
-                return Some(e);
+            if self.is_tab_stop(e) {
+                let Some(group) = self.roving_group(e) else {
+                    return Some(e);
+                };
+                if current.0 != group {
+                    current = (group, self.group_stop(group));
+                }
+                if current.1 == Some(e) {
+                    return Some(e);
+                }
             }
             if e == from {
                 return None;
@@ -440,6 +488,9 @@ impl Window {
             }
         }
         if let Some(&new) = new.first() {
+            if let Some(group) = self.tree.roving_group(new.0) {
+                self.tree.roving.insert(group, new);
+            }
             self.focus_input(new.0, true);
             if by_key || self.tree.input(new.0).is_some() {
                 self.tree.set_flag(new, flag::FOCUS, true);
@@ -483,6 +534,35 @@ impl Window {
         if !self.tree.popups.is_empty() {
             self.keep_focus_in_dialog();
         }
+    }
+    fn move_in_group(&mut self, event: KeyEvent) -> bool {
+        if event.modifiers != Modifiers::default()
+            || !matches!(
+                event.key,
+                Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End
+            )
+        {
+            return false;
+        }
+        let Some(e) = self.focused() else {
+            return false;
+        };
+        let Some(group) = self.tree.roving_group(e) else {
+            return false;
+        };
+        let row = self.tree.heads[group as usize].kind == Kind::Row;
+        let from = match event.key {
+            Key::Home | Key::End => group,
+            Key::Left | Key::Right if row => e,
+            Key::Up | Key::Down if !row => e,
+            _ => return false,
+        };
+        let back = matches!(event.key, Key::Left | Key::Up | Key::End);
+        let Some(next) = self.tree.group_button(group, from, back) else {
+            return false;
+        };
+        self.set_focus(Some(next), true);
+        true
     }
     fn move_focus(&mut self, back: bool) -> bool {
         if self.move_to_link(back) {
@@ -633,8 +713,8 @@ impl Window {
     ///
     /// 1. `on_key_capture`, from the outermost element inwards.
     /// 2. `on_key` of the element with the focus.
-    /// 3. What the key means to a button, an input or a list with a selection that has the focus. If it means something, the
-    ///    key ends here.
+    /// 3. What the key means to a button, its roving group, an input or a list with a selection
+    ///    that has the focus. If it means something, the key ends here.
     /// 4. `on_key` of the elements around it, from the inside outwards.
     /// 5. Copying selected text of labels, Up and Down in an input, Tab, Escape for popups and
     ///    dialogs, Enter for the default button of a dialog, and the key for a context menu.
@@ -685,6 +765,11 @@ impl Window {
                     // The caller gives the text to it.
                     return false;
                 }
+            }
+            // A button can become disabled while it still has focus. Its peers stay reachable.
+            if self.move_in_group(event) {
+                self.run_requests();
+                return true;
             }
             self.dispatch_part(&path, On::Key, &state, Reach::Around);
             // A dialog keeps the keys.

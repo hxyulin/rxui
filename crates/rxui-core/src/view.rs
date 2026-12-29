@@ -350,6 +350,23 @@ macro_rules! elements {
             add_text(self, Kind::Button, text.into().0);
             self.element()
         }
+        /// A button with custom content side by side. `name` is its accessible name.
+        /// Use `show` for labels, icons and other noninteractive content. Enter and Space
+        /// activate it just like [`Self::button`]. See also [`Element::roving_focus`].
+        #[track_caller]
+        pub fn row_button(&mut self, name: impl Into<Text>) -> Element<'_, Self, kinds::Line> {
+            self.row()
+                .pressable()
+                .accessibility_role(Role::Button)
+                .accessibility_label(name)
+                .align(Align::Center)
+                .gap(6.)
+                .min_height(theme::CONTROL_HEIGHT)
+                .padding_x(theme::CONTROL_PADDING)
+                .radius(theme::RADIUS_SMALL)
+                .hover_background(theme::ROW_HOVER)
+                .pressed_background(theme::CONTROL_PRESSED)
+        }
         /// A picture in one color, which is [`theme::TEXT`] by default. Without
         /// [`accessibility_label`](Element::accessibility_label), it is a decoration that a screen
         /// reader leaves out.
@@ -1701,6 +1718,16 @@ macro_rules! line_methods {
 }
 line_methods!(Line Scroll);
 impl<U: AnyUi> Element<'_, U, kinds::Line> {
+    /// Groups the buttons directly in this row or column into one Tab stop.
+    ///
+    /// Left and Right move focus in a row, Up and Down in a column. They wrap. Home and End
+    /// reach the first and last buttons. Tab returns to the last focused button when possible.
+    /// This includes [`pressable`](Self::pressable) elements. Disabled buttons and those with
+    /// [`tab_stop(false)`](Self::tab_stop) are skipped. Inputs keep their own Tab stops and keys.
+    pub fn roving_focus(mut self) -> Self {
+        self.node().style.look.focusable |= Look::ROVING;
+        self
+    }
     /// Puts the texts of the children of a row on one line, also if their sizes differ. In a column,
     /// this is [`Align::Start`].
     ///

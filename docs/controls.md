@@ -68,6 +68,44 @@ A floating-point `number_field` keeps fractions by default. The arrow keys still
 Use `.decimals(2)` to display and round to two decimal places. With an explicit `.step(0.25)`,
 the field infers the precision from the step and the range limits unless you set it yourself.
 
+## Buttons with custom content
+
+On the development branch after 0.3.0-rc.1, use `row_button` for an action with an icon,
+a second line of text or a keyboard hint. Give it an accessible name. Keep its children
+noninteractive so a click anywhere in the row runs the same action.
+
+```rust
+use rxui::*;
+
+struct Recorder(Value<bool>);
+impl View for Recorder {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column()
+            .roving_focus()
+            .accessibility_role(Role::Toolbar)
+            .accessibility_label("Capture")
+            .show(|ui| {
+                ui.row_button("Record")
+                    .on_click(|this, _| this.0.set(true))
+                    .show(|ui| {
+                        ui.label("Record");
+                        ui.spacer();
+                        ui.label("All channels");
+                    });
+                ui.button("Stop")
+                    .bind_disabled(|this| !this.0.get())
+                    .on_click(|this, _| this.0.set(false));
+            });
+    }
+}
+```
+
+With `roving_focus()`, Tab enters the group once and returns to the last focused button.
+Use Up and Down in a column or Left and Right in a row. The arrows wrap. Home and End
+reach the first and last buttons. Enter and Space activate the focused button.
+The group includes buttons and `pressable()` elements directly inside it. Disabled items and
+`tab_stop(false)` are skipped. Inputs keep their own keys and Tab stops.
+
 ## Deciding about a change
 
 With `on_propose`, a control does not write. It gives the wish to a listener, and the application sets the value or

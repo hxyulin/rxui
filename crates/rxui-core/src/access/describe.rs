@@ -184,6 +184,17 @@ impl Window {
         let access = self.access_of(e).map(AsRef::as_ref);
         let role = native(self.role(e));
         let mut node = Node::new(role);
+        if matches!(
+            role,
+            Native::Toolbar | Native::Menu | Native::MenuBar | Native::TabList
+        ) && self.tree.style(e).look.focusable & crate::style::Look::ROVING != 0
+        {
+            node.set_orientation(if kind == Kind::Row {
+                accesskit::Orientation::Horizontal
+            } else {
+                accesskit::Orientation::Vertical
+            });
+        }
         let geometry = &self.tree.geometry[i];
         node.set_bounds(rect([0.; 2], geometry.size));
         if e == self.tree.root || e == self.tree.layer {
