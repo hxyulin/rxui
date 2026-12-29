@@ -705,8 +705,18 @@ impl Recorder {
 
 /// Elements of an application that a control shows, from [`Ui::content`](crate::Ui::content). They
 /// belong to the view that made them.
+///
+/// To use this content as a [`View`](crate::View), wrap it in [`Entity::new`]. For example,
+/// a [`Movable`] can retain a page's input selection and undo history while it is hidden.
+/// Keep the movable in [`Ui::keep`](crate::Ui::keep) outside the switching part. Storing it
+/// in the entity that made the content would keep that entity alive indefinitely.
 #[derive(Clone)]
 pub struct Content(pub(crate) Fill);
+impl crate::View for Content {
+    fn build(&self, ui: &mut crate::Ui<'_, Self>) {
+        ui.insert(self);
+    }
+}
 impl fmt::Debug for Content {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Content").finish_non_exhaustive()

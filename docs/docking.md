@@ -98,6 +98,41 @@ layout can use `set_layout`.
 
 A panel is built when it is visible for the first time.
 
+### Inline panels
+
+After 0.3.0-rc.1, `Content` implements `View`. An inline panel can use the workspace's
+fields and listeners directly. Create the dock and register the panel once with `ui.keep`.
+Put that call outside the part that switches pages so the editor keeps its selection and undo
+history. Each panel already owns a `Movable`.
+
+```rust
+use rxui::{controls::*, *};
+
+struct Notes {
+    visible: Value<bool>,
+    text: Value<String>,
+}
+
+impl View for Notes {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let state = ui.keep("notes", || {
+            let state = DockState::new(DockNode::tabs(["editor"]));
+            let editor = ui.content(|this, ui| {
+                ui.text_input(&this.text).accessibility_label("Note");
+            });
+            state.add("editor", DockPanel::new("Editor", &Entity::new(editor)));
+            state
+        });
+        ui.when(|this| this.visible.get(), move |_, ui| {
+            ui.add(dock(&state)).fill();
+        });
+    }
+}
+```
+
+The content retains its owner. Storing this dock in `Notes` would create a reference cycle.
+A dock with separate panel entities, as in the first example, can live in the workspace itself.
+
 ## Settings of the dock
 
 | Method of `dock(&state)` | Meaning |

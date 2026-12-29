@@ -94,6 +94,69 @@ fn drag(t: &mut TestUi<Desk>, name: &str, to: (WindowId, [f32; 2])) -> bool {
 }
 
 #[test]
+fn inline_content_retains_the_editor_across_page_switches_and_releases_the_owner() {
+    struct Workspace {
+        visible: Value<bool>,
+        text: Value<String>,
+        saves: u32,
+    }
+    impl View for Workspace {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let state = ui.keep("workspace", || {
+                let state = DockState::new(DockNode::tabs(["edit"]));
+                let body = ui.content(|this, ui| {
+                    ui.column().show(|ui| {
+                        ui.text_input(&this.text).accessibility_label("Note");
+                        ui.button("Save").on_click(|this, cx| {
+                            this.saves += 1;
+                            cx.notify();
+                        });
+                        ui.label(format!("Saved {}", this.saves));
+                    });
+                });
+                state.add("edit", DockPanel::new("Editor", &Entity::new(body)));
+                state
+            });
+            ui.when(
+                |this| this.visible.get(),
+                move |_, ui| {
+                    ui.add(dock(&state)).fill();
+                },
+            );
+        }
+    }
+    let visible = Value::new(true);
+    let root = Entity::new(Workspace {
+        visible: visible.clone(),
+        text: Value::default(),
+        saves: 0,
+    });
+    let weak = root.downgrade();
+    let mut t = TestUi::of(&root, [500., 300.]);
+    t.click((Role::TextInput, "Note"));
+    t.commit("hello");
+    t.key(Key::Left);
+    t.key(with(Key::Left, |m| m.shift = true));
+    assert_eq!(t.selected_range(), Some(3..4));
+    visible.set(false);
+    t.settle();
+    assert!(!t.has(Role::TextInput));
+    visible.set(true);
+    t.settle();
+    assert_eq!(t.selected_range(), Some(3..4));
+    t.commit("X");
+    assert_eq!(t.read(|view| view.text.get()), "helXo");
+    t.key(Key::Char('z').with_command());
+    assert_eq!(t.read(|view| view.text.get()), "hello");
+    t.click("Save");
+    t.find("Saved 1");
+    assert!(t.warnings().is_empty(), "{:?}", t.warnings());
+    drop(t);
+    drop(root);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
 fn a_tab_goes_where_the_user_drops_it() {
     let state = state();
     let (mut t, log) = desk(&state);
