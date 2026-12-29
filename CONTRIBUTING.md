@@ -34,6 +34,9 @@ Run the [workspace checks](#validate-a-change) from a complete checkout. The cor
 use fonts from `crates/rxui/tests/fonts`. The guide tests compile pages from `docs`.
 An individual crate archive omits some of these inputs.
 
+On an unlocked Windows test machine, run the [native desktop checks](docs/design-0.3-windows.md#run-the-native-windows-checks)
+in PowerShell. These checks take real mouse capture and exercise Direct3D 12.
+
 On Linux or macOS with `jq`, run `crates/rxui-cli/tests/packaged.sh` from a clean checkout
 to check a release. It installs the CLI into a temporary directory, creates a counter from the
 four RXUI packages and the independent `draglet` package, tests it and builds a local bundle.

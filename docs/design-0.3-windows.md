@@ -145,6 +145,25 @@ input in that case so the old notification cannot keep the loop busy.
 The switching check requests an unavailable adapter to exercise CPU fallback. This setup has no
 window manager and cannot validate Direct3D 12, tearing or visible resize behavior.
 
+### Run the native Windows checks
+
+On an unlocked Windows desktop with Rust and the MSVC build tools, run this from the checkout
+in PowerShell. Leave the desktop idle. The tests open topmost windows and briefly take mouse capture.
+
+```powershell
+.\crates\rxui\tests\on_windows.ps1
+```
+
+The [runner](../crates/rxui/tests/on_windows.ps1) builds the test programs and finds their paths in Cargo's
+JSON output. It unpacks and runs a sample Windows ZIP, tests Win32 capture loss and release, measures
+idle wakes and CPU time, and forces an unavailable GPU. It then switches two windows between the CPU
+and Direct3D 12 twice and checks that adaptive rendering returns to the CPU after inactivity.
+Each test program has a 60-second timeout. The first build can take much longer.
+
+Use `-SkipGpu` only to omit the Direct3D 12 round trips on a machine without a usable GPU.
+The missing-adapter test still runs. A passing CPU-only run leaves hardware validation open.
+The tests do not modify the clipboard or require input from the operator.
+
 ### Deferred to a Windows machine
 
 Not certain, and to look at first:

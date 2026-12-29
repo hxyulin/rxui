@@ -38,6 +38,16 @@ then choose the adapter matching the event loop's actual display backend.
 `wayland` modules exist only on Unix targets other than macOS; elsewhere those
 features add nothing.
 
+## Choosing a renderer
+
+The adapter follows the native window. Keep it registered when switching between software drawing,
+Metal and wgpu on that window. If a host replaces the window, unregister the old one before
+destroying it and register the replacement before handling input.
+
+RXUI uses draglet on Win32 and Wayland. Its AppKit and X11 hosts query the window under the pointer
+directly. RXUI on X11 keeps winit's implicit grab, while `X11Adapter::arm` takes over primary input.
+Embedded hosts own input routing. Browser surfaces use browser events.
+
 ## Try the standalone demos
 
 From this repository:
