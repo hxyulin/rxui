@@ -18,6 +18,44 @@ enum Segment {
     Cubic(Point, Point, Point),
 }
 
+/// Invalid SVG path data or coordinates outside the canvas range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SvgPathError;
+
+impl std::fmt::Display for SvgPathError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("invalid SVG path data or coordinates outside the canvas range")
+    }
+}
+impl std::error::Error for SvgPathError {}
+
+fn contours(
+    elements: impl IntoIterator<Item = kurbo::PathEl>,
+) -> Result<Vec<CanvasPath>, SvgPathError> {
+    use kurbo::PathEl;
+    let point = |p: kurbo::Point| {
+        let xy = [p.x as f32, p.y as f32];
+        is_finite(&xy).then_some(xy).ok_or(SvgPathError)
+    };
+    let mut paths = Vec::new();
+    for el in elements {
+        if let PathEl::MoveTo(p) = el {
+            paths.push(CanvasPath::new(point(p)?));
+            continue;
+        }
+        let path = paths.last_mut().ok_or(SvgPathError)?;
+        match el {
+            PathEl::MoveTo(_) => unreachable!(),
+            PathEl::LineTo(p) => path.line_to(point(p)?),
+            PathEl::QuadTo(a, p) => path.quadratic_to(point(a)?, point(p)?),
+            PathEl::CurveTo(a, b, p) => path.cubic_to(point(a)?, point(b)?, point(p)?),
+            PathEl::ClosePath => path.close(),
+        }
+    }
+    paths.retain(|p| !p.segments.is_empty());
+    Ok(paths)
+}
+
 impl CanvasPath {
     /// Starts at a point in logical pixels.
     pub const fn new(start: Point) -> Self {
@@ -25,6 +63,32 @@ impl CanvasPath {
             start,
             segments: Vec::new(),
         }
+    }
+
+    /// Parses the `d` attribute of an SVG path into its individual contours.
+    /// Use [`Canvas::fill_paths`] to keep holes. Parse once and reuse the curves.
+    ///
+    /// # Errors
+    /// Returns [`SvgPathError`] for invalid data or unrepresentable coordinates.
+    pub fn from_svg(data: &str) -> Result<Vec<Self>, SvgPathError> {
+        let path = kurbo::BezPath::from_svg(data).map_err(|_| SvgPathError)?;
+        contours(path.iter())
+    }
+
+    fn bezier(&self) -> kurbo::BezPath {
+        let point = |[x, y]: Point| kurbo::Point::new(x.into(), y.into());
+        let mut path = kurbo::BezPath::new();
+        path.move_to(point(self.start));
+        for seg in &self.segments {
+            match *seg {
+                Segment::Line(p) => path.line_to(point(p)),
+                Segment::Cubic(a, b, p) => path.curve_to(point(a), point(b), point(p)),
+            }
+        }
+        if self.end() == self.start {
+            path.close_path();
+        }
+        path
     }
 
     fn end(&self) -> Point {
@@ -294,6 +358,100 @@ impl Canvas<'_> {
                 self.polyline(&points, stroke);
             }
         }
+    }
+
+    /// Strokes alternating lengths of ink and space along a contour in logical units.
+    /// Positive offset starts inside the pattern. Odd patterns repeat twice.
+    /// An empty pattern gives a solid stroke. Nonpositive or nonfinite lengths skip
+    /// the stroke, as do patterns averaging over 131,072 intervals along the control polygon.
+    pub fn stroke_dashed(
+        &mut self,
+        path: &CanvasPath,
+        stroke: Stroke,
+        pattern: &[f32],
+        offset: f32,
+    ) {
+        if pattern.is_empty() {
+            return self.stroke_path(path, stroke);
+        }
+        if !stroke.is_shown()
+            || !offset.is_finite()
+            || pattern.iter().any(|&x| !x.is_finite() || x <= 0.)
+        {
+            return;
+        }
+        let curve = path.bezier();
+        if !curve.is_finite() {
+            return;
+        }
+        let dashes: Vec<_> = pattern.iter().copied().map(f64::from).collect();
+        // Bound expansion before asking the iterator to split a very long
+        // curve into tiny dashes. A control polygon bounds its curve length.
+        let mut length = 0.;
+        for seg in curve.segments() {
+            use kurbo::PathSeg;
+            length += match seg {
+                PathSeg::Line(l) => l.p0.distance(l.p1),
+                PathSeg::Quad(q) => q.p0.distance(q.p1) + q.p1.distance(q.p2),
+                PathSeg::Cubic(c) => {
+                    c.p0.distance(c.p1) + c.p1.distance(c.p2) + c.p2.distance(c.p3)
+                }
+            };
+        }
+        if length * dashes.len() as f64 > 131_072. * dashes.iter().sum::<f64>() {
+            return;
+        }
+        let pieces = kurbo::dash(curve.iter(), offset.into(), &dashes);
+        if let Ok(paths) = contours(pieces) {
+            for piece in paths {
+                self.stroke_path(&piece, stroke);
+            }
+        }
+    }
+
+    /// Fills multiple contours as one even-odd shape. Nested contours cut holes,
+    /// regardless of their winding. Each open contour closes automatically.
+    pub fn fill_paths(&mut self, paths: &[CanvasPath], color: Color) {
+        use lyon_tessellation::{
+            BuffersBuilder, FillOptions, FillTessellator, FillVertex, VertexBuffers, math::point,
+            path::Path,
+        };
+        if let [path] = paths {
+            return self.fill_path(path, color);
+        }
+        if paths.is_empty() || color == Color::NONE {
+            return;
+        }
+        let scale = self.transform.size() * self.scale_factor();
+        let mut builder = Path::builder();
+        for contour in paths {
+            let points = contour.flatten(scale);
+            if points.is_empty() || !points.iter().all(|p| is_finite(&self.transform.apply(*p))) {
+                return;
+            }
+            if points.len() < 3 {
+                continue;
+            }
+            builder.begin(point(points[0][0], points[0][1]));
+            for &[x, y] in &points[1..] {
+                builder.line_to(point(x, y));
+            }
+            builder.end(true);
+        }
+        let mut buffers: VertexBuffers<MeshVertex, u32> = VertexBuffers::new();
+        let result = FillTessellator::new().tessellate_path(
+            &builder.build(),
+            &FillOptions::even_odd(),
+            &mut BuffersBuilder::new(&mut buffers, |v: FillVertex| {
+                MeshVertex::new(v.position().to_array(), color)
+            }),
+        );
+        if let Err(e) = result {
+            log::warn!("could not tessellate compound path: {e:?}");
+            return;
+        }
+        feather(&mut buffers.vertices, &mut buffers.indices, scale);
+        self.mesh(&buffers.vertices, &buffers.indices);
     }
 
     /// Fills a contour using the even-odd rule. The last point joins the first.

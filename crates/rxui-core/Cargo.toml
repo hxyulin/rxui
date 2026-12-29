@@ -81,6 +81,7 @@ accesskit = { version = "0.25.1", optional = true }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 image_codec = { package = "image", version = "0.25.10", default-features = false, features = ["png", "jpeg"], optional = true }
 log = "0.4.29"
+kurbo = "0.13.2"
 lyon_tessellation = "1.0.23"
 rustc-hash = "2.1.5"
 rxui-text.workspace = true

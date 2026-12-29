@@ -1008,3 +1008,36 @@ fn image_batches_stop_at_another_image_or_shape() {
         .collect();
     assert_eq!(sizes, [4, 2, 2]);
 }
+
+#[test]
+fn svg_contours_keep_holes_and_dashes_follow_the_offset() {
+    use crate::CanvasPath;
+    struct Badge(Vec<CanvasPath>, CanvasPath, Value<Option<u32>>);
+    impl View for Badge {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|s, c| {
+                c.target(1, |c| c.fill_paths(&s.0, RED));
+                c.stroke_dashed(&s.1, Stroke::new(4., RED).flat(), &[10., 10.], 5.);
+            })
+            .fill()
+            .on_pointer_down(|s, e, _| s.2.set(e.target));
+        }
+    }
+    let contours =
+        CanvasPath::from_svg("M5 5h50v50h-50z M20 30a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z").unwrap();
+    assert_eq!(contours.len(), 2);
+    assert!(CanvasPath::from_svg("M2 3Q4").is_err());
+    let line = CanvasPath::from_svg("M0 65H60").unwrap().remove(0);
+    let mut t = crate::TestUi::new(Badge(contours, line, Value::default()), [70., 75.]);
+    let p = t.picture(1.);
+    let red = [255, 0, 0, 255];
+    assert_eq!(p.pixel([10, 30]), red);
+    assert_ne!(p.pixel([30, 30]), red);
+    assert_eq!(p.pixel([2, 65]), red);
+    assert_ne!(p.pixel([9, 65]), red);
+    assert_eq!(p.pixel([18, 65]), red);
+    for (at, expected) in [([10., 30.], Some(1)), ([30., 30.], None)] {
+        t.click_at(at);
+        assert_eq!(t.read(|s| s.2.get()), expected);
+    }
+}

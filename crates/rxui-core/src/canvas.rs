@@ -18,7 +18,7 @@ use std::{
 };
 
 mod path;
-pub use path::CanvasPath;
+pub use path::{CanvasPath, SvgPathError};
 
 type Point = [f32; 2];
 
