@@ -328,6 +328,21 @@ id = "org.example.sample"
         assert!(result.status.success(), "{result:?}");
         PathBuf::from(String::from_utf8(result.stdout).unwrap().trim())
     };
+    if cfg!(target_os = "macos") {
+        // AppleDouble files inside a signed bundle invalidate it after unzip.
+        let manifest = dir.join("Cargo.toml");
+        let config = fs::read_to_string(&manifest).unwrap();
+        fs::write(manifest, format!("{config}assets = \"data\"\n")).unwrap();
+        fs::create_dir(dir.join("data")).unwrap();
+        let asset = dir.join("data/file");
+        fs::write(&asset, "hello").unwrap();
+        assert!(Command::new("xattr")
+            .args(["-w", "org.example.test", "metadata"])
+            .arg(asset)
+            .status()
+            .unwrap()
+            .success());
+    }
     let file = build();
     assert!(
         file.file_name()
@@ -347,6 +362,21 @@ id = "org.example.sample"
     extract(&file, &unpack);
     assert_eq!(fs::read_dir(&unpack).unwrap().count(), 1);
     let executable = if cfg!(target_os = "macos") {
+        let plain = tmp.path().join("plain");
+        assert!(Command::new("unzip")
+            .arg("-q")
+            .arg(&file)
+            .arg("-d")
+            .arg(&plain)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("codesign")
+            .args(["--verify", "--strict"])
+            .arg(plain.join("sample-app.app"))
+            .status()
+            .unwrap()
+            .success());
         let app = unpack.join("sample-app.app");
         assert!(
             Command::new("codesign")

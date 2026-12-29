@@ -448,7 +448,7 @@ fn archive_bundle(stage: &Path, app: &Path, stem: &str) -> Result<PathBuf, Failu
     let mut command = if cfg!(target_os = "macos") {
         let mut ditto = Command::new("ditto");
         ditto
-            .args(["-c", "-k", "--keepParent"])
+            .args(["-c", "-k", "--sequesterRsrc", "--keepParent"])
             .arg(app)
             .arg(&archive);
         ditto
