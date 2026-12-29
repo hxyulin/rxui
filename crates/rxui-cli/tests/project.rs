@@ -468,11 +468,41 @@ msi_upgrade_code = "AEDF2553-FA5C-4BA1-B53A-85FEA05FE765"
             fs::read_to_string(root.join("usr/share/test-counter/assets/message.txt")).unwrap(),
             "Hello"
         );
-    } else {
-        assert!(
-            fs::read(&path)
+    } else if cfg!(windows) {
+        // An administrative image extracts the payload without installing the app.
+        let root = tmp.path().join("extracted image");
+        let mut target = std::ffi::OsString::from("TARGETDIR=");
+        target.push(&root);
+        let status = Command::new("msiexec.exe")
+            .arg("/a")
+            .arg(&path)
+            .args(["/qn", "/norestart"])
+            .arg(target)
+            .status()
+            .unwrap();
+        assert!(status.success(), "MSI extraction failed: {status}");
+
+        // Windows Installer can omit standard folders from the source image.
+        fn find_app(dir: &Path) -> Option<PathBuf> {
+            if dir.join("test-counter.exe").is_file() {
+                return Some(dir.to_owned());
+            }
+            fs::read_dir(dir)
                 .unwrap()
-                .starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.is_dir())
+                .find_map(|path| find_app(&path))
+        }
+        let app = find_app(&root).expect("missing executable in MSI");
+        assert_eq!(
+            fs::read_to_string(app.join("assets/message.txt")).unwrap(),
+            "Hello"
+        );
+        assert!(
+            Command::new(app.join("test-counter.exe"))
+                .status()
+                .unwrap()
+                .success()
         );
     }
 }
