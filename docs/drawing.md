@@ -38,7 +38,9 @@ The origin is the top left corner of the element. Angles are in radians.
 | `stroke_path`, `fill_path` | A contour of lines and quadratic or cubic Bézier curves |
 | `rect`, `circle`, `polygon` | Outlines |
 | `fill_rect`, `fill_circle`, `fill_polygon` | Surfaces |
-| `fill_gradient(rect, radius, gradient)` | A rounded fill with `Gradient::right` or `Gradient::down` |
+| `fill_gradient(rect, radius, gradient)` | A rounded fill with `Gradient::right`, `Gradient::down` or `Gradient::radial` |
+| `clipped_path(&path, \|c\| ..)` | Drawing and targets inside an even-odd contour |
+| `textured_mesh(&image, vertices, indices)` | An image mapped onto triangles with normalized UV coordinates |
 | `mesh(vertices, indices)` | Indexed triangles with a color at each vertex |
 | `clipped(rect, \|c\| ..)` | Only the content and pointer targets inside the rectangle |
 | `text(at, text, style)` | A short text |
@@ -47,9 +49,14 @@ The origin is the top left corner of the element. Angles are in radians.
 | `series(&series, &plot, stroke)` | A curve with many samples |
 | `transformed(transform, \|c\| ..)` | Its content, moved, turned or scaled. `a * b` joins two transforms |
 
-Draw the entire polyline or polygon in one call. Up to `Canvas::MAX_POINTS` (256), RXUI
-smooths edges by distance. For longer contours it uses Lyon to build triangles.
-Those edges use pixel centers, so fine diagonal lines can look stepped.
+Pass the whole line or polygon in one call. RXUI draws up to `Canvas::MAX_POINTS`
+(256) points analytically for standard round strokes and fills. For longer round
+strokes it first tries to reduce detail within 0.15 display pixels. This also
+applies to picking. Use `stroke.preserve_points()` to keep every vertex.
+Longer contours and custom joins use triangles with a one-pixel antialiased edge.
+Very tight turns and self-intersecting translucent strokes can overlap.
+See the [CAD measurements](design-0.3-canvas.md#cad-outlines) for the cost of each update.
+
 For a stream of equally spaced samples, prefer `series` for incremental updates.
 
 ## Retained layers
@@ -96,6 +103,44 @@ RXUI interpolates premultiplied colors in linear light. Adjacent triangles share
 edges without double blending. Invalid triangles are skipped. Meshes work on CPU
 and Metal with the default features and use the same API on WebGPU.
 
+## Clipped images
+
+Use `clipped_path` for curved or rotated boundaries. The contour follows the
+current transform and clips every drawing command inside the closure. Nested
+contours intersect. The renderer tests each contour edge at each covered pixel,
+so prefer a rectangular clip for large viewports when possible.
+
+```rust
+use rxui::*;
+
+fn patch(c: &mut Canvas, image: &Image) {
+    let mut mask = CanvasPath::new([0., 0.]);
+    mask.line_to([160., 0.]);
+    mask.line_to([160., 120.]);
+    mask.quadratic_to([80., 70.], [0., 120.]);
+    mask.close();
+    let quad = [
+        TextureVertex::new([0., 0.], [0., 0.]),
+        TextureVertex::new([160., 0.], [1., 0.]),
+        TextureVertex::new([145., 120.], [1., 1.]),
+        TextureVertex::new([15., 120.], [0., 1.]),
+    ];
+    c.clipped_path(&mask, |c| {
+        c.fill_gradient([0., 0., 160., 120.], 0.,
+            Gradient::radial(theme::SURFACE, theme::DIVIDER));
+        c.textured_mesh(image, &quad, &[0, 1, 2, 0, 2, 3]);
+    });
+    c.stroke_path(&mask, Stroke::new(2., theme::ACCENT).join(StrokeJoin::Bevel));
+}
+```
+
+UV coordinates go from the upper left `[0., 0.]` to the lower right `[1., 1.]`.
+Each vertex clamps to that range. Filtering is bilinear, with affine interpolation
+across each triangle. These triangles use the native image pipeline with one draw
+per triangle. Use them for small deformations and atlas regions. For large 3D
+models with perspective, use an engine viewport. Raw meshes use pixel-center
+coverage. Automatic silhouette smoothing applies to tessellated paths.
+
 ## Curves
 
 Use a `CanvasPath` for a connector in a diagram, an easing curve or a filled area.
@@ -120,13 +165,14 @@ fn ribbon(c: &mut Canvas) {
 }
 ```
 
-A fill joins the last point to the first and uses the even-odd rule. A stroke has round
-ends and joins. Call `close()` to stroke the closing edge. The pointer follows the
-same segments that the renderer draws.
+A fill joins the last point to the first and uses the even-odd rule. A stroke defaults to
+round ends and joins. Use `.flat()` for butt caps, `.join(StrokeJoin::Bevel)`
+for cut corners, or `.join(StrokeJoin::Miter(4.))` for sharp corners with a
+limit. Corners beyond the limit become bevels. Call `close()` for a closed stroke.
 
 The canvas chooses how many straight segments to draw from the curvature, transform
 and display scale. Each curve gets up to 4,096 steps at extreme zoom.
-All endpoints are preserved. Use separate paths for independent shapes.
+Use separate paths for independent shapes.
 
 ## Charts
 

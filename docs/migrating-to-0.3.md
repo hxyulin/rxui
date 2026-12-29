@@ -199,7 +199,8 @@ For a decoder that supplies NV12, see the [video path](images.md#video) before c
 - **`prepare` and its cache go away.** The function of a canvas runs only if something that it read changes.
 - **Separate moving overlays from static drawings.** With `ui.canvas_layers().layer(grid).layer(cursor)`,
   a pointer move updates the cursor while the grid keeps its geometry. The layers share pointer listeners.
-- **Pass the whole line to `polyline`.** RXUI tessellates longer contours automatically.
+- **Pass the whole line to `polyline`.** RXUI reduces dense round strokes within 0.15 display pixels.
+  Call `stroke.preserve_points()` to retain every input vertex. Longer contours use triangles.
   Use `Series` for live data sampled at equal intervals.
 - **The CPU draws now.** A chart that changes in each frame costs more time of the CPU than before, and one that stands
   still costs nothing. Measure large ones with both kinds of `Rendering`.
@@ -208,6 +209,11 @@ Custom scene backends need to handle `render::scene::Kind::Triangle` for meshes
 and tessellated paths. Read `instance.triangle_positions()` and
 `instance.triangle_colors()` in the same order. Use the top-left fill rule
 and interpolate premultiplied colors in linear light.
+
+For `Kind::TexturedTriangle`, use the image bound by `Draw::Image` and the
+normalized coordinates in `instance.triangle_uvs()`. A clip with
+`clip.is_path()` uses `rounds.coverage(clip, x, y)` for physical pixel coverage.
+[The drawing guide](drawing.md#clipped-images) shows both features together.
 
 ### Check a live viewport
 

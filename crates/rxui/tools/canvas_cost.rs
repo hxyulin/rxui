@@ -8,8 +8,8 @@
 //! Each frame moves a crosshair, pans the retained drawing, or rebuilds the outlines.
 //!
 //! The numbers are thousands of instructions per frame, as in `whole_frame`. Each frame waits for
-//! the GPU. Then come the median time of a frame in microseconds and, for Metal, that of the GPU. An
-//! argument chooses the lines that contain it, and `RXUI_FRAMES` the number of
+//! the GPU. Times are in microseconds. The last three columns give the median and p95 frame times
+//! and the mean GPU time on Metal. An argument selects matching lines. `RXUI_FRAMES` sets the number of
 //! frames. The chart has four lines of 2,000 samples in a window of 1100 by 520.
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]

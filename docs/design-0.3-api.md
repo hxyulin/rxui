@@ -550,7 +550,9 @@ itself, then `on_key` of the elements around it. What is left does Tab, Escape a
 | --- | --- |
 | `ui.canvas_layers().layer(draw).layer(overlay)` | [Independently retained drawings with shared pointer targets](drawing.md#retained-layers) |
 | `c.clipped(rect, \|c\| ..)` | Nested bounds for drawing and picking |
-| `c.fill_gradient(rect, radius, gradient)` | A horizontal or vertical gradient |
+| `c.fill_gradient(rect, radius, gradient)` | A linear or radial gradient |
+| `c.clipped_path(&path, \|c\| ..)` | An even-odd clip for drawing and picking |
+| `c.textured_mesh(&image, &vertices, &indices)` | Triangles using `TextureVertex::new(position, uv)` |
 | `c.mesh(&vertices, &indices)` | Triangles using `MeshVertex::new(position, color)` |
 | `c.size()` | The size of the element |
 | `c.line(a, b, stroke)`, `c.polyline(points, stroke)`, `c.arc(center, radius, angles, stroke)` | Lines |
@@ -564,11 +566,13 @@ itself, then `on_key` of the elements around it. What is left does Tab, Escape a
 | `c.transformed(transform, \|c\| ..)` | The content moved, turned or scaled |
 | `c.target(id, \|c\| ..)` | A part that the pointer finds. `PointerEvent::target` has the ID |
 | `Stroke::new(width, color)`, `.flat()` | A line with round ends, or flat ones |
+| `stroke.join(StrokeJoin::Bevel)`, `stroke.join(StrokeJoin::Miter(4.))` | Cut or pointed corners |
+| `stroke.preserve_points()` | Skip subpixel reduction for long round strokes |
 | `Transform::offset([x, y])`, `rotation(radians)`, `scale(factor)`, `a * b` | |
 
 A `Series` holds the newest samples: `Series::new(capacity)`, `push`, `extend`, `clear`, `range`. A
 `Plot::new(rect, value_range)` turns samples into places: `from_right()`, `samples(first..last)`, `point`, `sample_at`. A contour
-with more than `Canvas::MAX_POINTS` points uses triangle tessellation.
+with more than `Canvas::MAX_POINTS` points after reduction uses triangle tessellation.
 
 ## Accessibility
 

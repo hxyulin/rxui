@@ -42,11 +42,14 @@ Version 0.3 has another way to describe a view, so an application has to change 
 ### Added
 
 - Draw and hit-test [quadratic and cubic Bézier paths](docs/drawing.md#curves) with
-  `CanvasPath`, `Canvas::stroke_path` and `Canvas::fill_path`. Longer paths and polygons
-  automatically use triangles beyond 256 points.
+  `CanvasPath`, `Canvas::stroke_path` and `Canvas::fill_path`. Contours that exceed the
+  analytic point budget use triangles automatically.
 - Draw [independent canvas layers](docs/drawing.md#retained-layers) with shared pointer
-  targets using `ui.canvas_layers()`. Canvases also support nested rectangular clips,
-  linear gradients and indexed color meshes across CPU, Metal and WebGPU.
+  targets using `ui.canvas_layers()`. Canvases support nested path clips, radial and
+  linear gradients, and indexed color and image meshes across CPU, Metal and WebGPU.
+- Tessellated paths have antialiased edges, bevel and miter joins and flat end caps.
+  Dense round strokes can remove detail below 0.15 pixels. `Stroke::preserve_points()`
+  retains every supplied vertex.
 
 - [Desktop applications](docs/application.md) can copy images and file paths, handle Finder document
   opens with `on_open_files`, and use `run_single` to forward later launches to the first process.

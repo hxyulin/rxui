@@ -98,6 +98,7 @@ A number is in logical pixels. A name of the theme follows the density:
 - `border(1.)` needs a `border_color(..)`. `border_bottom(1.)` and the others draw one side.
 - `radius(6.)` rounds all corners, and `radii([..])` each one, from the top left clockwise.
 - A border takes no space in the layout, and content covers it. Add padding.
+- `background(Gradient::radial(center, edge))` reaches the edge color at the ellipse touching all four sides.
 - `background(Gradient::down(top, bottom))` and `Gradient::right(left, right)` have two colors.
 - `shadow(Shadow::new(color).offset([0., 3.]).blur(8.))` is behind an element, and `text_shadow` behind a text.
   `theme::TEXT_SHADOW` makes white text readable above a picture.

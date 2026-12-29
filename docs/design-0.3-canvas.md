@@ -31,8 +31,8 @@ ui.canvas(|this: &Chart, c| {
 
 ## Primitives
 
-The scene gets five kinds of instances. They have the 48 bytes of the others, and use the same
-shader and the same draw call.
+The canvas uses six kinds of 48-byte instances. Textured triangles bind an image
+for each triangle. The other primitives can share a draw call.
 
 | Kind | Shape | Coverage of a pixel |
 | --- | --- | --- |
@@ -40,11 +40,16 @@ shader and the same draw call.
 | Arc | Center, radius, angles, a width, round or flat ends | Distance to the arc |
 | Path | Up to 256 points, a fill and an outline | Distance to the nearest edge, and the even-odd rule |
 | Triangle | Three positions and three paints | Pixel centers, with linear interpolation of premultiplied colors |
+| Textured triangle | Three positions and three normalized UVs | Bilinear image sampling |
 | Series | Samples at equal steps, a scale and an offset | Distance to the nearest segment |
 
-Longer paths use Lyon to tessellate the entire contour. The canvas keeps the original points for
-hit testing. The CPU follows the GPU top-left rule so adjacent triangles blend a shared edge once.
-A self-intersecting stroke can overlap itself. Filled paths use the even-odd rule.
+For round strokes above 256 points, the canvas tries to remove detail within 0.15
+display pixels. Picking uses the same reduced contour. Call `stroke.preserve_points()`
+to retain every vertex. Lyon tessellates contours that still exceed the limit,
+as well as strokes with bevel or miter joins. A one-pixel fringe smooths the
+silhouette. The CPU follows the GPU top-left rule so adjacent triangles blend
+a shared edge once. A self-intersecting stroke can overlap itself. Filled paths
+use the even-odd rule.
 
 A filled circle and a ring are boxes with a radius already. Text is glyphs already.
 
@@ -61,6 +66,9 @@ Its inner edges have the inside on both sides, so the distance to them gave visi
 
 A path or series needs its points. They follow its instance in the same buffer, in entries of the
 kind `Empty`, which draw nothing. An entry has room for eleven numbers.
+
+For long analytic strokes, the GPU checks bounds for groups of eight segments.
+It skips groups too far from the pixel to contribute to coverage.
 
 The fragment shader reads these entries. So the wgpu backend binds the instance buffer as storage
 for the fragment stage too. The shaders do not draw a shape whose points are not all in the buffer.
@@ -191,6 +199,34 @@ picture to the screen. This is a fast computer. Slow CPUs and GPUs were not meas
 Each pixel of a chart looks at the segments near it, so a line with many samples per pixel or a
 great width costs more.
 
+### CAD outlines
+
+```sh
+RXUI_FRAMES=100 RXUI_BACKENDS=CPU,Metal cargo run --release -p rxui --example canvas_cost -- CAD
+```
+
+The synthetic drawing has 200 gear outlines with 50 or 500 input edges each.
+The cursor changes only the overlay. Panning translates both retained layers.
+A rebuild rotates all the outlines. The benchmark excludes parsing and 3D rendering.
+
+These are median / p95 frame times in microseconds on an Apple M5 Max at 2×
+in a 1100 × 520 logical window. Each case ran offscreen for 40 warmup frames
+and 100 measured frames. Frame time includes waiting for the GPU.
+
+| Input edges | Update | CPU (µs) | Metal (µs) |
+| --- | --- | ---: | ---: |
+| 10k | cursor | 8 / 10 | 465 / 845 |
+| 10k | pan | 1755 / 4850 | 450 / 470 |
+| 10k | rebuild | 2232 / 2951 | 529 / 587 |
+| 100k | cursor | 10 / 12 | 821 / 866 |
+| 100k | pan | 1867 / 2373 | 818 / 873 |
+| 100k | rebuild | 3902 / 4619 | 2947 / 3308 |
+
+In separate 20-frame runs at 100k edges and 2×, reducing dense strokes cut
+median rebuild time from 14.10 to 3.86 ms on CPU and from 10.27 to 3.11 ms on
+Metal. The tradeoff was more per-pixel work on Metal for retained geometry.
+Median pan time rose from 0.43 to 0.87 ms and cursor time from 0.41 to 0.87 ms.
+
 ### Very many boxes with the CPU backend
 
 A timeline in a dashboard shows 44 strips with 81,000 boxes in one list. The boxes start between two pixels. Millions
@@ -230,6 +266,9 @@ has no round corners. A series does not rotate either: a rotation moves only the
 ## Clips, size and hits
 
 The canvas cuts at its own area. A series cuts at the area of the chart.
+Nested `clipped` and `clipped_path` calls intersect for drawing and picking.
+A path clip uses the even-odd rule. Each covered pixel needs an edge test for
+every segment of the clip.
 
 `c.size()` gives the size. A canvas never changes the layout. Without a size of its own, it takes
 the room there is.
