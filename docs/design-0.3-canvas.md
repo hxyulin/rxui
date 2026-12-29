@@ -211,23 +211,27 @@ The synthetic drawing has 200 gear outlines with 50 or 500 input edges each.
 The cursor changes only the overlay. Panning translates both retained layers.
 A rebuild rotates all the outlines. The benchmark excludes parsing and 3D rendering.
 
-These are median / p95 frame times in microseconds on an Apple M5 Max at 2×
-in a 1100 × 520 logical window. Each case ran offscreen for 40 warmup frames
-and 100 measured frames. Frame time includes waiting for the GPU.
+The table compares the previous painter with the updated painter on an Apple
+M5 Max at 2× in a 1100 × 520 logical window. Four runs alternated which build
+went first. Each case ran offscreen for 40 warmup frames and 100 measured
+frames per run, including the wait for GPU completion. The entries are the
+medians of the four run medians in microseconds, rounded to the nearest µs.
 
-| Input edges | Update | CPU (µs) | Metal (µs) |
-| --- | --- | ---: | ---: |
-| 10k | cursor | 8 / 10 | 465 / 845 |
-| 10k | pan | 1755 / 4850 | 450 / 470 |
-| 10k | rebuild | 2232 / 2951 | 529 / 587 |
-| 100k | cursor | 10 / 12 | 821 / 866 |
-| 100k | pan | 1867 / 2373 | 818 / 873 |
-| 100k | rebuild | 3902 / 4619 | 2947 / 3308 |
+| Input edges | Update | CPU before | CPU after | Metal before | Metal after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 10k | Cursor | 8 | 8 | 848 | 665 |
+| 10k | Pan | 1500 | 1460 | 837 | 656 |
+| 10k | Rebuild | 1907 | 1985 | 892 | 750 |
+| 100k | Cursor | 9 | 9 | 625 | 486 |
+| 100k | Pan | 1746 | 1745 | 622 | 480 |
+| 100k | Rebuild | 3954 | 4007 | 2450 | 2686 |
 
-In separate 20-frame runs at 100k edges and 2×, reducing dense strokes cut
-median rebuild time from 14.10 to 3.86 ms on CPU and from 10.27 to 3.11 ms on
-Metal. The tradeoff was more per-pixel work on Metal for retained geometry.
-Median pan time rose from 0.43 to 0.87 ms and cursor time from 0.41 to 0.87 ms.
+At 100k edges the retained grid reduced median Metal pan time by 23%.
+Pan times varied between runs, from 598 to 843 µs before and 476 to 874 µs
+after. The grid has a construction cost. Rebuilding all 100k edges took 10%
+longer on Metal and 1% longer on CPU. The median of the four Metal rebuild
+p95s was about 2.95 ms for both builds. Use layer translation for a pan so
+the grid moves with the outlines.
 
 ### Very many boxes with the CPU backend
 
