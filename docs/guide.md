@@ -7,26 +7,7 @@ Test mouse capture and Direct3D 12 on your target desktop before shipping.
 
 ## The first program
 
-From the root of the RXUI 0.3 checkout, install the matching command once.
-Create an application next to the checkout.
-
-```sh
-cargo install --locked --path crates/rxui-cli
-rxui new ../counter --path crates/rxui
-cd ../counter
-cargo test
-cargo run
-```
-
-Click More and Less. Close the window and run the application again to check its saved size.
-The test in `src/main.rs` clicks the same buttons without opening a window.
-`--path` points to `crates/rxui` inside the checkout and is relative to where you run `rxui new`.
-The command creates missing parent directories. Choose a destination that does not exist yet.
-The last directory becomes the package and executable name, so names such as `my-counter` work.
-The generated `Cargo.toml` records an absolute path to RXUI. On a second machine, point that dependency
-at its checkout. For an existing Cargo project, run `cargo add rxui --path /path/to/rxui/crates/rxui`.
-
-Once the release candidate is on crates.io, you can start without a checkout.
+Install the matching CLI from crates.io and create an application in a new directory.
 
 ```sh
 cargo install rxui-cli --version 0.3.0-rc.1 --locked
@@ -36,8 +17,26 @@ cargo test
 cargo run
 ```
 
+Click More and Less. Close the window and run the application again to check its saved size.
+The test in `src/main.rs` clicks the same buttons without opening a window.
 The CLI pins the library to its own release candidate. In an existing application, use
 `rxui = "=0.3.0-rc.1"` in `[dependencies]`. The requirement `"0.3"` selects stable releases only.
+
+To work from a local RXUI checkout, run these commands from its root instead.
+
+```sh
+cargo install --locked --path crates/rxui-cli
+rxui new ../counter --path crates/rxui
+cd ../counter
+cargo test
+cargo run
+```
+
+`--path` points to `crates/rxui` inside the checkout and is relative to where you run `rxui new`.
+The command creates missing parent directories. Choose a destination that does not exist yet.
+The last directory becomes the package and executable name, so names such as `my-counter` work.
+The generated `Cargo.toml` records an absolute path to RXUI. On a second machine, point that dependency
+at its checkout. For an existing Cargo project, run `cargo add rxui --path /path/to/rxui/crates/rxui`.
 
 Here is the same counter without the saved size and test.
 

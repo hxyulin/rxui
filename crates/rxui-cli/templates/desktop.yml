@@ -29,8 +29,7 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
-      # Pin the CLI while the release candidate is available from source.
-      - run: cargo install --locked --git https://github.com/hxyulin/rxui --rev 63d53ba91b3530a0ecc77bdc7f4a46b74b9819ec rxui-cli
+      - run: cargo install rxui-cli --version 0.3.0-rc.1 --locked
       - name: Install WiX for MSI packaging
         if: inputs.installers && runner.os == 'Windows'
         shell: pwsh

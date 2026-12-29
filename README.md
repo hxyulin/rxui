@@ -18,7 +18,7 @@
   <img alt="The gallery with buttons, choices, numbers, fields and messages" src="docs/images/gallery-controls-light.png">
 </picture>
 
-**RXUI 0.3.0-rc.1 is available from source.** The [0.2 branch](https://github.com/hxyulin/rxui/tree/release/0.2)
+**RXUI 0.3.0-rc.1** is the first release candidate for 0.3. The [0.2 branch](https://github.com/hxyulin/rxui/tree/release/0.2)
 keeps the previous API and its documentation. See the [migration guide](docs/migrating-to-0.3.md)
 before upgrading an existing app.
 
@@ -34,13 +34,13 @@ Use Rust 1.98.1 or newer. From the repository root, run the controls gallery on 
 cargo run --locked -p rxui --example gallery
 ```
 
-To create a desktop app with a headless test, install the matching CLI and create a new directory
-next to the checkout. Choose a different name if `../counter` already exists.
+To create a desktop app with a headless test, install the matching CLI from crates.io.
+Run these commands in a directory where `counter` does not already exist.
 
 ```sh
-cargo install --locked --path crates/rxui-cli
-rxui new ../counter --path crates/rxui
-cd ../counter
+cargo install rxui-cli --version 0.3.0-rc.1 --locked
+rxui new counter
+cd counter
 cargo test
 cargo run
 ```
