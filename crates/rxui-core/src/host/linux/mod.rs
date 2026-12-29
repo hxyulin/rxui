@@ -256,10 +256,7 @@ impl State {
             seats.map(|s| Box::new(s) as Box<dyn crate::edit::Clipboard>),
         ));
         Ok(Self {
-            router: display
-                .is_some()
-                .then(|| Router::new(event_loop.owned_display_handle()))
-                .flatten(),
+            router: None,
             desktop: desktop.map(Rc::new),
             shell,
             windows: Vec::new(),
@@ -353,6 +350,14 @@ impl State {
             (event_loop.create_window(attributes)).map_err(|e| AppError::Window(e.into()))?;
         let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         let native = Arc::new(native);
+        // Weston routes a drag to the last data device bound by the client.
+        // Bind after the first native window and the clipboard worker's seat.
+        if self.display.is_some() && self.router.is_none() {
+            self.router = Router::new(
+                event_loop.owned_display_handle(),
+                super::waker(self.shell.proxy.clone()),
+            );
+        }
         if let Some(router) = &mut self.router {
             router.add(&native);
         }

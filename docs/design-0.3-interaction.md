@@ -352,7 +352,7 @@ a window. If the place is not known, the drop goes to the outermost target.
 | --- | --- | --- |
 | macOS | Yes | Yes |
 | X11 | Yes | Yes |
-| Wayland | Yes, with the native drag of docking. Each window draws the preview only inside of itself | No, winit 0.30 has no such events there |
+| Wayland | Yes, with the native drag of docking. Each window draws the preview only inside of itself | Yes, draglet receives local paths from `text/uri-list` |
 | Browsers | One window only | Not built |
 
 The core and the dock are tested with several windows in `TestUi`. The part that asks the system compiles

@@ -372,6 +372,18 @@ fn a_dialog_covers_the_targets_behind_it() {
 }
 
 #[test]
+fn closing_the_file_target_releases_only_its_own_offer() {
+    let mut first = page();
+    let mut second = page();
+    first.window().files_over(vec!["/first".into()], None);
+    second.window().files_over(vec!["/second".into()], None);
+    drop(first);
+    assert!(crate::drag::is_active());
+    drop(second);
+    assert!(!crate::drag::is_active());
+}
+
+#[test]
 fn files_go_to_the_last_place_or_to_the_outermost_target() {
     let mut t = page();
     assert!(t.drop_files(&["/a", "/b"], key("files")));

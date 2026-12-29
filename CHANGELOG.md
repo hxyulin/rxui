@@ -11,6 +11,8 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Changed
 
+- On Wayland, dropping files from another application now sends `DragEvent<Files>`.
+  The target can refuse a drop in `on_drag_over` with `cx.prevent_default()`.
 - The selected label, option list and type-ahead search follow changes to a `select` label.
   The empty message in a `combobox` can also follow a value.
   See [updating an early port](docs/migrating-to-0.3.md#updating-an-early-03-port) for changes to label types and event matches.

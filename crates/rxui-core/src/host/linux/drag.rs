@@ -6,7 +6,7 @@ use super::{ContentId, Shown, State, System};
 use crate::host::drag;
 use draglet::{
     Target,
-    wayland::{Event, WaylandAdapter},
+    wayland::{Event, FileEvent, WaylandAdapter},
 };
 use std::sync::Arc;
 use winit::{
@@ -24,13 +24,19 @@ pub(super) struct Router {
     adapter: WaylandAdapter,
     /// The window of a drag that the compositor routes.
     source: Option<WindowId>,
+    reading_files: bool,
 }
 impl Router {
-    pub fn new(display: OwnedDisplayHandle) -> Option<Self> {
+    pub fn new(display: OwnedDisplayHandle, wake: impl Fn() + Send + 'static) -> Option<Self> {
         let adapter = WaylandAdapter::new(display);
         let adapter = adapter.inspect_err(|error| log::warn!("no drags between windows: {error}"));
+        let mut adapter = adapter.ok()?;
+        if let Err(error) = adapter.enable_file_drops(wake) {
+            log::warn!("Wayland file drops unavailable: {error}");
+        }
         Some(Self {
-            adapter: adapter.ok()?,
+            adapter,
+            reading_files: false,
             source: None,
         })
     }
@@ -43,7 +49,7 @@ impl Router {
         self.adapter.unregister(window);
     }
     pub fn wakes_at(&self) -> Option<f64> {
-        self.source.map(|_| super::now() + LOOK)
+        (self.source.is_some() || self.reading_files).then(|| super::now() + LOOK)
     }
 }
 impl Shown {
@@ -106,6 +112,37 @@ impl State {
         if let Err(error) = router.adapter.pump() {
             log::warn!("a drag ended: {error}");
         }
+        router.reading_files = router.adapter.dispatch_files(|event| {
+            let id = match &event {
+                FileEvent::Entered { window, .. }
+                | FileEvent::Moved(window, _)
+                | FileEvent::Left(window)
+                | FileEvent::Dropped(window) => *window,
+            };
+            let Some(shown) = self.windows.iter_mut().find(|w| w.native.id() == id) else {
+                return false;
+            };
+            let window = self.shell.contents.get(shown.content);
+            window.set_time(super::time());
+            shown.input.since.get_or_insert_with(super::now);
+            // The compositor already sends logical coordinates relative to this surface.
+            let taken = match event {
+                FileEvent::Entered {
+                    position, paths, ..
+                } => {
+                    window.files_over(paths, Some(position.map(|v| v as f32)));
+                    window.drop_target().is_some()
+                }
+                FileEvent::Moved(_, position) => {
+                    window.drag_to(Some(position.map(|v| v as f32)));
+                    window.drop_target().is_some()
+                }
+                FileEvent::Left(_) => window.cancel_drag(),
+                FileEvent::Dropped(_) => window.drop_drag(),
+            };
+            shown.fulfill(window);
+            taken
+        });
         let events = router.adapter.take_events();
         let Some(source) = router.source else {
             return;

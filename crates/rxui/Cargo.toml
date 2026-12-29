@@ -319,6 +319,11 @@ name = "linux_hardware_video"
 harness = false
 
 [[test]]
+name = "file_drop"
+harness = false
+required-features = ["native"]
+
+[[test]]
 name = "wakes"
 harness = false
 

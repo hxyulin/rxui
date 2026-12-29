@@ -95,7 +95,6 @@ On macOS, [register document types](docs/application.md#files-the-clipboard-and-
 
 ## What does not work yet
 
-- On Wayland, files from other programs cannot be dropped into a window.
 - Screen readers were hardly tested by people. The tests read the tree that they get.
 
 The pages list more limits of each part. The API can change with each minor version until 1.0.

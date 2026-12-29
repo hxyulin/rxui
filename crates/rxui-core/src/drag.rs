@@ -59,7 +59,7 @@ impl<T> fmt::Debug for DragEvent<T> {
 }
 /// Files from the system, as the payload of a [`DragEvent`].
 ///
-/// macOS and X11 tell them. Where the system does not tell the place of the pointer, the last known
+/// Wayland, X11 and macOS report local paths. If the pointer position is unknown, the last known
 /// one counts, or else the outermost element that takes files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -555,14 +555,18 @@ impl Window {
         }
         self.update_hover();
     }
+    pub(crate) fn drop_target(&self) -> Option<(Named, Option<[f32; 2]>)> {
+        self.drag_above
+            .as_ref()
+            .filter(|above| Some(above.id) == current() && !above.is_refused)
+            .and_then(|above| Some((above.target?, above.position)))
+    }
     /// The button is up, or the system dropped its files. Returns whether an element took the
     /// payload.
     pub fn drop_drag(&mut self) -> bool {
         let payload = DRAG.with_borrow(|drag| drag.as_ref().map(|d| d.payload.clone()));
         let is_outside = self.drag_above.is_none();
-        let target = (self.drag_above.as_ref())
-            .filter(|above| Some(above.id) == current() && !above.is_refused)
-            .and_then(|above| Some((above.target?, above.position)));
+        let target = self.drop_target();
         self.leave_drag();
         let mut was_dropped = false;
         if let (Some(payload), Some((target, position))) = (payload, target) {
@@ -644,9 +648,15 @@ impl Window {
     pub(crate) fn has_old_drag(&self) -> bool {
         (self.drag_above.as_ref()).is_some_and(|above| Some(above.id) != current())
     }
-    /// A window that closes ends the drag that began in it.
+    /// External files have no source window. Closing their destination ends that drag too.
     pub(crate) fn drop_source(&self) {
-        if self.is_drag_source() {
+        let owns_drag = DRAG.with_borrow(|drag| {
+            drag.as_ref().is_some_and(|d| {
+                d.source == self.id
+                    || (d.source == 0 && self.drag_above.as_ref().is_some_and(|a| a.id == d.id))
+            })
+        });
+        if owns_drag {
             finish(Ending::Dropped);
         }
     }

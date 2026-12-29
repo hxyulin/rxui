@@ -14,7 +14,7 @@ and 0.3 does not have yet. All paths of code are on the branch `main`, and
 3. Run the [release budgets](performance/frames-0.3.md#release-budgets) on Apple Silicon.
    [Rehearse packaging](../CONTRIBUTING.md) on macOS and Linux.
 4. Keep Windows marked experimental pending a native run. Wine exercises the Windows build.
-   Test with screen readers on real desktops. Wayland file drops remain unsupported.
+   Test with screen readers on real desktops.
 
 ## Tools
 

@@ -276,8 +276,9 @@ impl View for Board {
 ```
 
 - `on_drag_over` and `on_drag_leave` show where a drop is possible. `cx.prevent_default()` in `on_drag_over` refuses.
-- Files from the system are a `DragEvent<Files>`, with their `paths`. They work on macOS and X11, and not on
-  Wayland or in a browser.
+- On macOS, X11 and Wayland, handle `DragEvent<Files>` and read `e.payload.paths`.
+  On Wayland, RXUI accepts copy offers with `text/uri-list`. It skips remote URLs and malformed entries.
+  The list must arrive within five seconds and fit in 1 MiB. A browser cannot supply local paths.
 - Nothing can be dragged out into another application.
 - A drag needs a pointer. Offer the same change in a menu too.
 
