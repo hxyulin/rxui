@@ -27,6 +27,7 @@ use crate::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     any::{Any, TypeId, type_name},
+    borrow::Cow,
     cell::RefCell,
     fmt,
     hash::Hash,
@@ -841,8 +842,8 @@ impl From<&Background> for Background {
     }
 }
 
-/// A text that a control stores and passes on: a text, formatted arguments, a [`Value`] or a
-/// [`Derived`]. Values can be borrowed or moved.
+/// A control can store a fixed string, a character, formatted arguments, a [`Value`] or a
+/// [`Derived`]. It takes `&str`, `String`, `Box<str>` and `Cow<str>` directly.
 ///
 /// Labels, buttons, tooltips, names for screen readers and the title of a window take the same.
 /// [`Ui::text`](crate::Ui::text) takes a function instead.
@@ -893,6 +894,21 @@ impl From<&String> for Text {
 impl From<String> for Text {
     fn from(text: String) -> Self {
         text.as_str().into()
+    }
+}
+impl From<Box<str>> for Text {
+    fn from(text: Box<str>) -> Self {
+        text.as_ref().into()
+    }
+}
+impl From<Cow<'_, str>> for Text {
+    fn from(text: Cow<'_, str>) -> Self {
+        text.as_ref().into()
+    }
+}
+impl From<char> for Text {
+    fn from(text: char) -> Self {
+        Self::from(&*text.encode_utf8(&mut [0; 4]))
     }
 }
 impl From<fmt::Arguments<'_>> for Text {

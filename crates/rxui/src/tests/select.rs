@@ -49,6 +49,29 @@ fn a_select_without_a_choice_starts_at_the_first() {
 }
 
 #[test]
+fn standard_string_labels_survive_their_source() {
+    use std::borrow::Cow;
+
+    let mut t = page(|ui| {
+        let city = String::from("Bern");
+        let names = [
+            (1, Cow::Borrowed(city.as_str())),
+            (2, Cow::Owned("Lima".to_owned())),
+        ];
+        let menu = select(Value::new(1))
+            .options(names)
+            .option(3, Box::<str>::from("Cairo"))
+            .option(4, 'π');
+        ui.add(menu).accessibility_label("City");
+    });
+    assert_eq!(t.find(Role::ComboBox).value, "Bern");
+    t.click((Role::ComboBox, "City"));
+    for label in ["Bern", "Lima", "Cairo", "π"] {
+        assert!(t.has((Role::Option, label)));
+    }
+}
+
+#[test]
 fn the_popup_type_ahead_and_accessibility_follow_the_same_label() {
     let selected = Value::new(0);
     let prompt = Value::new("Name".to_owned());
