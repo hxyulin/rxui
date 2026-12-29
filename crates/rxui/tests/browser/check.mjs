@@ -587,7 +587,8 @@ const { origin, close } = await serve(build());
 const browser = await chromium.launch({
   channel: "chromium",
   args: process.platform === "linux" ? [
-    "--enable-unsafe-webgpu", "--use-angle=swiftshader", "--use-webgpu-adapter=swiftshader",
+    "--enable-unsafe-webgpu", "--enable-features=Vulkan", "--disable-vulkan-surface",
+    "--use-vulkan=swiftshader", "--use-gl=angle", "--use-angle=vulkan",
   ] : [],
 });
 let failed = 0;
@@ -615,6 +616,12 @@ try {
         equal("backend", await page.evaluate(() => page.drawn), gpu ? "gpu" : "cpu");
         if (backend === "webgpu") {
           equal("WebGPU device", await page.evaluate(() => seen.devices.length > 0), true);
+          // A submit is not a present. Let the compositor see the first image
+          // before a test captures pixels or starts changing the canvas size.
+          await page.evaluate(async () => {
+            await seen.devices.at(-1).queue.onSubmittedWorkDone();
+            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          });
         }
         await steps(new Check(page, backend));
         if (errors.length) throw new Error("errors in the console");
@@ -652,6 +659,8 @@ try {
     const all = [];
     for (const gpu of ["", "&gpu"]) {
       await page.goto(`${origin}/?view=dashboard&size=1260x760${gpu}`);
+      await page.waitForFunction(() => window.page, null, { timeout: 15_000 });
+      equal("dashboard backend", await page.evaluate(() => page.drawn), gpu ? "gpu" : "cpu");
       await page.waitForTimeout(1000);
       all.push((await page.screenshot()).toString("base64"));
     }
