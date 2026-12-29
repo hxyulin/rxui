@@ -25,6 +25,12 @@ On 2026-12-29, the full CPU frame measured 2.952 million instructions in each of
 after the controls and renderer changes. The two core medians and bytes per row matched the baseline at the precision shown.
 The counter grew by 224 bytes to 7,107,664 bytes.
 
+The candidate at `fbfb849b` passed the same check on 2026-12-29. The three complete CPU frames
+measured 2.876, 2.875 and 2.875 million instructions. The core medians were 9.9 thousand for one
+label and 669.8 thousand for all 400. Live memory grew by 454 bytes per row. The counter was
+7,107,824 bytes. These offscreen results precede the pointer cancellation change.
+The [comparison with 0.2](native-comparison.md#rxui-02-and-03-before-rc1) measures live Linux windows separately.
+
 `core_cost` uses fixed-width glyphs and measures only the core. It includes the cost of reading
 the instruction counter. The row figure is the increase in live allocations after showing the rows,
 divided by the row count. The executable excludes the app bundle. A missing or zero measurement fails
