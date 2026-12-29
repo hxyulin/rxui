@@ -4,9 +4,12 @@ set -eu
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-cargo package --locked "$@" -p draglet -p rxui-text -p rxui-core -p rxui -p rxui-cli
+# Cargo uses a local registry under the package directory to verify workspace
+# dependencies. Give each run a fresh registry so a second build of the same
+# candidate version cannot reuse the previous unpacked sources.
+cargo package --locked --target-dir "$scratch/verify" "$@" -p draglet -p rxui-text -p rxui-core -p rxui -p rxui-cli
+packages="$scratch/verify/package"
 metadata=$(cargo metadata --no-deps --locked --format-version 1)
-packages=$(printf '%s' "$metadata" | jq -er .target_directory)/package
 version=$(printf '%s' "$metadata" | jq -er '.packages[] | select(.name == "rxui") | .version')
 draglet=$(printf '%s' "$metadata" | jq -er '.packages[] | select(.name == "draglet") | .version')
 tar -xzf "$packages/draglet-$draglet.crate" -C "$scratch"
