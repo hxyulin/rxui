@@ -175,7 +175,7 @@ impl<V: 'static> Entity<V> {
     #[track_caller]
     pub fn borrow(&self) -> std::cell::Ref<'_, V> {
         self.follow();
-        self.0.value.borrow()
+        self.borrow_state()
     }
     /// Changes the state.
     ///
@@ -221,6 +221,11 @@ impl<V: 'static> Entity<V> {
     #[inline]
     #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn peek<R>(&self, f: impl FnOnce(&V) -> R) -> R {
+        f(&self.borrow_state())
+    }
+    #[inline]
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn borrow_state(&self) -> std::cell::Ref<'_, V> {
         let Ok(value) = self.0.value.try_borrow() else {
             follow::leave_derive();
             panic!(
@@ -228,7 +233,7 @@ impl<V: 'static> Entity<V> {
                  `this`, or do it afterwards"
             );
         };
-        f(&value)
+        value
     }
     pub(crate) fn attach(&self, new: impl Attached + 'static) {
         let mut attached = self.0.attached.borrow_mut();

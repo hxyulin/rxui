@@ -547,6 +547,24 @@ fn a_large_part_that_changes_nothing_is_reported() {
     }
 }
 #[test]
+fn a_borrowed_entity_retries_after_an_unrelated_derived_read() {
+    let count = Entity::new(1);
+    let other = Value::new(0);
+    let double = derive({
+        let count = count.clone();
+        move || *count.borrow() * 2
+    });
+    let unrelated = other.derive(|n| n + 1);
+    count.update(|c, cx| {
+        *c = 5;
+        cx.notify();
+        other.set(1);
+        assert_eq!(unrelated.get(), 2);
+    });
+    assert_eq!(double.get(), 10);
+}
+
+#[test]
 fn a_derived_value_waits_for_an_entity_that_is_being_updated() {
     logged();
     let count = Entity::new(1);
