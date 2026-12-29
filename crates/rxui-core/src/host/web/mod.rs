@@ -107,4 +107,4 @@ pub(crate) use clipboard::{open_url, read_clipboard};
 #[cfg(target_arch = "wasm32")]
 pub use graphics::GraphicsError;
 #[cfg(target_arch = "wasm32")]
-pub use page::{WebApp, WebCanvas, WebError, log_panics};
+pub use page::{WebApp, WebBackend, WebCanvas, WebError, log_panics};

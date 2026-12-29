@@ -73,6 +73,18 @@ const EDITS: [&str; 5] = [
     "selectionchange",
 ];
 
+/// The drawing API used by one canvas, including which GPU API the browser granted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WebBackend {
+    /// CPU drawing into a 2D context.
+    Cpu,
+    /// WebGPU, with the `wgpu` feature.
+    WebGpu,
+    /// WebGL2, with the `webgl` feature.
+    WebGl2,
+}
+
 /// Why a view cannot be in a canvas.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -83,6 +95,8 @@ pub enum WebError {
     NoCanvas(String),
     /// The canvas already has a context of another kind.
     CanvasInUse,
+    /// The canvas could not use the required drawing API.
+    BackendUnavailable(WebBackend, String),
     /// The font has no face that can be used.
     InvalidFont,
     /// Drawing failed.
@@ -96,6 +110,9 @@ impl fmt::Display for WebError {
             Self::NoPage => f.write_str("this is not the thread of a page"),
             Self::NoCanvas(id) => write!(f, "the page has no canvas with the id {id:?}"),
             Self::CanvasInUse => f.write_str("the canvas already has another context"),
+            Self::BackendUnavailable(backend, reason) => {
+                write!(f, "{backend:?} is unavailable: {reason}")
+            }
             Self::InvalidFont => f.write_str("a font has no usable face"),
             Self::Graphics(error) => write!(f, "drawing failed: {error}"),
             Self::Browser(error) => write!(f, "the browser failed: {error}"),
@@ -129,6 +146,7 @@ pub struct WebCanvas {
     fonts: Vec<Vec<u8>>,
     family: Option<String>,
     rendering: Rendering,
+    required: Option<WebBackend>,
     background: Option<Color>,
     is_above: bool,
     has_accessibility: bool,
@@ -141,6 +159,7 @@ impl WebCanvas {
             fonts: Vec::new(),
             family: None,
             rendering: Rendering::Auto,
+            required: None,
             background: None,
             is_above: false,
             has_accessibility: true,
@@ -156,9 +175,18 @@ impl WebCanvas {
         self.family = Some(family.into());
         self
     }
-    /// Selects what draws.
+    /// Selects what draws. A GPU preference allows fallback to the CPU.
+    /// Calling this clears a previous [`Self::require_backend`].
     pub fn rendering(mut self, rendering: Rendering) -> Self {
         self.rendering = rendering;
+        self.required = None;
+        self
+    }
+    /// Use exactly this API or fail before constructing the view. This overrides
+    /// [`Self::rendering`]. A transparent canvas with [`Self::above_page`] requires the CPU.
+    /// If a failed attempt already acquired a context, use a fresh canvas for a different API.
+    pub fn require_backend(mut self, backend: WebBackend) -> Self {
+        self.required = Some(backend);
         self
     }
     /// The themes of all canvases, instead of those of RXUI.
@@ -204,7 +232,7 @@ impl WebCanvas {
     ///
     /// # Errors
     ///
-    /// Fails without the canvas, if it is in use, or if a font cannot be used.
+    /// Fails without the canvas, if it is in use, or if a font or required backend cannot be used.
     pub async fn mount<V: View>(
         self,
         root: impl FnOnce() -> Entity<V>,
@@ -227,8 +255,14 @@ impl WebCanvas {
         if let Some(family) = self.family {
             engine.set_family(family);
         }
-        let wants_gpu = self.rendering == Rendering::Gpu && !self.is_above;
-        let (renderer, output) = output(&element, engine, wants_gpu, self.is_above).await?;
+        let (renderer, output) = output(
+            &element,
+            engine,
+            self.rendering,
+            self.required,
+            self.is_above,
+        )
+        .await?;
         crate::app::set_rendering(renderer.rendering());
         // Before the first window, which asks for the theme.
         settings::prepare();
@@ -288,7 +322,16 @@ impl fmt::Debug for WebApp {
 impl WebApp {
     /// Whether the GPU draws the canvas.
     pub fn is_gpu(&self) -> bool {
-        self.0.is_gpu
+        self.backend() != WebBackend::Cpu
+    }
+    /// The API actually drawing this canvas, after any fallback.
+    pub fn backend(&self) -> WebBackend {
+        self.0.backend
+    }
+    /// Schedule a browser frame to process pending changes. Repeated requests coalesce.
+    /// Unchanged content keeps its picture.
+    pub fn request_frame(&self) {
+        self.0.request_frame();
     }
     /// Shows the view as long as the page exists.
     pub fn forget(self) {
@@ -299,28 +342,48 @@ impl WebApp {
 enum Output {
     Bitmap(Box<Bitmap>),
     #[cfg(feature = "wgpu")]
-    Gpu,
+    Gpu(WebBackend),
 }
 async fn output(
     element: &HtmlCanvasElement,
     engine: Engine,
-    wants_gpu: bool,
+    rendering: Rendering,
+    required: Option<WebBackend>,
     is_above: bool,
 ) -> Result<(Renderer, Output), WebError> {
+    let wants_gpu = required.map_or(rendering == Rendering::Gpu && !is_above, |api| {
+        api != WebBackend::Cpu
+    });
+    if let Some(api) = required.filter(|_| wants_gpu) {
+        let reason = if is_above {
+            Some("transparent canvases need the CPU")
+        } else if api == WebBackend::WebGl2 && !cfg!(feature = "webgl") {
+            Some("enable the webgl feature")
+        } else if !cfg!(feature = "wgpu") {
+            Some("enable the wgpu feature")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(WebError::BackendUnavailable(api, reason.into()));
+        }
+    }
     #[cfg(feature = "wgpu")]
     if wants_gpu {
-        for webgl in [false, true] {
-            if webgl && !cfg!(feature = "webgl") {
-                break;
+        for api in [WebBackend::WebGpu, WebBackend::WebGl2] {
+            let webgl = api == WebBackend::WebGl2;
+            if required.is_some_and(|want| want != api) || webgl && !cfg!(feature = "webgl") {
+                continue;
             }
             match super::gpu::Gpu::for_canvas(element, webgl).await {
-                Ok(gpu) => return Ok((Renderer::with_gpu(engine, gpu), Output::Gpu)),
+                Ok(gpu) => return Ok((Renderer::with_gpu(engine, gpu), Output::Gpu(api))),
+                Err(error) if required.is_some() => {
+                    return Err(WebError::BackendUnavailable(api, error.to_string()));
+                }
                 Err(error) => log::info!("the canvas tries something else: {error}"),
             }
         }
     }
-    #[cfg(not(feature = "wgpu"))]
-    let _ = wants_gpu;
     let bitmap = Bitmap::new(element, is_above)?.ok_or(WebError::CanvasInUse)?;
     let renderer = Renderer::new(engine, Rendering::Cpu)?;
     Ok((renderer, Output::Bitmap(Box::new(bitmap))))
@@ -370,7 +433,7 @@ struct Host {
     mirror: Option<RefCell<Mirror>>,
     /// When the mirror wants its next update, in seconds.
     mirror_at: Cell<Option<f64>>,
-    is_gpu: bool,
+    backend: WebBackend,
     /// Listeners of the view run while this is borrowed, so they cannot run while the host calls
     /// the browser in a way that sends events.
     state: RefCell<State>,
@@ -450,7 +513,11 @@ impl Host {
             field,
             mirror,
             mirror_at: Cell::new(None),
-            is_gpu: !matches!(state.output, Output::Bitmap(_)),
+            backend: match &state.output {
+                Output::Bitmap(_) => WebBackend::Cpu,
+                #[cfg(feature = "wgpu")]
+                Output::Gpu(api) => *api,
+            },
             state: RefCell::new(state),
             callbacks: RefCell::new(None),
             before: RefCell::default(),
@@ -613,7 +680,7 @@ impl Host {
             |host, _| match &mut host.state.borrow_mut().output {
                 Output::Bitmap(bitmap) => Ok(bitmap.show_all()?),
                 #[cfg(feature = "wgpu")]
-                Output::Gpu => Ok(()),
+                Output::Gpu(_) => Ok(()),
             },
         )?;
         #[cfg(feature = "wgpu")]
@@ -850,7 +917,7 @@ impl Host {
             return report(&error);
         };
         #[cfg(feature = "wgpu")]
-        if self.is_gpu {
+        if self.backend != WebBackend::Cpu {
             log::warn!("the canvas needs a new device: {error}");
             return self.recover();
         }
@@ -879,8 +946,8 @@ impl Host {
                     return;
                 }
                 let element = this.element.clone();
+                let webgl = this.backend == WebBackend::WebGl2;
                 drop(this);
-                let webgl = element.get_context("webgpu").ok().flatten().is_none();
                 let gpu = super::gpu::Gpu::for_canvas(&element, webgl).await;
                 let Some(this) = host.upgrade() else { return };
                 match gpu {
@@ -1227,7 +1294,7 @@ impl State {
                 })?;
             }
             #[cfg(feature = "wgpu")]
-            Output::Gpu => {
+            Output::Gpu(_) => {
                 let mut image = None;
                 renderer.draw_into(canvas, window, size, scale, |renderer| {
                     let gpu = renderer.gpu().expect("it draws this canvas");

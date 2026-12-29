@@ -206,6 +206,21 @@ const cases = [
     await t.pause(700);
     equal("frames of an idle page", await t.run(() => seen.asked) - before, 0);
   }],
+  ["a required WebGPU backend never silently falls back", async (t) => {
+    equal("actual canvas backend", await t.run(() => page.backend().toLowerCase()), t.backend);
+    const probe = (above) => t.run(async (above) => {
+      const canvas = document.createElement("canvas");
+      canvas.id = "probe";
+      document.body.append(canvas);
+      try {
+        return await page.strict_probe(above);
+      } finally {
+        canvas.remove();
+      }
+    }, above);
+    equal("transparent canvas", await probe(true), "unavailable");
+    equal("strict WebGPU", await probe(false), t.backend === "webgpu" ? "WebGpu" : "unavailable");
+  }],
   ["external theme changes wake an idle canvas", async (t) => {
     await t.pause(300);
     const picture = () => t.run(() => document.getElementById("rxui").toDataURL());

@@ -247,7 +247,7 @@ mod page {
     };
     use rxui::{
         ElementRef, Entity, ListValue, Rendering, Sender, Series, Value,
-        web::{WebApp, WebCanvas, WebError, log_panics},
+        web::{WebApp, WebBackend, WebCanvas, WebError, log_panics},
     };
     use std::{cell::RefCell, rc::Rc};
     use wasm_bindgen::{JsError, prelude::wasm_bindgen};
@@ -355,6 +355,33 @@ mod page {
         APP.set(Some(app));
         Ok(name.into())
     }
+    #[wasm_bindgen]
+    pub fn backend() -> String {
+        APP.with_borrow(|app| format!("{:?}", app.as_ref().unwrap().backend()))
+    }
+
+    #[wasm_bindgen]
+    pub async fn strict_probe(above: bool) -> Result<String, JsError> {
+        let mut canvas = WebCanvas::new("probe").require_backend(WebBackend::WebGpu);
+        if above {
+            canvas = canvas.above_page();
+        }
+        let made = std::cell::Cell::new(false);
+        let result = canvas
+            .mount(|| {
+                made.set(true);
+                Entity::new(Artwork::default())
+            })
+            .await;
+        match result {
+            Err(WebError::BackendUnavailable(WebBackend::WebGpu, _)) if !made.get() => {
+                Ok("unavailable".into())
+            }
+            Ok(app) => Ok(format!("{:?}", app.backend())),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     #[wasm_bindgen]
     pub fn unmount() {
         APP.set(None);

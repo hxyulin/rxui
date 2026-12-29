@@ -404,6 +404,15 @@ If necessary, it installs `wasm-bindgen-cli` under `target/web-tools`.
 The CPU draws by default. The feature `wgpu` adds WebGPU, and `webgl` adds WebGL2 for browsers without it. WebGL2
 makes the download much larger. `.rendering(Rendering::Gpu)` then tries WebGPU, WebGL2 and the CPU in this order.
 
+After 0.3.0-rc.1, inspect `app.backend()` for the actual `WebBackend::Cpu`, `WebBackend::WebGpu`
+or `WebBackend::WebGl2` on that canvas. To handle fallback yourself, call
+`.require_backend(WebBackend::WebGpu)` before `.mount(...).await`. If the backend is unavailable,
+mounting fails before the view is created. A browser can reserve the canvas context even on failure,
+so use a fresh canvas when retrying with another API. `.above_page()` needs the CPU.
+
+A JavaScript caller can use `app.request_frame()` to process pending changes. Requests coalesce.
+Value and theme changes already wake the page. Themes apply to every canvas on that page.
+
 Use the same [canvas drawing API](drawing.md) on all three backends. The [Chromium tests](../crates/rxui/tests/browser/check.mjs)
 check clipped meshes, pointer targets, gradient stops and dense strokes on each backend.
 Run `node crates/rxui/tests/browser/check.mjs "native painter"` after the [browser setup](../CONTRIBUTING.md#validate-a-change)
