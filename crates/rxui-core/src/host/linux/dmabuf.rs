@@ -15,7 +15,7 @@ use wayland_client::{
     protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
 };
 
-/// What [`VideoWriter::import`](crate::host::VideoWriter::import) takes.
+/// What [`VideoWriter::import`](crate::video::VideoWriter::import) takes.
 pub type HardwarePicture<'a> = &'a Dmabuf<'a>;
 
 /// How the pixels of a dmabuf lie in memory.
@@ -70,7 +70,7 @@ pub struct Colors {
     pub is_full_range: bool,
 }
 impl Colors {
-    /// What [`Picture`](crate::host::Picture) has.
+    /// What [`Picture`](crate::video::Picture) has.
     pub const BT709: Self = Self::limited(Matrix::Bt709);
     /// What compositors take if nobody tells them more.
     pub const BT601: Self = Self::limited(Matrix::Bt601);
@@ -88,7 +88,7 @@ impl Colors {
 /// or stride shows other content of the same memory.
 ///
 /// Compositors wait for the fences that the kernel keeps with the memory. RXUI does so for a GPU
-/// backend, on the thread that calls [`VideoWriter::show`](crate::host::VideoWriter::show). A driver
+/// backend, on the thread that calls [`VideoWriter::show`](crate::video::VideoWriter::show). A driver
 /// without such fences, as that of NVIDIA, needs a picture that is finished before that call.
 ///
 /// With a GPU backend, the memory has to be of the GPU that draws. A dmabuf does not tell its GPU.
