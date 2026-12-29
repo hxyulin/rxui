@@ -518,8 +518,21 @@ impl DockState {
     ///
     /// A name that is there twice counts once. Panels of the default layout that are missing get
     /// their default place, because a layout from an older version of the application does not know
-    /// them. To leave out a panel, name it in [`DockLayout::closed`].
+    /// them. To leave out a panel, name it in [`DockLayout::closed`]. If an omitted panel should
+    /// always start closed, use [`Self::set_layout_hiding_missing`].
     pub fn set_layout(&self, layout: &DockLayout) {
+        self.restore_layout(layout, false);
+    }
+    /// Like [`Self::set_layout`], but hides default panels omitted from the main area and all
+    /// windows. Use this when importing a layout that only lists open panels.
+    ///
+    /// Each missing panel gets a place for [`Self::open`] and an entry in [`DockLayout::closed`].
+    /// Saving [`Self::layout`] preserves that choice even if the next load uses [`Self::set_layout`].
+    /// A panel outside the default layout already waits for [`Self::open`] when omitted.
+    pub fn set_layout_hiding_missing(&self, layout: &DockLayout) {
+        self.restore_layout(layout, true);
+    }
+    fn restore_layout(&self, layout: &DockLayout, hide_missing: bool) {
         let mut seen = HashSet::new();
         let root = self.node(&layout.main, &mut seen);
         let root = root.unwrap_or_else(|| Node::Group(self.group(Vec::new(), None)));
@@ -538,14 +551,20 @@ impl DockState {
         self.0.homes.take();
         self.0.maximized.set(None);
         let mut closed: Vec<Name> = Vec::new();
-        for name in &layout.closed {
-            if !closed.iter().any(|p| **p == **name) {
-                closed.push(name.as_str().into());
+        let mut hide = |name: &str| {
+            if !closed.iter().any(|p| **p == *name) {
+                closed.push(name.into());
             }
+        };
+        for name in &layout.closed {
+            hide(name);
         }
         for name in self.0.default.panels() {
             if !seen.contains(name) {
                 self.send_home(&name.into());
+                if hide_missing {
+                    hide(name);
+                }
             }
         }
         self.0.closed.set(closed);

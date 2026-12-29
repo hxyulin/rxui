@@ -373,6 +373,52 @@ fn a_new_panel_gets_its_default_place_in_an_old_layout() {
     );
 }
 #[test]
+fn omitted_panels_stay_hidden_across_a_save_and_an_ordinary_restore() {
+    let layout: DockLayout =
+        r#"(tabs "gone" "a" *"b") (window 320 240 (tabs "d")) (closed "a" "old")"#
+            .parse()
+            .unwrap();
+    let dock = state();
+    dock.set_layout_hiding_missing(&layout);
+    let saved = dock.layout();
+    assert!(dock.is_visible("b") && dock.is_visible("d"));
+    assert!(!dock.is_open("a") && !dock.is_open("c"));
+    assert_eq!(saved.closed, ["a", "old", "c"]);
+    assert_eq!(saved.windows, layout.windows);
+    assert!(saved.panels().contains(&"gone"));
+    assert!(saved.panels().contains(&"c"));
+
+    let restored = state();
+    restored.set_layout(&saved.to_string().parse().unwrap());
+    assert_eq!(restored.layout(), saved);
+    restored.add("gone", DockPanel::new("Back", &note("e")));
+    let (mut t, _) = desk(&restored);
+    assert!(t.has("the b") && t.has("Back"));
+    assert!(!t.has(tab("A")) && !t.has(tab("C")));
+    assert!(restored.open("c"));
+    t.settle();
+    assert!(t.has("the c"));
+    assert_eq!(restored.layout().closed, ["a", "old"]);
+}
+
+#[test]
+fn hiding_missing_panels_works_before_registration_and_preserves_selected_names() {
+    let dock = DockState::new(DockNode::tabs(["a", "b", "c"]));
+    let stored = r#"(tabs "b" *"c") (closed "a")"#.parse().unwrap();
+    dock.set_layout_hiding_missing(&stored);
+    for name in ["a", "b", "c"] {
+        dock.add(name, DockPanel::new(name, &note(name)));
+    }
+    assert_eq!(main(&dock), r#"(tabs "a" "b" *"c")"#);
+    assert_eq!(dock.layout().closed, ["a"]);
+    assert!(dock.is_visible("c") && !dock.is_open("a"));
+    dock.set_layout_hiding_missing(&DockLayout::default());
+    assert!(!["a", "b", "c"].iter().any(|name| dock.is_open(name)));
+    dock.reset();
+    assert!(dock.is_visible("a") && dock.is_open("b") && dock.is_open("c"));
+}
+
+#[test]
 fn a_closed_panel_opens_where_it_was() {
     let state = state();
     let (mut t, log) = desk(&state);

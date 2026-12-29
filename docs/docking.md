@@ -63,6 +63,30 @@ Keep the state and panel registrations across builds. If a panel needs `ui.conte
 state and register the panels inside `ui.keep` with a stable workspace key. Rebuilding the state
 on every layout pass can prevent the dock from settling.
 
+## Restoring an older layout
+
+When a saved layout predates a new panel, `set_layout` adds the panel in its default place.
+If the old format lists only open panels, use `set_layout_hiding_missing` instead
+(available after 0.3.0-rc.1). It records omitted default panels in `closed` and gives them
+a place to reopen. A panel in a detached window already has a place and stays open unless
+it was explicitly closed.
+
+```rust
+use rxui::controls::*;
+
+let dock = DockState::new(DockNode::tabs(["files", "editor", "console"]));
+let imported = DockLayout::from(DockNode::tabs(["editor"]));
+dock.set_layout_hiding_missing(&imported);
+let saved = dock.layout();
+assert_eq!(saved.closed, ["files", "console"]);
+assert_eq!(saved.to_string().parse(), Ok(saved));
+```
+
+For an application-specific format, convert stable panel names and selected tab indices to
+`DockLayout` first. Keep unknown names for optional panels that may return. Save the entire
+result of `dock.layout()`, including closed panels and windows. Future loads of that saved
+layout can use `set_layout`.
+
 ## Panels
 
 | Method of `DockPanel` | Meaning |
