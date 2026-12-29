@@ -547,3 +547,36 @@ fn transformed_curve_hits_match_the_fill_and_stroke() {
         assert_eq!(t.read(|s| s.0.get()), want);
     }
 }
+
+#[test]
+fn canvas_gradients_share_the_box_renderer_and_hit_the_interior() {
+    struct Panel(Value<bool>);
+    impl View for Panel {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                c.target(1, |c| {
+                    c.fill_gradient(
+                        [0., 0., 80., 40.],
+                        10.,
+                        crate::Gradient::right(Color::NONE, RED),
+                    )
+                });
+                c.fill_gradient(
+                    [0., 40., 80., 40.],
+                    0.,
+                    crate::Gradient::down(RED, Color::rgb(0, 0, 255)),
+                );
+            })
+            .fill()
+            .on_pointer_down(|s, e, _| s.0.set(e.target == Some(1)));
+        }
+    }
+    let mut t = crate::TestUi::new(Panel(Value::default()), [80., 80.]);
+    let p = t.picture(1.);
+    assert_ne!(p.pixel([10, 20]), p.pixel([70, 20]));
+    assert!(p.pixel([40, 42])[0] > p.pixel([40, 77])[0]);
+    t.click_at([40., 20.]);
+    assert!(t.read(|s| s.0.get()));
+    t.click_at([1., 1.]);
+    assert!(!t.read(|s| s.0.get()));
+}

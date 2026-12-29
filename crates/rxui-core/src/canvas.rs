@@ -470,6 +470,42 @@ impl<'a> Canvas<'a> {
             },
         );
     }
+    /// Fills a rounded rectangle with a horizontal or vertical gradient in linear light.
+    /// As with an image, a rotation moves the center but the sides stay axis aligned.
+    pub fn fill_gradient(&mut self, rect: [f32; 4], radius: f32, gradient: crate::Gradient) {
+        let [color, border_color] = gradient.colors;
+        if [color, border_color] == [Color::NONE; 2] {
+            return;
+        }
+        let rect = self.aligned_rect(rect);
+        if rect[2] > 0. && rect[3] > 0. {
+            self.add(
+                Kind::Gradient,
+                Instance {
+                    rect,
+                    shape: [radius * self.transform.size(); 4],
+                    color,
+                    border_color,
+                    border: if gradient.direction == crate::style::Look::RIGHT {
+                        1.
+                    } else {
+                        0.
+                    },
+                    ..Instance::default()
+                },
+            );
+        }
+    }
+    fn aligned_rect(&self, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
+        let scale = self.transform.size();
+        let [left, top] = if self.transform.turn[1] == 0. && self.transform.turn[0] >= 0. {
+            self.transform.apply([x, y])
+        } else {
+            let [mx, my] = self.transform.apply([x + w / 2., y + h / 2.]);
+            [mx - w * scale / 2., my - h * scale / 2.]
+        };
+        [left, top, w * scale, h * scale]
+    }
     /// Draws all of an image into a rectangle: left, top, width and height. A radius makes round
     /// corners. So an image can be an icon in full color.
     ///
@@ -477,14 +513,7 @@ impl<'a> Canvas<'a> {
     /// it, but a rotation does not turn the image, as with a text.
     pub fn image(&mut self, image: &Image, [x, y, w, h]: [f32; 4], radius: f32) {
         let scale = self.transform.size();
-        let [left, top] = self.transform.apply([x, y]);
-        // It turns around its middle.
-        let [middle_x, middle_y] = self.transform.apply([x + w / 2., y + h / 2.]);
-        let [left, top] = match self.transform.turn[1] == 0. {
-            true => [left, top],
-            false => [middle_x - w * scale / 2., middle_y - h * scale / 2.],
-        };
-        let rect = [left, top, w * scale, h * scale];
+        let rect = self.aligned_rect([x, y, w, h]);
         if is_finite(&rect) && radius.is_finite() && rect[2] > 0. && rect[3] > 0. {
             self.drawing.has_images = true;
             self.drawing.shapes.push(Shape::Image {
@@ -871,7 +900,9 @@ impl Drawing {
                 let q = [(p[0] - w / 2.).abs(), (p[1] - h / 2.).abs()];
                 let q = [q[0] - w / 2. + radius, q[1] - h / 2. + radius];
                 let outside = q[0].max(0.).hypot(q[1].max(0.)) + q[0].max(q[1]).min(0.) - radius;
-                match instance.color == Color::NONE {
+                match instance.color == Color::NONE
+                    && instance.space_kind >> 24 != Kind::Gradient as u32
+                {
                     true => (outside + instance.border / 2.).abs() <= reach,
                     false => outside <= 0.,
                 }
