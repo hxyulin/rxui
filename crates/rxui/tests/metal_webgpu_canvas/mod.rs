@@ -268,3 +268,28 @@ fn clipped_mesh_and_gradient_match_at_different_scales() {
         assert_eq!(at(24., 40.), at(200., 40.));
     }
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn tessellated_contours_match_at_different_scales() {
+    struct Long;
+    impl View for Long {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                let mut points: Vec<_> = (0..=1024).map(|i| [40. + i as f32 / 4., 40.]).collect();
+                points.extend([[296., 200.], [160., 200.], [160., 120.], [40., 120.]]);
+                c.fill_polygon(&points, Color::rgba(100, 200, 170, 175));
+                c.polyline(&points, Stroke::new(8., WHITE));
+            })
+            .fill();
+        }
+    }
+    for scale in [1., 1.25, 2.] {
+        let mut shown = Shown::new(&Entity::new(Long), scale);
+        shown.draw();
+        let p = shown.compare(&format!("long-path-{scale}"));
+        let at = |x: f32, y: f32| pixel(&p, shown.size[0], [x, y].map(|v| (v * scale) as u32));
+        assert_eq!(at(240., 200.), [255; 4]);
+        assert_ne!(at(220., 160.), at(60., 160.));
+    }
+}

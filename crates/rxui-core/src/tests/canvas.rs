@@ -664,3 +664,41 @@ fn mesh_shared_edges_blend_once_and_targets_follow_triangles() {
         assert_eq!(t.read(|s| s.0.get()), want);
     }
 }
+
+#[test]
+fn long_contours_draw_and_pick_past_the_analytic_limit() {
+    struct Long(Value<Option<u32>>);
+    impl View for Long {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                let mut path = crate::CanvasPath::new([5., 5.]);
+                for i in 1..=1000 {
+                    path.line_to([5. + i as f32 / 20., 5.]);
+                }
+                path.line_to([55., 55.]);
+                path.line_to([5., 55.]);
+                c.target(5, |c| c.fill_path(&path, RED));
+                let mut points: Vec<_> = (0..=1024).map(|i| [5. + i as f32 / 32., 70.]).collect();
+                points.push([55., 70.]);
+                c.target(6, |c| c.polyline(&points, Stroke::new(2., RED)));
+                points.push([f32::NAN, 20.]);
+                c.polyline(&points, Stroke::new(5., Color::rgb(0, 0, 255)));
+            })
+            .fill()
+            .on_pointer_down(|s, e, _| s.0.set(e.target));
+        }
+    }
+    let mut t = crate::TestUi::new(Long(Value::default()), [64., 80.]);
+    let p = t.picture(1.);
+    for at in [[10, 10], [50, 50], [52, 70]] {
+        assert_eq!(p.pixel(at), [255, 0, 0, 255]);
+    }
+    for (at, want) in [
+        ([50., 50.], Some(5)),
+        ([52., 73.], Some(6)),
+        ([58., 60.], None),
+    ] {
+        t.click_at(at);
+        assert_eq!(t.read(|s| s.0.get()), want);
+    }
+}

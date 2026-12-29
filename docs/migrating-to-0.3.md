@@ -199,8 +199,8 @@ For a decoder that supplies NV12, see the [video path](images.md#video) before c
 - **`prepare` and its cache go away.** The function of a canvas runs only if something that it read changes.
 - **Two canvases are better than one** if a part of the drawing moves. A mark at the pointer in a canvas of its own
   does not draw the curves again. Put both into a `ui.stack()`.
-- **`polyline` takes at most 256 points.** Draw a longer line in parts that share a point. A `Series` has no such limit,
-  but its samples are at equal steps.
+- **Pass the whole line to `polyline`.** RXUI tessellates longer contours automatically.
+  Use `Series` for live data sampled at equal intervals.
 - **The CPU draws now.** A chart that changes in each frame costs more time of the CPU than before, and one that stands
   still costs nothing. Measure large ones with both kinds of `Rendering`.
 

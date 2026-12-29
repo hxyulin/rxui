@@ -563,8 +563,8 @@ itself, then `on_key` of the elements around it. What is left does Tab, Escape a
 | `Transform::offset([x, y])`, `rotation(radians)`, `scale(factor)`, `a * b` | |
 
 A `Series` holds the newest samples: `Series::new(capacity)`, `push`, `extend`, `clear`, `range`. A
-`Plot::new(rect, value_range)` turns samples into places: `from_right()`, `samples(first..last)`, `point`, `sample_at`. One line
-has at most `Canvas::MAX_POINTS` points, which is 256. `series` has no such limit.
+`Plot::new(rect, value_range)` turns samples into places: `from_right()`, `samples(first..last)`, `point`, `sample_at`. A contour
+with more than `Canvas::MAX_POINTS` points uses triangle tessellation.
 
 ## Accessibility
 

@@ -44,8 +44,10 @@ The origin is the top left corner of the element. Angles are in radians.
 | `series(&series, &plot, stroke)` | A curve with many samples |
 | `transformed(transform, \|c\| ..)` | Its content, moved, turned or scaled. `a * b` joins two transforms |
 
-A line or a polygon has at most `Canvas::MAX_POINTS` points, which is 256. For a longer line, draw
-several that share a point. A canvas draws no icons.
+Draw the entire polyline or polygon in one call. Up to `Canvas::MAX_POINTS` (256), RXUI
+smooths edges by distance. For longer contours it uses Lyon to build triangles.
+Those edges use pixel centers, so fine diagonal lines can look stepped.
+For a stream of equally spaced samples, prefer `series` for incremental updates.
 
 The function describes the whole canvas again each time. Put what moves, such as a mark at the pointer, into a second
 canvas above the first one, in a `ui.stack()`.
@@ -79,9 +81,8 @@ ends and joins. Call `close()` to stroke the closing edge. The pointer follows t
 same segments that the renderer draws.
 
 The canvas chooses how many straight segments to draw from the curvature, transform
-and display scale. Each contour gets up to 256 points. The canvas keeps the endpoints
-and reduces curve detail to fit. If the endpoints alone exceed the limit, it skips the
-whole contour. Use separate paths for independent shapes.
+and display scale. Each curve gets up to 4,096 steps at extreme zoom.
+All endpoints are preserved. Use separate paths for independent shapes.
 
 ## Charts
 

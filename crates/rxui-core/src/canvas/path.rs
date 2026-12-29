@@ -5,8 +5,7 @@ use super::{Canvas, Color, Point, Stroke, is_finite};
 ///
 /// Keep a path in a view to reuse it at different scales. [`Canvas::fill_path`] closes
 /// the contour for you. Use [`Self::close`] to draw the closing edge of a stroke too.
-/// A path can have up to [`Canvas::MAX_POINTS`] endpoints including the start. Longer
-/// paths and paths with nonfinite coordinates are skipped as a whole.
+/// Paths with nonfinite coordinates are skipped as a whole.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CanvasPath {
     start: Point,
@@ -59,69 +58,41 @@ impl CanvasPath {
         }
     }
 
-    fn flatten<'a>(&self, scale: f32, points: &'a mut [Point; Canvas::MAX_POINTS]) -> &'a [Point] {
-        if self.segments.len() >= Canvas::MAX_POINTS {
-            log::warn!("too many endpoints in a canvas path");
-            return &[];
-        }
+    fn flatten(&self, scale: f32) -> Vec<Point> {
         if !is_finite(&self.start) || !scale.is_finite() || scale <= 0. {
-            return &[];
+            return Vec::new();
         }
-        // Reserve each endpoint before distributing the remaining points among
-        // curves. A highly magnified curve must never cut off a later segment.
-        let mut extra = [0u8; Canvas::MAX_POINTS];
-        let mut total = 0;
-        let mut from = self.start;
-        for (segment, count) in self.segments.iter().zip(&mut extra) {
+        let mut points = Vec::with_capacity(self.segments.len() + 1);
+        let mut start = self.start;
+        points.push(start);
+        for segment in &self.segments {
             let end = match *segment {
                 Segment::Line(end) => end,
                 Segment::Cubic(a, b, end) => {
                     if !is_finite(&a) || !is_finite(&b) {
-                        return &[];
+                        return Vec::new();
                     }
                     // Linear interpolation over n intervals has error <= max |p''| / (8n²).
-                    // A cubic's second derivative interpolates its two second differences
-                    // multiplied by six. Aim for 0.25 physical pixels.
-                    let bend = second(from, a, b).max(second(a, b, end));
-                    let steps = (3. * scale * bend).sqrt().ceil() as usize;
-                    *count = (steps.clamp(1, Canvas::MAX_POINTS) - 1) as u8;
-                    total += usize::from(*count);
-                    end
-                }
-            };
-            if !is_finite(&end) {
-                return &[];
-            }
-            from = end;
-        }
-        let room = Canvas::MAX_POINTS - 1 - self.segments.len();
-        let mut len = 1;
-        points[0] = self.start;
-        for (segment, count) in self.segments.iter().zip(&extra) {
-            match *segment {
-                Segment::Line(end) => points[len] = end,
-                Segment::Cubic(a, b, end) => {
-                    let start = points[len - 1];
-                    let count = usize::from(*count);
-                    let steps = 1 + if total > room {
-                        count * room / total
-                    } else {
-                        count
-                    };
+                    // Aim for 0.25 physical pixels. Limit work per curve at extreme zoom.
+                    let bend = second(start, a, b).max(second(a, b, end));
+                    let steps = ((3. * scale * bend).sqrt().ceil() as usize).clamp(1, 4096);
                     for i in 1..steps {
                         let t = i as f32 / steps as f32;
                         let mid = mix(a, b, t);
                         let left = mix(mix(start, a, t), mid, t);
                         let right = mix(mid, mix(b, end, t), t);
-                        points[len] = mix(left, right, t);
-                        len += 1;
+                        points.push(mix(left, right, t));
                     }
-                    points[len] = end;
+                    end
                 }
+            };
+            if !is_finite(&end) {
+                return Vec::new();
             }
-            len += 1;
+            points.push(end);
+            start = end;
         }
-        &points[..len]
+        points
     }
 }
 
@@ -134,15 +105,69 @@ fn second(a: Point, b: Point, c: Point) -> f32 {
 }
 
 impl Canvas<'_> {
+    pub(super) fn tessellate(
+        &self,
+        points: &[Point],
+        color: Color,
+        stroke: Stroke,
+        closed: bool,
+    ) -> Option<Box<[crate::scene::Instance]>> {
+        use super::MeshVertex;
+        use lyon_tessellation::{
+            BuffersBuilder, FillOptions, FillTessellator, FillVertex, LineCap, LineJoin,
+            StrokeOptions, StrokeTessellator, StrokeVertex, VertexBuffers, math::point,
+            path::polygon::Polygon,
+        };
+        let scale = self.transform.size() * self.scale_factor();
+        if scale <= 0.
+            || !scale.is_finite()
+            || !points
+                .iter()
+                .all(|p| is_finite(p) && is_finite(&self.transform.apply(*p)))
+        {
+            return None;
+        }
+        let points: Vec<_> = points.iter().map(|&[x, y]| point(x, y)).collect();
+        let polygon = Polygon {
+            points: &points,
+            closed,
+        };
+        let mut buffers: VertexBuffers<MeshVertex, u32> = VertexBuffers::new();
+        let result = if stroke.is_shown() {
+            let options = StrokeOptions::default()
+                .with_line_width(stroke.width)
+                .with_line_cap(LineCap::Round)
+                .with_line_join(LineJoin::Round)
+                .with_tolerance((0.25 / scale).max(0.0001));
+            StrokeTessellator::new().tessellate_polygon(
+                polygon,
+                &options,
+                &mut BuffersBuilder::new(&mut buffers, |v: StrokeVertex| {
+                    MeshVertex::new(v.position().to_array(), stroke.color)
+                }),
+            )
+        } else {
+            FillTessellator::new().tessellate_polygon(
+                polygon,
+                &FillOptions::even_odd(),
+                &mut BuffersBuilder::new(&mut buffers, |v: FillVertex| {
+                    MeshVertex::new(v.position().to_array(), color)
+                }),
+            )
+        };
+        if let Err(error) = result {
+            log::warn!("could not tessellate canvas path: {error:?}");
+            return None;
+        }
+        Some(super::triangles(self.transform, &buffers.vertices, &buffers.indices).collect())
+    }
+
     /// Strokes a contour with round ends and joins. Curves use more segments as the
-    /// display scale or transform grows, up to [`Self::MAX_POINTS`] points in all.
+    /// display scale or transform grows.
     pub fn stroke_path(&mut self, path: &CanvasPath, stroke: Stroke) {
         if stroke.is_shown() {
             let scale = self.transform.size() * self.scale_factor();
-            self.polyline(
-                path.flatten(scale, &mut [[0.; 2]; Self::MAX_POINTS]),
-                stroke,
-            );
+            self.polyline(&path.flatten(scale), stroke);
         }
     }
 
@@ -151,7 +176,7 @@ impl Canvas<'_> {
     pub fn fill_path(&mut self, path: &CanvasPath, color: Color) {
         if color != Color::NONE {
             let scale = self.transform.size() * self.scale_factor();
-            self.fill_polygon(path.flatten(scale, &mut [[0.; 2]; Self::MAX_POINTS]), color);
+            self.fill_polygon(&path.flatten(scale), color);
         }
     }
 }
@@ -164,36 +189,34 @@ mod tests {
     fn curvature_and_scale_determine_detail() {
         let mut path = CanvasPath::new([0., 0.]);
         path.quadratic_to([50., 100.], [100., 0.]);
-        let mut points = [[0.; 2]; Canvas::MAX_POINTS];
-        let basic = path.flatten(1., &mut points).len();
-        let fine = path.flatten(4., &mut points);
+        let basic = path.flatten(1.).len();
+        let fine = path.flatten(4.);
         assert!(fine.len() > basic);
-        for &[x, y] in fine {
+        for [x, y] in fine {
             assert!((y - 2. * x * (1. - x / 100.)).abs() < 0.001);
         }
         // Endpoints coincide. The loop still needs detail.
         path.cubic_to([150., 40.], [150., -40.], [100., 0.]);
         path.line_to([125., 0.]);
         path.close();
-        let zoomed = path.flatten(1e6, &mut points);
-        assert!(zoomed.len() <= Canvas::MAX_POINTS);
+        let zoomed = path.flatten(1e6);
+        assert!(zoomed.len() > Canvas::MAX_POINTS);
         assert!(zoomed.iter().any(|p| p[1] < 0.));
         assert!(zoomed.ends_with(&[[100., 0.], [125., 0.], [0., 0.]]));
     }
 
     #[test]
     fn invalid_contours_never_leave_a_partial_fill() {
-        let mut points = [[0.; 2]; Canvas::MAX_POINTS];
         let mut path = CanvasPath::new([0.; 2]);
         for i in 1..Canvas::MAX_POINTS {
             path.line_to([i as f32, 1.]);
         }
-        assert_eq!(path.flatten(1., &mut points).len(), Canvas::MAX_POINTS);
+        assert_eq!(path.flatten(1.).len(), Canvas::MAX_POINTS);
         path.close();
-        assert!(path.flatten(1., &mut points).is_empty());
+        assert_eq!(path.flatten(1.).len(), Canvas::MAX_POINTS + 1);
         let mut path = CanvasPath::new([0.; 2]);
         path.line_to([1., 2.]);
         path.quadratic_to([f32::NAN, 3.], [1., 5.]);
-        assert!(path.flatten(1., &mut points).is_empty());
+        assert!(path.flatten(1.).is_empty());
     }
 }

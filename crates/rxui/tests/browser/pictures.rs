@@ -31,11 +31,7 @@ pub(super) fn waveform(model: &Signals, canvas: &mut Canvas<'_>) {
     let points: Vec<_> = super::samples(model.gain.get(), model.inverted.get())
         .map(pos)
         .collect();
-    // Reuse the last point at a seam so the whole series is drawn.
-    for start in (0..points.len() - 1).step_by(Canvas::MAX_POINTS - 1) {
-        let end = points.len().min(start + Canvas::MAX_POINTS);
-        canvas.polyline(&points[start..end], Stroke::new(1.5, Color::hex(0x55e5ce)));
-    }
+    canvas.polyline(&points, Stroke::new(1.5, Color::hex(0x55e5ce)));
 }
 
 fn start<V: View>(view: V) -> TestUi<V, Engine> {

@@ -31,7 +31,7 @@ ui.canvas(|this: &Chart, c| {
 
 ## Primitives
 
-The scene gets four kinds of instances. They have the 48 bytes of the others, and use the same
+The scene gets five kinds of instances. They have the 48 bytes of the others, and use the same
 shader and the same draw call.
 
 | Kind | Shape | Coverage of a pixel |
@@ -39,14 +39,19 @@ shader and the same draw call.
 | Line | Two ends, a width, round or flat ends | Distance to the segment |
 | Arc | Center, radius, angles, a width, round or flat ends | Distance to the arc |
 | Path | Up to 256 points, a fill and an outline | Distance to the nearest edge, and the even-odd rule |
+| Triangle | Three positions and three paints | Pixel centers, with linear interpolation of premultiplied colors |
 | Series | Samples at equal steps, a scale and an offset | Distance to the nearest segment |
+
+Longer paths use Lyon to tessellate the entire contour. The canvas keeps the original points for
+hit testing. The CPU follows the GPU top-left rule so adjacent triangles blend a shared edge once.
+A self-intersecting stroke can overlap itself. Filled paths use the even-odd rule.
 
 A filled circle and a ring are boxes with a radius already. Text is glyphs already.
 
 The coverage is the distance in pixels, cut to one pixel around the edge. A line that is thinner
 than a pixel gets paler instead.
 
-The nearest segment decides, so the segments of a path or series never lie on top of each other.
+For analytic paths and series the nearest segment decides, so their segments never lie on top of each other.
 Joins are round, and a color with alpha is even at each join.
 
 A path that crosses itself is filled by the even-odd rule. The first trial used the winding number.
@@ -93,8 +98,6 @@ Two other ways were not chosen:
 
 - **One instance for each segment.** Neighbors overlap at each join, so a color with alpha gets
   dots. A scrolling chart writes all instances again.
-- **Triangles from the CPU.** Edges between two triangles show in smooth pictures. Each change of
-  the scale needs new triangles, and the CPU backend would need a second way to draw.
 - **Coverage by area for polygons.** It is more exact at sharp corners. But a GPU needs a compute
   pass or an image from the CPU for it. The distance is wrong by a part of one pixel at a corner.
 - **A path as an image in the glyph texture.** It works for icons that stay the same. A shape

@@ -48,6 +48,40 @@ pub(crate) fn edge(a: Point, b: Point, p: Point) -> f64 {
     (bx - ax) * (y - ay) - (by - ay) * (x - ax)
 }
 
+fn triangles<'a>(
+    transform: Transform,
+    vertices: &'a [MeshVertex],
+    indices: &'a [u32],
+) -> impl Iterator<Item = Instance> + 'a {
+    indices.chunks_exact(3).filter_map(move |face| {
+        let [Some(a), Some(b), Some(c)] =
+            [face[0], face[1], face[2]].map(|i| vertices.get(i as usize))
+        else {
+            return None;
+        };
+        let [a, mut b, mut c] =
+            [a, b, c].map(|v| MeshVertex::new(transform.apply(v.position), v.color));
+        let area = edge(a.position, b.position, c.position);
+        if !area.is_finite() || area == 0. {
+            return None;
+        }
+        if area < 0. {
+            std::mem::swap(&mut b, &mut c);
+        }
+        let [x, y] = a.position;
+        let [u, v] = b.position;
+        let [s, t] = c.position;
+        Some(Instance {
+            rect: [x, y, u, v],
+            shape: [s, t, (c.color.0 & 65535) as f32, (c.color.0 >> 16) as f32],
+            color: a.color,
+            border_color: b.color,
+            space_kind: Instance::pack(0, Kind::Triangle),
+            ..Instance::default()
+        })
+    })
+}
+
 /// How a line looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stroke {
@@ -324,6 +358,8 @@ enum Shape {
     Path {
         instance: Instance,
         points: Range<u32>,
+        // Keep the original contour for pointer hit testing, including stroke slop.
+        triangles: Option<Box<[Instance]>>,
     },
     Text {
         at: Point,
@@ -425,8 +461,7 @@ fn around(points: impl IntoIterator<Item = Point>, more: f32) -> [f32; 4] {
     ]
 }
 impl<'a> Canvas<'a> {
-    /// The most points of a [`Self::polyline`] or a polygon. Each pixel near the shape looks at all of
-    /// them.
+    /// Point threshold for the analytic renderer. Larger contours use tessellation.
     pub const MAX_POINTS: usize = 256;
     /// Has room for as many shapes as the last drawing.
     pub(crate) fn new(
@@ -502,35 +537,9 @@ impl<'a> Canvas<'a> {
     /// Colors interpolate in premultiplied linear light. Edges use pixel centers so adjacent
     /// triangles can share a translucent edge. Invalid or incomplete triangles are skipped.
     pub fn mesh(&mut self, vertices: &[MeshVertex], indices: &[u32]) {
-        for face in indices.chunks_exact(3) {
-            let [Some(a), Some(b), Some(c)] =
-                [face[0], face[1], face[2]].map(|i| vertices.get(i as usize))
-            else {
-                continue;
-            };
-            let [a, mut b, mut c] =
-                [a, b, c].map(|v| MeshVertex::new(self.transform.apply(v.position), v.color));
-            let area = edge(a.position, b.position, c.position);
-            if !area.is_finite() || area == 0. {
-                continue;
-            }
-            if area < 0. {
-                std::mem::swap(&mut b, &mut c);
-            }
-            let [x, y] = a.position;
-            let [u, v] = b.position;
-            let [s, t] = c.position;
-            self.add(
-                Kind::Triangle,
-                Instance {
-                    rect: [x, y, u, v],
-                    shape: [s, t, (c.color.0 & 65535) as f32, (c.color.0 >> 16) as f32],
-                    color: a.color,
-                    border_color: b.color,
-                    ..Instance::default()
-                },
-            );
-        }
+        self.drawing
+            .shapes
+            .extend(triangles(self.transform, vertices, indices).map(Shape::Instance));
     }
     /// Fills a rounded rectangle with a horizontal or vertical gradient in linear light.
     /// As with an image, a rotation moves the center but the sides stay axis aligned.
@@ -692,35 +701,34 @@ impl<'a> Canvas<'a> {
     /// Draws a line through points, with round joins. It is even at the joins, also in a color
     /// with alpha.
     ///
-    /// Of more than [`Self::MAX_POINTS`] points, it draws the first ones and logs a warning. Use a
-    /// [`Series`] for long lines.
+    /// Longer contours use triangles. Prefer [`Series`] for frequently changing samples.
     pub fn polyline(&mut self, points: &[Point], stroke: Stroke) {
         if points.len() > 1 && stroke.is_shown() {
             self.path(points, Color::NONE, stroke, false);
         }
     }
-    /// Draws a line around an area, with round joins. The last point joins the first. It has the limit
-    /// of [`Self::polyline`].
+    /// Draws a line around an area, with round joins. The last point joins the first.
     pub fn polygon(&mut self, points: &[Point], stroke: Stroke) {
         if points.len() > 2 && stroke.is_shown() {
             self.path(points, Color::NONE, stroke, true);
         }
     }
     /// Fills the area inside of points. The last point joins the first. Where edges cross, a part that
-    /// they go around twice is outside. It has the limit of [`Self::polyline`].
+    /// they go around twice is outside.
     pub fn fill_polygon(&mut self, points: &[Point], color: Color) {
         if points.len() > 2 && color != Color::NONE {
             self.path(points, color, Stroke::new(0., Color::NONE), true);
         }
     }
     fn path(&mut self, points: &[Point], color: Color, stroke: Stroke, closed: bool) {
-        if points.len() > Self::MAX_POINTS {
-            log::warn!(
-                "a canvas draws {} points of a path with more",
-                Self::MAX_POINTS
-            );
-        }
-        let points = &points[..points.len().min(Self::MAX_POINTS)];
+        let triangles = if points.len() > Self::MAX_POINTS {
+            let Some(mesh) = self.tessellate(points, color, stroke, closed) else {
+                return;
+            };
+            Some(mesh)
+        } else {
+            None
+        };
         let width = stroke.width * self.transform.size();
         let start = self.drawing.points.len();
         let all = &mut self.drawing.points;
@@ -736,6 +744,7 @@ impl<'a> Canvas<'a> {
             *y -= rect[1];
         }
         self.drawing.shapes.push(Shape::Path {
+            triangles,
             instance: Instance {
                 rect,
                 shape: [points.len() as f32, f32::from(u8::from(closed)), 0., 0.],
@@ -954,7 +963,9 @@ impl Drawing {
     fn is_hit(&self, shape: &Shape, at: Point) -> bool {
         let (instance, points) = match shape {
             Shape::Instance(instance) | Shape::Image { instance, .. } => (instance, &[][..]),
-            Shape::Path { instance, points } => (
+            Shape::Path {
+                instance, points, ..
+            } => (
                 instance,
                 &self.points[points.start as usize..points.end as usize],
             ),
@@ -1085,7 +1096,18 @@ impl Drawing {
                         ..*instance
                     });
                 }
-                Shape::Path { instance, points } => {
+                Shape::Path {
+                    instance,
+                    points,
+                    triangles,
+                } => {
+                    if let Some(mesh) = triangles {
+                        out.extend(mesh.iter().map(|t| Instance {
+                            space_kind: t.space_kind | space,
+                            ..*t
+                        }));
+                        continue;
+                    }
                     out.push(Instance {
                         space_kind: instance.space_kind | space,
                         ..*instance
