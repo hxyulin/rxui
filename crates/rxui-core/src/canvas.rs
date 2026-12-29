@@ -332,6 +332,9 @@ struct Curve {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Drawing {
     shapes: Vec<Shape>,
+    clips: Vec<crate::spaces::Rect>,
+    /// First shape and active clip at each scope boundary.
+    clip_changes: Vec<(usize, Option<usize>)>,
     points: Vec<Point>,
     text: String,
     /// The first shape of each target, its end, and its number.
@@ -366,6 +369,7 @@ pub struct Canvas<'a> {
     size: [f32; 2],
     around: Around,
     transform: Transform,
+    clip: Option<usize>,
     pub(crate) drawing: Drawing,
 }
 impl fmt::Debug for Canvas<'_> {
@@ -413,6 +417,7 @@ impl<'a> Canvas<'a> {
             size,
             around,
             transform: Transform::NONE,
+            clip: None,
             drawing: Drawing {
                 shapes: Vec::with_capacity(last.shapes.len()),
                 ..Drawing::default()
@@ -813,6 +818,35 @@ impl<'a> Canvas<'a> {
             })));
         }
     }
+    /// Restricts drawing and pointer targets to a rectangle (left, top, width, height).
+    /// Nested clips intersect. Rotation uses the axis-aligned bounds of the four corners.
+    /// An empty clip skips the closure.
+    pub fn clipped(&mut self, [x, y, w, h]: [f32; 4], f: impl FnOnce(&mut Self)) {
+        if w <= 0. || h <= 0. || !is_finite(&[x, y, w, h]) {
+            return;
+        }
+        let corners =
+            [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(|p| self.transform.apply(p));
+        let [l, t, w, h] = around(corners, 0.);
+        let mut rect = [l, t, l + w, t + h];
+        let outer = self.clip;
+        if let Some(i) = outer {
+            rect = crate::spaces::overlap(rect, self.drawing.clips[i]);
+        }
+        if !is_finite(&rect) || rect[0] >= rect[2] || rect[1] >= rect[3] {
+            return;
+        }
+        self.clip = Some(self.drawing.clips.len());
+        self.drawing.clips.push(rect);
+        self.drawing
+            .clip_changes
+            .push((self.drawing.shapes.len(), self.clip));
+        f(self);
+        self.clip = outer;
+        self.drawing
+            .clip_changes
+            .push((self.drawing.shapes.len(), outer));
+    }
     /// Changes the places of all shapes that `f` draws. Transforms inside of others add up.
     pub fn transformed(&mut self, transform: Transform, f: impl FnOnce(&mut Self)) {
         let old = self.transform;
@@ -844,12 +878,21 @@ impl Drawing {
                 .iter()
                 .find(|(start, end, _)| (*start..*end).contains(&(i as u32)));
             if let Some((.., number)) = target
+                && self.in_clip(i, at)
                 && self.is_hit(shape, at)
             {
                 return Some(*number);
             }
         }
         None
+    }
+    fn in_clip(&self, i: usize, [x, y]: Point) -> bool {
+        let end = self.clip_changes.partition_point(|&(start, _)| start <= i);
+        let Some(&(_, Some(clip))) = self.clip_changes[..end].last() else {
+            return true;
+        };
+        let [l, t, r, b] = self.clips[clip];
+        (l..r).contains(&x) && (t..b).contains(&y)
     }
     fn is_hit(&self, shape: &Shape, at: Point) -> bool {
         let (instance, points) = match shape {
@@ -920,6 +963,8 @@ impl Drawing {
     pub fn is_same(&self, other: &Self) -> bool {
         let shapes = self.shapes.iter().zip(&other.shapes);
         self.shapes.len() == other.shapes.len()
+            && self.clips == other.clips
+            && self.clip_changes == other.clip_changes
             && self.points == other.points
             && self.text == other.text
             && self.targets == other.targets
@@ -949,7 +994,7 @@ impl Drawing {
     pub fn write(
         &mut self,
         engine: &mut dyn TextEngine,
-        space: u32,
+        (parent, table): (u32, &mut crate::spaces::Table),
         raster: f32,
         first: usize,
         glyphs: &mut Vec<Glyph>,
@@ -957,7 +1002,16 @@ impl Drawing {
     ) -> u32 {
         let mut shaped = 0;
         let mut parts = Vec::new();
-        for shape in &mut self.shapes {
+        let ids = table.canvas_clips(parent, &self.clips);
+        let mut changes = self.clip_changes.iter().peekable();
+        let mut space = parent;
+        for (i, shape) in self.shapes.iter_mut().enumerate() {
+            while let Some(&&(first, clip)) = changes.peek()
+                && first == i
+            {
+                space = clip.map_or(parent, |index| ids[index].0);
+                changes.next();
+            }
             match shape {
                 Shape::Instance(instance) => out.push(Instance {
                     space_kind: instance.space_kind | space,

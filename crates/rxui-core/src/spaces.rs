@@ -95,6 +95,9 @@ pub(crate) struct Table {
     ranges: Vec<Range<u32>>,
     /// The content spaces that cut at round corners. Most windows have none.
     pub round: FxHashMap<u32, RoundClip>,
+    /// Per-canvas clip spaces with rectangles in canvas coordinates.
+    pub canvas: FxHashMap<u32, Vec<(u32, Rect)>>,
+    pub clips_changed: bool,
     /// What the backends get of them.
     pub rounds: Option<Box<Rounds>>,
     /// Kept for its memory.
@@ -114,6 +117,8 @@ impl Default for Table {
             ranges: Vec::new(),
             round: FxHashMap::default(),
             rounds: None,
+            canvas: FxHashMap::default(),
+            clips_changed: false,
             update: Update::default(),
         }
     }
@@ -135,9 +140,55 @@ impl Table {
         self.changed.push(space);
         space
     }
+    pub fn canvas_clips(&mut self, parent: u32, rects: &[Rect]) -> &[(u32, Rect)] {
+        if rects.is_empty() && !self.canvas.contains_key(&parent) {
+            return &[];
+        }
+        let mut entries = self.canvas.remove(&parent).unwrap_or_default();
+        self.clips_changed |= entries.len() != rects.len();
+        while entries.len() > rects.len() {
+            self.free_space(entries.pop().unwrap().0);
+        }
+        if rects.is_empty() {
+            return &[];
+        }
+        for (i, &rect) in rects.iter().enumerate() {
+            if let Some(entry) = entries.get_mut(i) {
+                entry.1 = rect;
+            } else {
+                entries.push((self.new_space(NONE), rect));
+            }
+        }
+        self.canvas.insert(parent, entries);
+        self.sync_clips(parent);
+        &self.canvas[&parent]
+    }
+    fn sync_clips(&mut self, parent: u32) {
+        let Some(entries) = self.canvas.get(&parent) else {
+            return;
+        };
+        let base = self.spaces[parent as usize];
+        for &(id, rect) in entries {
+            let window = std::array::from_fn(|i| base.offset[i % 2] + rect[i] * base.scale);
+            let mut clip = overlap(base.clip, window);
+            if clip[0] >= clip[2] || clip[1] >= clip[3] {
+                clip = [0.; 4];
+            }
+            let next = Space { clip, ..base };
+            if self.spaces[id as usize] != next {
+                self.spaces[id as usize] = next;
+                self.changed.push(id);
+            }
+        }
+    }
     pub fn free_space(&mut self, space: u32) {
         if space == NONE {
             return;
+        }
+        if let Some(entries) = self.canvas.remove(&space) {
+            for (id, _) in entries {
+                self.free_space(id);
+            }
         }
         // Usually they are freed too.
         let mut inside = self.entries[space as usize].first;
@@ -531,6 +582,7 @@ impl Tree {
         let old = std::mem::replace(&mut table.spaces[space as usize], new);
         if old != new {
             table.changed.push(space);
+            table.sync_clips(space);
         }
         // Glyphs are drawn for one scale.
         let scales = old.scale != new.scale;
@@ -764,6 +816,13 @@ impl Tree {
         for root in [self.root, self.layer] {
             check(self, root, 0, &mut count);
         }
+        count += self
+            .scene
+            .table
+            .canvas
+            .values()
+            .map(Vec::len)
+            .sum::<usize>();
         assert_eq!(count, self.scene.table.in_use());
         let table = &self.scene.table;
         if let Some(rounds) = &table.rounds {

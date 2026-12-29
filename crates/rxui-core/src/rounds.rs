@@ -221,6 +221,11 @@ impl Tree {
                 first as u32 * Rounds::MOST + count as u32
             };
             lists[space as usize] = list;
+            if let Some(entries) = table.canvas.get(&space) {
+                for &(id, _) in entries {
+                    lists[id as usize] = list;
+                }
+            }
             // Only the outer one of two spaces of an element is inside of the one around it.
             let owner = table.owner(space);
             if owner != NONE

@@ -388,6 +388,9 @@ impl Tree {
             || self.scene.is_mostly_unused()
             || self.scene.lacks_glyphs;
         self.paint_until_stable(text);
+        if std::mem::take(&mut self.scene.table.clips_changed) {
+            self.update_rounds();
+        }
         self.scene.lacks_glyphs |= text.take_missing();
         self.scene.moved = false;
         if let Some(e) = self.scene.blinking.take()
@@ -966,7 +969,8 @@ impl Tree {
             let Spot { space, raster, .. } = self.start_of(self.spaces_of(e)[1]);
             let scene = &mut self.scene;
             let (glyphs, data) = (&mut scene.glyphs, &mut scene.data);
-            self.shaped += drawing.write(text, space, raster, first, glyphs, data);
+            self.shaped +=
+                drawing.write(text, (space, &mut scene.table), raster, first, glyphs, data);
             let images = drawing.images();
             let cuts: Vec<_> = images
                 .map(|(slot, i, image)| Cut::image(slot, i, image))

@@ -580,3 +580,49 @@ fn canvas_gradients_share_the_box_renderer_and_hit_the_interior() {
     t.click_at([1., 1.]);
     assert!(!t.read(|s| s.0.get()));
 }
+
+#[test]
+fn nested_canvas_clips_follow_targets_and_restore_the_parent() {
+    struct Panel(Value<Option<u32>>, Value<f32>);
+    impl View for Panel {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|s, c| {
+                let paint =
+                    |c: &mut Canvas| c.target(3, |c| c.fill_rect([0., 0., 80., 80.], 0., RED));
+                let width = s.1.get();
+                if width == 0. {
+                    paint(c);
+                    return;
+                }
+                c.transformed(Transform::offset([10., 0.]), |c| {
+                    c.clipped([0., 10., width, 50.], |c| {
+                        c.clipped([10., 0., 60., 40.], paint);
+                        c.clipped([0., 70., 10., 10.], |_| panic!());
+                        c.fill_rect([0., 50., 80., 30.], 0., RED);
+                    })
+                });
+                c.fill_rect([0., 70., 80., 10.], 0., RED);
+            })
+            .fill()
+            .on_pointer_down(|s, e, _| {
+                s.0.set(e.target);
+                s.1.set((s.1.get() - 20.).max(0.));
+            });
+        }
+    }
+    let mut t = crate::TestUi::new(Panel(Value::default(), Value::new(40.)), [80., 80.]);
+    let red = [255, 0, 0, 255];
+    let p = t.picture(1.);
+    for at in [[25, 15], [45, 15], [15, 55], [70, 75]] {
+        assert_eq!(p.pixel(at), red);
+    }
+    for at in [[15, 15], [25, 5], [55, 15], [25, 45], [55, 55]] {
+        assert_ne!(p.pixel(at), red);
+    }
+    t.click_at([15., 15.]);
+    assert_eq!(t.read(|s| s.0.get()), None);
+    assert_ne!(t.picture(1.).pixel([45, 15]), red);
+    t.click_at([25., 15.]);
+    assert_eq!(t.read(|s| s.0.get()), Some(3));
+    assert_eq!(t.picture(1.).pixel([5, 5]), red);
+}
