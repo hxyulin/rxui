@@ -114,8 +114,11 @@ jobs:
         run: |
           dotnet tool install wix --version 5.0.2 --tool-path "$env:RUNNER_TEMP/wix"
           "$env:RUNNER_TEMP/wix" >> $env:GITHUB_PATH
+      - name: Verify the application and assets inside the MSI
+        timeout-minutes: 5
+        run: cargo test -p rxui-cli --locked --test project -- --ignored --exact native_installer_contains_the_staged_app
       - name: Test and bundle a standalone desktop application
-        run: cargo test -p rxui-cli --locked --test project -- --ignored
+        run: cargo test -p rxui-cli --locked --test project -- --ignored --skip native_installer_contains_the_staged_app
 
   web:
     timeout-minutes: 30

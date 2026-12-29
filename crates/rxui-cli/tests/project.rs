@@ -469,40 +469,30 @@ msi_upgrade_code = "AEDF2553-FA5C-4BA1-B53A-85FEA05FE765"
             "Hello"
         );
     } else if cfg!(windows) {
-        // An administrative image extracts the payload without installing the app.
+        // Read the embedded cabinet without starting Windows Installer on a
+        // non-interactive runner. WiX exports files by ID, not by install path.
         let root = tmp.path().join("extracted image");
-        let mut target = std::ffi::OsString::from("TARGETDIR=");
-        target.push(&root);
-        let status = Command::new("msiexec.exe")
-            .arg("/a")
+        let xml = tmp.path().join("package.wxs");
+        let output = Command::new("wix")
+            .args(["msi", "decompile"])
             .arg(&path)
-            .args(["/qn", "/norestart"])
-            .arg(target)
-            .status()
+            .arg("-x")
+            .arg(&root)
+            .arg("-o")
+            .arg(&xml)
+            .output()
             .unwrap();
-        assert!(status.success(), "MSI extraction failed: {status}");
-
-        // Windows Installer can omit standard folders from the source image.
-        fn find_app(dir: &Path) -> Option<PathBuf> {
-            if dir.join("test-counter.exe").is_file() {
-                return Some(dir.to_owned());
-            }
-            fs::read_dir(dir)
-                .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .filter(|path| path.is_dir())
-                .find_map(|path| find_app(&path))
+        assert!(output.status.success(), "{output:?}");
+        let manifest = fs::read_to_string(xml).unwrap();
+        for name in ["test-counter.exe", "assets", "message.txt"] {
+            assert!(manifest.contains(name), "MSI is missing {name}");
         }
-        let app = find_app(&root).expect("missing executable in MSI");
-        assert_eq!(
-            fs::read_to_string(app.join("assets/message.txt")).unwrap(),
-            "Hello"
-        );
-        assert!(
-            Command::new(app.join("test-counter.exe"))
-                .status()
-                .unwrap()
-                .success()
-        );
+        let files: Vec<_> = fs::read_dir(root.join("File"))
+            .unwrap()
+            .map(|entry| fs::read(entry.unwrap().path()).unwrap())
+            .collect();
+        let release = path.parent().unwrap().parent().unwrap();
+        assert!(files.contains(&fs::read(release.join("test-counter.exe")).unwrap()));
+        assert!(files.contains(&fs::read(dir.join("data/message.txt")).unwrap()));
     }
 }
