@@ -380,8 +380,21 @@ impl Painter {
             Kind::Gradient => {
                 if let Some(shape) = Shape::new(instance, place) {
                     let inks = [fill, ink(instance.border_color)];
-                    let axis = usize::from(instance.border <= 0.);
-                    self.gradient(light, &shape, inks, axis, area, canvas);
+                    if instance.border < 0. {
+                        let Area([l, t, r, b]) = area;
+                        for y in t..b {
+                            let dy = 2. * shape.part(1, y) - 1.;
+                            for (x, pixel) in (l..r).zip(canvas.row(y, l, r)) {
+                                let dx = 2. * shape.part(0, x) - 1.;
+                                let fill = between(inks, (dx * dx + dy * dy).sqrt().min(1.));
+                                let [cover, _] = shape.shares(x, y, [1., 0.]);
+                                *pixel = light.mix(*pixel, &fill.light, part(cover, fill.alpha));
+                            }
+                        }
+                    } else {
+                        let axis = usize::from(instance.border == 0.);
+                        self.gradient(light, &shape, inks, axis, area, canvas);
+                    }
                 }
             }
         }

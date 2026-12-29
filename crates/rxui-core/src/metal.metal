@@ -429,7 +429,8 @@ float4 instance_color(Fragment in, const device float *numbers, texture2d<float>
     if (in.kind == GRADIENT) {
         float2 part = saturate(in.local / in.half_size * 0.5 + 0.5);
         return mix(premultiplied(in.color, 1.0), premultiplied(in.border_color, 1.0),
-                   in.border > 0.0 ? part.x : part.y) * outer;
+                   in.border < 0.0 ? saturate(length(in.local / in.half_size)) :
+                   (in.border > 0.0 ? part.x : part.y)) * outer;
     }
     float4 fill = premultiplied(in.color, outer);
     if (in.kind == SHADOW || in.border <= 0.0) return fill;

@@ -344,3 +344,27 @@ fn moving_layer_clips_inherit_round_corners() {
         assert_eq!(at(80, 40) == [255; 4], w == 0. || w > 80.);
     }
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn radial_gradients_match() {
+    struct Radial;
+    impl View for Radial {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                c.fill_gradient(
+                    [12., 16., 300., 200.],
+                    24.,
+                    rxui::Gradient::radial(WHITE, Color::rgba(10, 30, 80, 130)),
+                )
+            })
+            .fill();
+        }
+    }
+    for scale in [1., 1.25, 2.] {
+        let mut shown = Shown::new(&Entity::new(Radial), scale);
+        shown.draw();
+        let p = shown.compare("radial");
+        assert!(pixel(&p, shown.size[0], [162., 116.].map(|v| (v * scale) as u32))[0] > 250);
+    }
+}

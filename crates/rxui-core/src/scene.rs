@@ -98,7 +98,7 @@ pub enum Kind {
     /// A sample of [`GAP`] or more is missing.
     Series = 8,
     /// A rounded box with a gradient from `color` to `border_color`. It goes down, or to the right
-    /// if `border` is more than 0. The colors mix in linear light, premultiplied with their alpha.
+    /// if `border` is positive. A negative value gives a radial gradient. Colors mix in premultiplied linear light.
     Gradient = 9,
     /// The image of a [`Draw::Image`] in a rounded box. `shape` has the radii. `color` and
     /// `border_color` have the bits of two floats: the share of the width and of the height of the

@@ -393,7 +393,8 @@ fn instance_color(in: Fragment) -> vec4f {
     if in.kind == GRADIENT {
         let part = saturate(in.local / in.half_size * 0.5 + 0.5);
         return mix(premultiplied(in.color, 1.0), premultiplied(in.border_color, 1.0),
-            select(part.y, part.x, in.border > 0.0)) * outer;
+            select(select(part.y, part.x, in.border > 0.0),
+                saturate(length(in.local / in.half_size)), in.border < 0.0)) * outer;
     }
     let fill = premultiplied(in.color, outer);
     if in.kind == SHADOW || in.border <= 0.0 { return fill; }

@@ -1273,7 +1273,7 @@ fn push_box(
     let has_border = border > 0. && border_color != Color::NONE;
     let has_sides = look.changes & Look::SIDES != 0 && !has_border;
     let has_shadow = look.shadow_color != Color::NONE && look.changes & Look::TEXT_SHADOW == 0;
-    if !(has_shadow || has_sides || has_border || background != Color::NONE) {
+    if !(has_shadow || has_sides || has_border || background != Color::NONE || gradient != 0) {
         return false;
     }
     let [x, y] = spot.at.map(snap);
@@ -1309,7 +1309,7 @@ fn push_box(
         data.push(Instance {
             color: background,
             border_color: look.background_end,
-            border: if gradient == Look::RIGHT { 1. } else { 0. },
+            border: crate::Gradient::code(gradient),
             space_kind: Instance::pack(spot.space, Shape::Gradient),
             ..shape
         });

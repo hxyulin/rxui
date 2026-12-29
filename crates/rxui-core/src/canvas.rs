@@ -539,7 +539,7 @@ impl<'a> Canvas<'a> {
             .shapes
             .extend(triangles(self.transform, vertices, indices).map(Shape::Instance));
     }
-    /// Fills a rounded rectangle with a horizontal or vertical gradient in linear light.
+    /// Fills a rounded rectangle with a linear or radial gradient in linear light.
     /// As with an image, a rotation moves the center but the sides stay axis aligned.
     pub fn fill_gradient(&mut self, rect: [f32; 4], radius: f32, gradient: crate::Gradient) {
         let [color, border_color] = gradient.colors;
@@ -555,11 +555,7 @@ impl<'a> Canvas<'a> {
                     shape: [radius * self.transform.size(); 4],
                     color,
                     border_color,
-                    border: if gradient.direction == crate::style::Look::RIGHT {
-                        1.
-                    } else {
-                        0.
-                    },
+                    border: crate::Gradient::code(gradient.direction),
                     ..Instance::default()
                 },
             );

@@ -175,6 +175,22 @@ pub struct Gradient {
     pub(crate) direction: u32,
 }
 impl Gradient {
+    /// From the center to the ellipse touching all four sides. Beyond it the
+    /// end color stays constant. A square gives a circular gradient.
+    pub const fn radial(center: Color, edge: Color) -> Self {
+        Self {
+            colors: [center, edge],
+            direction: Look::RADIAL,
+        }
+    }
+    pub(crate) fn code(direction: u32) -> f32 {
+        match direction {
+            Look::RIGHT => 1.,
+            Look::RADIAL => -1.,
+            _ => 0.,
+        }
+    }
+
     /// From the top to the bottom.
     pub const fn down(top: Color, bottom: Color) -> Self {
         Self {
@@ -344,6 +360,8 @@ impl Look {
     pub const DOWN: u32 = 2;
     /// Another flag there: at the right.
     pub const RIGHT: u32 = 4;
+    /// Both direction bits encode a radial fill.
+    pub const RADIAL: u32 = Self::RIGHT | Self::DOWN;
     /// Another flag there: the shadow is that of the text.
     pub const TEXT_SHADOW: u32 = 8;
     /// Another flag there: the borders differ.

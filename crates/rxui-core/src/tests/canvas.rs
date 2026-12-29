@@ -743,3 +743,29 @@ fn retained_layers_redraw_independently_and_share_targets() {
         assert_eq!(t.read(|s| s.1.get()), want);
     }
 }
+
+#[test]
+fn radial_gradient_matches_a_background_and_follows_the_ellipse() {
+    struct Panel;
+    impl View for Panel {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let gradient = crate::Gradient::radial(RED, Color::rgb(0, 0, 255));
+            ui.column().fill().show(|ui| {
+                ui.block().width(101.).height(51.).background(gradient);
+                ui.canvas(move |_, c| c.fill_gradient([0., 0., 101., 51.], 0., gradient))
+                    .width(101.)
+                    .height(51.);
+            });
+        }
+    }
+    let mut t = crate::TestUi::new(Panel, [101., 102.]);
+    let p = t.picture(1.);
+    assert_eq!(p.pixel([50, 25]), [255, 0, 0, 255]);
+    assert_eq!(p.pixel([0, 0]), [0, 0, 255, 255]);
+    for y in 0..51 {
+        for x in 0..101 {
+            assert_eq!(p.pixel([x, y]), p.pixel([x, y + 51]));
+        }
+    }
+    assert!(p.pixel([75, 25])[0].abs_diff(p.pixel([50, 38])[0]) < 4);
+}
