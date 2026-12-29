@@ -64,6 +64,10 @@ margin, `disabled`, a tooltip and other properties.
 | Table, tree | See [Lists](lists.md#tables) |
 | Dock | See [Docking](docking.md) |
 
+A floating-point `number_field` keeps fractions by default. The arrow keys still move by one.
+Use `.decimals(2)` to display and round to two decimal places. With an explicit `.step(0.25)`,
+the field infers the precision from the step and the range limits unless you set it yourself.
+
 ## Deciding about a change
 
 With `on_propose`, a control does not write. It gives the wish to a listener, and the application sets the value or

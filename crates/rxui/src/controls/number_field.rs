@@ -45,11 +45,9 @@ pub struct NumberField<T: 'static> {
 /// }
 /// ```
 pub fn number_field<T: Number>(number: impl Into<Binding<T>>) -> NumberField<T> {
-    let mut rule = Rule::new(f64::MIN, f64::MAX);
-    rule.step = Some(1.);
     NumberField {
         number: number.into(),
-        rule,
+        rule: Rule::new(f64::MIN, f64::MAX),
         label: None,
         commit: None,
     }
@@ -65,8 +63,9 @@ impl<T: Number> NumberField<T> {
         self.rule.set_step(step);
         self
     }
-    /// How many digits the number has after the point. Without it, as many as the step and the least
-    /// number have.
+    /// Sets a fixed number of decimal places, up to nine. An explicit step defaults to
+    /// the precision of the step and the range limits. Without either setting, floating-point
+    /// values keep their fractions. Integers always use zero decimal places.
     pub fn decimals(mut self, count: usize) -> Self {
         self.rule.decimals = Some(count);
         self
@@ -195,8 +194,12 @@ impl<V: 'static, T: Number> Control<V> for NumberField<T> {
                             Some(draft) => out.push(draft),
                             None => {
                                 let rule = &this.set.rule;
-                                let now = this.set.number.get().to_f64() + 0.;
-                                out.number(now, rule.decimals::<T>())
+                                let now = this.set.number.get();
+                                match rule.decimals::<T>() {
+                                    Some(digits) => out.number(now.to_f64() + 0., digits),
+                                    None if now.to_f64() == 0. => out.push("0"),
+                                    None => write!(out, "{now}"),
+                                }
                             }
                         })
                         .on_propose(|this, text, _| this.state.draft.set(Some(text)))

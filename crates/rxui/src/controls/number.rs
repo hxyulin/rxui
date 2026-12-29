@@ -55,7 +55,7 @@ impl Rule {
     }
     pub fn set_range<T: Number>(&mut self, least: T, most: T) {
         (self.least, self.most) = (least.to_f64(), most.to_f64());
-        self.found = self.found.max(decimals(least));
+        self.found = self.found.max(decimals(least)).max(decimals(most));
     }
     /// A step that is not positive counts as none.
     pub fn set_step<T: Number>(&mut self, step: T) {
@@ -63,11 +63,13 @@ impl Rule {
         self.found = self.found.max(decimals(step));
     }
     /// How many decimals the numbers have. A step of 0.25 needs two.
-    pub fn decimals<T: Number>(&self) -> usize {
-        match T::HAS_DECIMALS {
-            true => self.decimals.unwrap_or(self.found).min(9),
-            false => 0,
+    pub fn decimals<T: Number>(&self) -> Option<usize> {
+        if !T::HAS_DECIMALS {
+            return Some(0);
         }
+        self.decimals
+            .or(self.step.map(|_| self.found))
+            .map(|n| n.min(9))
     }
     pub fn limit(&self, number: f64) -> f64 {
         // `clamp` panics if the limits are in the wrong order.
@@ -75,7 +77,10 @@ impl Rule {
     }
     /// The closest number with the right count of decimals.
     pub fn round<T: Number>(&self, number: f64) -> f64 {
-        let power = 10_f64.powi(self.decimals::<T>() as i32);
+        let Some(digits) = self.decimals::<T>() else {
+            return self.limit(number) + 0.;
+        };
+        let power = 10_f64.powi(digits as i32);
         let rounded = (number * power).round() / power;
         // Adding zero removes the sign of a negative one.
         self.limit(if rounded.is_finite() { rounded } else { number }) + 0.

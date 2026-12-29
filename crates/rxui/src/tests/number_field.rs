@@ -35,6 +35,37 @@ fn write(t: &mut TestUi<Page>, new: &str) {
 }
 
 #[test]
+fn a_float_keeps_fractions_without_a_step_or_precision() {
+    let value = Value::new(0.25);
+    let mut t = logged(&value, &Log::default(), |f| f.range(0., 1.));
+    assert_eq!(text(&t), "0.25");
+    write(&mut t, "0.4");
+    t.key(Key::Enter);
+    assert_eq!(value.get(), 0.4);
+    assert_eq!(text(&t), "0.4");
+    write(&mut t, "1.2");
+    t.key(Key::Tab);
+    assert_eq!(value.get(), 1.);
+}
+
+#[test]
+fn the_upper_limit_also_contributes_to_step_precision() {
+    let value = Value::new(0.75);
+    let t = logged(&value, &Log::default(), |f| f.range(0., 0.75).step(0.1));
+    assert_eq!(text(&t), "0.75");
+}
+
+#[test]
+fn an_explicit_precision_still_rounds_the_draft() {
+    let value = Value::new(0.);
+    let mut t = logged(&value, &Log::default(), |f| f.decimals(2));
+    write(&mut t, "0.123");
+    t.key(Key::Enter);
+    assert_eq!(value.get(), 0.12);
+    assert_eq!(text(&t), "0.12");
+}
+
+#[test]
 fn what_the_user_writes_is_a_draft() {
     let (value, log) = (Value::new(12.), Log::default());
     let mut t = logged(&value, &log, |f| f.range(6., 72.).step(0.5));

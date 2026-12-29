@@ -14,6 +14,8 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Changed
 
+- Floating-point `number_field` values keep fractions unless you set a step or precision.
+  Set `.decimals(0)` to round to whole numbers.
 - `PointerEvent::is_cancelled` distinguishes interrupted drags from normal releases.
   Embedded hosts can forward a lost press with `Embedded::pointer_cancelled`.
 - `select` labels accept `Cow<str>`, `Box<str>` and `char` again. Generic element helpers
