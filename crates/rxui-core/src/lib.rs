@@ -94,6 +94,14 @@ mod send;
 mod series;
 mod settings;
 mod siblings;
+#[cfg(all(
+    unix,
+    any(
+        feature = "devtools",
+        all(feature = "native", any(target_os = "macos", target_os = "linux"))
+    )
+))]
+mod socket_dir;
 mod source;
 mod spaces;
 mod standard_text;

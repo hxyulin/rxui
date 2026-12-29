@@ -1,6 +1,7 @@
 use super::*;
+use crate::socket_dir::{make_private, user};
 use serde_json::json;
-use std::time::Instant;
+use std::{os::unix::fs::MetadataExt, time::Instant};
 
 /// A private directory that is removed again.
 struct Directory(PathBuf);

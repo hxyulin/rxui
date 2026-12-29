@@ -14,6 +14,7 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Changed
 
+- `App::run_single` handles long state directory paths on macOS and Linux.
 - Floating-point `number_field` values keep fractions unless you set a step or precision.
   Set `.decimals(0)` to round to whole numbers.
 - `PointerEvent::is_cancelled` distinguishes interrupted drags from normal releases.

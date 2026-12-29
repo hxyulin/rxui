@@ -1,12 +1,13 @@
 //! The socket. Only the user who runs the application can reach it: it is in a directory
 //! that nobody else can enter.
 use super::protocol::{Failure, MAX_REQUEST, Reply};
+pub(super) use crate::socket_dir::private_directory;
 use serde_json::Value;
 use std::{
-    fs::{self, DirBuilder, Permissions},
+    fs::{self, Permissions},
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::{
-        fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+        fs::PermissionsExt,
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
@@ -83,42 +84,6 @@ fn remove_dead(directory: &Path, age: Duration) {
             let _ = fs::remove_file(&path);
         }
     }
-}
-
-/// `/tmp/rxui-<user id>`, made if it is missing. The path does not depend on the
-/// environment, so the command finds it from any shell, and it is short enough for a
-/// socket address.
-pub(super) fn private_directory() -> io::Result<PathBuf> {
-    let user = user()?;
-    let parent = fs::metadata("/tmp")?;
-    if parent.mode() & 0o002 != 0 && parent.mode() & 0o1000 == 0 {
-        return Err(io::Error::other("other users can replace files in /tmp"));
-    }
-    let directory = PathBuf::from(format!("/tmp/rxui-{user}"));
-    make_private(&directory, user)?;
-    Ok(directory)
-}
-/// The effective user of this process, who owns what it opens.
-fn user() -> io::Result<u32> {
-    let (socket, _) = UnixStream::pair()?;
-    Ok(fs::File::from(std::os::fd::OwnedFd::from(socket))
-        .metadata()?
-        .uid())
-}
-fn make_private(directory: &Path, user: u32) -> io::Result<()> {
-    match DirBuilder::new().mode(0o700).create(directory) {
-        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
-        _ => {}
-    }
-    // Somebody else may have made it. A link is not followed.
-    let data = fs::symlink_metadata(directory)?;
-    if !data.is_dir() || data.uid() != user || data.mode() & 0o077 != 0 {
-        return Err(io::Error::other(format!(
-            "{} must be a directory that only you can enter (mode 700)",
-            directory.display()
-        )));
-    }
-    Ok(())
 }
 
 fn accept(listener: &UnixListener, closed: &AtomicBool, handler: &Arc<Handler>) {

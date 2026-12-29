@@ -226,8 +226,11 @@ App::new("org.example.notes").run_single(|launch, cx| {
 ```
 
 The primary process holds a lock in its state directory and listens on a local socket.
-A secondary process returns when its arguments are queued. A missing state directory,
-an unsupported or overly long socket path, a full queue or a message over 1 MiB can give
+A secondary process returns when its arguments are queued. On macOS and Linux, if the state
+directory path is too long for a socket address, RXUI places the socket in a private
+`/tmp/rxui-<user id>` directory. The lock stays in the state directory.
+
+An unavailable state directory or socket, a full queue or a message over 1 MiB can give
 `AppError::Instance`. On macOS, also handle Finder documents with `on_open_files`.
 
 ## Menus

@@ -217,6 +217,10 @@ when bundling an application.
 
 For one process per application ID, [`App::run_single`](application.md#one-running-instance)
 forwards each additional invocation to the first process. Finder events arrive separately.
+When a Unix socket address cannot hold the state path, the process uses the device and inode
+of the instance directory to name the socket in RXUI's private directory under `/tmp`.
+Both processes can derive that name before connecting. The primary removes the socket
+while it still holds the lock, including when startup fails.
 
 ## Shortcuts
 

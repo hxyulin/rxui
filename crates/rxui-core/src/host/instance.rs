@@ -5,7 +5,7 @@ use crate::Cx;
 #[cfg(unix)]
 use std::os::unix::{
     ffi::{OsStrExt, OsStringExt},
-    fs::{DirBuilderExt, PermissionsExt},
+    fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     net::{UnixListener, UnixStream},
 };
 #[cfg(windows)]
@@ -184,6 +184,18 @@ impl Primary {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let path = dir.join("open");
+        // Unix socket addresses have a short byte limit. Both processes can identify
+        // the same state directory without fitting its full path in the address.
+        #[cfg(unix)]
+        let path = if std::os::unix::net::SocketAddr::from_pathname(&path).is_err() {
+            crate::socket_dir::private_directory()?.join(format!(
+                "open-{:x}-{:x}",
+                info.dev(),
+                info.ino()
+            ))
+        } else {
+            path
+        };
         let lock = File::options()
             .read(true)
             .write(true)
@@ -236,15 +248,20 @@ impl Primary {
                         let _ = stream.write_all(&[u8::from(send(event))]);
                     }
                 }
-                drop(self.listener);
-                let _ = fs::remove_file(self.path);
-                drop(self._lock);
+                drop(self);
             })?;
         Ok(Server {
             path,
             stop,
             thread: Some(thread),
         })
+    }
+}
+impl Drop for Primary {
+    fn drop(&mut self) {
+        // Also clean up if creating the host or starting the listener thread failed.
+        // The lock is still held until the fields are dropped.
+        let _ = fs::remove_file(&self.path);
     }
 }
 struct Server {
@@ -281,6 +298,38 @@ fn single_instance_forwards_arguments_and_releases_the_lock() {
     let restarted = Primary::claim(&base, &event).unwrap().unwrap();
     drop(restarted);
     fs::remove_dir_all(base).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn single_instance_forwards_from_long_paths_and_keeps_apps_separate() {
+    let root = std::env::temp_dir().join(format!("rxui-long-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let base = root.join("界".repeat(40));
+    let event = Launch {
+        first: false,
+        directory: base.clone(),
+        arguments: vec!["notes.txt".into()],
+    };
+    let first = Primary::claim(&base, &event).unwrap().unwrap();
+    let path = first.path.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let server = first.listen(move |item| tx.send(item).is_ok()).unwrap();
+    let other = Primary::claim(&base.join("second"), &event)
+        .unwrap()
+        .unwrap();
+    assert_ne!(path, other.path);
+    assert!(Primary::claim(&base, &event).unwrap().is_none());
+    assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), event);
+    drop(server);
+    assert!(!path.exists());
+    let restarted = Primary::claim(&base, &event).unwrap().unwrap();
+    drop(restarted);
+    assert!(!path.exists());
+    let other_path = other.path.clone();
+    drop(other);
+    assert!(!other_path.exists());
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
