@@ -176,9 +176,13 @@ pub(super) fn simplify(points: &[Point], scale: f32) -> Option<Vec<Point>> {
         return None;
     }
     let tolerance = (0.15 / scale).powi(2);
-    let mut stack = vec![(0, points.len() - 1, 0)];
-    let mut result = vec![points[0]];
-    while let Some((start, end, depth)) = stack.pop() {
+    // Depth-first traversal defers only the right half at each split.
+    let mut stack = [(0, 0, 0); 18];
+    let mut pending = 0;
+    let mut result = Vec::with_capacity(Canvas::MAX_POINTS);
+    result.push(points[0]);
+    let (mut start, mut end, mut depth) = (0, points.len() - 1, 0);
+    loop {
         let [x, y] = points[start];
         let [dx, dy] = [points[end][0] - x, points[end][1] - y];
         let length = dx * dx + dy * dy;
@@ -186,24 +190,58 @@ pub(super) fn simplify(points: &[Point], scale: f32) -> Option<Vec<Point>> {
             return None;
         }
         let inv = 1. / length.max(1e-20);
-        let mut far = tolerance;
-        let mut split = None;
-        for (i, &[u, v]) in points[start + 1..end].iter().enumerate() {
+        let distance = |[u, v]: Point| {
             let (px, py) = (u - x, v - y);
             let t = ((px * dx + py * dy) * inv).clamp(0., 1.);
-            let d = (px - t * dx).powi(2) + (py - t * dy).powi(2);
-            if d > far {
-                far = d;
-                split = Some(start + 1 + i);
+            (px - t * dx).powi(2) + (py - t * dy).powi(2)
+        };
+        let mut far = tolerance;
+        let mut split = start;
+        let mut first = start + 1;
+        // Independent maxima allow SIMD on long spans. At a tie keep the
+        // first point, as in the scalar loop below.
+        if end - first >= 16 && end <= u32::MAX as usize {
+            let mut best = [tolerance; 4];
+            let mut indices = [0u32; 4];
+            for chunk in points[first..end].as_chunks::<4>().0 {
+                for lane in 0..4 {
+                    let d = distance(chunk[lane]);
+                    if d > best[lane] {
+                        best[lane] = d;
+                        indices[lane] = (first + lane) as u32;
+                    }
+                }
+                first += 4;
+            }
+            for (d, i) in best.into_iter().zip(indices) {
+                if d > far || (d == far && d > tolerance && (i as usize) < split) {
+                    far = d;
+                    split = i as usize;
+                }
             }
         }
-        if let Some(mid) = split {
-            if depth >= 18 || result.len() + stack.len() + 2 > Canvas::MAX_POINTS {
+        for (i, &point) in points[first..end].iter().enumerate() {
+            let d = distance(point);
+            if d > far {
+                far = d;
+                split = first + i;
+            }
+        }
+        if split != start {
+            if depth >= stack.len() || result.len() + pending + 2 > Canvas::MAX_POINTS {
                 return None;
             }
-            stack.extend([(mid, end, depth + 1), (start, mid, depth + 1)]);
+            depth += 1;
+            stack[pending] = (split, end, depth);
+            pending += 1;
+            end = split;
         } else {
             result.push(points[end]);
+            if pending == 0 {
+                break;
+            }
+            pending -= 1;
+            (start, end, depth) = stack[pending];
         }
     }
     Some(result)
@@ -500,6 +538,28 @@ mod tests {
         assert!(simplify(&points, 1.).is_none());
         points[250][1] = f32::NAN;
         assert!(simplify(&points, 1.).is_none());
+    }
+
+    #[test]
+    fn equal_deviations_keep_the_earliest_point_across_lanes_and_tail() {
+        // A shallow plateau spans a four-point boundary. Either end could
+        // represent it, but the result must agree with forward traversal.
+        for n in 300..304 {
+            let points: Vec<_> = (0..=n)
+                .map(|i| {
+                    let y = if i <= 104 {
+                        i as f32 / 104.
+                    } else {
+                        (n - i) as f32 / (n - 105) as f32
+                    };
+                    [i as f32, y]
+                })
+                .collect();
+            assert_eq!(
+                simplify(&points, 1.).unwrap(),
+                [points[0], points[104], points[n]]
+            );
+        }
     }
 
     #[test]
