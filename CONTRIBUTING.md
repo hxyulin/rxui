@@ -39,7 +39,8 @@ in PowerShell. These checks take real mouse capture and exercise Direct3D 12.
 
 On Linux or macOS with `jq`, run `crates/rxui-cli/tests/packaged.sh` from a clean checkout
 to check a release. It installs the CLI into a temporary directory, creates a counter from the
-four RXUI packages and the independent `draglet` package, tests it and builds a local bundle.
+four RXUI packages, tests it and extracts the distribution archive. The rehearsal resolves
+`draglet` from crates.io so it checks the dependency that downstream apps will use.
 Use `--allow-dirty` to try local edits. This check does not publish anything.
 
 To rehearse a candidate without changing a development checkout, export the committed tree to
