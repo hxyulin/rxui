@@ -1283,6 +1283,11 @@ impl Window {
             return;
         }
         scope.birth = birth;
+        if scope.mount.is_none()
+            && let Some(id) = rec.view_id
+        {
+            scope.mount = crate::close::Mount::new(id, rec.home);
+        }
         let old_states = std::mem::replace(&mut scope.states, rec.take_states());
         let other = !is_same_variant(&scope.variant, &rec.variant);
         scope.variant = rec.variant.take();

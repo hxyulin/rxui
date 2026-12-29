@@ -455,6 +455,48 @@ fn a_view_in_two_windows_is_asked_once_and_only_by_the_last_one() {
     assert_eq!(take(&log), "page quit?");
 }
 #[test]
+fn a_close_handler_installed_after_mount_knows_about_both_windows() {
+    struct Shared;
+    impl View for Shared {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.button("Protect").on_click(|_, cx| {
+                cx.on_close_request(|_, _, cx| cx.prevent_default());
+            });
+        }
+    }
+
+    let shared = Entity::new(Shared);
+    let mut t = TestUi::of(&shared, [300., 200.]);
+    let first = t.windows()[0];
+    let second = t.open(&shared, [300., 200.]);
+    t.switch_to(second);
+    t.click("Protect");
+    assert!(t.request_close());
+    t.switch_to(first);
+    assert!(!t.request_close());
+}
+#[test]
+fn a_control_only_protects_its_own_window() {
+    struct Form;
+    impl View for Form {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.control((), |_, ui| {
+                ui.button("Protect").on_click(|_, cx| {
+                    cx.on_close_request(|_, _, cx| cx.prevent_default());
+                });
+            });
+        }
+    }
+    let mut t = TestUi::new(Form, [300., 200.]);
+    let first = t.windows()[0];
+    t.click("Protect");
+    let other = t.open(&Entity::new(Form), [300., 200.]);
+    t.switch_to(other);
+    assert!(t.request_close());
+    t.switch_to(first);
+    assert!(!t.request_close());
+}
+#[test]
 fn a_view_without_a_window_is_asked_until_it_ends() {
     let (mut t, log) = page();
     let draft = Page::asked("draft", &log);

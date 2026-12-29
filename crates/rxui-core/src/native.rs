@@ -107,6 +107,8 @@ pub(crate) struct Shared {
 pub(crate) struct Place {
     /// The number of its queue.
     id: u16,
+    /// Number of mounts of each view, including views without a close handler.
+    views: RefCell<rustc_hash::FxHashMap<u32, usize>>,
     /// The window that shows it.
     window: RefCell<Weak<Shared>>,
     hides_cursor: Cell<bool>,
@@ -152,6 +154,7 @@ pub(crate) fn enter(window: u16) -> (Rc<Shared>, Rc<Place>) {
 pub(crate) fn new_place(id: u16) -> Rc<Place> {
     let place = Rc::new(Place {
         id,
+        views: RefCell::default(),
         window: RefCell::default(),
         hides_cursor: Cell::new(false),
         known: Cell::new(None),
@@ -215,11 +218,34 @@ impl WindowHandle {
     }
     /// The window whose listener runs now.
     pub(crate) fn current() -> Option<Self> {
-        let place = current_place();
+        Self::at(current_place())
+    }
+    pub(crate) fn at(place: u16) -> Option<Self> {
         PLACES.with_borrow(|all| {
             let mut all = all.iter().filter_map(Weak::upgrade);
             all.find(|p| p.id == place).map(Self)
         })
+    }
+    pub(crate) fn showing(id: u32) -> Vec<Self> {
+        PLACES.with_borrow(|all| {
+            all.iter()
+                .filter_map(Weak::upgrade)
+                .filter(|p| p.views.borrow().contains_key(&id))
+                .map(Self)
+                .collect()
+        })
+    }
+    pub(crate) fn mount(&self, id: u32) {
+        *self.0.views.borrow_mut().entry(id).or_default() += 1;
+    }
+    pub(crate) fn unmount(&self, id: u32) {
+        let mut views = self.0.views.borrow_mut();
+        if let Some(count) = views.get_mut(&id) {
+            *count -= 1;
+            if *count == 0 {
+                views.remove(&id);
+            }
+        }
     }
     /// Runs `f` as a listener of this place.
     pub(crate) fn inside<R>(&self, f: impl FnOnce() -> R) -> R {
@@ -236,6 +262,7 @@ impl WindowHandle {
     pub(crate) fn pinned(&self) -> Self {
         Self(Rc::new(Place {
             id: self.0.id,
+            views: RefCell::default(),
             window: self.0.window.clone(),
             hides_cursor: Cell::new(false),
             known: Cell::new(None),

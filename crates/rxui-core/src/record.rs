@@ -473,6 +473,7 @@ pub(crate) struct Around {
 }
 /// Collects elements in the order of the calls, parents before their children.
 pub struct Recorder {
+    pub(crate) view_id: Option<u32>,
     pub(crate) nodes: Vec<Node>,
     parent: u32,
     kept: RefCell<Kept>,
@@ -502,6 +503,7 @@ impl Recorder {
         #[cfg(feature = "hot-reload")]
         let lines = states.pop_if(|s| s.id == lines_id());
         Self {
+            view_id: None,
             nodes: Vec::new(),
             parent: NO_PARENT,
             kept: RefCell::new(Kept {

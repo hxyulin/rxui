@@ -10,7 +10,7 @@ use crate::{
     native::WindowHandle,
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     rc::{Rc, Weak},
 };
 
@@ -47,31 +47,16 @@ struct Asked {
     /// The entity.
     id: u32,
     ask: RefCell<Rc<Ask>>,
-    /// The places that show it now.
-    shown: RefCell<Vec<WindowHandle>>,
+    /// Inline controls have no view scope. Their state belongs to one place.
+    control: Option<WindowHandle>,
     /// The window that showed it last.
     last: RefCell<Option<WindowHandle>>,
 }
 impl Asked {
-    fn is_in(&self, window: &WindowHandle) -> bool {
-        self.shown.borrow().iter().any(|p| p.is_same_window(window))
-    }
-    fn is_in_other(&self, window: &WindowHandle) -> bool {
-        let shown = self.shown.borrow();
-        let mut open = shown.iter().filter(|place| place.is_open());
-        open.any(|place| !place.is_same_window(window))
-    }
-    fn is_shown(&self) -> bool {
-        self.shown.borrow().iter().any(WindowHandle::is_open)
-    }
-    fn enter(&self, place: WindowHandle) {
-        self.last.replace(Some(place.pinned()));
-        self.shown.borrow_mut().push(place);
-    }
-    fn leave(&self, place: &WindowHandle) {
-        let mut shown = self.shown.borrow_mut();
-        if let Some(at) = shown.iter().position(|p| p == place) {
-            shown.remove(at);
+    fn shown(&self) -> Vec<WindowHandle> {
+        match &self.control {
+            Some(place) => vec![place.clone()],
+            None => WindowHandle::showing(self.id),
         }
     }
     /// Returns whether the entity agrees.
@@ -79,7 +64,7 @@ impl Asked {
         let ask = self.ask.borrow().clone();
         let event = EventState::new(Data::Close);
         // The window of the listener is the one that shows the view.
-        let place = self.shown.borrow().iter().find(|p| p.is_open()).cloned();
+        let place = self.shown().into_iter().find(WindowHandle::is_open);
         match &place {
             Some(place) => place.inside(|| ask(request, &event)),
             None => ask(request, &event),
@@ -90,8 +75,6 @@ impl Asked {
 }
 thread_local! {
     static ALL: RefCell<Vec<Weak<Asked>>> = const { RefCell::new(Vec::new()) };
-    /// Whether any entity ever wanted to be asked. Until then, a view that appears costs nothing.
-    static IS_USED: Cell<bool> = const { Cell::new(false) };
 }
 fn all() -> Vec<Rc<Asked>> {
     ALL.with_borrow_mut(|all| {
@@ -102,20 +85,22 @@ fn all() -> Vec<Rc<Asked>> {
 fn find(id: u32) -> Option<Rc<Asked>> {
     ALL.with_borrow(|all| all.iter().filter_map(Weak::upgrade).find(|a| a.id == id))
 }
-/// Whether [`entered`] and [`left`] matter for this entity.
-#[inline]
-pub(crate) fn is_asked(id: u32) -> bool {
-    IS_USED.get() && find(id).is_some()
-}
-/// The entity shows in the place of the running listener.
-pub(crate) fn entered(id: u32) {
-    if let (Some(asked), Some(place)) = (find(id), WindowHandle::current()) {
-        asked.enter(place);
+/// Owned by the scope of a successfully built view. A handler can be installed
+/// after several windows already show the view.
+pub(crate) struct Mount(u32, WindowHandle);
+impl Mount {
+    pub fn new(id: u32, home: u16) -> Option<Self> {
+        let place = WindowHandle::at(home)?;
+        place.mount(id);
+        if let Some(asked) = find(id) {
+            asked.last.replace(Some(place.pinned()));
+        }
+        Some(Self(id, place))
     }
 }
-pub(crate) fn left(id: u32) {
-    if let (Some(asked), Some(place)) = (find(id), WindowHandle::current()) {
-        asked.leave(&place);
+impl Drop for Mount {
+    fn drop(&mut self) {
+        self.1.unmount(self.0);
     }
 }
 /// Ends with the entity.
@@ -128,6 +113,7 @@ impl Attached for Ends {
 fn listen<V: 'static>(
     id: u32,
     entity: WeakEntity<V>,
+    control: Option<WindowHandle>,
     f: impl Fn(&mut V, &CloseRequest, &mut Cx<'_, V>) + 'static,
 ) -> Option<Ends> {
     let ask: Rc<Ask> = Rc::new(Box::new(move |request, event| {
@@ -141,11 +127,10 @@ fn listen<V: 'static>(
     }
     let asked = Rc::new(Asked {
         id,
+        control,
         ask: RefCell::new(ask),
-        shown: RefCell::default(),
         last: RefCell::default(),
     });
-    IS_USED.set(true);
     ALL.with_borrow_mut(|all| all.push(Rc::downgrade(&asked)));
     Some(Ends(asked))
 }
@@ -220,10 +205,12 @@ impl<V: 'static> Cx<'_, V> {
         f: impl Fn(&mut V, &CloseRequest, &mut Cx<'_, V>) + 'static,
     ) {
         let id = self.entity().id();
-        if let Some(ends) = listen(id, self.entity().downgrade(), f) {
-            // The elements that show the view now do not tell when they go. Their window does.
+        let control = (self.entity().place() != crate::key::KeyId::of_id(id))
+            .then(WindowHandle::current)
+            .flatten();
+        if let Some(ends) = listen(id, self.entity().downgrade(), control, f) {
             if let Some(place) = WindowHandle::current() {
-                ends.0.enter(place);
+                ends.0.last.replace(Some(place.pinned()));
             }
             self.entity().attach(ends);
         }
@@ -235,7 +222,7 @@ impl<V: 'static> Setup<V> {
         &mut self,
         f: impl Fn(&mut V, &CloseRequest, &mut Cx<'_, V>) + 'static,
     ) {
-        if let Some(ends) = listen(self.id(), self.entity().clone(), f) {
+        if let Some(ends) = listen(self.id(), self.entity().clone(), None, f) {
             self.attach(ends);
         }
     }
@@ -246,20 +233,30 @@ pub(crate) fn can_close(window: &WindowHandle) -> bool {
     let request = CloseRequest {
         window: Some(window.clone()),
     };
-    let all = all();
-    let here = all
-        .iter()
-        .filter(|a| a.is_in(window) && !a.is_in_other(window));
-    let hidden = all.iter().filter(|a| !a.is_shown());
-    here.chain(hidden).all(|asked| asked.agrees(&request))
+    let mut hidden = Vec::new();
+    for asked in all() {
+        let shown = asked.shown();
+        let mut open = shown.iter().filter(|p| p.is_open()).peekable();
+        if open.peek().is_none() {
+            hidden.push(asked);
+        } else if open.all(|p| p.is_same_window(window)) && !asked.agrees(&request) {
+            return false;
+        }
+    }
+    hidden.iter().all(|asked| asked.agrees(&request))
 }
 /// Asks all views once, window by window. After a refusal, it returns the window that shows the
 /// view, or that showed it last.
 pub(crate) fn can_quit(windows: &[WindowHandle]) -> Result<(), Option<WindowHandle>> {
     let request = CloseRequest { window: None };
     let mut all = all();
-    let place = |asked: &Rc<Asked>| windows.iter().position(|window| asked.is_in(window));
-    all.sort_by_key(|asked| place(asked).unwrap_or(windows.len()));
+    let place = |asked: &Rc<Asked>| {
+        let shown = asked.shown();
+        windows
+            .iter()
+            .position(|window| shown.iter().any(|p| p.is_same_window(window)))
+    };
+    all.sort_by_cached_key(|asked| place(asked).unwrap_or(windows.len()));
     for asked in all {
         if !asked.agrees(&request) {
             let shown = place(&asked).map(|at| windows[at].clone());

@@ -3,7 +3,6 @@ use crate::{
     access::{Role, RowFact},
     binding::Binding,
     canvas::Canvas,
-    close,
     each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
     edit::{AreaSpec, InputSpec},
     entity::{Cx, Entity, Listener},
@@ -880,16 +879,7 @@ impl<'a, V: 'static> Ui<'a, V> {
 pub(crate) fn build<V: View>(view: &Entity<V>) -> Fill {
     let view = view.clone();
     Rc::new(move |rec| {
-        let id = view.id();
-        if close::is_asked(id) {
-            for (leaves, call) in [(false, close::entered as fn(u32)), (true, close::left)] {
-                rec.hooks.push(Hook {
-                    owner: view.place(),
-                    leaves,
-                    call: Rc::new(move || call(id)),
-                });
-            }
-        }
+        rec.view_id = Some(view.id());
         crate::trace::builds::<V>();
         view.peek(|v| hot::call(|| v.build(&mut Ui::new(rec, &view))));
     })

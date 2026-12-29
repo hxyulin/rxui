@@ -226,6 +226,7 @@ pub(crate) struct Condition {
 }
 /// Content of an element that runs again.
 pub(crate) struct Scope {
+    pub mount: Option<crate::close::Mount>,
     pub birth: u32,
     pub what: What,
     /// Only parts can have one.
@@ -239,6 +240,7 @@ impl Scope {
     /// Content that has not run yet.
     pub fn new(what: What, site: Site) -> Self {
         Self {
+            mount: None,
             birth: 0,
             what,
             condition: None,
