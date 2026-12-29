@@ -860,3 +860,30 @@ fn path_clips_intersect_and_pick_after_equal_bounds_change() {
         }
     }
 }
+
+#[test]
+fn tessellation_smooths_only_the_boundary_of_a_translucent_fill() {
+    struct Shape;
+    impl View for Shape {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                c.fill_rect([0., 0., 100., 100.], 0., Color::rgb(0, 0, 0));
+                let mut points: Vec<_> = (0..=300).map(|i| [10. + i as f32 / 4., 10.5]).collect();
+                points.extend([[85., 85.5], [10., 85.5]]);
+                c.fill_polygon(&points, Color::rgba(255, 255, 255, 128));
+            })
+            .fill();
+        }
+    }
+    let mut t = crate::TestUi::new(Shape, [100., 100.]);
+    let p = t.picture(1.);
+    let white = p.pixel([30, 30]);
+    assert!((185..=190).contains(&white[0]));
+    assert!((130..=145).contains(&p.pixel([50, 10])[0]));
+    assert_eq!(p.pixel([50, 9])[0], 0);
+    for y in 12..84 {
+        for x in 12..84 {
+            assert_eq!(p.pixel([x, y]), white, "{x},{y}");
+        }
+    }
+}

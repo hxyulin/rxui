@@ -1,5 +1,5 @@
 //! A contour kept in logical coordinates, flattened at the scale of the canvas.
-use super::{Canvas, Color, Point, Stroke, is_finite};
+use super::{Canvas, Color, MeshVertex, Point, Stroke, is_finite};
 
 /// One continuous contour of straight lines and Bézier curves.
 ///
@@ -104,6 +104,102 @@ fn second(a: Point, b: Point, c: Point) -> f32 {
     ((a[0] - b[0]) + (c[0] - b[0])).hypot((a[1] - b[1]) + (c[1] - b[1]))
 }
 
+/// Reduce dense round strokes to an analytic path when the deviation from
+/// every retained segment is below a fraction of a physical pixel. Abort on
+/// difficult input so work stays bounded and tessellation gets the full contour.
+pub(super) fn simplify(points: &[Point], scale: f32) -> Option<Vec<Point>> {
+    if !scale.is_finite() || scale <= 0. || !points.iter().all(|p| is_finite(p)) {
+        return None;
+    }
+    let tolerance = (0.15 / scale).powi(2);
+    let mut stack = vec![(0, points.len() - 1, 0)];
+    let mut result = vec![points[0]];
+    while let Some((start, end, depth)) = stack.pop() {
+        let [x, y] = points[start];
+        let [dx, dy] = [points[end][0] - x, points[end][1] - y];
+        let length = dx * dx + dy * dy;
+        if !length.is_finite() {
+            return None;
+        }
+        let inv = 1. / length.max(1e-20);
+        let mut far = tolerance;
+        let mut split = None;
+        for (i, &[u, v]) in points[start + 1..end].iter().enumerate() {
+            let (px, py) = (u - x, v - y);
+            let t = ((px * dx + py * dy) * inv).clamp(0., 1.);
+            let d = (px - t * dx).powi(2) + (py - t * dy).powi(2);
+            if d > far {
+                far = d;
+                split = Some(start + 1 + i);
+            }
+        }
+        if let Some(mid) = split {
+            if depth >= 18 || result.len() + stack.len() + 2 > Canvas::MAX_POINTS {
+                return None;
+            }
+            stack.extend([(mid, end, depth + 1), (start, mid, depth + 1)]);
+        } else {
+            result.push(points[end]);
+        }
+    }
+    Some(result)
+}
+
+/// Add a one-device-pixel alpha ramp only along the silhouette. Opposite
+/// triangle edges cancel. Adjacent strips share the same offset at each join.
+fn feather(vertices: &mut Vec<MeshVertex>, indices: &mut Vec<u32>, scale: f32) {
+    use rustc_hash::FxHashSet;
+    let mut boundary = FxHashSet::default();
+    // Collinear faces may acquire area after the silhouette moves. Remove
+    // them before computing offsets, or they will double-blend the edge.
+    let mut kept = 0;
+    for start in (0..indices.len()).step_by(3) {
+        let [a, mut b, mut c] = [indices[start], indices[start + 1], indices[start + 2]];
+        let [p, q, r] = [a, b, c].map(|i| vertices[i as usize].position);
+        let area = super::edge(p, q, r);
+        if area == 0. {
+            continue;
+        }
+        if area < 0. {
+            std::mem::swap(&mut b, &mut c);
+        }
+        indices[kept..kept + 3].copy_from_slice(&[a, b, c]);
+        kept += 3;
+        for (i, j) in [(a, b), (b, c), (c, a)] {
+            if !boundary.remove(&(j, i)) {
+                boundary.insert((i, j));
+            }
+        }
+    }
+    indices.truncate(kept);
+    let mut normals = vec![[0f32; 2]; vertices.len()];
+    for &(a, b) in &boundary {
+        let [[x, y], [u, v]] = [a, b].map(|i| vertices[i as usize].position);
+        let length = (u - x).hypot(v - y);
+        if length <= 0. {
+            continue;
+        }
+        for i in [a, b] {
+            let n = &mut normals[i as usize];
+            n[0] += (v - y) / length;
+            n[1] += (x - u) / length;
+        }
+    }
+    let outer = vertices.len() as u32;
+    for (i, [nx, ny]) in normals.into_iter().enumerate() {
+        let [x, y] = vertices[i].position;
+        // The averaged normal shrinks at corners. Bound the correction at
+        // sharp turns to avoid arbitrarily long spikes.
+        let factor = 1. / ((nx * nx + ny * ny).max(1.) * scale);
+        let (dx, dy) = (nx * factor, ny * factor);
+        vertices[i].position = [x - dx, y - dy];
+        vertices.push(MeshVertex::new([x + dx, y + dy], Color::NONE));
+    }
+    for (a, b) in boundary {
+        indices.extend([a, b, b + outer, a, b + outer, a + outer]);
+    }
+}
+
 impl Canvas<'_> {
     pub(super) fn tessellate(
         &self,
@@ -112,7 +208,7 @@ impl Canvas<'_> {
         stroke: Stroke,
         closed: bool,
     ) -> Option<Box<[crate::scene::Instance]>> {
-        use super::{MeshVertex, StrokeJoin};
+        use super::StrokeJoin;
         use lyon_tessellation::{
             BuffersBuilder, FillOptions, FillTessellator, FillVertex, LineCap, LineJoin,
             StrokeOptions, StrokeTessellator, StrokeVertex, VertexBuffers, math::point,
@@ -134,8 +230,19 @@ impl Canvas<'_> {
         };
         let mut buffers: VertexBuffers<MeshVertex, u32> = VertexBuffers::new();
         let result = if stroke.is_shown() {
+            let thickness = stroke.width * scale;
+            let ink = if thickness < 1. {
+                let alpha = if stroke.color.theme_index().is_some() {
+                    stroke.color.share()
+                } else {
+                    stroke.color.srgb()[3]
+                };
+                stroke.color.with_alpha(alpha * thickness)
+            } else {
+                stroke.color
+            };
             let options = StrokeOptions::default()
-                .with_line_width(stroke.width)
+                .with_line_width(stroke.width.max(1. / scale))
                 .with_line_cap(if stroke.flat {
                     LineCap::Butt
                 } else {
@@ -155,7 +262,7 @@ impl Canvas<'_> {
                 polygon,
                 &options,
                 &mut BuffersBuilder::new(&mut buffers, |v: StrokeVertex| {
-                    MeshVertex::new(v.position().to_array(), stroke.color)
+                    MeshVertex::new(v.position().to_array(), ink)
                 }),
             )
         } else {
@@ -171,6 +278,7 @@ impl Canvas<'_> {
             log::warn!("could not tessellate canvas path: {error:?}");
             return None;
         }
+        feather(&mut buffers.vertices, &mut buffers.indices, scale);
         Some(super::triangles(self.transform, &buffers.vertices, &buffers.indices).collect())
     }
 
@@ -220,6 +328,20 @@ mod tests {
         assert!(zoomed.len() > Canvas::MAX_POINTS);
         assert!(zoomed.iter().any(|p| p[1] < 0.));
         assert!(zoomed.ends_with(&[[100., 0.], [125., 0.], [0., 0.]]));
+    }
+
+    #[test]
+    fn reduction_keeps_endpoints_and_only_skips_subpixel_detail() {
+        let mut points: Vec<_> = (0..=500).map(|i| [i as f32, 0.]).collect();
+        points[250][1] = 0.1;
+        assert_eq!(simplify(&points, 1.).unwrap(), [points[0], points[500]]);
+        assert!(simplify(&points, 2.).unwrap().contains(&points[250]));
+        for p in points.iter_mut().step_by(2) {
+            p[1] = 10.;
+        }
+        assert!(simplify(&points, 1.).is_none());
+        points[250][1] = f32::NAN;
+        assert!(simplify(&points, 1.).is_none());
     }
 
     #[test]

@@ -462,3 +462,30 @@ fn nested_curved_clip_matches_after_changes() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn smoothed_tessellation_matches_at_sloping_edges() {
+    struct Outline;
+    impl View for Outline {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                let mut points: Vec<_> = (0..=300).map(|i| [40. + i as f32 / 2., 40.5]).collect();
+                points.extend([[230., 130.], [170., 230.], [25., 140.]]);
+                c.fill_polygon(&points, Color::rgba(200, 130, 50, 170));
+                c.polyline(
+                    &[[255., 95.], [305., 40.], [365., 140.], [390., 50.]],
+                    Stroke::new(12., WHITE)
+                        .flat()
+                        .join(rxui::StrokeJoin::Miter(4.)),
+                );
+            })
+            .fill();
+        }
+    }
+    for scale in [1., 1.25, 2.] {
+        let mut shown = Shown::new(&Entity::new(Outline), scale);
+        shown.draw();
+        shown.compare("smooth-slope");
+    }
+}

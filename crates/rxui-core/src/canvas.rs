@@ -785,6 +785,16 @@ impl<'a> Canvas<'a> {
         }
     }
     fn path(&mut self, points: &[Point], color: Color, stroke: Stroke, closed: bool) {
+        let reduced = if points.len() > Self::MAX_POINTS
+            && stroke.is_shown()
+            && stroke.join == StrokeJoin::Round
+            && !stroke.flat
+        {
+            path::simplify(points, self.scale_factor() * self.transform.size())
+        } else {
+            None
+        };
+        let points = reduced.as_deref().unwrap_or(points);
         let triangles = if points.len() > Self::MAX_POINTS
             || stroke.join != StrokeJoin::Round
             || stroke.flat && !closed
