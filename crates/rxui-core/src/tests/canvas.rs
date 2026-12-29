@@ -939,3 +939,37 @@ fn gradient_background_can_start_transparent() {
     assert_eq!(p.pixel([0, 0]), [255, 0, 0, 255]);
     assert_ne!(p.pixel([25, 25]), p.pixel([0, 0]));
 }
+
+#[test]
+fn a_textured_triangle_samples_uvs_and_picks_only_its_visible_area() {
+    use crate::{Image, TextureVertex};
+    struct Photo(Image, Value<Option<u32>>);
+    impl View for Photo {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|s, c| {
+                let vertices = [
+                    TextureVertex::new([0., 0.], [1., 0.]),
+                    TextureVertex::new([64., 0.], [0., 0.]),
+                    TextureVertex::new([0., 64.], [1., 1.]),
+                    TextureVertex::new([64., 64.], [0., f32::NAN]),
+                ];
+                c.target(3, |c| {
+                    c.textured_mesh(&s.0, &vertices, &[2, 1, 0, 1, 2, 3, 1, 2, 99])
+                });
+            })
+            .fill()
+            .on_pointer_down(|s, e, _| s.1.set(e.target));
+        }
+    }
+    let image = Image::from_rgba([2, 1], vec![255, 0, 0, 255, 0, 255, 0, 255]).unwrap();
+    let mut t = crate::TestUi::new(Photo(image, Value::default()), [64., 64.]);
+    let p = t.picture(1.);
+    assert_eq!(p.pixel([4, 4]), [0, 255, 0, 255]);
+    assert_eq!(p.pixel([55, 4]), [255, 0, 0, 255]);
+    let [r, g, ..] = p.pixel([32, 4]);
+    assert!(r > 175 && g > 175);
+    t.click_at([55., 4.]);
+    assert_eq!(t.read(|s| s.1.get()), Some(3));
+    t.click_at([55., 55.]);
+    assert_eq!(t.read(|s| s.1.get()), None);
+}
