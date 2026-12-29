@@ -418,28 +418,65 @@ fn bundle(mode: Bundle) -> Result<PathBuf, Failure> {
         &documents,
         &assets,
     )?;
-    let Some(host) = host else {
-        if app == binary {
-            // Windows without assets uses the Cargo executable directly.
-            return Ok(binary);
-        }
-        return install_local(stage, &out, &app, name);
-    };
-    let app = if cfg!(windows) && assets.has_files() {
+    let root = if cfg!(windows) && assets.has_files() {
         app.parent()
             .ok_or("missing Windows application directory")?
     } else {
         &app
     };
+    if host.is_none() {
+        if app == binary {
+            // Windows without assets now uses the Cargo executable directly.
+            let old = out.join(name);
+            if is_local_bundle(&old, name) {
+                fs::rename(old, stage.path().join(".previous"))?;
+            }
+            return Ok(binary);
+        }
+        let marker = local_marker(root);
+        fs::create_dir_all(marker.parent().ok_or("missing marker directory")?)?;
+        fs::write(marker, name)?;
+    }
+    if cfg!(target_os = "macos") {
+        // The linker signs only the executable. Adding Info.plist requires a new, local
+        // ad hoc signature over the whole bundle. Never select a distribution identity.
+        let signed = Command::new("codesign")
+            .args(["--force", "--sign", "-", "--timestamp=none"])
+            .arg(&app)
+            .status()?;
+        if !signed.success() {
+            return Err("codesign could not sign the local application".into());
+        }
+    }
+    let Some(host) = host else {
+        return install_local(stage, &out, &app, name);
+    };
     let stem = format!("{name}-{version}-{host}");
     let file = if mode == Bundle::Installer {
-        installer::create(stage.path(), app, &stem, package, &host)?
+        installer::create(stage.path(), root, &stem, package, &host)?
     } else {
-        archive_bundle(stage.path(), app, &stem)?
+        archive_bundle(stage.path(), root, &stem)?
     };
     let destination = out.join(file.file_name().ok_or("missing package filename")?);
     fs::rename(file, &destination)?;
     Ok(destination)
+}
+
+/// Local bundles are replaceable build outputs. Never mark archives or installers.
+fn local_marker(root: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        root.join("Contents/Resources/.rxui-bundle")
+    } else {
+        root.join(".rxui-bundle")
+    }
+}
+
+fn is_local_bundle(root: &Path, name: &str) -> bool {
+    let marker = local_marker(root);
+    !root.is_symlink()
+        && !marker.is_symlink()
+        && marker.is_file()
+        && fs::read_to_string(marker).is_ok_and(|owner| owner == name)
 }
 
 /// Replace only this project's generated directory. Keep the last successful
@@ -459,16 +496,9 @@ fn install_local(
         fs::rename(prepared, destination)?;
         return Ok(result);
     }
-    let executable = if cfg!(target_os = "macos") {
-        destination.join("Contents/MacOS").join(name)
-    } else if cfg!(target_os = "linux") {
-        destination.join("bin").join(name)
-    } else {
-        result.clone()
-    };
-    if destination.is_symlink() || !executable.is_file() || executable.is_symlink() {
+    if !is_local_bundle(&destination, name) {
         return Err(format!(
-            "not a previous application bundle: {}",
+            "move {} aside before rebuilding. It has no matching RXUI bundle marker",
             destination.display()
         )
         .into());
@@ -487,6 +517,29 @@ fn install_local(
         return Err(error.into());
     }
     Ok(result)
+}
+
+#[test]
+fn a_failed_replacement_keeps_the_previous_bundle() {
+    let out = tempfile::tempdir().unwrap();
+    let old = out.path().join("sample");
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join("original"), "keep").unwrap();
+    let stage = tempfile::tempdir_in(out.path()).unwrap();
+    let app = stage.path().join("sample");
+    fs::create_dir(&app).unwrap();
+    assert!(install_local(stage, out.path(), &app, "sample").is_err());
+    assert!(old.join("original").is_file());
+
+    let marker = local_marker(&old);
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(marker, "sample").unwrap();
+    let stage = tempfile::tempdir_in(out.path()).unwrap();
+    // The prepared directory disappeared before the rename.
+    let missing = stage.path().join("sample");
+    assert!(install_local(stage, out.path(), &missing, "sample").is_err());
+    assert!(is_local_bundle(&old, "sample"));
+    assert!(old.join("original").is_file());
 }
 
 fn archive_bundle(stage: &Path, app: &Path, stem: &str) -> Result<PathBuf, Failure> {
@@ -614,15 +667,6 @@ fn package_binary(
 "#
             ),
         )?;
-        // The linker signs only the executable. Adding Info.plist requires a new, local
-        // ad hoc signature over the whole bundle. Never select a distribution identity.
-        let signed = Command::new("codesign")
-            .args(["--force", "--sign", "-", "--timestamp=none"])
-            .arg(&app)
-            .status()?;
-        if !signed.success() {
-            return Err("codesign could not sign the local application".into());
-        }
         Ok(app)
     } else if cfg!(target_os = "linux") {
         let root = out.join(name);

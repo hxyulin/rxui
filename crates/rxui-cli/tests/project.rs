@@ -329,6 +329,23 @@ assets = "data"
     assert!(!assets.join("old").exists());
     assert_eq!(fs::read_to_string(assets.join("new")).unwrap(), "hello");
     assert_eq!(fs::read_to_string(sibling).unwrap(), "keep");
+    #[cfg(target_os = "macos")]
+    assert!(
+        Command::new("codesign")
+            .args(["--verify", "--strict"])
+            .arg(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    #[cfg(windows)]
+    {
+        let manifest = dir.join("Cargo.toml");
+        let config = fs::read_to_string(&manifest).unwrap();
+        fs::write(manifest, config.replace("assets = \"data\"", "")).unwrap();
+        assert!(bundle().ends_with("release/sample.exe"));
+        assert!(!root.exists());
+    }
 }
 
 #[test]
