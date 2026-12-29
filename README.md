@@ -84,8 +84,8 @@ RXUI contains:
 | --- | --- |
 | macOS 14 or newer | Works |
 | Linux with Wayland or X11 | Works |
-| Browsers | A view in a canvas. Tested in Chromium only |
-| Microsoft Windows 10 and 11 | **Not tried yet**, only [under Wine](docs/design-0.3-windows.md) |
+| Browsers | Canvas and experimental [HTML controls](docs/web.md#html). Tested in Chromium only |
+| Microsoft Windows 10 22H2 and 11 | Experimental. Tested [under Wine](docs/design-0.3-windows.md) only |
 
 The CPU draws by default. The GPU is a choice, with Metal on macOS and wgpu on Linux and Windows.
 Desktop apps can [switch while running](docs/application.md#the-cpu-or-the-gpu) or select `Rendering::Adaptive`.
@@ -96,7 +96,7 @@ On macOS, [register document types](docs/application.md#files-the-clipboard-and-
 
 ## What does not work yet
 
-- Screen readers were hardly tested by people. The tests read the tree that they get.
+- [Accessibility tests](docs/accessibility.md#check-linux-accessibility-through-at-spi) cover the tree and Linux AT-SPI actions. Hands-on screen reader testing is limited.
 
 The pages list more limits of each part. The API can change with each minor version until 1.0.
 

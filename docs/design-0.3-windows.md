@@ -101,8 +101,8 @@ What it takes:
 1. **A socket.** Windows has `AF_UNIX` since version 1803. The standard library has the types only in nightly Rust, so
    this needs calls of Winsock or a named pipe with rights for the user only. A named pipe has no
    path that a crash leaves behind.
-2. **The command.** `rxui-cli` compiles its commands only for Unix. It finds programs by the files of their sockets, and
-   ends them with signals.
+2. **The command.** `rxui new` and `rxui bundle` are available on Windows. The inspector client is Unix-only.
+   It finds programs by their socket files and ends them with signals.
 3. **Hot reload.** `subsecond` supports Windows, but the thin link of `rxui dev` is written for `ld64` and `lld` with
    ELF. It needs a way for `link.exe`, which lists symbols in another form.
 

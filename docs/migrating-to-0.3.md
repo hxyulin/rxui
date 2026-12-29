@@ -7,8 +7,8 @@ stay.
 Follow the [installation instructions](guide.md#the-first-program) for the checkout or the published
 release candidate. Keep the CLI and library on the same version.
 
-**Nobody has tried 0.3 on Microsoft Windows yet.** It has windows there, which ran only under Wine.
-[Its page](design-0.3-windows.md) says what is not certain. An application that needs Windows tests this first, or stays on 0.2.
+**Windows support is experimental.** The [Windows host](design-0.3-windows.md) has only been tested under Wine.
+If your application depends on Windows, test it on a native desktop before migrating.
 
 ## What else to check first
 

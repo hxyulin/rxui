@@ -1,7 +1,8 @@
 # RXUI 0.3 application
 
-Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-core` for macOS, Linux and, where
-it applies, browsers. `themes`, `theme_mode` and `density` at `App` belong to the [page about style](design-0.3-style.md).
+Part of the [0.3 design](design-0.3.md). The hosts in `crates/rxui-core` cover macOS, Linux,
+[Windows](design-0.3-windows.md) and browsers. Windows support is experimental.
+`themes`, `theme_mode` and `density` at `App` belong to the [page about style](design-0.3-style.md).
 [What was checked](#what-was-checked) lists the proof, and what nobody has tried.
 
 This page covers the type `App`, windows that open and close while it runs, closing and quitting, menus,
@@ -42,7 +43,7 @@ open. An application that opens no window waits for one.
 | Method | Meaning |
 | --- | --- |
 | `new(id)` | The ID of the application. Linux finds the `.desktop` file by it, and saved places of windows belong to it |
-| `icon(image)` | The icon of windows on X11. macOS takes the one of the bundle, and Wayland the one of the `.desktop` file |
+| `icon(image)` | The icon of windows on X11 and Windows. macOS takes the one of the bundle, and Wayland the one of the `.desktop` file |
 | `font`, `font_file`, `font_family`, `system_fonts` | Installed fonts are read only when a text needs them. The first own font turns them off on purpose, see [Fonts](design-0.3-style.md#fonts). `font_file` maps a file instead of copying it |
 | `rendering(Rendering)` | `Auto`, `Cpu` or `Gpu`. `Auto` is the CPU. `Gpu` without a usable GPU falls back to the CPU and logs it. `cx.rendering()` tells which one the application really uses |
 | `closing_shortcuts(false)` | No keys for closing and quitting, see [Shortcuts](#shortcuts) |
@@ -382,4 +383,3 @@ a screen, so only its missing was tried. No address or file was opened on a desk
 
 - The tray, notifications, and own title bars with the look of the system.
 - Only one running process for each application.
-- Windows. The code has no host for it yet.
