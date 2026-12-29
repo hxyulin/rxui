@@ -2,7 +2,8 @@
 
 This guide starts with a counter and ends with an application that has several windows. It needs Rust
 1.98.1 or newer. The desktop examples target macOS and Linux.
-[Windows support](design-0.3-windows.md) is experimental and has only been tested under Wine.
+[Windows support](design-0.3-windows.md) is experimental. Windows CI tests the libraries and packaging.
+Test mouse capture and Direct3D 12 on your target desktop before shipping.
 
 ## The first program
 

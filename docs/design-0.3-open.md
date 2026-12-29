@@ -13,7 +13,7 @@ and 0.3 does not have yet. All paths of code are on the branch `main`, and
    to compare native backends and test device recovery.
 3. Run the [release budgets](performance/frames-0.3.md#release-budgets) on Apple Silicon.
    [Rehearse packaging](../CONTRIBUTING.md) on macOS and Linux.
-4. Keep Windows marked experimental pending a native run. Wine exercises the Windows build.
+4. Keep Windows experimental until the [desktop checks](design-0.3-windows.md#run-the-native-windows-checks) pass on Windows.
    Test with screen readers on real desktops.
 
 ## Tools

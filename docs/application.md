@@ -258,7 +258,7 @@ code. The sizes of the theme follow the last one, which only Windows has.
 
 ## Limits
 
-- [Windows support](design-0.3-windows.md) is experimental. Tests have run only under Wine.
+- [Windows support](design-0.3-windows.md) is experimental. Native mouse capture and Direct3D 12 still need desktop testing.
 - Windows supports `rxui new` and `rxui bundle`. Hot reload, remote inspection and direct video imports are unavailable.
 - System tray icons and notifications are still missing.
 - On Linux, dialogs for files need the portal of the desktop or the program `zenity`.

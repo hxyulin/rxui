@@ -37,7 +37,9 @@ fn main() -> Result<(), AppError> {
 ```
 
 RXUI runs on macOS and Linux. Browsers can use a canvas or experimental HTML controls.
-Windows support is experimental and has only been tested under Wine.
+Windows support is experimental. Windows CI tests the libraries and application packages.
+[Desktop checks](https://github.com/hxyulin/rxui/blob/main/docs/design-0.3-windows.md#run-the-native-windows-checks)
+for mouse capture and Direct3D 12 still need a Windows machine.
 
 - The [guide](https://github.com/hxyulin/rxui/blob/main/docs/guide.md) starts here and links a page for each topic.
 - The [repository README](https://github.com/hxyulin/rxui/blob/main/README.md) has pictures, features and limits.

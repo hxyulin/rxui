@@ -8,14 +8,15 @@ Follow the [installation instructions](guide.md#the-first-program) for the check
 release candidate. Keep the CLI and library on the same version.
 The [0.2 branch](https://github.com/hxyulin/rxui/tree/release/0.2) keeps the previous guide and examples.
 
-**Windows support is experimental.** The [Windows host](design-0.3-windows.md) has only been tested under Wine.
+**Windows support is experimental.** [Windows CI](design-0.3-windows.md#what-was-tried) covers the workspace tests and packaging.
+The interactive window tests have run under Wine.
 If your application depends on Windows, test it on a native desktop before migrating.
 
 ## What else to check first
 
 | | 0.2 | 0.3 |
 | --- | --- | --- |
-| Microsoft Windows | Yes | Only tried under Wine |
+| Microsoft Windows | Yes | Experimental. Check mouse capture and Direct3D 12 on your hardware |
 | Drawing | GPU | CPU by default. `App::rendering(Rendering::Gpu)` asks for the GPU |
 | `grid()` | Yes | [`ui.grid(columns)`](layout.md) uses equal columns |
 | A theme for a part of a window | Yes | Only for a whole window |

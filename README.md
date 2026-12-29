@@ -103,7 +103,7 @@ fn main() -> Result<(), AppError> {
 | macOS 14 or newer | Works |
 | Linux with Wayland or X11 | Works |
 | Browsers | Canvas and experimental [HTML controls](docs/web.md#html). Tested in Chromium only |
-| Microsoft Windows 10 22H2 and 11 | Experimental. Tested [under Wine](docs/design-0.3-windows.md) only |
+| Microsoft Windows 10 22H2 and 11 | Experimental. [Windows CI and Wine coverage](docs/design-0.3-windows.md#what-was-tried) |
 
 [Accessibility tests](docs/accessibility.md#check-linux-accessibility-through-at-spi) cover the tree and Linux AT-SPI actions.
 Hands-on screen reader testing is limited.

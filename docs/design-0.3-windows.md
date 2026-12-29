@@ -2,9 +2,9 @@
 
 Part of the [0.3 design](design-0.3.md). The code is in `crates/rxui-core/src/host/windows/`.
 
-**Nobody has run this on Windows yet.** It ran under Wine 11, which is another implementation of the same calls.
-[The last section](#what-was-tried) says what that showed. This page says what the code should do and why, and what
-to look at first.
+**Windows support is experimental.** [Windows CI](#what-was-tried) tests the libraries and packaging.
+The interactive window checks have run under Wine 11. Mouse capture and Direct3D 12 still need
+[testing on a Windows desktop](#run-the-native-windows-checks).
 
 It is for Windows 10 22H2 and Windows 11, on x86-64 and ARM.
 
@@ -124,7 +124,8 @@ were in the lock file before. `rfd`, `accesskit_winit` and `winit` are the same 
 | Under Wine, in the loops of the system | While the edge was dragged, the right edge had its color in 99.9% of all looks. While the title bar was held, an animation had 120 frames in 2 s |
 | Under Wine 11.23 and Xvfb, CPU | 30 and 29 wakes in two separate two-second idle samples. 44 frames during 40 label changes. Both windows kept drawing on the CPU when the requested GPU was unavailable |
 | Under Wine, not possible | Direct3D 12. RXUI logged it and drew with the CPU |
-| On Windows | Nothing |
+| Windows x64 on GitHub Actions | All-feature workspace tests, starter application, extracted ZIP with assets, and byte checks of the MSI payload |
+| Windows ARM64 | Cross-compiled checks of `rxui` and `rxui-core` |
 
 ### Repeat the Wine checks
 

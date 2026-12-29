@@ -74,7 +74,7 @@ are rounded, first the dashboard and then the HUD.
 | Animation | 1,160 | 10 / 0 | Built with springs | Springs |
 | Custom drawing | 290 and `rxui-draw` | 640 / 180 | Built as `ui.canvas` | Nothing |
 | Tasks | 1,080 | 150 / 0 | Built | Almost all |
-| Windows and application | 4,680 | 90 / 60 | Built for macOS, Linux and browsers. Windows tested under Wine only | Geometry, window buttons, pointer |
+| Windows and application | 4,680 | 90 / 60 | Built for macOS, Linux and browsers. Windows CI and Wine tests | Geometry, window buttons, pointer |
 | File dialogs, opening files | 740 | 120 / 0 | Built | Almost all |
 | Accessibility | 1,530 | 630 / 10 | Built for macOS, Linux and browsers | Mapping of roles, in part |
 | Web | 3,540 | not counted | Built, tested in Chromium | Text field, roles, services |

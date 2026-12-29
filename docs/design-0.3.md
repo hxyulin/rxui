@@ -23,7 +23,7 @@ These parts have a page of their own. "Built" means that it works and has tests.
 | [Docking](design-0.3-docking.md) | Live panels that move between windows, and the ready-made dock | Built, on macOS not tried in a visible window |
 | [Images](design-0.3-images.md) | Pictures from a file or from memory, as an element and in a canvas | Built |
 | [Backends](design-0.3-backends.md) | CPU, Metal and wgpu, and windows on macOS and Linux | Built |
-| [Windows](design-0.3-windows.md) | Drawing, timing and system loops on Microsoft Windows, and the menu bar in the window | Built, only tried with Wine |
+| [Windows](design-0.3-windows.md) | Drawing, timing and system loops on Microsoft Windows, and the menu bar in the window | Experimental. Windows CI and Wine tests |
 | [Web](design-0.3-web.md) | Browsers | Built. Not tried with a real screen reader |
 | [Migration](design-0.3-migration.md) | Counts and reasons behind [From 0.2 to 0.3](migrating-to-0.3.md) | |
 | [Tools](design-0.3-tools.md) | Hot reload, inspecting, profiling | Built, without the pages for the scene and memory, and without traces |
