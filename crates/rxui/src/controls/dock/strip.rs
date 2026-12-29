@@ -29,7 +29,7 @@ impl AreaView {
         let (over, drop, outside) = (group.clone(), group.clone(), group.clone());
         ui.row()
             .fill_width()
-            .height(theme::CONTROL_HEIGHT)
+            .height(self.set.tab_height)
             .background(theme::BACKGROUND)
             // The line below all tabs. The one of the chosen tab is above it.
             .border_bottom(1.)
@@ -48,7 +48,7 @@ impl AreaView {
                     .bars(ScrollBars::None)
                     .scroll_handle(&group.scroll)
                     .fill_width()
-                    .height(theme::CONTROL_HEIGHT)
+                    .height(self.set.tab_height)
                     .show(|ui| self.tabs(group, title, ui));
                 self.more(group, ui);
                 if self.set.actions.is_some() {
@@ -57,7 +57,7 @@ impl AreaView {
                         if let (Some(actions), Some(name)) = (&this.set.actions, group.active.get())
                         {
                             for item in actions(&name) {
-                                action(&item, ui);
+                                action(&item, this.set.tab_height, ui);
                             }
                         }
                     });
@@ -133,7 +133,7 @@ impl AreaView {
         let [click, large, middle, menu, drag, here] = [(); 6].map(|()| name.clone());
         let modified = panel.modified.clone();
         ui.stack()
-            .height(theme::CONTROL_HEIGHT)
+            .height(self.set.tab_height)
             .radius(theme::RADIUS_SMALL)
             .hover_background(theme::ROW_HOVER)
             .pressed_background(theme::ACCENT_SUBTLE)
@@ -175,7 +175,7 @@ impl AreaView {
             })
             .show(|ui| {
                 ui.row()
-                    .height(theme::CONTROL_HEIGHT)
+                    .height(self.set.tab_height)
                     .padding_right(theme::CONTROL_PADDING)
                     .gap(4.)
                     .align(Align::Center)
@@ -236,6 +236,8 @@ impl AreaView {
             }
             let is_open: Value<bool> = ui.keep("open", Value::default);
             ui.icon_button(Icon::CHEVRON_DOWN, StandardText::AllTabs)
+                .height(this.set.tab_height)
+                .min_width(this.set.tab_height)
                 .bind_accessibility_expanded({
                     let is_open = is_open.clone();
                     move |_| is_open.get()
@@ -257,7 +259,7 @@ impl AreaView {
             let all = all.fold(Menu::new(StandardText::AllTabs.get()), Menu::item);
             ui.add(menu(&is_open, &all));
         };
-        ui.stack().width(theme::CONTROL_HEIGHT).show(|ui| {
+        ui.stack().width(self.set.tab_height).show(|ui| {
             ui.when(move |_| is_needed.get(), content);
         });
     }
@@ -344,13 +346,14 @@ impl AreaView {
         true
     }
 }
-fn action(item: &MenuItem, ui: &mut Ui<'_, AreaView>) {
+fn action(item: &MenuItem, height: crate::Size, ui: &mut Ui<'_, AreaView>) {
     let choose = item.clone();
     let button = match item.shown_icon() {
-        Some(icon) => ui.icon_button(icon, item.title()),
+        Some(icon) => ui.icon_button(icon, item.title()).min_width(height),
         None => ui.button(item.title()).quiet(),
     };
     button
+        .height(height)
         .key(item.title())
         .disabled(!item.is_enabled())
         .on_click(move |_, cx| choose.choose(cx));

@@ -16,6 +16,10 @@ use std::rc::Rc;
 pub struct Dock(Settings);
 /// Shows the panels of a [`DockState`]. It fills its room.
 ///
+/// Keep the state and panel registrations across builds. Create them in the view's constructor
+/// or in [`Ui::keep`] when the panel uses [`Ui::content`]. Recreating the state on each build
+/// resets the layout and can keep the dock from settling.
+///
 /// The user drags a tab to another place in its strip, into other tabs, to a side of them, or out of
 /// the window, which gives it a window of its own. A preview shows the new place, and Escape ends the
 /// drag. The bars between the panels keep least sizes. If there is no room for those, the dock
@@ -86,6 +90,8 @@ pub fn dock(state: &DockState) -> Dock {
     Dock(Settings {
         state: state.clone(),
         least: [96., 72.],
+        divider: 1.,
+        tab_height: crate::theme::CONTROL_HEIGHT,
         empty: None,
         menu: None,
         actions: None,
@@ -102,6 +108,20 @@ impl Dock {
     /// The least width and height of a panel with its tabs, 96 by 72 by default.
     pub fn min_size(mut self, size: [f32; 2]) -> Self {
         self.0.least = size.map(|v| v.max(1.));
+        self
+    }
+    /// Width of vertical dividers and height of horizontal ones in logical pixels.
+    /// Defaults to one. The pointer can grab a divider from three pixels on either side.
+    pub fn divider_size(mut self, size: f32) -> Self {
+        if size.is_finite() {
+            self.0.divider = size.max(0.);
+        }
+        self
+    }
+    /// Height of this dock's tab strips, including their actions. Defaults to
+    /// [the theme's control height](crate::theme::CONTROL_HEIGHT).
+    pub fn tab_height(mut self, height: impl Into<crate::Size>) -> Self {
+        self.0.tab_height = height.into();
         self
     }
     /// Changes the menu of a tab. `f` gets the name of the panel and the usual menu, and returns the
@@ -143,7 +163,11 @@ impl Dock {
 impl<V: 'static> Control<V> for Dock {
     fn show(self, ui: &mut Ui<'_, V>) {
         let area = self.0.state.main().clone();
-        let key = (self.0.state.address(), self.0.least.map(f32::to_bits));
+        let key = (
+            self.0.state.address(),
+            self.0.least.map(f32::to_bits),
+            self.0.divider.to_bits(),
+        );
         let parts = ui.keep(key, || area::Parts::new(&self.0, &area));
         ui.control(AreaView::new(Rc::new(self.0), area, parts), |this, ui| {
             this.show(ui);

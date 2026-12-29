@@ -5,8 +5,6 @@ use super::{
 };
 use std::rc::Rc;
 
-/// The line between two areas.
-const LINE: f32 = 1.;
 /// How far from the line the pointer finds the bar.
 const REACH: f32 = 3.;
 
@@ -54,14 +52,14 @@ impl Shown {
             Self::Split(_, panes) => panes.iter().find_map(|pane| pane.first_of(split)),
         }
     }
-    fn least(&self, group: [f32; 2]) -> [f32; 2] {
+    fn least(&self, group: [f32; 2], divider: f32) -> [f32; 2] {
         match self {
             Self::Group(_) => group,
             Self::Split(split, panes) => {
-                let [a, b] = [0, 1].map(|at| panes[at].least(group));
+                let [a, b] = [0, 1].map(|at| panes[at].least(group, divider));
                 let along = split.axis();
                 let mut least = [0, 1].map(|axis| a[axis].max(b[axis]));
-                least[along] = a[along] + LINE + b[along];
+                least[along] = a[along] + divider + b[along];
                 least
             }
         }
@@ -100,28 +98,28 @@ pub(super) struct Arrangement {
 }
 impl Arrangement {
     /// `group` is the least size of a group.
-    pub fn new(shown: Option<&Shown>, area: [f32; 2], group: [f32; 2]) -> Self {
+    pub fn new(shown: Option<&Shown>, area: [f32; 2], group: [f32; 2], divider: f32) -> Self {
         let mut new = Self {
             size: area,
             ..Self::default()
         };
         if let Some(shown) = shown {
-            let least = shown.least(group);
+            let least = shown.least(group, divider);
             new.size = [0, 1].map(|axis| area[axis].max(least[axis]));
             // Before the first layout, nothing is known.
             new.is_small = area != [0.; 2] && new.size != area;
-            new.place(shown, [0., 0., new.size[0], new.size[1]], group);
+            new.place(shown, [0., 0., new.size[0], new.size[1]], group, divider);
         }
         new
     }
-    fn place(&mut self, shown: &Shown, rect: [f32; 4], group: [f32; 2]) {
+    fn place(&mut self, shown: &Shown, rect: [f32; 4], group: [f32; 2], divider: f32) {
         let (split, panes) = match shown {
             Shown::Group(group) => return self.groups.push((group.id, rect)),
             Shown::Split(split, panes) => (split, panes),
         };
         let along = split.axis();
-        let room = (rect[along + 2] - LINE).max(0.);
-        let [a, b] = [0, 1].map(|at| panes[at].least(group)[along]);
+        let room = (rect[along + 2] - divider).max(0.);
+        let [a, b] = [0, 1].map(|at| panes[at].least(group, divider)[along]);
         let wanted = match split.position.get() {
             SplitPosition::Fraction(part) => room * part,
             SplitPosition::Pixels(size) => size,
@@ -130,10 +128,10 @@ impl Arrangement {
         let first = limit(wanted, range);
         let (mut left, mut right, mut bar) = (rect, rect, rect);
         left[along + 2] = first;
-        right[along] += first + LINE;
+        right[along] += first + divider;
         right[along + 2] = (room - first).max(0.);
         bar[along] += first - REACH;
-        bar[along + 2] = LINE + 2. * REACH;
+        bar[along + 2] = divider + 2. * REACH;
         self.bars.push(Bar {
             id: split.id,
             rect: bar,
@@ -141,8 +139,8 @@ impl Arrangement {
             range,
             room,
         });
-        self.place(&panes[0], left, group);
-        self.place(&panes[1], right, group);
+        self.place(&panes[0], left, group, divider);
+        self.place(&panes[1], right, group, divider);
     }
     pub fn group(&self, id: u32) -> [f32; 4] {
         let mut all = self.groups.iter();

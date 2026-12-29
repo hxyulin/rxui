@@ -175,7 +175,8 @@ fn a_preview_shows_the_new_place_and_escape_ends_the_drag() {
     t.grab(tab("A"));
     assert_eq!(shown(&mut t).0, None);
     t.drag_to((here, [590., 100.]));
-    assert_eq!(shown(&mut t), (Some([451., 0., 150., 200.]), None));
+    // The first pane takes 150 pixels and the divider takes one of the 300.
+    assert_eq!(shown(&mut t), (Some([452., 0., 149., 200.]), None));
     t.drag_to((here, [450., 120.]));
     assert_eq!(shown(&mut t), (Some([301., 0., 300., 200.]), None));
     // Between tabs, a line shows it.
@@ -626,6 +627,53 @@ fn tabs_without_room_are_in_a_menu() {
     assert!(!t.has((Role::Button, "All tabs")));
     assert_eq!(t.warnings(), []);
 }
+#[test]
+fn local_dock_sizes_apply_to_both_axes_and_keep_the_grab_margin() {
+    struct Custom(DockState);
+    impl View for Custom {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.add(dock(&self.0).divider_size(5.).tab_height(32.));
+        }
+    }
+    let state = state();
+    let saved = state.layout();
+    let mut t = TestUi::new(Custom(state.clone()), [605., 405.]);
+    assert_eq!(t.find(tab("A")).rect[3], 32.);
+    assert_eq!(
+        t.find((Role::TabPanel, "Panel A")).rect,
+        [0., 32., 300., 373.]
+    );
+    assert_eq!(
+        t.find((Role::TabPanel, "Panel D")).rect,
+        [305., 237., 300., 168.]
+    );
+    assert_eq!(
+        t.find((Role::Splitter, "Panel A")).rect,
+        [297., 0., 11., 405.]
+    );
+    assert_eq!(
+        t.find((Role::Splitter, "Panel C")).rect,
+        [305., 197., 300., 11.]
+    );
+    assert_eq!(state.layout(), saved);
+    t.grab(tab("A"));
+    t.drag_to((t.current(), [590., 100.]));
+    let preview = t
+        .find_all(Find::default())
+        .into_iter()
+        .find(|e| e.background == theme::ACCENT_SUBTLE)
+        .unwrap()
+        .rect;
+    assert!(t.release());
+    let [x, y, w, h] = t.find((Role::TabPanel, "Panel A")).rect;
+    assert_eq!(preview, [x, y - 32., w, h + 32.]);
+    state.set_layout(&saved);
+    t.settle();
+    t.drag((Role::Splitter, "Panel C"), [0., 300.]);
+    assert_eq!(t.find((Role::TabPanel, "Panel D")).rect[3], 72. - 32.);
+    assert_eq!(t.warnings(), []);
+}
+
 #[test]
 fn a_bar_keeps_least_sizes() {
     let state = state();

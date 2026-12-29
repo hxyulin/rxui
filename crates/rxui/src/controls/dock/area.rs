@@ -28,6 +28,8 @@ pub(super) type TabActions = Rc<dyn Fn(&str) -> Vec<MenuItem>>;
 pub(super) struct Settings {
     pub state: DockState,
     pub least: [f32; 2],
+    pub divider: f32,
+    pub tab_height: crate::Size,
     pub empty: Option<Content>,
     pub menu: Option<TabMenu>,
     pub actions: Option<TabActions>,
@@ -86,10 +88,11 @@ impl Parts {
             move || state.shown(&area)
         });
         let places = derive({
-            let (shown, area, least) = (shown.clone(), area.clone(), set.least);
+            let (shown, area, least, divider) =
+                (shown.clone(), area.clone(), set.least, set.divider);
             move || {
                 let size = area.view.area_size();
-                shown.with(|shown| Arrangement::new(shown.as_ref(), size, least))
+                shown.with(|shown| Arrangement::new(shown.as_ref(), size, least, divider))
             }
         });
         Self {
@@ -251,18 +254,19 @@ impl AreaView {
     /// The room that the panel gets if the user drops it now.
     fn room(&self) -> Derived<Option<[f32; 4]>> {
         let (mark, places) = (self.parts.mark.clone(), self.parts.places.clone());
+        let divider = self.set.divider;
         derive(move || {
             let Some(Mark::Room(group, side)) = mark.get() else {
                 return None;
             };
             let [x, y, w, h] = places.with(|p| p.group(group));
-            let (half_w, half_h) = ((w / 2.).round(), (h / 2.).round());
+            let [half_w, half_h] = [w, h].map(|size| ((size - divider).max(0.) / 2.).round());
             Some(match side {
                 None => [x, y, w, h],
                 Some(Side::Left) => [x, y, half_w, h],
-                Some(Side::Right) => [x + half_w, y, w - half_w, h],
+                Some(Side::Right) => [x + half_w + divider, y, (w - half_w - divider).max(0.), h],
                 Some(Side::Above) => [x, y, w, half_h],
-                Some(Side::Below) => [x, y + half_h, w, h - half_h],
+                Some(Side::Below) => [x, y + half_h + divider, w, (h - half_h - divider).max(0.)],
             })
         })
     }
@@ -342,7 +346,8 @@ impl AreaView {
         let from = self.state.find(&e.payload.name);
         let is_alone = from.is_some_and(|(_, from)| from.tabs.with(Vec::len) == 1);
         let size = [all_width, all_height];
-        let has_room = [0, 1].map(|axis| is_alone || size[axis] > 2. * self.set.least[axis]);
+        let has_room = [0, 1]
+            .map(|axis| is_alone || size[axis] >= 2. * self.set.least[axis] + self.set.divider);
         let edges = [
             (x, Side::Left, has_room[0]),
             (1. - x, Side::Right, has_room[0]),
@@ -681,11 +686,11 @@ impl AreaView {
                 });
                 match axis {
                     0 => line
-                        .width(1.)
+                        .width(self.set.divider)
                         .fill_height()
                         .align_self(Align::Center, Align::Start),
                     _ => line
-                        .height(1.)
+                        .height(self.set.divider)
                         .fill_width()
                         .align_self(Align::Start, Align::Center),
                 };
