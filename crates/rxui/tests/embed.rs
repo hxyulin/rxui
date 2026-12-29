@@ -1,6 +1,7 @@
 //! Views inside of another program, without a window.
 use rxui::{
-    Color, Entity, PointerButton, TestUi, Transform, Ui, Value, View,
+    Color, Entity, PointerButton, ScrollBars, ScrollHandle, Spring, TestUi, Transform, Ui, Value,
+    View,
     embed::{Embedded, Painter},
     render::{
         cpu::{CpuTarget, Format},
@@ -102,6 +103,78 @@ fn a_program_gives_the_time() {
     assert!(panel.needs_frame());
     panel.draw(&mut painter, target(&mut pixels, 10)).unwrap();
     assert!(done.get());
+}
+
+#[test]
+fn an_idle_host_wakes_for_values_and_transitions() {
+    struct BoxView(Value<f32>, Value<f32>);
+    impl View for BoxView {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.block()
+                .width(&self.0)
+                .height(8.)
+                .background(Color::rgb(255, 0, 0))
+                .transition(Spring::default())
+                .opacity(&self.1);
+        }
+    }
+    let width = Value::new(4.);
+    let opacity = Value::new(1.);
+    let view = Entity::new(BoxView(width.clone(), opacity.clone()));
+    let mut panel = Embedded::new(&view, [16., 8.], 1.);
+    let mut painter = Painter::cpu(engine());
+    let mut pixels = vec![0; 16 * 8 * 4];
+    let mut now = Duration::from_secs(1);
+    panel.set_time(now);
+    panel.draw(&mut painter, target(&mut pixels, 16)).unwrap();
+    for moving_value in [true, false] {
+        if moving_value {
+            width.animate_to(12., Spring::default());
+        } else {
+            opacity.set(0.25);
+        }
+        panel.draw(&mut painter, target(&mut pixels, 16)).unwrap();
+        let next = panel.wakes_at().expect("motion needs another frame");
+        assert!(next > now);
+        panel.set_time(next);
+        assert!(panel.needs_frame());
+        panel.draw(&mut painter, target(&mut pixels, 16)).unwrap();
+        now += Duration::from_secs(5);
+        panel.set_time(now);
+        panel.draw(&mut painter, target(&mut pixels, 16)).unwrap();
+        assert_eq!(panel.wakes_at(), None);
+    }
+}
+
+#[test]
+fn an_idle_host_wakes_to_hide_overlay_scrollbars() {
+    struct Pane(ScrollHandle);
+    impl View for Pane {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.scroll()
+                .bars(ScrollBars::Overlay)
+                .scroll_handle(&self.0)
+                .fill()
+                .show(|ui| {
+                    ui.block().width(80.).height(400.);
+                });
+        }
+    }
+    let scroll = ScrollHandle::new();
+    let view = Entity::new(Pane(scroll.clone()));
+    let mut panel = Embedded::new(&view, [100., 100.], 1.);
+    let mut painter = Painter::cpu(engine());
+    let mut pixels = vec![0; 100 * 100 * 4];
+    panel.set_time(Duration::from_secs(1));
+    panel.draw(&mut painter, target(&mut pixels, 100)).unwrap();
+    scroll.scroll_to_end();
+    panel.draw(&mut painter, target(&mut pixels, 100)).unwrap();
+    let next = panel.wakes_at().expect("the bars hide after scrolling");
+    assert!(next > Duration::from_secs(1));
+    panel.set_time(next);
+    assert!(panel.needs_frame());
+    panel.draw(&mut painter, target(&mut pixels, 100)).unwrap();
+    assert_eq!(panel.wakes_at(), None);
 }
 
 #[test]

@@ -28,14 +28,6 @@ use std::{
 /// A movement ends when this part of its way is left.
 const REST: f32 = 1e-3;
 /// How long the thread sleeps between two steps if no display asks for frames.
-#[cfg(any(
-    test,
-    all(
-        any(target_os = "macos", target_os = "linux", windows),
-        feature = "native"
-    ),
-    all(target_arch = "wasm32", any(feature = "web", feature = "dom"))
-))]
 const STEP: Duration = Duration::from_millis(4);
 
 /// How something moves to a new place: like a mass on a spring with a damper.
@@ -285,14 +277,6 @@ pub(crate) fn is_due() -> bool {
     ANY.get() && timer::now() > STEPPED.get()
 }
 /// When the values have to move again. One that is due already waits for a frame.
-#[cfg(any(
-    test,
-    all(
-        any(target_os = "macos", target_os = "linux", windows),
-        feature = "native"
-    ),
-    all(target_arch = "wasm32", any(feature = "web", feature = "dom"))
-))]
 pub(crate) fn next() -> Option<Duration> {
     let is_waiting = ANY.get() && !is_due();
     is_waiting.then(|| STEPPED.get() + STEP)
@@ -680,14 +664,6 @@ impl Window {
     }
     /// When an element has to move again, for a host without a display that asks for frames. An
     /// element that is due already waits for the frame. For values, see [`next`].
-    #[cfg(any(
-        test,
-        all(
-            any(target_os = "macos", target_os = "linux", windows),
-            feature = "native"
-        ),
-        all(target_arch = "wasm32", feature = "web")
-    ))]
     pub(crate) fn moves_at(&self) -> Option<Duration> {
         let is_waiting = !self.tree.running.is_empty() && !self.has_motion();
         is_waiting.then(|| self.moved_at + STEP)

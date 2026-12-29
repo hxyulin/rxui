@@ -251,10 +251,16 @@ impl<B: Backend> Embedded<B> {
     /// When the view needs [`Self::set_time`] and then a look at [`Self::needs_frame`], even if
     /// nothing else happens. [`set_waker`] tells of changes from other threads.
     pub fn wakes_at(&self) -> Option<Duration> {
-        [self.window.wakes_at(), timer::next()]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.window.wakes_at(),
+            self.window.bars_hide_at(),
+            self.window.moves_at(),
+            crate::animation::next(),
+            timer::next(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
     /// The pointer is at a place. While a button is down, this can be outside of the view.
     pub fn pointer_moved(&mut self, position: [f32; 2]) {
