@@ -28,17 +28,24 @@ whitespace and line endings, check TOML, YAML and JSON syntax, check spelling,
 and run `cargo fmt`. On push, they run clippy with warnings denied.
 `prek run --all-files` runs the commit hooks over the whole tree.
 
+## Check a release candidate
+
 On Linux or macOS with `jq`, run `crates/rxui-cli/tests/packaged.sh` from a clean checkout
 to check a release. It installs the CLI into a temporary directory, creates a counter from the
 four RXUI packages and the independent `draglet` package, tests it and builds a local bundle.
-Use `--allow-dirty` to try local edits. Release `draglet` before `rxui-core` when its requirement changes.
+Use `--allow-dirty` to try local edits. This check does not publish anything.
 
 To rehearse a candidate without changing a development checkout, export the committed tree to
 a temporary directory. Set the workspace version, both exact workspace requirements and the four
 local entries in `Cargo.lock` to the candidate version, for example `0.3.0-rc.1`.
-Run `crates/rxui-cli/tests/packaged.sh` there. For an RC the script also checks that `rxui new`
-writes the exact version without `--path` before patching in the unpacked crates.
-This does not publish anything.
+Run `crates/rxui-cli/tests/packaged.sh` there. It checks the installed CLI version.
+For an RC it also checks that `rxui new` writes the exact version without `--path` before
+patching in the unpacked crates.
+
+When publishing, make sure the required `draglet` version is already on crates.io.
+Release `rxui-text`, then `rxui-core`, then `rxui`. Wait for each version to appear in the
+registry before releasing its dependent. Release `rxui-cli` last so that a newly generated
+application can resolve the exact `rxui` version immediately.
 
 ## Crates
 
