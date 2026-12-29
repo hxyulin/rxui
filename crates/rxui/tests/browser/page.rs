@@ -368,6 +368,21 @@ mod page {
         state.push(CLICKS.with(Value::get).to_string());
         state
     }
+    /// Changes the theme from JavaScript, outside the canvas event loop.
+    #[wasm_bindgen]
+    pub fn set_light(light: bool) {
+        PARTS.with_borrow(|parts| {
+            let mode = if light {
+                rxui::ThemeMode::Light
+            } else {
+                rxui::ThemeMode::Dark
+            };
+            parts
+                .as_ref()
+                .expect("the view is `parts`")
+                .update(|_, cx| cx.set_theme_mode(mode));
+        });
+    }
     /// The state of the view `parts`: saves, links, volume, name, secret, notes and the item.
     #[wasm_bindgen]
     pub fn parts() -> Vec<String> {

@@ -206,6 +206,19 @@ const cases = [
     await t.pause(700);
     equal("frames of an idle page", await t.run(() => seen.asked) - before, 0);
   }],
+  ["external theme changes wake an idle canvas", async (t) => {
+    await t.pause(300);
+    const picture = () => t.run(() => document.getElementById("rxui").toDataURL());
+    const dark = await picture();
+    await t.drawsAfter("switching to light", () => t.run(() => page.set_light(true)));
+    equal("light theme changed pixels", await picture() !== dark, true);
+    const before = await t.run(() => seen.asked);
+    await t.run(() => page.set_light(true));
+    await t.pause(300);
+    equal("unchanged theme stays idle", await t.run(() => seen.asked), before);
+    await t.drawsAfter("switching back", () => t.run(() => page.set_light(false)));
+    equal("dark theme restored", await picture() === dark, true);
+  }, { only: "cpu", view: "parts", together: true }],
   ["typing and selecting", async (t) => {
     await t.click(FIRST);
     await t.holder("rxui-rxui-field");

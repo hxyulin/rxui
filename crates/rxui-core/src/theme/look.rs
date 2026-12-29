@@ -159,18 +159,25 @@ pub(crate) fn sizes<R>(f: impl FnOnce(&[f32], u32) -> R) -> R {
 /// Lets all windows look for a change, such as a new font.
 pub(crate) fn notify() {
     VERSION.set(VERSION.get() + 1);
+    // JavaScript can change the theme or load a font while every canvas is idle.
+    #[cfg(target_arch = "wasm32")]
+    crate::value::wake();
 }
 fn change(f: impl FnOnce(&mut Choice)) {
-    // The old themes go last, in case that they are the last clones.
-    STATE.with_borrow_mut(|s| {
+    let changed = STATE.with_borrow_mut(|s| {
         f(&mut s.choice);
         let new = s.choice.theme();
-        if new != s.look.theme {
-            s.look.sizes += u32::from(new.sizes() != s.look.theme.sizes());
-            notify();
-            s.look.theme = new;
+        if new == s.look.theme {
+            return false;
         }
+        s.look.sizes += u32::from(new.sizes() != s.look.theme.sizes());
+        s.look.theme = new;
+        true
     });
+    // A host can run handlers synchronously when woken.
+    if changed {
+        notify();
+    }
 }
 /// Replaces the themes of the application. All windows of this thread show the change in their next
 /// frame.
