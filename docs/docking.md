@@ -80,7 +80,7 @@ A panel is built when it is visible for the first time.
 | `tab_menu(\|name, menu\| ..)`, `tab_actions(\|name\| ..)` | More entries in the menu of a tab, and buttons in its strip |
 
 Everything that the pointer does, the keys and the menu of a tab do too. The documentation of
-[`dock`](https://docs.rs/rxui/latest/rxui/controls/fn.dock.html) lists the keys.
+[`dock`](https://docs.rs/rxui/0.3.0-rc.1/rxui/controls/fn.dock.html) lists the keys.
 
 ## Windows
 

@@ -3,8 +3,7 @@
 User interfaces for desktop applications and browsers. A view creates its elements once. After that, a `Value`
 updates what shows it.
 
-To use the published release candidate, put `rxui = "=0.3.0-rc.1"` in `[dependencies]`.
-See the [guide](https://github.com/hxyulin/rxui/blob/develop/docs/guide.md) to create, test and bundle a desktop application.
+Once the candidate is published, put `rxui = "=0.3.0-rc.1"` in `[dependencies]`.
 
 ```rust,no_run
 use rxui::*;

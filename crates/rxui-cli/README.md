@@ -20,13 +20,13 @@ Once the release candidate is published, install it with `cargo install rxui-cli
 Run `rxui new counter` without `--path` to pin the library to the same candidate.
 
 `rxui bundle` builds a local release for the current system. See the
-[guide](https://github.com/hxyulin/rxui/blob/develop/docs/guide.md#build-a-local-release)
+[guide](https://github.com/hxyulin/rxui/blob/main/docs/guide.md#build-a-local-release)
 for the app ID, output paths and distribution steps.
 
 ## Building a standalone web page
 
 The experimental Flux target takes a Rust view and the name of its zero-argument
-constructor. Follow the [setup guide](https://github.com/hxyulin/rxui/blob/develop/experiments/flux-js/README.md)
+constructor. Follow the [setup guide](https://github.com/hxyulin/rxui/blob/main/experiments/flux-js/README.md)
 in a local RXUI checkout. With an installed CLI, set `RXUI_SOURCE` to the checkout root.
 
 ```sh
@@ -35,7 +35,7 @@ rxui web --flux crates/rxui/examples/tasks.rs Tasks new tasks.html
 
 For a browser component, append `--host components.mjs`. Add
 `--wasm engine_bg.wasm` to embed a Rust engine initialized by that module.
-See the [component example](https://github.com/hxyulin/rxui/blob/develop/experiments/flux-js/README.md#attach-a-browser-component).
+See the [component example](https://github.com/hxyulin/rxui/blob/main/experiments/flux-js/README.md#attach-a-browser-component).
 
 ## Developing
 
