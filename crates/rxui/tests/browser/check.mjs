@@ -539,6 +539,28 @@ const cases = [
     await t.run(() => document.exitFullscreen());
     await t.hears("Fullscreen(false)");
   }, { view: "native" }],
+  ["clipboard completion waits for browser success or rejection", async (t) => {
+    await t.run(() => {
+      Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: (text) => new Promise((resolve, reject) => {
+          window.pendingCopy = { text, resolve, reject };
+        }),
+      } });
+    });
+    await t.click(LIST);
+    for (const ok of [false, true]) {
+      await t.press("w");
+      equal("text offered", await t.run(() => pendingCopy.text), "mine");
+      await t.pause(100);
+      equal("no early completion", await t.run(() => page.log().some((s) => s.startsWith("written"))), false);
+      await t.run((ok) => {
+        if (ok) pendingCopy.resolve();
+        else pendingCopy.reject(new DOMException("denied", "NotAllowedError"));
+        delete window.pendingCopy;
+      }, ok);
+      await t.hears(`written ${ok}`);
+    }
+  }, { view: "native", only: "cpu", together: true }],
   ["listeners use the clipboard", async (t) => {
     await t.click(LIST);
     await t.press("c");

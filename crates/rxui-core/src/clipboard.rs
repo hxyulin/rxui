@@ -60,9 +60,25 @@ impl<V: 'static> Cx<'_, V> {
     /// Copies a text. Returns whether the clipboard accepted it.
     ///
     /// In a browser, this only works in a listener for a click or a key. There, `true` means that
-    /// the browser got the text. If it refuses the text later, RXUI logs that.
+    /// the browser got the text. If it refuses the text later, RXUI logs that. Use [`Self::try_write_clipboard`] to handle that failure.
     pub fn write_clipboard(&mut self, text: &str) -> bool {
         write(text)
+    }
+    /// Copies text now and reports the result after the listener. In a browser call this
+    /// during a click or key press. The callback waits for the browser's clipboard promise,
+    /// so a success message can follow the actual write.
+    ///
+    /// Keep the task or call [`crate::Task::detach`]. Dropping it stops the callback only.
+    pub fn try_write_clipboard(
+        &mut self,
+        text: &str,
+        done: impl FnOnce(&mut V, std::io::Result<()>, &mut Cx<'_, V>) + 'static,
+    ) -> crate::Task {
+        let (reply, task) = crate::tasks::Reply::new(self, done);
+        CLIPBOARD.with_borrow_mut(|board| {
+            board.write_with_result(text, Box::new(move |result| reply.send(result)));
+        });
+        task
     }
     /// Gives the text of the clipboard to `f` after the current listener, or `None` if there is no
     /// text.

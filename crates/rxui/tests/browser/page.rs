@@ -201,6 +201,12 @@ impl View for Native {
                 };
                 match e.code {
                     KeyCode::Char('C') => this.log(format!("copy {}", cx.write_clipboard("mine"))),
+                    KeyCode::Char('W') => {
+                        cx.try_write_clipboard("mine", |this, result, _| {
+                            this.log(format!("written {}", result.is_ok()));
+                        })
+                        .detach();
+                    }
                     KeyCode::Char('V') => {
                         cx.read_clipboard(|this, text, _| this.log(format!("paste {text:?}")));
                     }

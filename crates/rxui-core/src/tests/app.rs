@@ -329,10 +329,22 @@ fn a_view_learns_that_the_clipboard_refused_a_text() {
             false
         }
     }
+    let (mut t, log) = page();
+    let copy = |t: &mut TestUi<Page>| {
+        t.update(|_, cx| {
+            cx.try_write_clipboard("text", |view, result, _| {
+                view.note(if result.is_ok() { "copied" } else { "refused" });
+            })
+            .detach();
+        });
+        take(&log)
+    };
     let view = Entity::new(());
     clipboard::set_clipboard(Locked);
+    assert_eq!(copy(&mut t), "first refused");
     assert!(!view.update(|(), cx| cx.write_clipboard("text")));
     clipboard::use_own();
+    assert_eq!(copy(&mut t), "first copied");
     assert!(view.update(|(), cx| cx.write_clipboard("text")));
 }
 #[test]

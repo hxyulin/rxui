@@ -4,7 +4,7 @@
 //! goes through `navigator.clipboard`, which only works in a secure page, answers later, and can ask
 //! the user.
 use crate::edit::Clipboard;
-use std::cell::RefCell;
+use std::{cell::RefCell, io};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::DataTransfer;
@@ -42,25 +42,41 @@ impl Clipboard for PageClipboard {
         })
     }
     fn write(&mut self, text: &str) -> bool {
-        let done = TRANSFER.with_borrow(|transfer| match transfer {
-            Transfer::Out(data) => Some(data.set_data("text/plain", text).is_ok()),
-            _ => None,
-        });
-        if let Some(is_accepted) = done {
-            return is_accepted;
-        }
-        let Some(clipboard) = navigator() else {
-            log::warn!("only a secure page can copy without an event for it");
-            return false;
-        };
-        let promise = clipboard.write_text(text);
-        spawn_local(async move {
-            if let Err(error) = JsFuture::from(promise).await {
-                log::warn!("the browser did not copy a text: {error:?}");
+        copy(text, |result| {
+            if let Err(error) = result {
+                log::warn!("{error}");
             }
-        });
-        true
+        })
     }
+    fn write_with_result(&mut self, text: &str, done: Box<dyn FnOnce(io::Result<()>)>) {
+        copy(text, done);
+    }
+}
+
+fn copy(text: &str, done: impl FnOnce(io::Result<()>) + 'static) -> bool {
+    let transfer = TRANSFER.with_borrow(|transfer| match transfer {
+        Transfer::Out(data) => Some(data.set_data("text/plain", text)),
+        _ => None,
+    });
+    let refused =
+        |error: JsValue| io::Error::other(format!("the browser did not copy a text: {error:?}"));
+    if let Some(result) = transfer {
+        let accepted = result.is_ok();
+        done(result.map_err(refused));
+        return accepted;
+    }
+    let Some(clipboard) = navigator() else {
+        done(Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "only a secure page can copy without an event for it",
+        )));
+        return false;
+    };
+    let promise = clipboard.write_text(text);
+    spawn_local(async move {
+        done(JsFuture::from(promise).await.map(|_| ()).map_err(refused));
+    });
+    true
 }
 /// Opens an address in a new tab, which gets no access to this page.
 pub(crate) fn open_url(url: &str) {

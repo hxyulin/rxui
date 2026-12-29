@@ -35,6 +35,15 @@ pub trait Clipboard {
     fn read(&mut self) -> Option<String>;
     /// Copies a text. Returns whether the clipboard accepted it. Cut deletes the text only then.
     fn write(&mut self, text: &str) -> bool;
+    /// Reports completion, including a later failure on an asynchronous clipboard.
+    /// Synchronous clipboards can use the default implementation.
+    fn write_with_result(&mut self, text: &str, done: Box<dyn FnOnce(std::io::Result<()>)>) {
+        done(if self.write(text) {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("the clipboard refused the text"))
+        });
+    }
     /// Read an image if the host supports it.
     fn read_image(&mut self) -> Option<crate::Image> {
         None
