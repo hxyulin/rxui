@@ -809,7 +809,24 @@ fn ink_of(scene: &CpuScene, light: &Light, paint: Color, opacity: f32, canvas: &
         alpha: part(ink.alpha, share(opacity)),
     }
 }
-/// Pixel-center coverage with the same top-left rule as a triangle strip on the GPU.
+/// Pixel-center coverage with the GPU top-left rule. Visit shared edges in the
+/// same direction in both faces so their rounded endpoints agree exactly.
+fn triangle_span(edges: &[([f32; 2], [f32; 2]); 3], y: i32) -> [i32; 2] {
+    let y = f64::from(y) + 0.5;
+    let mut span = [i32::MAX, i32::MIN];
+    for &(a, b) in edges {
+        let (a, b) = if a[1] < b[1] { (a, b) } else { (b, a) };
+        let [x0, y0] = a.map(f64::from);
+        let [x1, y1] = b.map(f64::from);
+        if (y0..y1).contains(&y) {
+            let x = x0 + (y - y0) * (x1 - x0) / (y1 - y0);
+            let pixel = (x - 0.5).ceil() as i32;
+            span = [span[0].min(pixel), span[1].max(pixel)];
+        }
+    }
+    span
+}
+
 fn triangle(
     light: &Light,
     [a, b, c]: [[f32; 2]; 3],
@@ -827,15 +844,21 @@ fn triangle(
             .map(|v| v as f64 * ink.alpha as f64 / (ONE as f64 * size))
     });
     let edges = [(b, c), (c, a), (a, b)];
-    let inclusive = edges.map(|(u, v)| v[1] < u[1] || (v[1] == u[1] && v[0] > u[0]));
+    let solid = inks[0] == inks[1] && inks[0] == inks[2];
     for y in top..bottom {
+        let [start, end] = triangle_span(&edges, y);
+        let (left, right) = (left.max(start), right.min(end));
+        if left >= right {
+            continue;
+        }
         let row = canvas.row(y, left, right);
+        if solid {
+            kernel::mix_even(light, row, &inks[0].light, inks[0].alpha);
+            continue;
+        }
         for (x, pixel) in (left..right).zip(row) {
             let p = [x as f32 + 0.5, y as f32 + 0.5];
             let weights = edges.map(|(u, v)| edge(u, v, p));
-            if (0..3).any(|i| weights[i] < 0. || (weights[i] == 0. && !inclusive[i])) {
-                continue;
-            }
             let rgba = std::array::from_fn(|i| {
                 let sum = colors[0][i] * weights[0]
                     + colors[1][i] * weights[1]
@@ -1006,5 +1029,41 @@ impl<'a> Texels<'a> {
             let (above, under) = (row(0) >> 4, row(2) >> 4);
             (above * (256 - below) + under * below + (1 << 11)) >> 12
         })
+    }
+}
+
+#[test]
+fn triangle_spans_match_pixel_center_edge_tests() {
+    use crate::canvas::edge;
+    let vertices = [
+        [0.5, 0.5],
+        [6.5, 0.5],
+        [0.5, 6.5],
+        [6.5, 6.5],
+        [-2., 3.25],
+        [7.5, 4.5],
+        [2.25, 5.75],
+        [3., 3.],
+    ];
+    for a in vertices {
+        for b in vertices {
+            for c in vertices {
+                if edge(a, b, c) <= 0. {
+                    continue;
+                }
+                let edges = [(b, c), (c, a), (a, b)];
+                for y in -1..8 {
+                    let [start, end] = triangle_span(&edges, y);
+                    for x in -3..9 {
+                        let p = [x as f32 + 0.5, y as f32 + 0.5];
+                        let inside = edges.iter().all(|&(u, v)| {
+                            let d = edge(u, v, p);
+                            d > 0. || d == 0. && (v[1] < u[1] || (v[1] == u[1] && v[0] > u[0]))
+                        });
+                        assert_eq!((start..end).contains(&x), inside, "{edges:?} at {p:?}");
+                    }
+                }
+            }
+        }
     }
 }
