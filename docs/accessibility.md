@@ -74,6 +74,18 @@ t.click((Role::Button, "Close"));
 assert_eq!(t.unnamed(), []);
 ```
 
+### Check Linux accessibility through AT-SPI
+
+This test starts a virtual KWin session and a private accessibility bus. It finds the counter by
+process ID, activates More and Less through AT-SPI, and checks the value after each action.
+It needs KWin, D-Bus, `gdbus`, AT-SPI 2 and Python with PyGObject and the AT-SPI bindings.
+Set `AT_SPI_LIBEXECDIR` if the AT-SPI daemons live outside `/usr/lib`.
+
+```sh
+cargo build -p rxui --example counter
+sh crates/rxui/tests/atspi.sh
+```
+
 ## Limits
 
 - The tests read the tree as a screen reader does. A person has used VoiceOver only for a short time, and no
