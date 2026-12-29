@@ -395,20 +395,30 @@ impl Painter {
             Kind::Gradient => {
                 if let Some(shape) = Shape::new(instance, place) {
                     let inks = [fill, ink(instance.border_color)];
+                    let [_, marker, start, end] = instance.shape;
+                    let band = if marker == -1. {
+                        [start, end]
+                    } else {
+                        [0., 1.]
+                    };
                     if instance.border < 0. {
                         let Area([l, t, r, b]) = area;
                         for y in t..b {
                             let dy = 2. * shape.part(1, y) - 1.;
                             for (x, pixel) in (l..r).zip(canvas.row(y, l, r)) {
                                 let dx = 2. * shape.part(0, x) - 1.;
-                                let fill = between(inks, (dx * dx + dy * dy).sqrt().min(1.));
+                                let Some(t) = in_band((dx * dx + dy * dy).sqrt().min(1.), band)
+                                else {
+                                    continue;
+                                };
+                                let fill = between(inks, t);
                                 let [cover, _] = shape.shares(x, y, [1., 0.]);
                                 *pixel = light.mix(*pixel, &fill.light, part(cover, fill.alpha));
                             }
                         }
                     } else {
                         let axis = usize::from(instance.border == 0.);
-                        self.gradient(light, &shape, inks, axis, area, canvas);
+                        self.gradient(light, &shape, inks, (axis, band), area, canvas);
                     }
                 }
             }
@@ -439,7 +449,7 @@ impl Painter {
         light: &Light,
         shape: &Shape,
         inks: [Ink; 2],
-        axis: usize,
+        (axis, band): (usize, [f32; 2]),
         area: Area,
         canvas: &mut Canvas<'_>,
     ) {
@@ -449,14 +459,17 @@ impl Painter {
         }
         let lines = |painter: &mut Self, area: Area, canvas: &mut Canvas<'_>| {
             for line in area.0[axis]..area.0[axis + 2] {
-                let ink = between(inks, shape.part(axis, line));
+                let Some(t) = in_band(shape.part(axis, line), band) else {
+                    continue;
+                };
+                let ink = between(inks, t);
                 let mut own = area;
                 (own.0[axis], own.0[axis + 2]) = (line, line + 1);
                 painter.shape(light, shape, [&ink; 2], own, canvas);
             }
         };
         // Rows that hide what is below them are the same if the colors change to the right.
-        let is_same = axis == 0 && inks.iter().all(|ink| ink.alpha == ONE);
+        let is_same = axis == 0 && band == [0., 1.] && inks.iter().all(|ink| ink.alpha == ONE);
         let same = shape.flat().and(area);
         if !is_same || same.is_empty() || same.0[3] - same.0[1] < 2 {
             return lines(self, area, canvas);
@@ -950,6 +963,13 @@ fn triangle(
         }
     }
 }
+fn in_band(part: f32, [start, end]: [f32; 2]) -> Option<f32> {
+    if part < start || (part >= end && end < 1.) {
+        return None;
+    }
+    Some((part - start) / (end - start))
+}
+
 /// A color of a gradient. The colors mix after they were multiplied with their alpha.
 fn between([a, b]: [Ink; 2], part: f32) -> Ink {
     let [from, to] = [a.alpha as f32 * (1. - part), b.alpha as f32 * part];

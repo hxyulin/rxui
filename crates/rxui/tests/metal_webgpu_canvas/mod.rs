@@ -525,3 +525,46 @@ fn retained_stroke_grid_follows_a_pan() {
         shown.compare("stroke-grid-pan");
     }
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn vector_artwork_and_gradient_bands_match() {
+    use rxui::{CanvasPath, Gradient};
+    struct Art(Vec<CanvasPath>);
+    impl View for Art {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|s, c| {
+                let stops = [(0.25, Color::rgba(40, 130, 210, 128)), (0.6, WHITE)];
+                for (i, gradient) in [
+                    Gradient::right(WHITE, Color::NONE),
+                    Gradient::down(Color::NONE, WHITE),
+                    Gradient::radial(WHITE, Color::hex(0x204060)),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    c.fill_gradient_stops(
+                        [12. + i as f32 * 150., 8., 140., 151.],
+                        17.,
+                        gradient,
+                        &stops,
+                    );
+                }
+                c.fill_paths(&s.0, WHITE);
+                for p in &s.0 {
+                    c.stroke_dashed(p, Stroke::new(2., Color::hex(0x3388aa)), &[8., 4.], 3.);
+                }
+            })
+            .fill();
+        }
+    }
+    let paths =
+        CanvasPath::from_svg("M20 180H260V280H20Z M60 230a30 30 0 1 0 60 0a30 30 0 1 0 -60 0z")
+            .unwrap();
+    let view = Entity::new(Art(paths));
+    for scale in [1., 1.25, 2.] {
+        let mut shown = Shown::new(&view, scale);
+        shown.draw();
+        shown.compare("vector-artwork");
+    }
+}

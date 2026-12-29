@@ -179,6 +179,9 @@ fn instance_corner(vertex_index: u32, index: u32, rect: vec4f, shape: vec4f, pai
     out.local = (point - center) / pixels;
     out.half_size = half_size;
     out.radii = fitted(shape, rect.zw);
+    if kind == GRADIENT && shape.y == -1.0 {
+        out.radii = vec4f(min(shape.x, min(half_size.x, half_size.y)), shape.yzw);
+    }
     out.border = border;
     if kind == GRADIENT || (kind == BOX && border > 0.0) {
         out.border_color = paint_color(paints.y);
@@ -422,12 +425,17 @@ fn instance_color(in: Fragment) -> vec4f {
             shadow_coverage(in.local, in.half_size, in.radii, in.border));
     }
     if in.kind == IMAGE { return image_color(in) * box_coverage(in.local, in.half_size, in.radii); }
-    let outer = box_coverage(in.local, in.half_size, in.radii);
+    let band = in.kind == GRADIENT && in.radii.y == -1.0;
+    let outer = box_coverage(in.local, in.half_size, select(in.radii, in.radii.xxxx, band));
     if in.kind == GRADIENT {
         let part = saturate(in.local / in.half_size * 0.5 + 0.5);
-        return mix(premultiplied(in.color, 1.0), premultiplied(in.border_color, 1.0),
-            select(select(part.y, part.x, in.border > 0.0),
-                saturate(length(in.local / in.half_size)), in.border < 0.0)) * outer;
+        var t = select(select(part.y, part.x, in.border > 0.0),
+            saturate(length(in.local / in.half_size)), in.border < 0.0);
+        if band {
+            if t < in.radii.z || (t >= in.radii.w && in.radii.w < 1.0) { return vec4f(0.0); }
+            t = (t - in.radii.z) / (in.radii.w - in.radii.z);
+        }
+        return mix(premultiplied(in.color, 1.0), premultiplied(in.border_color, 1.0), t) * outer;
     }
     let fill = premultiplied(in.color, outer);
     if in.kind == SHADOW || in.border <= 0.0 { return fill; }

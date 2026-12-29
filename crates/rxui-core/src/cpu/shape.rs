@@ -210,9 +210,12 @@ impl Shape {
         if !(size[0] > 0. && size[1] > 0.) {
             return None;
         }
-        let radii = match instance.shape == [0.; 4] {
-            true => [0.; 4],
-            false => fitted(instance.shape.map(|r| r * place.scale), size),
+        let radii = if kind(instance) == Kind::Gradient && instance.shape[1] == -1. {
+            [(instance.shape[0] * place.scale).min(size[0].min(size[1]) * 0.5); 4]
+        } else if instance.shape == [0.; 4] {
+            [0.; 4]
+        } else {
+            fitted(instance.shape.map(|r| r * place.scale), size)
         };
         let border = match kind(instance) {
             // It has the direction there.

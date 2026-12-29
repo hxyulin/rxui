@@ -1041,3 +1041,32 @@ fn svg_contours_keep_holes_and_dashes_follow_the_offset() {
         assert_eq!(t.read(|s| s.2.get()), expected);
     }
 }
+
+#[test]
+fn gradient_bands_share_one_translucent_stop_and_reject_invalid_order() {
+    struct Bands;
+    impl View for Bands {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                c.fill_rect([0., 0., 101., 60.], 0., Color::hex(0));
+                let middle = Color::rgba(0, 255, 0, 128);
+                let gradient = crate::Gradient::right(RED, Color::NONE);
+                c.fill_gradient_stops([0., 0., 101., 30.], 8., gradient, &[(0.5, middle)]);
+                c.fill_gradient_stops(
+                    [0., 30., 101., 30.],
+                    0.,
+                    gradient,
+                    &[(0.6, middle), (0.5, RED)],
+                );
+            })
+            .fill();
+        }
+    }
+    let mut t = crate::TestUi::new(Bands, [101., 60.]);
+    let p = t.picture(1.);
+    let [r, g, b, _] = p.pixel([50, 15]);
+    assert_eq!([r, b], [0, 0]);
+    assert!((185..=190).contains(&g), "{g}");
+    assert_eq!(p.pixel([15, 40]), [0, 0, 0, 255]);
+    assert_eq!(p.pixel([0, 0]), [0, 0, 0, 255]);
+}

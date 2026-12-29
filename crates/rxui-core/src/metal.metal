@@ -255,6 +255,10 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
     out.local = (point - center) / pixels;
     out.half_size = half_size;
     out.radii = fitted(instance.shape, rect.zw);
+    if (kind == GRADIENT && instance.shape.y == -1.0) {
+        out.radii = instance.shape;
+        out.radii.x = min(out.radii.x, min(half_size.x, half_size.y));
+    }
     out.border = instance.border;
     if (kind == GRADIENT || (kind == BOX && instance.border > 0.0)) {
         out.border_color = paint_color(instance.border_color, frame, colors);
@@ -488,12 +492,17 @@ float4 instance_color(Fragment in, const device float *numbers, texture2d<float>
                              shadow_coverage(in.local, in.half_size, in.radii, in.border));
     }
     if (in.kind == IMAGE) return image_color(in, color_glyphs) * box_coverage(in.local, in.half_size, in.radii);
-    float outer = box_coverage(in.local, in.half_size, in.radii);
+    bool band = in.kind == GRADIENT && in.radii.y == -1.0;
+    float outer = box_coverage(in.local, in.half_size, band ? in.radii.xxxx : in.radii);
     if (in.kind == GRADIENT) {
         float2 part = saturate(in.local / in.half_size * 0.5 + 0.5);
-        return mix(premultiplied(in.color, 1.0), premultiplied(in.border_color, 1.0),
-                   in.border < 0.0 ? saturate(length(in.local / in.half_size)) :
-                   (in.border > 0.0 ? part.x : part.y)) * outer;
+        float t = in.border < 0.0 ? saturate(length(in.local / in.half_size)) :
+                  (in.border > 0.0 ? part.x : part.y);
+        if (band) {
+            if (t < in.radii.z || (t >= in.radii.w && in.radii.w < 1.0)) return float4(0);
+            t = (t - in.radii.z) / (in.radii.w - in.radii.z);
+        }
+        return mix(premultiplied(in.color, 1.0), premultiplied(in.border_color, 1.0), t) * outer;
     }
     float4 fill = premultiplied(in.color, outer);
     if (in.kind == SHADOW || in.border <= 0.0) return fill;

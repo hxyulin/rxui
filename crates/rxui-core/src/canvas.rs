@@ -635,13 +635,56 @@ impl<'a> Canvas<'a> {
                 Kind::Gradient,
                 Instance {
                     rect,
-                    shape: [radius * self.transform.size(); 4],
+                    shape: [radius.max(0.) * self.transform.size(); 4],
                     color,
                     border_color,
                     border: crate::Gradient::code(gradient.direction),
                     ..Instance::default()
                 },
             );
+        }
+    }
+    /// Fills a rounded rectangle with additional stops between the two endpoint
+    /// colors of a gradient. Positions must increase strictly between zero and
+    /// one. An invalid sequence skips the whole fill. Colors may be theme colors.
+    pub fn fill_gradient_stops(
+        &mut self,
+        rect: [f32; 4],
+        radius: f32,
+        gradient: crate::Gradient,
+        stops: &[(f32, Color)],
+    ) {
+        if stops.is_empty() {
+            return self.fill_gradient(rect, radius, gradient);
+        }
+        let mut previous = 0.;
+        for &(position, _) in stops {
+            if !(position > previous && position < 1.) {
+                return;
+            }
+            previous = position;
+        }
+        let rect = self.aligned_rect(rect);
+        if !(rect[2] > 0. && rect[3] > 0.) {
+            return;
+        }
+        // Adjacent bands share the original bounds and use disjoint intervals.
+        // Every color still goes through the regular theme and opacity tables.
+        let [first, last] = gradient.colors;
+        let mut start = (0., first);
+        for (end, color) in stops.iter().copied().chain([(1., last)]) {
+            self.add(
+                Kind::Gradient,
+                Instance {
+                    rect,
+                    shape: [radius.max(0.) * self.transform.size(), -1., start.0, end],
+                    color: start.1,
+                    border_color: color,
+                    border: crate::Gradient::code(gradient.direction),
+                    ..Instance::default()
+                },
+            );
+            start = (end, color);
         }
     }
     fn aligned_rect(&self, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
