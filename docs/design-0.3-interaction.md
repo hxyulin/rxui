@@ -344,19 +344,23 @@ wlroots, Escape does not end a drag at all.
 ui.column().on_drop(|this, e: &DragEvent<Files>, cx| this.open_all(&e.payload.paths));
 ```
 
-So a file can go to one panel, and the highlight is the same as for other drags. winit 0.30 tells the
-path but no position, so the host asks the system for the pointer 30 times a second while files are above
-a window. If the place is not known, the drop goes to the outermost target.
+A file can go to one panel with the same highlight as other drags. On macOS, X11 and Windows,
+winit 0.30 reports the path without a position. The host checks the pointer 30 times per second during
+the drag. It falls back to the last known position or the outermost target.
+On Wayland, the compositor sends surface-local positions to draglet. RXUI passes them to the same
+[drag handlers](interaction.md) and reports whether the target accepts the files.
 
 | | Between windows | Files |
 | --- | --- | --- |
 | macOS | Yes | Yes |
 | X11 | Yes | Yes |
 | Wayland | Yes, with the native drag of docking. Each window draws the preview only inside of itself | Yes, draglet receives local paths from `text/uri-list` |
+| Windows | Experimental | Experimental |
 | Browsers | One window only | Not built |
 
-The core and the dock are tested with several windows in `TestUi`. The part that asks the system compiles
-on macOS and Linux, and nobody has tried it with a real pointer.
+The core and the dock are tested with several windows in `TestUi`.
+The [Wayland file drop test](../crates/rxui/tests/file_drop.rs) uses a separate GTK application
+to exercise cancellation, refusal and a successful drop.
 
 **Cost.** Listeners as for each event, and one drag for the application.
 
