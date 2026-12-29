@@ -19,6 +19,9 @@ trap 'rm -rf "$scratch"' EXIT
 chmod +x "$scratch/run"
 mkdir -m 700 "$scratch/runtime"
 export XDG_RUNTIME_DIR="$scratch/runtime"
+# Keep GIO from mounting gvfs under the temporary runtime directory.
+# The mount can otherwise outlive the D-Bus session and break cleanup.
+export GIO_USE_VFS=local
 unset DISPLAY WAYLAND_DISPLAY
 dbus-run-session -- kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --no-global-shortcuts \
     --socket rxui-test --exit-with-session "$scratch/run" 2> "$scratch/log" || true
