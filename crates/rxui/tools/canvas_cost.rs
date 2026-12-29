@@ -4,6 +4,9 @@
 //! cargo run --release -p rxui --example canvas_cost
 //! ```
 //!
+//! Pass `CAD` to measure a synthetic drawing of 200 parts at two levels of detail.
+//! Each frame moves a crosshair, pans the retained drawing, or rebuilds the outlines.
+//!
 //! The numbers are thousands of instructions per frame, as in `whole_frame`. Each frame waits for
 //! the GPU. Then come the median time of a frame in microseconds and, for Metal, that of the GPU. An
 //! argument chooses the lines that contain it, and `RXUI_FRAMES` the number of
@@ -26,7 +29,62 @@ fn main() {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn main() {
     use canvas::{Chart, Charts, Hud};
-    use rxui::{Entity, View, embed::Window};
+    use rxui::{Canvas, Color, Entity, Stroke, Transform, Ui, Value, View, embed::Window};
+
+    struct Cad {
+        parts: Vec<Vec<[f32; 2]>>,
+        pan: Value<[f32; 2]>,
+        angle: Value<f32>,
+        cursor: Value<f32>,
+    }
+
+    impl Cad {
+        fn new(edges: usize) -> Self {
+            let parts = (0..200)
+                .map(|i| {
+                    let x = 27. + (i % 20) as f32 * 54.;
+                    let y = 26. + (i / 20) as f32 * 52.;
+                    (0..edges)
+                        .map(|j| {
+                            let t = std::f32::consts::TAU * j as f32 / edges as f32;
+                            let r = 20. + 3. * (10. * t).cos();
+                            [x + r * t.cos(), y + r * t.sin()]
+                        })
+                        .collect()
+                })
+                .collect();
+            Self {
+                parts,
+                pan: Value::default(),
+                angle: Value::default(),
+                cursor: Value::default(),
+            }
+        }
+        fn outlines(&self, c: &mut Canvas) {
+            let stroke = Stroke::new(1.25, Color::hex(0x78cade));
+            c.transformed(Transform::rotation(self.angle.get()), |c| {
+                for part in &self.parts {
+                    c.polygon(part, stroke);
+                }
+            });
+        }
+    }
+
+    impl canvas::Shown for Cad {}
+    impl View for Cad {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas_layers()
+                .fill()
+                .translate(&self.pan)
+                .layer(Self::outlines)
+                .layer(|s, c| {
+                    let x = s.cursor.get();
+                    let stroke = Stroke::new(1., Color::hex(0xffab32));
+                    c.line([x - 9., 260.], [x + 9., 260.], stroke);
+                    c.line([x, 251.], [x, 269.], stroke);
+                });
+        }
+    }
 
     const WARM: usize = 40;
     const SAMPLES: usize = 2000;
@@ -38,7 +96,8 @@ fn main() {
         view: V,
         mut change: impl FnMut(&V, usize),
     ) {
-        let frames = std::env::var("RXUI_FRAMES").map_or(200, |n| n.parse().unwrap());
+        let frames =
+            std::env::var("RXUI_FRAMES").map_or(200, |n| n.parse::<usize>().unwrap().max(1));
         if std::env::args()
             .nth(1)
             .is_some_and(|part| !name.contains(&part))
@@ -77,18 +136,41 @@ fn main() {
         times.sort_by(f64::total_cmp);
         let time = (gpu.gpu_seconds() - gpu_before) * 1e6 / frames as f64;
         println!(
-            "{name:26} {scale} {backend:6} {core:8.1} {all:9.1} {:7.0} {time:7.0}   {counts:?}",
-            times[times.len() / 2]
+            "{name:26} {scale} {backend:6} {core:8.1} {all:9.1} {:7.0} {:7.0} {time:7.0}   {counts:?}",
+            times[times.len() / 2],
+            times[(times.len() * 95).div_ceil(100) - 1]
         );
     }
 
     usage::start();
     println!(
-        "{:26} scale and backend, core and whole frame, µs of the frame and the GPU",
+        "{:26} scale and backend, core and whole frame, µs median, p95 and GPU mean",
         ""
     );
     for backend in gpu::Gpu::names() {
         for scale in [1., 2.] {
+            for edges in [50, 500] {
+                for action in ["cursor", "pan", "rebuild"] {
+                    let name = format!("CAD {}k {action}", edges / 5);
+                    if std::env::args()
+                        .nth(1)
+                        .is_some_and(|part| !name.contains(&part))
+                    {
+                        continue;
+                    }
+                    measure(
+                        &name,
+                        backend,
+                        scale,
+                        Cad::new(edges),
+                        |v, t| match action {
+                            "cursor" => v.cursor.set(100. + (t % 900) as f32),
+                            "pan" => v.pan.set([(t % 16) as f32, 0.]),
+                            _ => v.angle.set((t % 20) as f32 * 0.0005),
+                        },
+                    );
+                }
+            }
             // Half of the samples, so that the line does not scroll.
             measure(
                 "chart, nothing",
