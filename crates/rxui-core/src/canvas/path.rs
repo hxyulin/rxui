@@ -112,7 +112,7 @@ impl Canvas<'_> {
         stroke: Stroke,
         closed: bool,
     ) -> Option<Box<[crate::scene::Instance]>> {
-        use super::MeshVertex;
+        use super::{MeshVertex, StrokeJoin};
         use lyon_tessellation::{
             BuffersBuilder, FillOptions, FillTessellator, FillVertex, LineCap, LineJoin,
             StrokeOptions, StrokeTessellator, StrokeVertex, VertexBuffers, math::point,
@@ -136,8 +136,20 @@ impl Canvas<'_> {
         let result = if stroke.is_shown() {
             let options = StrokeOptions::default()
                 .with_line_width(stroke.width)
-                .with_line_cap(LineCap::Round)
-                .with_line_join(LineJoin::Round)
+                .with_line_cap(if stroke.flat {
+                    LineCap::Butt
+                } else {
+                    LineCap::Round
+                })
+                .with_line_join(match stroke.join {
+                    StrokeJoin::Round => LineJoin::Round,
+                    StrokeJoin::Bevel => LineJoin::Bevel,
+                    StrokeJoin::Miter(_) => LineJoin::Miter,
+                })
+                .with_miter_limit(match stroke.join {
+                    StrokeJoin::Miter(limit) if limit.is_finite() => limit.max(1.),
+                    _ => 4.,
+                })
                 .with_tolerance((0.25 / scale).max(0.0001));
             StrokeTessellator::new().tessellate_polygon(
                 polygon,
@@ -162,12 +174,17 @@ impl Canvas<'_> {
         Some(super::triangles(self.transform, &buffers.vertices, &buffers.indices).collect())
     }
 
-    /// Strokes a contour with round ends and joins. Curves use more segments as the
+    /// Strokes a contour with the chosen ends and joins. Curves use more segments as the
     /// display scale or transform grows.
     pub fn stroke_path(&mut self, path: &CanvasPath, stroke: Stroke) {
         if stroke.is_shown() {
             let scale = self.transform.size() * self.scale_factor();
-            self.polyline(&path.flatten(scale), stroke);
+            let points = path.flatten(scale);
+            if points.len() > 3 && points.first() == points.last() {
+                self.polygon(&points[..points.len() - 1], stroke);
+            } else {
+                self.polyline(&points, stroke);
+            }
         }
     }
 

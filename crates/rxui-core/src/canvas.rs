@@ -80,12 +80,26 @@ fn triangles<'a>(
     })
 }
 
+/// How consecutive segments of a path meet.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum StrokeJoin {
+    /// A circular arc around the corner.
+    #[default]
+    Round,
+    /// A straight line across the corner.
+    Bevel,
+    /// Extend the sides to meet. Corners beyond the limit become bevels.
+    /// The limit is the miter length divided by the stroke width, at least one.
+    Miter(f32),
+}
+
 /// How a line looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stroke {
     width: f32,
     color: Color,
     flat: bool,
+    join: StrokeJoin,
 }
 impl Stroke {
     /// A line with round ends. One that is thinner than a pixel gets paler.
@@ -94,10 +108,15 @@ impl Stroke {
             width,
             color,
             flat: false,
+            join: StrokeJoin::Round,
         }
     }
-    /// Ends the line exactly at its ends, instead of half its width later. It has no effect on
-    /// [`Canvas::polyline`], [`Canvas::polygon`], [`Canvas::stroke_path`] and [`Canvas::series`], which are always round.
+    /// Sets the join of a polyline, polygon or stroked path. The default is round.
+    #[must_use]
+    pub const fn join(self, join: StrokeJoin) -> Self {
+        Self { join, ..self }
+    }
+    /// Ends a line, arc or open contour at its endpoints. Series always have round ends.
     pub const fn flat(self) -> Self {
         Self { flat: true, ..self }
     }
@@ -692,8 +711,7 @@ impl<'a> Canvas<'a> {
             },
         );
     }
-    /// Draws a line through points, with round joins. It is even at the joins, also in a color
-    /// with alpha.
+    /// Draws a line through points. Use [`Stroke::join`] to change how the segments meet.
     ///
     /// Longer contours use triangles. Prefer [`Series`] for frequently changing samples.
     pub fn polyline(&mut self, points: &[Point], stroke: Stroke) {
@@ -701,7 +719,7 @@ impl<'a> Canvas<'a> {
             self.path(points, Color::NONE, stroke, false);
         }
     }
-    /// Draws a line around an area, with round joins. The last point joins the first.
+    /// Draws a line around an area. The last point joins the first.
     pub fn polygon(&mut self, points: &[Point], stroke: Stroke) {
         if points.len() > 2 && stroke.is_shown() {
             self.path(points, Color::NONE, stroke, true);
@@ -715,7 +733,10 @@ impl<'a> Canvas<'a> {
         }
     }
     fn path(&mut self, points: &[Point], color: Color, stroke: Stroke, closed: bool) {
-        let triangles = if points.len() > Self::MAX_POINTS {
+        let triangles = if points.len() > Self::MAX_POINTS
+            || stroke.join != StrokeJoin::Round
+            || stroke.flat && !closed
+        {
             let Some(mesh) = self.tessellate(points, color, stroke, closed) else {
                 return;
             };
@@ -957,6 +978,23 @@ impl Drawing {
     fn is_hit(&self, shape: &Shape, at: Point) -> bool {
         let (instance, points) = match shape {
             Shape::Instance(instance) | Shape::Image { instance, .. } => (instance, &[][..]),
+            Shape::Path {
+                instance,
+                triangles: Some(mesh),
+                ..
+            } if instance.border > 0. => {
+                let extra = (EASY - instance.border).max(0.) * 0.5;
+                return mesh.iter().any(|t| {
+                    let [a, b, c] = t.triangle_positions();
+                    [(a, b), (b, c), (c, a)]
+                        .into_iter()
+                        .all(|(u, v)| edge(u, v, at) >= 0.)
+                        || extra > 0.
+                            && [(a, b), (b, c), (c, a)]
+                                .into_iter()
+                                .any(|(u, v)| distance(at, u, v) <= extra)
+                });
+            }
             Shape::Path {
                 instance, points, ..
             } => (

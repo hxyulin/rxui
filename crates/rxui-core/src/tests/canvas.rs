@@ -769,3 +769,51 @@ fn radial_gradient_matches_a_background_and_follows_the_ellipse() {
     }
     assert!(p.pixel([75, 25])[0].abs_diff(p.pixel([50, 38])[0]) < 4);
 }
+
+#[test]
+fn bevel_miter_and_flat_caps_change_paint_and_picking() {
+    use crate::StrokeJoin::*;
+    struct Joins(Value<Option<u32>>);
+    impl View for Joins {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                for (id, join) in [Bevel, Miter(4.), Miter(1.)].into_iter().enumerate() {
+                    let x = 20. + 60. * id as f32;
+                    c.target(id as u32, |c| {
+                        c.polyline(
+                            &[
+                                [x, 60.],
+                                [x, 20.],
+                                if id == 2 {
+                                    [x + 20., 55.]
+                                } else {
+                                    [x + 30., 20.]
+                                },
+                            ],
+                            Stroke::new(20., RED).flat().join(join),
+                        )
+                    });
+                }
+            })
+            .fill()
+            .on_pointer_down(|s, e, _| s.0.set(e.target));
+        }
+    }
+    let mut t = crate::TestUi::new(Joins(Value::default()), [180., 80.]);
+    let p = t.picture(1.);
+    for (x, y, want) in [
+        (12, 12, None),
+        (72, 12, Some(1)),
+        (132, 12, None),
+        (15, 25, Some(0)),
+        (20, 65, None),
+    ] {
+        assert_eq!(
+            p.pixel([x, y]) == [255, 0, 0, 255],
+            want.is_some(),
+            "{x},{y}"
+        );
+        t.click_at([x as f32 + 0.5, y as f32 + 0.5]);
+        assert_eq!(t.read(|s| s.0.get()), want);
+    }
+}
