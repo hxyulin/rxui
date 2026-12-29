@@ -587,8 +587,10 @@ const { origin, close } = await serve(build());
 const browser = await chromium.launch({
   channel: "chromium",
   args: process.platform === "linux" ? [
-    "--enable-unsafe-webgpu", "--enable-features=Vulkan", "--disable-vulkan-surface",
-    "--use-vulkan=swiftshader", "--use-gl=angle", "--use-angle=vulkan",
+    // Use the same software implementation for shared canvas images and Dawn.
+    // https://issues.chromium.org/issues/575926500
+    "--enable-unsafe-webgpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+    "--use-vulkan=swiftshader", "--enable-features=Vulkan",
   ] : [],
 });
 let failed = 0;
