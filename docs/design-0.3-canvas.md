@@ -265,6 +265,25 @@ The 100k drawing also benefits from reusing simplified points during rotation.
 For panning, use layer translation so the grid and transformed points stay
 in the instance buffer.
 
+### Checking the 100k drawing after consolidation
+
+On 2026-12-29 an M5 Max with Rust 1.101.0 ran `cb9d03d2` and `46c783ae` in alternating order.
+The test deformed 100,000 edges at 2× scale on Metal. A high p95 in a short run prompted
+four runs per revision with 300 measured frames each. These are medians across the runs.
+
+| Frame time in µs | Before | After |
+| --- | ---: | ---: |
+| Median | 1,193 | 1,194 |
+| p95 | 1,222.5 | 1,227.5 |
+| Median construction time | 850 | 851 |
+
+To repeat, run this on each revision, reverse the order for each pair and use the 2× line.
+
+```sh
+CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 RXUI_FRAMES=300 RXUI_BACKENDS=Metal \
+  cargo run --locked --release -p rxui --example canvas_cost -- "CAD 100k deform"
+```
+
 ### Very many boxes with the CPU backend
 
 A timeline in a dashboard shows 44 strips with 81,000 boxes in one list. The boxes start between two pixels. Millions

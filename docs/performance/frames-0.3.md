@@ -21,8 +21,8 @@ The baseline is `cb9d03d2` on an M5 Max with Rust 1.101.0.
 | Live heap bytes per row when adding 25,600 rows | 454 | 510 |
 | `counter` executable bytes | 7,107,440 | 8,000,000 |
 
-On 2026-12-29 at `afe09d29`, all three full CPU frames measured 2.952 million instructions
-as process medians. The two core medians and bytes per row matched the baseline at the precision shown.
+On 2026-12-29, the full CPU frame measured 2.952 million instructions in each of three runs
+after the controls and renderer changes. The two core medians and bytes per row matched the baseline at the precision shown.
 The counter grew by 224 bytes to 7,107,664 bytes.
 
 `core_cost` uses fixed-width glyphs and measures only the core. It includes the cost of reading
