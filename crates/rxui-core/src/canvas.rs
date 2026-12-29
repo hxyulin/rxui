@@ -442,6 +442,15 @@ pub(crate) fn crosses([x, y]: Point, a: Point, b: Point) -> bool {
     (a[1] <= y) != (b[1] <= y) && a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) < x
 }
 
+/// A reduction depends on local coordinates and physical scale. Neither
+/// the rotation angle nor the color and width affect its error bound.
+#[derive(Clone, Debug, PartialEq)]
+struct Reduction {
+    scale: f32,
+    input: Rc<[Point]>,
+    output: Rc<[Point]>,
+}
+
 /// What a canvas drew last.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Drawing {
@@ -450,6 +459,8 @@ pub(crate) struct Drawing {
     /// First shape and active clip at each scope boundary.
     clip_changes: Vec<(usize, Option<usize>)>,
     points: Vec<Point>,
+    // A performance hint only. Drawing::is_same compares the rendered points.
+    reductions: Vec<Reduction>,
     text: String,
     /// The first shape of each target, its end, and its number.
     targets: Vec<(u32, u32, u32)>,
@@ -484,6 +495,8 @@ pub struct Canvas<'a> {
     around: Around,
     transform: Transform,
     clip: Option<usize>,
+    previous: &'a [Reduction],
+    remaining: usize,
     pub(crate) drawing: Drawing,
 }
 impl fmt::Debug for Canvas<'_> {
@@ -523,7 +536,7 @@ impl<'a> Canvas<'a> {
         engine: &'a mut dyn TextEngine,
         size: [f32; 2],
         around: Around,
-        last: &Drawing,
+        last: &'a Drawing,
     ) -> Self {
         Self {
             engine,
@@ -531,6 +544,9 @@ impl<'a> Canvas<'a> {
             around,
             transform: Transform::NONE,
             clip: None,
+            previous: &last.reductions,
+            // Limit retained source and reduced coordinates to 1 MiB per canvas.
+            remaining: (1024 * 1024) / size_of::<Point>(),
             drawing: Drawing {
                 shapes: Vec::with_capacity(last.shapes.len()),
                 points: Vec::with_capacity(last.points.len()),
@@ -841,6 +857,32 @@ impl<'a> Canvas<'a> {
             self.path(points, color, Stroke::new(0., Color::NONE), true);
         }
     }
+    fn reduce(&mut self, points: &[Point]) -> Option<Rc<[Point]>> {
+        let scale = self.scale_factor() * self.transform.size();
+        let saved = &mut self.drawing.reductions;
+        // Match by order to avoid hashing or searching other paths. A changed
+        // order is a miss. Compare the contents even if the address is stable.
+        if let Some(old) = self.previous.get(saved.len())
+            && points.len() + old.output.len() <= self.remaining
+            && old.scale == scale
+            && bytemuck::cast_slice::<_, u8>(&old.input) == bytemuck::cast_slice::<_, u8>(points)
+        {
+            self.remaining -= points.len() + old.output.len();
+            saved.push(old.clone());
+            return Some(old.output.clone());
+        }
+        let output: Rc<[Point]> = path::simplify(points, scale)?.into();
+        if points.len() + output.len() <= self.remaining {
+            self.remaining -= points.len() + output.len();
+            saved.push(Reduction {
+                scale,
+                input: points.into(),
+                output: output.clone(),
+            });
+        }
+        Some(output)
+    }
+
     fn path(&mut self, points: &[Point], color: Color, stroke: Stroke, closed: bool) {
         let reduced = if points.len() > Self::MAX_POINTS
             && stroke.is_shown()
@@ -848,7 +890,7 @@ impl<'a> Canvas<'a> {
             && stroke.join == StrokeJoin::Round
             && !stroke.flat
         {
-            path::simplify(points, self.scale_factor() * self.transform.size())
+            self.reduce(points)
         } else {
             None
         };
@@ -1134,6 +1176,39 @@ fn write_stroke_grid(path: &Instance, points: &[Point], out: &mut Vec<Instance>)
         }
         out.push(Instance::data(&data));
     }
+}
+
+#[test]
+fn reuse_checks_source_and_scale_and_obeys_the_point_budget() {
+    struct Blank;
+    impl crate::View for Blank {
+        fn build(&self, _: &mut crate::Ui<'_, Self>) {}
+    }
+    let mut test = crate::tests::Test::new(Blank);
+    let size = [400., 300.];
+    let around = test.window.around.clone();
+    let mut points: Vec<_> = (0..300).map(|i| [i as f32, 0.]).collect();
+    points[100][1] = 0.1;
+    let empty = Drawing::default();
+    let mut c = Canvas::new(&mut test.engine, size, around.clone(), &empty);
+    let first = c.reduce(&points).unwrap();
+    assert_eq!(first.len(), 2);
+    let last = c.drawing;
+    let mut c = Canvas::new(&mut test.engine, size, around.clone(), &last);
+    c.transformed(Transform::rotation(0.25), |c| {
+        assert!(Rc::ptr_eq(&first, &c.reduce(&points).unwrap()));
+    });
+    let mut c = Canvas::new(&mut test.engine, size, around.clone(), &last);
+    c.transformed(Transform::scale(2.), |c| {
+        assert!(c.reduce(&points).unwrap().contains(&points[100]));
+    });
+    let mut c = Canvas::new(&mut test.engine, size, around.clone(), &last);
+    c.remaining = points.len();
+    assert_eq!(c.reduce(&points).unwrap(), first);
+    assert!(c.drawing.reductions.is_empty());
+    let mut c = Canvas::new(&mut test.engine, size, around, &last);
+    points[100][1] = 2.;
+    assert!(c.reduce(&points).unwrap().contains(&points[100]));
 }
 
 #[test]
