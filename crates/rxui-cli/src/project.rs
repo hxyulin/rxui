@@ -473,8 +473,12 @@ fn local_marker(root: &Path) -> PathBuf {
 
 fn is_local_bundle(root: &Path, name: &str) -> bool {
     let marker = local_marker(root);
+    // A link at any level could borrow another application's marker.
     !root.is_symlink()
-        && !marker.is_symlink()
+        && !marker
+            .ancestors()
+            .take_while(|path| *path != root)
+            .any(Path::is_symlink)
         && marker.is_file()
         && fs::read_to_string(marker).is_ok_and(|owner| owner == name)
 }
@@ -517,6 +521,29 @@ fn install_local(
         return Err(error.into());
     }
     Ok(result)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_link_to_another_bundle_cannot_supply_the_marker() {
+    let out = tempfile::tempdir().unwrap();
+    let real = out.path().join("real.app");
+    let marker = local_marker(&real);
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(marker, "sample").unwrap();
+    for (i, link) in [
+        "Contents",
+        "Contents/Resources",
+        "Contents/Resources/.rxui-bundle",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let other = out.path().join(format!("other-{i}.app"));
+        fs::create_dir_all(other.join(link).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(real.join(link), other.join(link)).unwrap();
+        assert!(!is_local_bundle(&other, "sample"));
+    }
 }
 
 #[test]
