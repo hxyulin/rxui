@@ -195,3 +195,38 @@ fn a_scene_that_grows_keeps_its_points() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn curves_match_at_different_scales() {
+    use rxui::CanvasPath;
+    struct Curves;
+    impl View for Curves {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                let mut path = CanvasPath::new([0., 80.]);
+                path.cubic_to([0., 0.], [160., 0.], [160., 80.]);
+                path.quadratic_to([80., 120.], [0., 80.]);
+                c.transformed(Transform::offset([50., 10.]) * Transform::scale(2.), |c| {
+                    c.fill_path(&path, Color::rgba(70, 180, 210, 147));
+                    c.stroke_path(&path, Stroke::new(2., WHITE));
+                });
+            })
+            .fill();
+        }
+    }
+    for scale in [1., 1.25, 2.] {
+        let mut shown = Shown::new(&Entity::new(Curves), scale);
+        shown.draw();
+        let picture = shown.compare(&format!("curves-{scale}"));
+        let at = |y: f32| {
+            pixel(
+                &picture,
+                shown.size[0],
+                [230., y].map(|v| (v * scale) as u32),
+            )
+        };
+        assert_ne!(at(120.), at(250.));
+        assert_eq!(at(50.), [255; 4]);
+    }
+}

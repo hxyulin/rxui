@@ -550,6 +550,8 @@ itself, then `on_key` of the elements around it. What is left does Tab, Escape a
 | --- | --- |
 | `c.size()` | The size of the element |
 | `c.line(a, b, stroke)`, `c.polyline(points, stroke)`, `c.arc(center, radius, angles, stroke)` | Lines |
+| `CanvasPath::new(start)`, `line_to`, `quadratic_to`, `cubic_to`, `close` | A reusable contour |
+| `c.stroke_path(&path, stroke)`, `c.fill_path(&path, color)` | [Curved outlines and fills](drawing.md#curves) |
 | `c.rect(rect, radius, stroke)`, `c.circle(center, radius, stroke)`, `c.polygon(points, stroke)` | Outlines |
 | `c.fill_rect(rect, radius, color)`, `c.fill_circle(center, radius, color)`, `c.fill_polygon(points, color)` | Surfaces |
 | `c.image(&image, rect, radius)` | An `Image` that fills the rectangle |

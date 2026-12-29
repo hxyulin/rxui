@@ -35,6 +35,7 @@ The origin is the top left corner of the element. Angles are in radians.
 | Entry | Draws |
 | --- | --- |
 | `line`, `polyline`, `arc` | Lines. `Stroke::new(width, color)` has round ends, and `.flat()` flat ones |
+| `stroke_path`, `fill_path` | A contour of lines and quadratic or cubic Bézier curves |
 | `rect`, `circle`, `polygon` | Outlines |
 | `fill_rect`, `fill_circle`, `fill_polygon` | Surfaces |
 | `text(at, text, style)` | A short text |
@@ -48,6 +49,36 @@ several that share a point. A canvas draws no icons.
 
 The function describes the whole canvas again each time. Put what moves, such as a mark at the pointer, into a second
 canvas above the first one, in a `ui.stack()`.
+
+## Curves
+
+Use a `CanvasPath` for a connector in a diagram, an easing curve or a filled area.
+The path stores logical coordinates. You can keep it in the view and draw it at different scales.
+
+```rust
+use rxui::*;
+
+fn ribbon(c: &mut Canvas) {
+    let mut path = CanvasPath::new([12., 70.]);
+    path.cubic_to([48., 70.], [80., 14.], [130., 14.]);
+    path.line_to([130., 34.]);
+    path.quadratic_to([90., 34.], [12., 90.]);
+    path.close();
+    c.target(1, |c| {
+        c.fill_path(&path, Color::rgba(48, 172, 152, 80));
+        c.stroke_path(&path, Stroke::new(2., theme::ACCENT));
+    });
+}
+```
+
+A fill joins the last point to the first and uses the even-odd rule. A stroke has round
+ends and joins. Call `close()` to stroke the closing edge. The pointer follows the
+same segments that the renderer draws.
+
+The canvas chooses how many straight segments to draw from the curvature, transform
+and display scale. Each contour gets up to 256 points. The canvas keeps the endpoints
+and reduces curve detail to fit. If the endpoints alone exceed the limit, it skips the
+whole contour. Use separate paths for independent shapes.
 
 ## Charts
 

@@ -17,6 +17,9 @@ use std::{
     rc::Rc,
 };
 
+mod path;
+pub use path::CanvasPath;
+
 type Point = [f32; 2];
 
 /// Writes the shapes of a canvas.
@@ -39,7 +42,7 @@ impl Stroke {
         }
     }
     /// Ends the line exactly at its ends, instead of half its width later. It has no effect on
-    /// [`Canvas::polyline`], [`Canvas::polygon`] and [`Canvas::series`], which are always round.
+    /// [`Canvas::polyline`], [`Canvas::polygon`], [`Canvas::stroke_path`] and [`Canvas::series`], which are always round.
     pub const fn flat(self) -> Self {
         Self { flat: true, ..self }
     }

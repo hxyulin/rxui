@@ -41,6 +41,9 @@ Version 0.3 has another way to describe a view, so an application has to change 
 
 ### Added
 
+- Draw and hit-test [quadratic and cubic Bézier paths](docs/drawing.md#curves) with
+  `CanvasPath`, `Canvas::stroke_path` and `Canvas::fill_path`.
+
 - [Desktop applications](docs/application.md) can copy images and file paths, handle Finder document
   opens with `on_open_files`, and use `run_single` to forward later launches to the first process.
   `rxui bundle` reads `package.metadata.rxui.document_types` for macOS.

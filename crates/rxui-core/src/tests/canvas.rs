@@ -517,3 +517,33 @@ fn a_display_change_only_reruns_canvases_that_read_the_scale() {
     assert_eq!(scale.get(), 1.5);
     assert_eq!(test.frame().canvases, 0);
 }
+
+#[test]
+fn transformed_curve_hits_match_the_fill_and_stroke() {
+    use crate::{CanvasPath, TestUi};
+    struct Curve(Value<Option<u32>>);
+    impl View for Curve {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                c.transformed(Transform::offset([10., 10.]) * Transform::scale(2.), |c| {
+                    let mut path = CanvasPath::new([0., 40.]);
+                    path.quadratic_to([20., 0.], [40., 40.]);
+                    c.target(1, |c| c.fill_path(&path, RED));
+                    c.target(2, |c| {
+                        c.stroke_path(&path, Stroke::new(2., Color::rgb(0, 255, 0)))
+                    });
+                });
+            })
+            .fill()
+            .on_pointer_down(|s, e, _| s.0.set(e.target));
+        }
+    }
+    let mut t = TestUi::new(Curve(Value::default()), [100., 100.]);
+    let image = t.picture(1.);
+    assert_eq!(image.pixel([50, 50]), [0, 255, 0, 255]);
+    assert_eq!(image.pixel([50, 70]), [255, 0, 0, 255]);
+    for (y, want) in [(50., Some(2)), (70., Some(1)), (30., None), (90., None)] {
+        t.click_at([50., y]);
+        assert_eq!(t.read(|s| s.0.get()), want);
+    }
+}
