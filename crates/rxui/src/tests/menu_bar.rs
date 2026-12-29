@@ -211,6 +211,42 @@ fn letters_open_menus_after_the_shortcuts() {
     assert!(t.has("Hide"));
 }
 #[test]
+fn desktop_window_actions_use_the_window_that_owns_the_bar() {
+    let mut t = page();
+    let other = t.open(&t.view().clone(), [500., 400.]);
+    let here = t.current();
+    let handle = t.window().handle();
+    t.update(|_, cx| cx.set_menus(MenuBar::standard()));
+    t.click("Other");
+    t.key(Key::Char('w').with_alt());
+    assert!(t.has(title("Minimize")));
+    t.key(Key::Down);
+    t.key(Key::Enter);
+    assert!(handle.is_maximized());
+    assert!(!t.has(Role::Menu));
+    assert!(has_focus(&t, "Other"));
+    t.click(title("Window"));
+    t.click(title("Zoom"));
+    assert!(!handle.is_maximized());
+    t.click(title("Window"));
+    t.click(title("Minimize"));
+    assert!(t.requested().is_minimized);
+    t.switch_to(other);
+    assert!(!t.requested().is_minimized);
+    assert!(!t.window().handle().is_maximized());
+    handle.focus();
+    t.settle();
+    t.switch_to(here);
+    assert!(!t.requested().is_minimized);
+    t.close(here);
+    handle.minimize();
+    handle.toggle_maximized();
+    t.settle();
+    assert!(!t.requested().is_minimized);
+    assert!(!t.window().handle().is_maximized());
+}
+
+#[test]
 fn items_of_the_application_are_in_the_first_menu() {
     let mut t = page();
     t.click(title("File"));

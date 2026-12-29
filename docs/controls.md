@@ -238,7 +238,7 @@ can have it at its top.
   key comes first.
 - A command from the bar goes to the element that had the focus before.
 - Items of `MenuBar::app_item`, such as "Settings…", are at the end of the first menu.
-- "Minimize" and "Zoom" are only in the menus of macOS.
+- Desktop menus offer "Minimize" and "Zoom". In the window bar, "Zoom" toggles maximization.
 - A browser needs Alt and F10 itself. In a page, Tab goes to the bar.
 
 ## Toasts

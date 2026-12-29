@@ -550,7 +550,7 @@ ui.add(toolbar(|bar| {
 - Arrow keys, Home, End and letters move. Right and Left open and close a submenu, and Escape closes one level. A
   menu closes when the window loses the focus.
 - The way of the pointer into a submenu may cross other items. They wait for 300 ms.
-- `MenuRole::Minimize` and `Zoom` do not show in the window, because only macOS can do them.
+- The desktop host handles `MenuRole::Minimize` and `Zoom`. A browser omits both.
 
 A toolbar is one Tab stop, and arrow keys move between its buttons. Content such as an input is a stop of its own.
 Tab comes back to the button that had the focus last. A press on a button does not take the focus, so a command goes

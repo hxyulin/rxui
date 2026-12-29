@@ -104,6 +104,19 @@ impl Stage for Desk<'_> {
             native.request_user_attention(Some(winit::window::UserAttentionType::Informational));
         }
     }
+    fn minimize(&mut self, id: ContentId) {
+        if let Some(at) = self.screens.place(id) {
+            self.screens.native(at).set_minimized(true);
+        }
+    }
+    fn toggle_maximized(&mut self, id: ContentId) {
+        if let Some(at) = self.screens.place(id) {
+            let window = self.screens.native(at);
+            if window.is_resizable() && window.fullscreen().is_none() {
+                window.set_maximized(!window.is_maximized());
+            }
+        }
+    }
     fn ask_for_files(&mut self, id: Option<ContentId>, request: FileRequest) {
         let at = id.and_then(|id| self.screens.place(id));
         let native = at.map(|at| self.screens.native(at));

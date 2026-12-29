@@ -15,7 +15,7 @@ use std::{
     fmt,
 };
 
-/// Something that macOS does in all applications.
+/// A standard editing or window action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MenuRole {
@@ -33,7 +33,7 @@ pub enum MenuRole {
     SelectAll,
     /// Closes the window with the focus, if its views agree.
     CloseWindow,
-    /// Puts the window with the focus into the Dock.
+    /// Minimizes the window with the focus.
     Minimize,
     /// Makes the window as large as is useful, or gives it its old size.
     Zoom,
@@ -54,8 +54,13 @@ impl MenuRole {
         };
         text.get()
     }
+    /// Whether a menu in a window can offer this action. Minimize and Zoom need
+    /// a desktop host. [`crate::TestUi`] models a desktop.
+    pub fn is_available(self) -> bool {
+        !matches!(self, Self::Minimize | Self::Zoom) || DESKTOPS.get() > 0
+    }
     /// Does it after this listener. From a menu in the window, it goes to the element that had the
-    /// focus before. Only macOS does [`Self::Minimize`] and [`Self::Zoom`], from its own menus.
+    /// focus before. In a desktop window, Zoom toggles maximization.
     pub fn choose<V: 'static>(self, _: &mut Cx<'_, V>) {
         request_role(self);
     }
@@ -286,7 +291,7 @@ impl Menu {
     pub fn items(self, items: impl IntoIterator<Item = MenuItem>) -> Self {
         items.into_iter().fold(self, Self::item)
     }
-    /// Adds an item that macOS or a text field knows.
+    /// Adds a standard editing or window action.
     pub fn role(self, role: MenuRole) -> Self {
         self.entry(MenuEntry::Role(role))
     }
@@ -405,12 +410,27 @@ fn follow(menus: &MenuBar) {
 }
 
 thread_local! {
+    static DESKTOPS: Cell<usize> = const { Cell::new(0) };
     static MENUS: RefCell<Option<MenuBar>> = const { RefCell::new(None) };
     static IS_NEW: Cell<bool> = const { Cell::new(false) };
     /// The system shows the menus.
     static IS_NATIVE: Cell<bool> = const { Cell::new(false) };
     /// Counts the calls that set menus, for what follows them.
     static CHANGES: Value<u32> = Value::new(0);
+}
+/// The host and its tests can handle window actions. Several tests can share a thread.
+#[derive(Debug)]
+pub(crate) struct Desktop;
+impl Desktop {
+    pub fn enter() -> Self {
+        DESKTOPS.set(DESKTOPS.get() + 1);
+        Self
+    }
+}
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        let _ = DESKTOPS.try_with(|count| count.set(count.get() - 1));
+    }
 }
 fn changes() -> Value<u32> {
     CHANGES.with(Clone::clone)
@@ -472,6 +492,10 @@ impl Window {
                 self.key_pressed(key);
             }
             None if role == MenuRole::CloseWindow => self.handle().request_close(),
+            None if role == MenuRole::Minimize && role.is_available() => self.handle().minimize(),
+            None if role == MenuRole::Zoom && role.is_available() => {
+                self.handle().toggle_maximized()
+            }
             None => {}
         }
     }

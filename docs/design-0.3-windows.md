@@ -77,6 +77,11 @@ choice. Reasons for the own bar:
 A bar needs three things of the core: `Element::on_menu_key`, `Cx::borrow_focus` with `Cx::return_focus`, and
 `MenuBar::in_window`. An application can write another bar with them.
 
+On desktop, `Menu::window()` offers Minimize and Zoom for the window that owns the bar.
+Zoom toggles maximization. Fullscreen and fixed-size windows ignore it.
+A custom title bar can call `WindowHandle::minimize()`, `toggle_maximized()` and `focus()`.
+The last asks the system to restore a minimized window and bring it to the front.
+
 ## Settings
 
 The registry and `SystemParametersInfo` tell light or dark, the accent color, contrast, transparency, animations and

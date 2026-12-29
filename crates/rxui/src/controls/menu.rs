@@ -1,8 +1,8 @@
 //! A menu in the window: below a button, or at the pointer.
 use super::{menu_bar::BarState, typed::Typed};
 use crate::{
-    Align, Color, Control, Cx, ElementRef, Icon, Key, KeyEvent, Menu, MenuEntry, MenuItem,
-    MenuRole, Role, Side, Task, Ui, Value, WindowEvent, theme,
+    Align, Color, Control, Cx, ElementRef, Icon, Key, KeyEvent, Menu, MenuEntry, MenuItem, Role,
+    Side, Task, Ui, Value, WindowEvent, theme,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -180,7 +180,7 @@ impl Level {
     fn can_choose(&self, at: usize) -> bool {
         match &self.menu.entries()[at] {
             MenuEntry::Item(item) => item.is_enabled(),
-            MenuEntry::Role(role) => works_here(*role),
+            MenuEntry::Role(role) => role.is_available(),
             MenuEntry::Submenu(_) => true,
             _ => false,
         }
@@ -293,17 +293,13 @@ fn title(entry: &MenuEntry) -> String {
         _ => String::new(),
     }
 }
-/// Only the menu bar of macOS can do the others.
-fn works_here(role: MenuRole) -> bool {
-    !matches!(role, MenuRole::Minimize | MenuRole::Zoom)
-}
 /// The entries that a menu in the window shows, without lines that separate nothing.
 fn shown(entries: &[MenuEntry]) -> Vec<usize> {
     let mut shown: Vec<usize> = Vec::new();
     for (at, entry) in entries.iter().enumerate() {
         let is_line = |at: usize| matches!(entries[at], MenuEntry::Separator);
         match entry {
-            MenuEntry::Role(role) if !works_here(*role) => {}
+            MenuEntry::Role(role) if !role.is_available() => {}
             MenuEntry::Separator if shown.last().is_none_or(|last| is_line(*last)) => {}
             _ => shown.push(at),
         }

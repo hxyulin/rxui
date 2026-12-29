@@ -503,6 +503,9 @@ pub struct Requested {
     /// The last call of [`WindowHandle::set_fullscreen`](crate::WindowHandle::set_fullscreen), or
     /// the state that the test told since then.
     pub is_fullscreen: bool,
+    /// The window was minimized and has not been brought back to the front.
+    pub is_minimized: bool,
+    is_fixed_size: bool,
     /// The application hides the pointer without a lock.
     pub is_cursor_hidden: bool,
     /// The shape of the pointer at its last position.
@@ -555,6 +558,7 @@ pub struct TestUi<V: 'static, E = FixedText> {
     files: Vec<FileRequest>,
     opened: Vec<Opened>,
     window_error: Option<std::io::Error>,
+    _desktop: menu::Desktop,
     engine: E,
     time: Duration,
     /// Warnings of this thread before the test.
@@ -583,10 +587,12 @@ impl<V: View, E: TextEngine> Stage for TestUi<V, E> {
         let is_fullscreen = opening.options.is_fullscreen;
         let position = opening.options.position;
         let is_maximized = opening.options.is_maximized;
+        let is_resizable = opening.options.is_resizable;
         let id = opening.open(&mut self.windows, size, 1.);
         self.prepare(id);
         self.on(id).set_placement(position, is_maximized);
         let wishes = self.wishes_of(id);
+        wishes.is_fixed_size = !is_resizable;
         (wishes.title, wishes.is_fullscreen) = (title, is_fullscreen);
         Ok(())
     }
@@ -600,7 +606,22 @@ impl<V: View, E: TextEngine> Stage for TestUi<V, E> {
         }
     }
     fn bring_to_front(&mut self, id: WindowId) {
-        self.wishes_of(id).wants_focus = true;
+        let wishes = self.wishes_of(id);
+        wishes.wants_focus = true;
+        wishes.is_minimized = false;
+    }
+    fn minimize(&mut self, id: WindowId) {
+        let wishes = self.wishes_of(id);
+        wishes.is_minimized = true;
+        wishes.wants_focus = false;
+    }
+    fn toggle_maximized(&mut self, id: WindowId) {
+        let wishes = self.wishes_of(id);
+        if !wishes.is_fullscreen && !wishes.is_fixed_size {
+            let window = self.on(id);
+            let handle = window.handle();
+            window.set_placement(handle.position(), !handle.is_maximized());
+        }
     }
     fn ask_for_files(&mut self, _: Option<WindowId>, request: FileRequest) {
         self.files.push(request);
@@ -646,6 +667,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         settings::forget();
         standard_text::forget();
         app::forget_requests();
+        let desktop = menu::Desktop::enter();
         let mut windows = Windows::new();
         let current = windows.open(view, size, 1.);
         let mut test = Self {
@@ -660,6 +682,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             files: Vec::new(),
             opened: Vec::new(),
             window_error: None,
+            _desktop: desktop,
             engine,
             time: timer::now(),
             #[cfg(debug_assertions)]
@@ -917,7 +940,10 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             WindowEvent::Lock(lock) => wishes.wants_pointer_lock = lock.is_active(),
             WindowEvent::LockRefused => wishes.wants_pointer_lock = false,
             WindowEvent::Fullscreen(is_on) => wishes.is_fullscreen = is_on,
-            WindowEvent::Focus(has_focus) => wishes.wants_focus &= !has_focus,
+            WindowEvent::Focus(has_focus) => {
+                wishes.wants_focus &= !has_focus;
+                wishes.is_minimized &= !has_focus;
+            }
         }
         self.on(id).window_event(event);
         self.settle();

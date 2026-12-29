@@ -339,6 +339,15 @@ impl WindowHandle {
     pub fn request_close(&self) {
         self.ask(Request::AskToClose);
     }
+    /// Asks the desktop to minimize the window. [`Self::focus`] requests its return.
+    pub fn minimize(&self) {
+        self.ask(Request::Minimize);
+    }
+    /// Asks the desktop to maximize the window or restore its previous size.
+    /// Fullscreen and fixed-size windows ignore this request.
+    pub fn toggle_maximized(&self) {
+        self.ask(Request::ToggleMaximized);
+    }
     /// Brings the window to the front, and gives it the keyboard.
     ///
     /// Wayland decides whether that happens. Often it only marks the window in the task bar.

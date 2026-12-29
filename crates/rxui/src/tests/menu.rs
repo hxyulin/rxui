@@ -96,8 +96,8 @@ fn keys(t: &mut TestUi<Host>, keys: &[Key]) {
 fn a_click_chooses_and_closes() {
     let mut t = host();
     t.click("File");
-    assert_eq!(t.find_all(Role::MenuItem).len(), 7);
-    assert!(!t.has("Zoom"));
+    assert_eq!(t.find_all(Role::MenuItem).len(), 8);
+    assert!(t.has("Zoom"));
     t.click("New");
     assert_eq!((log(&t).as_str(), t.has(Role::Menu)), ("new ", false));
     // The trigger closes it too, and so does a press outside.
@@ -140,6 +140,8 @@ fn keys_move_in_a_circle_and_skip_what_is_disabled() {
     assert!(t.find((Role::MenuItem, "Print")).is_disabled);
     keys(&mut t, &[Key::End, Key::Down]);
     assert_eq!(lit(&t), "New");
+    keys(&mut t, &[Key::Up]);
+    assert_eq!(lit(&t), "Zoom");
     keys(&mut t, &[Key::Up]);
     assert_eq!(lit(&t), "Select All");
     keys(&mut t, &[Key::Home, Key::Char('g')]);

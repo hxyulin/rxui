@@ -421,6 +421,8 @@ pub(crate) enum Request {
     /// The user or the application wants to close a window, and its views can refuse.
     AskToClose(Weak<Shared>),
     BringToFront(Weak<Shared>),
+    Minimize(Weak<Shared>),
+    ToggleMaximized(Weak<Shared>),
     AskToQuit,
     Quit,
     /// Wants a dialog of the system.
@@ -502,6 +504,8 @@ pub(crate) trait Stage {
     fn open(&mut self, opening: Opening) -> io::Result<()>;
     fn close(&mut self, id: WindowId);
     fn bring_to_front(&mut self, id: WindowId);
+    fn minimize(&mut self, id: WindowId);
+    fn toggle_maximized(&mut self, id: WindowId);
     /// Shows a dialog above a window, or above nothing.
     fn ask_for_files(&mut self, window: Option<WindowId>, request: FileRequest);
     /// Gives something to another program. Replies when the system accepts or refuses.
@@ -589,6 +593,16 @@ impl Life {
             Request::BringToFront(window) => {
                 if let Some(id) = find(window) {
                     stage.bring_to_front(id);
+                }
+            }
+            Request::Minimize(window) => {
+                if let Some(id) = find(window) {
+                    stage.minimize(id);
+                }
+            }
+            Request::ToggleMaximized(window) => {
+                if let Some(id) = find(window) {
+                    stage.toggle_maximized(id);
                 }
             }
             Request::AskToQuit => {

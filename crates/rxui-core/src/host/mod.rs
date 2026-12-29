@@ -423,6 +423,7 @@ impl Host {
         }
         #[cfg(all(feature = "hot-reload", unix))]
         hot_reload::connect(self.event_loop.create_proxy());
+        let _desktop = crate::menu::Desktop::enter();
         let result = self.event_loop.run_app(&mut state);
         state.take_presented();
         // They hold connections of the system.

@@ -152,6 +152,24 @@ fn window_replies_end_with_the_requester_or_the_application() {
 }
 
 #[test]
+fn desktop_roles_end_with_the_host_and_respect_window_options() {
+    assert!(!MenuRole::Zoom.is_available());
+    let (mut t, log) = page();
+    assert!(MenuRole::Minimize.is_available());
+    for options in [
+        WindowOptions::new("Fixed").resizable(false),
+        WindowOptions::new("Fullscreen").fullscreen(true),
+    ] {
+        let handle = t.update(|_, cx| cx.open_window(options, &Page::asked("child", &log)));
+        handle.toggle_maximized();
+        t.settle();
+        assert!(!handle.is_maximized());
+    }
+    drop(t);
+    assert!(!MenuRole::Minimize.is_available());
+}
+
+#[test]
 fn callbacks_read_the_same_clock_that_schedules_them() {
     let (mut t, _) = page();
     let elapsed = Value::new(Duration::ZERO);

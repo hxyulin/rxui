@@ -49,6 +49,8 @@ impl Stage for Desk {
         Desk::close(self, id);
     }
     fn bring_to_front(&mut self, _: WindowId) {}
+    fn minimize(&mut self, _: WindowId) {}
+    fn toggle_maximized(&mut self, _: WindowId) {}
     fn ask_for_files(&mut self, _: Option<WindowId>, _: FileRequest) {}
     fn show(&mut self, _: Opened, _: OpenReply) {}
 }
