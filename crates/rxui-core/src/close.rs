@@ -60,11 +60,14 @@ impl Asked {
         }
     }
     /// Returns whether the entity agrees.
-    fn agrees(&self, request: &CloseRequest) -> bool {
+    fn agrees(&self, request: &CloseRequest, preferred: Option<&WindowHandle>) -> bool {
         let ask = self.ask.borrow().clone();
         let event = EventState::new(Data::Close);
         // The window of the listener is the one that shows the view.
-        let place = self.shown().into_iter().find(WindowHandle::is_open);
+        let place = self.shown().into_iter().find(|place| match preferred {
+            Some(window) => place.is_same_window(window),
+            None => place.is_open(),
+        });
         match &place {
             Some(place) => place.inside(|| ask(request, &event)),
             None => ask(request, &event),
@@ -239,11 +242,11 @@ pub(crate) fn can_close(window: &WindowHandle) -> bool {
         let mut open = shown.iter().filter(|p| p.is_open()).peekable();
         if open.peek().is_none() {
             hidden.push(asked);
-        } else if open.all(|p| p.is_same_window(window)) && !asked.agrees(&request) {
+        } else if open.all(|p| p.is_same_window(window)) && !asked.agrees(&request, Some(window)) {
             return false;
         }
     }
-    hidden.iter().all(|asked| asked.agrees(&request))
+    hidden.iter().all(|asked| asked.agrees(&request, None))
 }
 /// Asks all views once, window by window. After a refusal, it returns the window that shows the
 /// view, or that showed it last.
@@ -258,9 +261,9 @@ pub(crate) fn can_quit(windows: &[WindowHandle]) -> Result<(), Option<WindowHand
     };
     all.sort_by_cached_key(|asked| place(asked).unwrap_or(windows.len()));
     for asked in all {
-        if !asked.agrees(&request) {
-            let shown = place(&asked).map(|at| windows[at].clone());
-            return Err(shown.or_else(|| asked.last.borrow().clone()));
+        let shown = place(&asked).map(|at| &windows[at]);
+        if !asked.agrees(&request, shown) {
+            return Err(shown.cloned().or_else(|| asked.last.borrow().clone()));
         }
     }
     Ok(())

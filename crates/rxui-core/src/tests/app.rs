@@ -455,6 +455,27 @@ fn a_view_in_two_windows_is_asked_once_and_only_by_the_last_one() {
     assert_eq!(take(&log), "page quit?");
 }
 #[test]
+fn quit_asks_a_shared_view_in_the_window_that_will_get_focus() {
+    let asked = Rc::new(RefCell::new(None));
+    let shared = Entity::new_with(|cx| {
+        let asked = asked.clone();
+        cx.on_close_request(move |_: &mut Page, _, cx| {
+            asked.replace(cx.window());
+            cx.prevent_default();
+        });
+        Page::new("shared", &Log::default())
+    });
+    let mut t = TestUi::of(&shared, [300., 200.]);
+    let second = t.open(&shared, [300., 200.]);
+    t.window_event(WindowEvent::Focus(false));
+    t.switch_to(second);
+    t.window_event(WindowEvent::Focus(true));
+    assert!(!t.request_quit());
+    assert!(t.requested().wants_focus);
+    assert!(asked.take().unwrap().is_same_window(&t.window().handle()));
+}
+
+#[test]
 fn a_close_handler_installed_after_mount_knows_about_both_windows() {
     struct Shared;
     impl View for Shared {
