@@ -569,9 +569,22 @@ impl Window {
             .filter(|above| Some(above.id) == current() && !above.is_refused)
             .and_then(|above| Some((above.target?, above.position)))
     }
+    /// A late release or leave must not finish a newer offer in another window.
+    fn obsolete_offer(&self) -> bool {
+        DRAG.with_borrow(|drag| {
+            drag.as_ref().is_some_and(|d| match &self.drag_above {
+                Some(above) => above.id != d.id,
+                None => d.source == 0,
+            })
+        })
+    }
     /// The button is up, or the system dropped its files. Returns whether an element took the
     /// payload.
     pub fn drop_drag(&mut self) -> bool {
+        if self.obsolete_offer() {
+            self.leave_drag();
+            return false;
+        }
         let payload = DRAG.with_borrow(|drag| drag.as_ref().map(|d| d.payload.clone()));
         let is_outside = self.drag_above.is_none();
         let target = self.drop_target();
@@ -597,6 +610,10 @@ impl Window {
     }
     /// Ends the drag without a drop. Returns whether there was one.
     pub fn cancel_drag(&mut self) -> bool {
+        if self.obsolete_offer() {
+            self.leave_drag();
+            return false;
+        }
         let had_one = current().is_some();
         self.leave_drag();
         finish(Ending::Dropped);
@@ -764,7 +781,9 @@ impl Windows {
         let ids: Vec<_> = self.ids().collect();
         for id in ids {
             let window = self.get(id).expect("it is one of them");
-            if window.has_drag_above() {
+            if window.has_old_drag() {
+                window.leave_drag();
+            } else if window.has_drag_above() {
                 return window.drop_drag();
             }
         }

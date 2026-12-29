@@ -421,6 +421,24 @@ fn file_drops_require_an_eligible_target_at_release() {
 }
 
 #[test]
+fn an_old_offer_does_not_finish_a_newer_one_in_another_window() {
+    let mut windows = crate::Windows::new();
+    let page = Entity::new(Page::default());
+    let first = windows.open(&page, [400., 300.], 1.);
+    let second = windows.open(&page, [400., 300.], 1.);
+    for late in [false, true] {
+        windows.get(first).unwrap().files_over(vec!["/first".into()], None);
+        windows.get(second).unwrap().files_over(vec!["/second".into()], None);
+        if late {
+            assert!(!windows.get(first).unwrap().drop_drag());
+            assert!(!windows.get(first).unwrap().cancel_drag());
+        }
+        assert!(windows.drop_drag());
+        assert_eq!(page.read(|p| p.log.update(std::mem::take)), [r#"files ["/second"]"#]);
+    }
+}
+
+#[test]
 fn closing_the_file_target_releases_only_its_own_offer() {
     let mut first = page();
     let mut second = page();
