@@ -459,7 +459,7 @@ pub(crate) struct Drawing {
     /// First shape and active clip at each scope boundary.
     clip_changes: Vec<(usize, Option<usize>)>,
     points: Vec<Point>,
-    // A performance hint only. Drawing::is_same compares the rendered points.
+    // A performance hint only. Drawing::same_output compares the rendered points.
     reductions: Vec<Reduction>,
     text: String,
     /// Disjoint runs of numbered shapes in draw order. Each run stores the
@@ -1193,6 +1193,46 @@ fn write_stroke_grid(path: &Instance, points: &[Point], out: &mut Vec<Instance>)
 }
 
 #[test]
+fn identical_pixels_refresh_cached_points_and_targets_without_repainting() {
+    struct Line(crate::Value<u32>);
+    impl crate::View for Line {
+        fn build(&self, ui: &mut crate::Ui<'_, Self>) {
+            ui.canvas(|s, c| {
+                let n = s.0.get();
+                let points: Vec<_> = (0..n)
+                    .map(|i| [i as f32 * 300. / (n - 1) as f32, 50.])
+                    .collect();
+                c.target(n.min(300), |c| {
+                    c.polyline(&points, Stroke::new(2., Color::rgba(255, 0, 0, 255)));
+                });
+            })
+            .fill();
+        }
+    }
+    let count = crate::Value::new(400);
+    let mut t = crate::tests::Test::new(Line(count.clone()));
+    let e = t
+        .elements()
+        .into_iter()
+        .find(|&e| t.window.tree.drawing(e).is_some())
+        .unwrap();
+    assert_eq!(
+        t.window.tree.drawing(e).unwrap().reductions[0].input.len(),
+        400
+    );
+    count.set(300);
+    assert_eq!(t.frame().instances, 0);
+    let retained = t.window.tree.drawing(e).unwrap();
+    assert_eq!(retained.reductions[0].input.len(), 300);
+    assert_eq!(retained.target_at([10., 50.]), Some(300));
+    count.set(2);
+    assert_eq!(t.frame().instances, 0);
+    let retained = t.window.tree.drawing(e).unwrap();
+    assert!(retained.reductions.is_empty());
+    assert_eq!(retained.target_at([10., 50.]), Some(2));
+}
+
+#[test]
 fn reuse_checks_source_and_scale_and_obeys_the_point_budget() {
     struct Blank;
     impl crate::View for Blank {
@@ -1379,15 +1419,27 @@ impl Drawing {
             _ => None,
         })
     }
-    /// Whether both draw the same, apart from what is written already.
+    /// Debug checks also catch stale pointer targets.
+    #[cfg(debug_assertions)]
     pub fn is_same(&self, other: &Self) -> bool {
+        self.targets == other.targets && self.same_output(other)
+    }
+
+    /// Keep the written series and image slots when the output did not change.
+    /// The source of a reduced path can change even when its endpoints stay put.
+    pub fn refresh_metadata(&mut self, next: Self) {
+        self.targets = next.targets;
+        self.reductions = next.reductions;
+    }
+
+    /// Whether both draw the same, apart from what is written already.
+    pub fn same_output(&self, other: &Self) -> bool {
         let shapes = self.shapes.iter().zip(&other.shapes);
         self.shapes.len() == other.shapes.len()
             && self.clips == other.clips
             && self.clip_changes == other.clip_changes
             && self.points == other.points
             && self.text == other.text
-            && self.targets == other.targets
             && self.lines == other.lines
             && shapes.into_iter().all(|(a, b)| match (a, b) {
                 (Shape::Series(a), Shape::Series(b)) => {

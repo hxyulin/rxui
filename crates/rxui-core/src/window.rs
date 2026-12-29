@@ -1364,12 +1364,14 @@ impl Window {
             return;
         }
         scope.birth = birth;
-        let is_new = !canvas.drawing.is_same(drawing);
+        let is_new = !canvas.drawing.same_output(drawing);
         // A blinking caret repaints the canvas without changing any text.
         // The text context independently tracks edits and selection changes.
         let lines_changed = is_new && has_reader && canvas.drawing.lines != drawing.lines;
         if is_new {
             **drawing = canvas.drawing;
+        } else {
+            drawing.refresh_metadata(canvas.drawing);
         }
         // New samples do not draw the rest again.
         let me = Follower {
