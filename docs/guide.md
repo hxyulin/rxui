@@ -139,7 +139,8 @@ let text = std::fs::read_to_string(assets.join("help/start.txt"))?;
 # Ok::<(), std::io::Error>(())
 ```
 
-Each archive starts with a clean bundle. Keep the executable and its assets together. Windows archives
+Each build starts with a clean bundle. Rebuilding replaces the local application directory,
+so keep source files and user data outside it. Keep the executable and its assets together. Windows archives
 with assets have a top-level application directory. Test the result on a clean machine.
 On Linux, build on the oldest distribution you intend to support and check the runtime dependencies.
 ### Create an installer

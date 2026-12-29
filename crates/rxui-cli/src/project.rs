@@ -405,10 +405,8 @@ fn bundle(mode: Bundle) -> Result<PathBuf, Failure> {
         .parent()
         .ok_or("missing executable directory")?
         .join("bundle");
-    let Some(host) = host else {
-        return package_binary(&out, &binary, name, id, version, &documents, &assets);
-    };
-    // Never ship files left in the local bundle by an earlier build.
+    // Build locally and for distribution in a fresh tree. The packaged
+    // application may omit files that were present on the previous run.
     fs::create_dir_all(&out)?;
     let stage = tempfile::tempdir_in(&out)?;
     let app = package_binary(
@@ -420,6 +418,13 @@ fn bundle(mode: Bundle) -> Result<PathBuf, Failure> {
         &documents,
         &assets,
     )?;
+    let Some(host) = host else {
+        if app == binary {
+            // Windows without assets uses the Cargo executable directly.
+            return Ok(binary);
+        }
+        return install_local(stage, &out, &app, name);
+    };
     let app = if cfg!(windows) && assets.has_files() {
         app.parent()
             .ok_or("missing Windows application directory")?
@@ -435,6 +440,53 @@ fn bundle(mode: Bundle) -> Result<PathBuf, Failure> {
     let destination = out.join(file.file_name().ok_or("missing package filename")?);
     fs::rename(file, &destination)?;
     Ok(destination)
+}
+
+/// Replace only this project's generated directory. Keep the last successful
+/// build if signing, copying or moving the new bundle fails.
+fn install_local(
+    stage: tempfile::TempDir,
+    out: &Path,
+    app: &Path,
+    name: &str,
+) -> Result<PathBuf, Failure> {
+    let relative = app.strip_prefix(stage.path())?;
+    let root = relative.components().next().ok_or("missing bundle name")?;
+    let destination = out.join(root);
+    let result = out.join(relative);
+    let prepared = stage.path().join(root);
+    if !destination.try_exists()? {
+        fs::rename(prepared, destination)?;
+        return Ok(result);
+    }
+    let executable = if cfg!(target_os = "macos") {
+        destination.join("Contents/MacOS").join(name)
+    } else if cfg!(target_os = "linux") {
+        destination.join("bin").join(name)
+    } else {
+        result.clone()
+    };
+    if destination.is_symlink() || !executable.is_file() || executable.is_symlink() {
+        return Err(format!(
+            "not a previous application bundle: {}",
+            destination.display()
+        )
+        .into());
+    }
+    let previous = stage.path().join(".previous");
+    fs::rename(&destination, &previous)?;
+    if let Err(error) = fs::rename(prepared, &destination) {
+        if fs::rename(&previous, &destination).is_err() {
+            let _ = stage.keep();
+            return Err(format!(
+                "cannot install bundle: {error}. Previous bundle saved at {}",
+                previous.display()
+            )
+            .into());
+        }
+        return Err(error.into());
+    }
+    Ok(result)
 }
 
 fn archive_bundle(stage: &Path, app: &Path, stem: &str) -> Result<PathBuf, Failure> {

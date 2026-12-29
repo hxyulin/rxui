@@ -283,6 +283,55 @@ fn a_standalone_project_tests_and_bundles() {
 }
 
 #[test]
+fn rebuilding_a_local_bundle_removes_old_assets_and_preserves_siblings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::create_dir(dir.join("data")).unwrap();
+    fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+    fs::write(dir.join("data/old"), "hello").unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        r#"[package]
+name = "sample"
+version = "1.0.0"
+edition = "2024"
+[package.metadata.rxui]
+id = "org.example.sample"
+assets = "data"
+"#,
+    )
+    .unwrap();
+    let bundle = || {
+        let result = rxui()
+            .arg("bundle")
+            .current_dir(dir)
+            .env("CARGO_TARGET_DIR", dir.join("target"))
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        PathBuf::from(String::from_utf8(result.stdout).unwrap().trim())
+    };
+    let app = bundle();
+    let (root, assets) = if cfg!(target_os = "macos") {
+        (app.as_path(), app.join("Contents/Resources/assets"))
+    } else if cfg!(target_os = "linux") {
+        (app.as_path(), app.join("share/sample/assets"))
+    } else {
+        let root = app.parent().unwrap();
+        (root, root.join("assets"))
+    };
+    let sibling = root.parent().unwrap().join("other");
+    fs::write(&sibling, "keep").unwrap();
+    assert!(assets.join("old").is_file());
+    fs::rename(dir.join("data/old"), dir.join("data/new")).unwrap();
+    assert_eq!(app, bundle());
+    assert!(!assets.join("old").exists());
+    assert_eq!(fs::read_to_string(assets.join("new")).unwrap(), "hello");
+    assert_eq!(fs::read_to_string(sibling).unwrap(), "keep");
+}
+
+#[test]
 fn archives_require_a_lock_and_contain_only_the_native_bundle() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("app with spaces");
@@ -336,12 +385,14 @@ id = "org.example.sample"
         fs::create_dir(dir.join("data")).unwrap();
         let asset = dir.join("data/file");
         fs::write(&asset, "hello").unwrap();
-        assert!(Command::new("xattr")
-            .args(["-w", "org.example.test", "metadata"])
-            .arg(asset)
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            Command::new("xattr")
+                .args(["-w", "org.example.test", "metadata"])
+                .arg(asset)
+                .status()
+                .unwrap()
+                .success()
+        );
     }
     let file = build();
     assert!(
@@ -363,20 +414,24 @@ id = "org.example.sample"
     assert_eq!(fs::read_dir(&unpack).unwrap().count(), 1);
     let executable = if cfg!(target_os = "macos") {
         let plain = tmp.path().join("plain");
-        assert!(Command::new("unzip")
-            .arg("-q")
-            .arg(&file)
-            .arg("-d")
-            .arg(&plain)
-            .status()
-            .unwrap()
-            .success());
-        assert!(Command::new("codesign")
-            .args(["--verify", "--strict"])
-            .arg(plain.join("sample-app.app"))
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            Command::new("unzip")
+                .arg("-q")
+                .arg(&file)
+                .arg("-d")
+                .arg(&plain)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("codesign")
+                .args(["--verify", "--strict"])
+                .arg(plain.join("sample-app.app"))
+                .status()
+                .unwrap()
+                .success()
+        );
         let app = unpack.join("sample-app.app");
         assert!(
             Command::new("codesign")
@@ -442,7 +497,11 @@ fn native_installer_contains_the_staged_app() {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(dir.join("data/message.txt"), fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(
+            dir.join("data/message.txt"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
     }
     fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
     fs::write(
@@ -503,7 +562,10 @@ msi_upgrade_code = "AEDF2553-FA5C-4BA1-B53A-85FEA05FE765"
         {
             use std::os::unix::fs::PermissionsExt;
             let asset = root.join("usr/share/test-counter/assets/message.txt");
-            assert_eq!(fs::metadata(asset).unwrap().permissions().mode() & 0o777, 0o644);
+            assert_eq!(
+                fs::metadata(asset).unwrap().permissions().mode() & 0o777,
+                0o644
+            );
         }
         assert_eq!(
             fs::read_to_string(root.join("usr/share/test-counter/assets/message.txt")).unwrap(),
