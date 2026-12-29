@@ -923,3 +923,19 @@ fn a_dense_stroke_can_keep_all_vertices() {
             .any(|i| i.space_kind >> 24 == Shape::Path as u32 && i.shape[0] == 2.)
     );
 }
+
+#[test]
+fn gradient_background_can_start_transparent() {
+    struct Panel;
+    impl View for Panel {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.block()
+                .fill()
+                .background(crate::Gradient::radial(Color::NONE, RED));
+        }
+    }
+    let mut t = crate::TestUi::new(Panel, [51., 51.]);
+    let p = t.picture(1.);
+    assert_eq!(p.pixel([0, 0]), [255, 0, 0, 255]);
+    assert_ne!(p.pixel([25, 25]), p.pixel([0, 0]));
+}

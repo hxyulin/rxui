@@ -901,6 +901,7 @@ impl Tree {
             && !(head.kind.scrolls() && self.has_ring_above(e));
         let border_color = self.shown_color(e, BORDER, look.border_color);
         let has_box = background != Color::NONE
+            || look.changes & (Look::DOWN | Look::RIGHT) != 0
             || look.borders[0] > 0.
             || look.shadow_color != Color::NONE
             || has_focus
