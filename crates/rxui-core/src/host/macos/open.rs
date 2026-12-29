@@ -6,7 +6,7 @@ use block2::RcBlock;
 use objc2::{
     MainThreadMarker,
     ffi::class_addMethod,
-    runtime::{AnyObject, Imp, Sel},
+    runtime::{AnyClass, AnyObject, Imp, Sel},
     sel,
 };
 use objc2_app_kit::NSApplication;
@@ -51,12 +51,26 @@ pub(super) fn install(mtm: MainThreadMarker, proxy: EventLoopProxy<Message>) -> 
         return false;
     };
     let class = AsRef::<AnyObject>::as_ref(&*delegate).class();
+    if !install_handler(class) {
+        return false;
+    }
+    DOCUMENTS.set(Some(proxy));
+    app.setDelegate(None);
+    app.setDelegate(Some(&delegate));
+    true
+}
+
+fn install_handler(class: &AnyClass) -> bool {
     let selector = sel!(application:openURLs:);
     type Method = extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, &NSArray<NSURL>);
-    // SAFETY: The delegate method has two object arguments and returns void.
-    // class_addMethod leaves any existing implementation intact.
+    // SAFETY: Imp erases the delegate method's two object arguments and void return type.
+    let method = unsafe { std::mem::transmute::<Method, Imp>(open_urls) };
+    // Removing the proxy leaves the method on the class. Only reuse RXUI's handler.
+    if let Some(existing) = class.instance_method(selector) {
+        return std::ptr::fn_addr_eq(existing.implementation(), method);
+    }
+    // SAFETY: The method has the AppKit signature encoded below. The class is registered.
     let added = unsafe {
-        let method = std::mem::transmute::<Method, Imp>(open_urls);
         class_addMethod(
             std::ptr::from_ref(class).cast_mut(),
             selector,
@@ -64,13 +78,7 @@ pub(super) fn install(mtm: MainThreadMarker, proxy: EventLoopProxy<Message>) -> 
             c"v@:@@".as_ptr(),
         )
     };
-    if !added.as_bool() {
-        return false;
-    }
-    DOCUMENTS.set(Some(proxy));
-    app.setDelegate(None);
-    app.setDelegate(Some(&delegate));
-    true
+    added.as_bool()
 }
 pub(super) fn remove() {
     DOCUMENTS.set(None);
@@ -92,6 +100,28 @@ extern "C-unwind" fn open_urls(_: &AnyObject, _: Sel, _: &AnyObject, urls: &NSAr
             }
         });
     }
+}
+
+#[test]
+fn only_our_own_document_handler_can_be_reused() {
+    use objc2::runtime::ClassBuilder;
+    let root = objc2::class!(NSObject);
+    let own = ClassBuilder::new(c"RxuiTestDocumentDelegate", root)
+        .unwrap()
+        .register();
+    assert!(install_handler(own));
+    assert!(install_handler(own));
+
+    extern "C-unwind" fn other(_: &AnyObject, _: Sel, _: &AnyObject, _: &NSArray<NSURL>) {}
+    let mut foreign = ClassBuilder::new(c"RxuiTestOtherDelegate", root).unwrap();
+    // SAFETY: This test delegate implements the two-object AppKit method with a void return.
+    unsafe {
+        foreign.add_method(
+            sel!(application:openURLs:),
+            other as unsafe extern "C-unwind" fn(_, _, _, _),
+        );
+    }
+    assert!(!install_handler(foreign.register()));
 }
 
 #[test]
