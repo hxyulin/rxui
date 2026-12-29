@@ -137,7 +137,13 @@ fn name(path: &Path) -> Result<&str, Failure> {
             upper.as_bytes(),
             [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']
         );
-    if device || matches!(name, "deps" | "examples" | "build" | "incremental" | "rxui") {
+    // The executable must not shadow a directory in target/release, including
+    // the one this command creates. Account for case-insensitive filesystems.
+    let directory = matches!(
+        upper.as_str(),
+        "DEPS" | "EXAMPLES" | "BUILD" | "INCREMENTAL" | "BUNDLE"
+    );
+    if device || directory || name == "rxui" {
         return Err(format!("`{name}` is a reserved project name; choose another name").into());
     }
     Ok(name)
