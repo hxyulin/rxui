@@ -196,7 +196,45 @@ Image and file reads return `None` when unavailable. Writes return `false` on fa
 Wayland needs clipboard data control or an X11 bridge for these formats. Text still uses the window’s seat.
 The browser clipboard supports text only. `TestUi` uses a private clipboard for all three formats.
 
-`open_file` can start a program. Check paths that come from others.
+Both `open_file` and `try_open_file` can start a program. Check paths that come from others.
+
+### Handling service errors
+
+On the development branch after 0.3.0-rc.1, the `try_*` methods report the result in a callback.
+Keep the returned `Task` while the caller still wants the reply, or call `.detach()`.
+Dropping the task cancels the callback. An open dialog or a write that already started can still finish.
+
+```rust
+use rxui::*;
+
+struct Importer {
+    status: Value<String>,
+    pending: Option<Task>,
+}
+
+impl Importer {
+    fn choose(&mut self, cx: &mut Cx<'_, Self>) {
+        self.pending = Some(cx.try_pick_file(FileDialog::new(), |this, result, _| {
+            this.pending = None;
+            this.status.set(match result {
+                Ok(Some(path)) => path.display().to_string(),
+                Ok(None) => "No file selected".into(),
+                Err(error) => format!("Could not choose a file. {error}"),
+            });
+        }));
+    }
+}
+```
+
+- `try_pick_file`, `try_pick_folder` and `try_save_file` return `Ok(None)` for no selection.
+  `try_pick_files` returns an empty list in that case. Some platform failures also reach RXUI as
+  no selection. A host without dialogs reports `Unsupported`. A closed parent window reports
+  `Interrupted` if the entity still exists. Test these paths with `TestUi::choose_files` and
+  `TestUi::fail_file_dialog`.
+- `try_write_clipboard` waits for the browser's write promise. Start the write in a click or key listener.
+- `try_open_url`, `try_open_file` and `try_reveal_file` report whether the host accepted the request.
+  The destination application can still fail. A browser can silently block a new tab.
+  Finder does not confirm that it selected the file.
 
 Use `App::on_open_files(|paths, cx| { /* open documents */ })` to receive Finder and Dock
 requests on macOS. Each request runs on the UI thread after the startup callback, including

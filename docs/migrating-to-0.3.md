@@ -27,6 +27,11 @@ If your application depends on Windows, test it on a native desktop before migra
 
 ## Updating an early 0.3 port
 
+On the development branch after 0.3.0-rc.1, use [the service callbacks](application.md#handling-service-errors)
+when migrating a `DialogTask` or reporting a copy or launch error. Keep the returned `Task` to cancel
+a stale reply. [Dock sizing](docking.md#settings-of-the-dock) can now match an existing workspace
+without changing the whole theme. A theme change from JavaScript wakes an idle WebCanvas automatically.
+
 - A floating-point `number_field` keeps fractions by default. Use `.decimals(0)` for whole numbers.
 - Interrupted slider, split and column drags restore the starting value and skip `on_commit`.
   Check `PointerEvent::is_cancelled` in custom controls before committing a drag.

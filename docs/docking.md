@@ -59,6 +59,10 @@ impl View for Workspace {
 - **`on_commit` runs after the user changed something.** It does not run when a window moves, so also store
   `dock.layout()` when the application ends.
 
+Keep the state and panel registrations across builds. If a panel needs `ui.content`, create the
+state and register the panels inside `ui.keep` with a stable workspace key. Rebuilding the state
+on every layout pass can prevent the dock from settling.
+
 ## Panels
 
 | Method of `DockPanel` | Meaning |
@@ -76,8 +80,15 @@ A panel is built when it is visible for the first time.
 | --- | --- |
 | `on_close(ui, \|this, name, cx\| ..)` | Asks the application before a panel closes. It then calls `state.close(name)`, or does nothing |
 | `empty(content)` | What an empty dock shows |
-| `min_size([200., 120.])` | The smallest size of a group |
+| `min_size([200., 120.])` | The smallest size of a group including the tab strip |
+| `divider_size(5.)` | Thickness of the divider in logical pixels. Defaults to one |
+| `tab_height(32.)` | Height of the tab strip and its actions. Defaults to `theme::CONTROL_HEIGHT` |
 | `tab_menu(\|name, menu\| ..)`, `tab_actions(\|name\| ..)` | More entries in the menu of a tab, and buttons in its strip |
+
+The sizing options `divider_size` and `tab_height` are available after 0.3.0-rc.1.
+They apply to this dock and its detached windows. A fractional split divides the space left
+after subtracting the divider. The grab area extends three pixels past each side of the divider
+without taking space from either panel.
 
 Everything that the pointer does, the keys and the menu of a tab do too. The documentation of
 [`dock`](https://docs.rs/rxui/0.3.0-rc.1/rxui/controls/fn.dock.html) lists the keys.

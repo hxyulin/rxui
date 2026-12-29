@@ -4,6 +4,14 @@ RXUI follows [Semantic Versioning](https://semver.org). Below 1.0, a minor
 version may contain breaking changes. The independently versioned
 [draglet](crates/draglet/README.md) crate keeps its own version.
 
+## [Unreleased]
+
+- An idle WebCanvas redraws when JavaScript changes the effective theme or loads a font.
+- A [dock](docs/docking.md#settings-of-the-dock) can set its own divider thickness and tab height.
+  Drop previews account for the divider.
+- [Service callbacks](docs/application.md#handling-service-errors) report file dialog errors,
+  clipboard writes and requests to open or reveal files and URLs. Dropping the task cancels the reply.
+
 ## [0.3.0-rc.1] - 2026-12-30
 
 The first release candidate targets macOS, Linux and the web. Windows support is experimental.
@@ -450,6 +458,7 @@ Version 0.3 replaces `View::view` with `View::build` and reactive values.
 
 Initial release.
 
-[0.3.0-rc.1]: https://github.com/hxyulin/rxui/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hxyulin/rxui/compare/v0.3.0-rc.1...HEAD
+[0.3.0-rc.1]: https://github.com/hxyulin/rxui/compare/v0.2.0...v0.3.0-rc.1
 [0.2.0]: https://github.com/hxyulin/rxui/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hxyulin/rxui/releases/tag/v0.1.0
