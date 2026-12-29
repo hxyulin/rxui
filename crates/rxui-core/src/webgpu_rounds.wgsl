@@ -18,6 +18,14 @@ fn round_cover(point: vec2f, list: u32) -> f32 {
         let rect = round_at(1u + i * 2u);
         let radii = round_at(2u + i * 2u);
         if radii.x < 0.0 {
+            if radii.w > 0.0 {
+                if any(point < rect.xy) || any(point >= rect.zw) { return 0.0; }
+                let xy = vec2u(point - rect.xy);
+                let pixel = u32(radii.w) - 1u + xy.y * u32(rect.z - rect.x) + xy.x;
+                let pair = u32(round_at(u32(round_at(0u).z) + pixel / 8u)[(pixel / 2u) % 4u]);
+                cover *= f32((pair >> (8u * (pixel % 2u))) & 255u) / 255.0;
+                continue;
+            }
             let offset = u32(round_at(0u).y);
             var j = offset + u32(radii.y);
             let end = offset + u32(radii.z);

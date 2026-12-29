@@ -81,6 +81,8 @@ pub struct Rounds {
     /// A header with a count followed by that many physical edges for each
     /// contour. A path clip references a sequence of contours by range.
     edges: Vec<[f32; 4]>,
+    // Shared with the CPU scene. A nonzero fourth path field is the byte offset plus one.
+    masks: std::sync::Arc<[u8]>,
     clips: Vec<RoundClip>,
     /// For each space, the first clip times [`Self::MOST`], and their number.
     lists: Vec<u32>,
@@ -113,6 +115,7 @@ impl Rounds {
             clips,
             lists,
             edges: Vec::new(),
+            masks: Default::default(),
             version: VERSION.fetch_add(1, Ordering::Relaxed),
         }
     }
@@ -126,6 +129,16 @@ impl Rounds {
     pub fn coverage(&self, clip: &RoundClip, x: i32, y: i32) -> f32 {
         if !clip.is_path() {
             return clip.cover(x, y);
+        }
+        if clip.radii[3] > 0. {
+            let [l, t, r, b] = clip.rect.map(|v| v as i64);
+            let (x, y) = (i64::from(x), i64::from(y));
+            if x < l || x >= r || y < t || y >= b {
+                return 0.;
+            }
+            let offset = clip.radii[3] as usize - 1;
+            let index = (y - t) as usize * (r - l) as usize + (x - l) as usize;
+            return self.masks.get(offset + index).copied().unwrap_or(0) as f32 / 255.;
         }
         let Some(mut edges) = self
             .edges
@@ -177,7 +190,83 @@ impl Rounds {
         );
         table[0][1] = table.len() as f32;
         table.extend_from_slice(&self.edges);
+        table[0][2] = table.len() as f32;
+        // Two bytes per float are exact even through a WebGL texture.
+        table.extend(self.masks.chunks(8).map(|chunk| {
+            let mut row = [0.; 4];
+            for (v, pair) in row.iter_mut().zip(chunk.chunks(2)) {
+                *v = u16::from_le_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]) as f32;
+            }
+            row
+        }));
         table
+    }
+}
+
+// Keep simple clips analytic. Bound memory per window, including when a path
+// has huge coordinates or the view is zoomed far beyond the screen.
+fn reserve_mask([l, t, r, b]: Rect, entries: usize, bytes: &mut usize) -> f32 {
+    const LIMIT: usize = 4 * 1024 * 1024;
+    let area = ((r - l) as usize).saturating_mul((b - t) as usize);
+    if entries < 9 || area == 0 || area > LIMIT - *bytes {
+        return 0.;
+    }
+    let offset = *bytes;
+    *bytes += area;
+    (offset + 1) as f32
+}
+
+/// Scan-convert one intersection of contours. Only pixels within half a pixel
+/// of an edge need distance calculations. A row of crossings gives parity.
+fn raster_mask([l, t, r, b]: Rect, mut edges: &[[f32; 4]], mask: &mut [u8]) {
+    let width = (r - l) as usize;
+    let mut nearest = vec![0.5f32; width];
+    let mut crossings = Vec::new();
+    while let Some((header, rest)) = edges.split_first() {
+        let (contour, next) = rest.split_at(header[0] as usize);
+        edges = next;
+        for (row, output) in mask
+            .chunks_exact_mut(width)
+            .take((b - t) as usize)
+            .enumerate()
+        {
+            let y = t + row as f32 + 0.5;
+            crossings.clear();
+            nearest.fill(0.5);
+            for &[ax, ay, bx, by] in contour {
+                if y + 0.5 < ay.min(by) || y - 0.5 > ay.max(by) {
+                    continue;
+                }
+                if (ay <= y) != (by <= y) {
+                    crossings.push(ax + (y - ay) * (bx - ax) / (by - ay));
+                }
+                // Restrict long diagonal segments to the part crossing this row.
+                let at = |v: f32| ax + ((v - ay) / (by - ay)).clamp(0., 1.) * (bx - ax);
+                let (a, b) = if ay == by {
+                    (ax, bx)
+                } else {
+                    (at(y - 0.5), at(y + 0.5))
+                };
+                let start = ((a.min(b) - l - 1.) as usize).min(width);
+                let end = ((a.max(b) - l + 1.) as usize).min(width);
+                for (x, d) in nearest.iter_mut().enumerate().take(end).skip(start) {
+                    *d = d.min(crate::canvas::distance(
+                        [l + x as f32 + 0.5, y],
+                        [ax, ay],
+                        [bx, by],
+                    ));
+                }
+            }
+            crossings.sort_unstable_by(f32::total_cmp);
+            let mut crossed = 0;
+            for (x, (alpha, d)) in output.iter_mut().zip(&nearest).enumerate() {
+                while crossed < crossings.len() && crossings[crossed] < l + x as f32 + 0.5 {
+                    crossed += 1;
+                }
+                let cover = if crossed % 2 == 0 { 0.5 - d } else { 0.5 + d };
+                *alpha = (*alpha as f32 * cover).round() as u8;
+            }
+        }
     }
 }
 
@@ -235,6 +324,7 @@ impl Tree {
     fn collect_rounds(&mut self) {
         let factor = self.scene.scale_factor;
         let mut edges = Vec::new();
+        let mut bytes = 0;
         let table = &self.scene.table;
         let mut clips: Vec<RoundClip> = Vec::new();
         let mut lists = vec![0; table.spaces.len()];
@@ -295,9 +385,11 @@ impl Tree {
                     let from = (list / Rounds::MOST) as usize;
                     let count = (list % Rounds::MOST) as usize;
                     clips.extend_from_within(from + count.saturating_sub(most - 1)..from + count);
+                    let rect = [low(l), low(t), high(r), high(b)];
+                    let mask = reserve_mask(rect, edges.len() - begin, &mut bytes);
                     clips.push(RoundClip {
-                        rect: [low(l), low(t), high(r), high(b)],
-                        radii: [-1., begin as f32, edges.len() as f32, 0.],
+                        rect,
+                        radii: [-1., begin as f32, edges.len() as f32, mask],
                     });
                     lists[id as usize] = start as u32 * Rounds::MOST + (clips.len() - start) as u32;
                 }
@@ -324,8 +416,67 @@ impl Tree {
             table.rounds = None;
         } else if !is_same {
             let mut rounds = Rounds::with(clips, lists);
+            if bytes > 0 {
+                let mut masks = vec![255; bytes];
+                for clip in rounds
+                    .clips
+                    .iter()
+                    .filter(|c| c.is_path() && c.radii[3] > 0.)
+                {
+                    let offset = clip.radii[3] as usize - 1;
+                    let contours = &edges[clip.radii[1] as usize..clip.radii[2] as usize];
+                    raster_mask(clip.rect, contours, &mut masks[offset..]);
+                }
+                rounds.masks = masks.into();
+            }
             rounds.edges = edges;
             table.rounds = Some(Box::new(rounds));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_intersection_agrees_with_analytic_edges() {
+        let rect = [-7., -1., 94., 86.];
+        let mut edges = Vec::new();
+        for points in [
+            [[-5.3, 0.7], [81., 81.2], [30.7, 80.8], [56., 1.], [-2., 1.]],
+            [[-2., 6.5], [80., 6.5], [79., 79.], [50., 75.5], [0., 65.]],
+        ] {
+            edges.push([points.len() as f32, 0., 0., 0.]);
+            let mut prev = points[points.len() - 1];
+            for p in points {
+                edges.push([prev[0], prev[1], p[0], p[1]]);
+                prev = p;
+            }
+        }
+        let mut bytes = 0;
+        let offset = reserve_mask(rect, edges.len(), &mut bytes);
+        assert_eq!(offset, 1.);
+        assert_eq!(
+            reserve_mask([0., 0., 1e30, 1e30], edges.len(), &mut bytes),
+            0.
+        );
+        let mut mask = vec![255; bytes];
+        raster_mask(rect, &edges, &mut mask);
+        let mut rounds = Rounds::with(vec![], vec![]);
+        rounds.masks = mask.into();
+        let mut clip = RoundClip {
+            rect,
+            radii: [-1., 0., edges.len() as f32, 0.],
+        };
+        rounds.edges = edges;
+        let direct = clip;
+        clip.radii[3] = offset;
+        for y in -1..86 {
+            for x in -7..94 {
+                let error = (rounds.coverage(&clip, x, y) - rounds.coverage(&direct, x, y)).abs();
+                assert!(error <= 1. / 255., "{x} {y} error {error}");
+            }
         }
     }
 }

@@ -107,8 +107,9 @@ and Metal with the default features and use the same API on WebGPU.
 
 Use `clipped_path` for curved or rotated boundaries. The contour follows the
 current transform and clips every drawing command inside the closure. Nested
-contours intersect. The renderer tests each contour edge at each covered pixel,
-so prefer a rectangular clip for large viewports when possible.
+contours intersect. RXUI caches complex paths as 8-bit coverage masks.
+The mask budget is four million pixels per window. Simple paths and clips
+beyond the budget use direct edge tests. A rectangle is cheapest for a viewport.
 
 ```rust
 use rxui::*;

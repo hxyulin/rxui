@@ -84,6 +84,14 @@ float round_cover(float2 point, uint list, constant float4 *rounds) {
     for (uint i = list / 16; i < list / 16 + list % 16; i++) {
         float4 rect = rounds[1 + i * 2], radii = rounds[2 + i * 2];
         if (radii.x < 0.0) {
+            if (radii.w > 0.0) {
+                if (any(point < rect.xy) || any(point >= rect.zw)) return 0.0;
+                uint2 xy = uint2(point - rect.xy);
+                uint pixel = uint(radii.w) - 1 + xy.y * uint(rect.z - rect.x) + xy.x;
+                uint pair = uint(rounds[uint(rounds[0].z) + pixel / 8][(pixel / 2) % 4]);
+                cover *= float((pair >> (8 * (pixel % 2))) & 255) / 255.0;
+                continue;
+            }
             uint offset = uint(rounds[0].y);
             uint j = offset + uint(radii.y), end = offset + uint(radii.z);
             while (j < end) {
