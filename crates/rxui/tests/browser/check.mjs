@@ -554,6 +554,11 @@ const cases = [
     await t.run(() => document.exitFullscreen());
     await t.hears("Fullscreen(false)");
   }, { view: "native" }],
+  ["a sleeping task wakes an idle canvas", async (t) => {
+    await t.click(LIST);
+    await t.press("t");
+    await t.hears("awake");
+  }, { view: "native", only: "cpu", together: true }],
   ["clipboard completion waits for browser success or rejection", async (t) => {
     await t.run(() => {
       Object.defineProperty(navigator, "clipboard", { value: {

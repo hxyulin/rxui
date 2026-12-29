@@ -938,7 +938,7 @@ impl Host {
         wasm_bindgen_futures::spawn_local(async move {
             let mut wait = 0;
             loop {
-                sleep(wait).await;
+                crate::sleep(Duration::from_millis(wait)).await;
                 let Some(this) = host.upgrade() else { return };
                 if this.recovery.has_no_context.get() {
                     // `webglcontextrestored` starts this again.
@@ -1189,20 +1189,6 @@ impl Drop for Host {
             .set_property("touch-action", &before.touch_action)
             .ok();
     }
-}
-#[cfg(feature = "wgpu")]
-async fn sleep(milliseconds: i32) {
-    if milliseconds == 0 {
-        return;
-    }
-    let promise = web_sys::js_sys::Promise::new(&mut |done, _| {
-        if let Some(page) = web_sys::window() {
-            // Without a timer, the host would wait forever, as without a device.
-            page.set_timeout_with_callback_and_timeout_and_arguments_0(&done, milliseconds)
-                .ok();
-        }
-    });
-    wasm_bindgen_futures::JsFuture::from(promise).await.ok();
 }
 
 /// Does an edit of the field for an element that keeps its text itself. The field has the text
