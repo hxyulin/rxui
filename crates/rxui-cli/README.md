@@ -19,7 +19,9 @@ rxui bundle
 Once the release candidate is published, install it with `cargo install rxui-cli --version 0.3.0-rc.1 --locked`.
 Run `rxui new counter` without `--path` to pin the library to the same candidate.
 
-`rxui bundle` builds a local release for the current system. See the
+`rxui bundle` builds a local release for the current system. With a committed `Cargo.lock`,
+`rxui bundle --archive` creates a versioned native ZIP on macOS and Windows or a compressed
+tarball on Linux. See the
 [guide](https://github.com/hxyulin/rxui/blob/main/docs/guide.md#build-a-local-release)
 for the app ID, output paths and distribution steps.
 

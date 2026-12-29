@@ -5,7 +5,7 @@ use std::path::PathBuf;
 pub(crate) const HELP: &str = r#"Creates, builds and inspects RXUI applications.
 
   rxui new <directory> [--path <rxui crate>]    Create a desktop application
-  rxui bundle                                  Build a local release from the application package
+  rxui bundle [--archive]                      Build a local release or a locked distribution archive
   rxui web --flux FILE.rs TYPE CTOR OUT.html   Compile a view to standalone HTML (experimental)
 
 For inspection the application needs the `devtools` feature of rxui, and RXUI_DEVTOOLS=1 when it starts.

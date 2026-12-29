@@ -99,7 +99,23 @@ id = "org.example.counter"
 | Windows | `target/release/counter.exe`. The starter hides the console in release builds |
 
 Use `cargo build --release` if all you need is the binary. Keep `devtools` and `hot-reload` out of release builds.
-Before distributing an application, include any assets it loads from disk and test it on a clean machine.
+
+## Package a desktop app
+
+Commit the application's `Cargo.lock` and run `rxui bundle --archive` on each target system.
+The command builds for the Rust host with `--locked`. It refuses builds that enable `devtools` or
+`hot-reload` in `rxui-core`. It prints one path, for example
+`target/x86_64-pc-windows-msvc/release/bundle/counter-0.1.0-x86_64-pc-windows-msvc.zip`.
+
+| System | Archive | After extraction |
+| --- | --- | --- |
+| macOS | ZIP made by `ditto` | A locally signed `.app` |
+| Windows | ZIP made by Windows `tar.exe` | The release `.exe` |
+| Linux | `.tar.gz` made by `tar` | A directory with `bin` and `share/applications` |
+
+Each archive starts with a clean bundle. Include assets at compile time or add a separate staging
+step for runtime files and shared libraries. Test the result on a clean machine.
+On Linux, build on the oldest distribution you intend to support and check the runtime dependencies.
 The command leaves installer creation, distribution signing and notarization to you.
 
 ## A list and an input

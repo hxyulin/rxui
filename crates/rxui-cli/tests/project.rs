@@ -203,4 +203,135 @@ fn a_standalone_project_tests_and_bundles() {
     } else if cfg!(windows) {
         assert!(output.ends_with("my-counter.exe") && output.is_file());
     }
+    let archive = rxui()
+        .args(["bundle", "--archive"])
+        .current_dir(&dir)
+        .env("CARGO_TARGET_DIR", &target)
+        .output()
+        .unwrap();
+    assert!(archive.status.success(), "{archive:?}");
+    let file = PathBuf::from(String::from_utf8(archive.stdout).unwrap().trim());
+    assert!(file.is_file());
+    assert!(
+        file.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("my-counter-0.1.0-")
+    );
+}
+
+#[test]
+fn archives_require_a_lock_and_contain_only_the_native_bundle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("app with spaces");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        r#"[package]
+name = "sample-app"
+version = "1.2.3-rc.4"
+edition = "2024"
+
+[package.metadata.rxui]
+id = "org.example.sample"
+"#,
+    )
+    .unwrap();
+    let archive = || {
+        rxui()
+            .args(["bundle", "--archive"])
+            .current_dir(&dir)
+            .env("CARGO_TARGET_DIR", tmp.path().join("custom target"))
+            .output()
+            .unwrap()
+    };
+    let missing = archive();
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("--locked"),
+        "{missing:?}"
+    );
+    assert!(!dir.join("Cargo.lock").exists());
+    assert!(
+        Command::new("cargo")
+            .arg("generate-lockfile")
+            .current_dir(&dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let build = || {
+        let result = archive();
+        assert!(result.status.success(), "{result:?}");
+        PathBuf::from(String::from_utf8(result.stdout).unwrap().trim())
+    };
+    let file = build();
+    assert!(
+        file.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("sample-app-1.2.3-rc.4-")
+    );
+    assert_eq!(file, build());
+    let bytes = fs::read(&file).unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(bytes.starts_with(b"\x1f\x8b"));
+    } else {
+        assert!(bytes.starts_with(b"PK\x03\x04"));
+    }
+    let unpack = tmp.path().join("unpacked");
+    fs::create_dir(&unpack).unwrap();
+    let status = if cfg!(target_os = "macos") {
+        Command::new("ditto")
+            .args(["-x", "-k"])
+            .arg(&file)
+            .arg(&unpack)
+            .status()
+    } else {
+        Command::new("tar")
+            .arg("-xf")
+            .arg(&file)
+            .current_dir(&unpack)
+            .status()
+    };
+    assert!(status.unwrap().success());
+    assert_eq!(fs::read_dir(&unpack).unwrap().count(), 1);
+    let executable = if cfg!(target_os = "macos") {
+        let app = unpack.join("sample-app.app");
+        assert!(
+            Command::new("codesign")
+                .args(["--verify", "--strict"])
+                .arg(&app)
+                .status()
+                .unwrap()
+                .success()
+        );
+        app.join("Contents/MacOS/sample-app")
+    } else if cfg!(windows) {
+        unpack.join("sample-app.exe")
+    } else {
+        assert!(
+            unpack
+                .join("sample-app/share/applications/org.example.sample.desktop")
+                .is_file()
+        );
+        unpack.join("sample-app/bin/sample-app")
+    };
+    assert!(Command::new(executable).status().unwrap().success());
+
+    // Simulate the feature information that Cargo reports for rxui-core.
+    fs::write(dir.join("src/lib.rs"), "").unwrap();
+    let manifest = dir.join("Cargo.toml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str(
+        "\n[lib]\nname = \"rxui_core\"\n[features]\ndefault = [\"devtools\"]\ndevtools = []\n",
+    );
+    fs::write(manifest, text).unwrap();
+    let unsafe_build = archive();
+    assert!(!unsafe_build.status.success());
+    assert!(String::from_utf8_lossy(&unsafe_build.stderr).contains("disable devtools"));
+    assert_eq!(fs::read(file).unwrap(), bytes);
 }

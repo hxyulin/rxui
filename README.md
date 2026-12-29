@@ -46,6 +46,7 @@ cargo run
 ```
 
 Close the window and run `rxui bundle` to [build a local release](docs/guide.md#build-a-local-release).
+Use `rxui bundle --archive` to [package the app for distribution](docs/guide.md#package-a-desktop-app).
 The [guide](docs/guide.md#the-first-program) also covers adding RXUI to an existing Cargo project.
 
 ## How a view works
