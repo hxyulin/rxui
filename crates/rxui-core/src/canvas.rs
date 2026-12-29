@@ -1120,7 +1120,7 @@ fn write_stroke_grid(path: &Instance, points: &[Point], out: &mut Vec<Instance>)
     // WebGL may canonicalize NaNs. Store two exact 16-bit numbers per cell.
     for row in grid.chunks(5) {
         let mut data = [0.; 10];
-        for (&mask, pair) in row.iter().zip(data.chunks_exact_mut(2)) {
+        for (&mask, pair) in row.iter().zip(data.as_chunks_mut::<2>().0) {
             pair[0] = (mask & 65535) as f32;
             pair[1] = (mask >> 16) as f32;
         }
