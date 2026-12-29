@@ -67,6 +67,8 @@ pub(super) fn create(
             fields.push_str(&format!("Depends: {deps}\n"));
         }
         fs::write(control.join("control"), fields)?;
+        #[cfg(unix)]
+        deb_permissions(&root, &root.join("usr/bin").join(name))?;
         let mut tool = Command::new("dpkg-deb");
         tool.args(["--root-owner-group", "--build"]).arg(root);
         (tool, "deb")
@@ -132,6 +134,48 @@ pub(super) fn create(
         .into());
     }
     Ok(file)
+}
+
+/// dpkg-deb assigns root ownership. Private source modes and a restrictive
+/// build umask must not prevent users from opening the installed files.
+#[cfg(unix)]
+fn deb_permissions(path: &Path, executable: &Path) -> Result<(), Failure> {
+    use std::os::unix::fs::PermissionsExt;
+    let kind = fs::symlink_metadata(path)?.file_type();
+    let mode = if kind.is_dir() {
+        for entry in fs::read_dir(path)? {
+            deb_permissions(&entry?.path(), executable)?;
+        }
+        0o755
+    } else if !kind.is_file() {
+        return Err(format!("unexpected file in Debian package: {}", path.display()).into());
+    } else if path == executable {
+        0o755
+    } else {
+        0o644
+    };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn debian_payload_is_readable_outside_the_build_account() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let share = dir.path().join("share");
+    let asset = share.join("file");
+    let exe = dir.path().join("app");
+    fs::create_dir(&share).unwrap();
+    fs::set_permissions(&share, fs::Permissions::from_mode(0o700)).unwrap();
+    for file in [&asset, &exe] {
+        fs::write(file, "sample").unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    deb_permissions(dir.path(), &exe).unwrap();
+    for (path, mode) in [(share, 0o755), (asset, 0o644), (exe, 0o755)] {
+        assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o7777, mode);
+    }
 }
 
 fn is_guid(value: &str) -> bool {

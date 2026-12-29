@@ -439,6 +439,11 @@ fn native_installer_contains_the_staged_app() {
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::create_dir(dir.join("data")).unwrap();
     fs::write(dir.join("data/message.txt"), "Hello").unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir.join("data/message.txt"), fs::Permissions::from_mode(0o600)).unwrap();
+    }
     fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
     fs::write(
         dir.join("Cargo.toml"),
@@ -494,6 +499,12 @@ msi_upgrade_code = "AEDF2553-FA5C-4BA1-B53A-85FEA05FE765"
                 .success()
         );
         assert!(root.join("usr/bin/test-counter").is_file());
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let asset = root.join("usr/share/test-counter/assets/message.txt");
+            assert_eq!(fs::metadata(asset).unwrap().permissions().mode() & 0o777, 0o644);
+        }
         assert_eq!(
             fs::read_to_string(root.join("usr/share/test-counter/assets/message.txt")).unwrap(),
             "Hello"
