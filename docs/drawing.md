@@ -56,6 +56,9 @@ Pass the whole line or polygon in one call. RXUI draws up to `Canvas::MAX_POINTS
 (256) points analytically for standard round strokes and fills. For longer round
 strokes it first tries to reduce detail within 0.15 display pixels. This also
 applies to picking. Use `stroke.preserve_points()` to keep every vertex.
+Keep points in model coordinates and rotate with `c.transformed` to reuse the
+previous reduction when the effective scale stays the same. For a pan, translate
+a retained layer to skip rebuilding the geometry entirely.
 Longer contours and custom joins use triangles with a one-pixel antialiased edge.
 Very tight turns and self-intersecting translucent strokes can overlap.
 See the [CAD measurements](design-0.3-canvas.md#cad-outlines) for the cost of each update.

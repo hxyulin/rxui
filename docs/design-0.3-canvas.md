@@ -71,6 +71,15 @@ For analytic strokes of 32 or more points the retained buffer includes an 8 × 8
 grid. Each cell has a mask of nearby segment groups. The shader tests just these
 groups at display scales of 1× and above. At smaller scales, the smoothing region
 can extend beyond the grid padding, so the shader tests the whole stroke.
+The builder represents each segment’s covered cells in one 64-bit word. It
+combines these words for each group before writing the cell masks.
+
+Dense round strokes can reuse their local points after simplification. The
+canvas compares the original coordinates byte for byte with the previous
+drawing at the same position in the list of reduced paths. The effective
+scale must match too. Each canvas retains at most 1 MiB of coordinate data
+for this cache. A miss runs the full reduction, comparing four points at a
+time on long spans. Ties still select the earliest point.
 
 The fragment shader reads these entries. So the wgpu backend binds the instance buffer as storage
 for the fragment stage too. The shaders do not draw a shape whose points are not all in the buffer.
@@ -207,31 +216,54 @@ great width costs more.
 RXUI_FRAMES=100 RXUI_BACKENDS=CPU,Metal cargo run --release -p rxui --example canvas_cost -- CAD
 ```
 
-The synthetic drawing has 200 gear outlines with 50 or 500 input edges each.
-The cursor changes only the overlay. Panning translates both retained layers.
-A rebuild rotates all the outlines. The benchmark excludes parsing and 3D rendering.
+The drawing has 200 gear outlines with 50 or 500 input edges each. The cursor
+changes only the overlay. Panning translates both retained layers. The
+`rebuild` case rotates the drawing, which changes every transformed point
+but keeps the original contours. The `deform` case alternates two precomputed
+sets of points so every contour changes each frame. Neither case includes
+CAD parsing, model generation or 3D rendering.
 
-The table compares the previous painter with the updated painter on an Apple
-M5 Max at 2× in a 1100 × 520 logical window. Four runs alternated which build
-went first. Each case ran offscreen for 40 warmup frames and 100 measured
-frames per run, including the wait for GPU completion. The entries are the
-medians of the four run medians in microseconds, rounded to the nearest µs.
+The benchmark ran offscreen on an Apple M5 Max at 2× in a 1100 × 520 logical
+window. All three builds used the same benchmark. Each ran six times, once
+in each ordering of the builds, with 40 warmup frames and 100 measured frames
+per case. Entries are medians of the six run medians in microseconds, rounded
+to the nearest µs. The three versions are the painter before the stroke grid
+(`c40c94c5`), the first retained grid (`3572e56e`) and the optimized builder
+(`92cc851d`).
 
-| Input edges | Update | CPU before | CPU after | Metal before | Metal after |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 10k | Cursor | 8 | 8 | 848 | 665 |
-| 10k | Pan | 1500 | 1460 | 837 | 656 |
-| 10k | Rebuild | 1907 | 1985 | 892 | 750 |
-| 100k | Cursor | 9 | 9 | 625 | 486 |
-| 100k | Pan | 1746 | 1745 | 622 | 480 |
-| 100k | Rebuild | 3954 | 4007 | 2450 | 2686 |
+The last timing column in the tool measures the view update and frame
+construction before drawing. These are the construction times on the CPU
+backend.
 
-At 100k edges the retained grid reduced median Metal pan time by 23%.
-Pan times varied between runs, from 598 to 843 µs before and 476 to 874 µs
-after. The grid has a construction cost. Rebuilding all 100k edges took 10%
-longer on Metal and 1% longer on CPU. The median of the four Metal rebuild
-p95s was about 2.95 ms for both builds. Use layer translation for a pan so
-the grid moves with the outlines.
+| Edges | Change | Before grid | First grid | Optimized |
+| --- | --- | ---: | ---: | ---: |
+| 10k | Rotate | 30 | 62 | 46 |
+| 10k | Deform | 29 | 62 | 45 |
+| 100k | Rotate | 1027 | 1095 | 118 |
+| 100k | Deform | 1037 | 1105 | 913 |
+
+Whole-frame times include rendering and waiting for GPU completion.
+
+| Backend | 100k edges | Before grid | First grid | Optimized |
+| --- | --- | ---: | ---: | ---: |
+| CPU | Cursor | 6 | 6 | 5 |
+| CPU | Pan | 943 | 936 | 926 |
+| CPU | Rotate | 2248 | 2312 | 1327 |
+| CPU | Deform | 2044 | 2101 | 1911 |
+| Metal | Cursor | 540 | 305 | 350 |
+| Metal | Pan | 544 | 290 | 428 |
+| Metal | Rotate | 1545 | 1529 | 564 |
+| Metal | Deform | 1533 | 1700 | 1592 |
+
+Short Metal pan runs varied widely. A separate test alternated the first
+grid and optimized builds for eight runs each, with 1000 measured frames
+per run. Median pan time was 284 µs and 289 µs respectively. Both spent 2 µs
+building the frame and wrote zero new geometry instances.
+
+The 10k drawing uses short strokes. It still pays for building the grid.
+The 100k drawing also benefits from reusing simplified points during rotation.
+For panning, use layer translation so the grid and transformed points stay
+in the instance buffer.
 
 ### Very many boxes with the CPU backend
 
