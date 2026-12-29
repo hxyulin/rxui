@@ -5,11 +5,11 @@
 //! ```
 //!
 //! Pass `CAD` to measure a synthetic drawing of 200 parts at two levels of detail.
-//! Each frame moves a crosshair, pans the retained drawing, or rebuilds the outlines.
+//! Each frame moves a crosshair, pans the retained drawing, rotates the outlines, or changes every contour.
 //!
 //! The numbers are thousands of instructions per frame, as in `whole_frame`. Each frame waits for
-//! the GPU. Times are in microseconds. The last three columns give the median and p95 frame times
-//! and the mean GPU time on Metal. An argument selects matching lines. `RXUI_FRAMES` sets the number of
+//! the GPU. Times are in microseconds. The timing columns give the median and p95 frame times,
+//! the mean GPU time on Metal and the median time to build a frame. An argument selects matching lines. `RXUI_FRAMES` sets the number of
 //! frames. The chart has four lines of 2,000 samples in a window of 1100 by 520.
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -33,14 +33,16 @@ fn main() {
 
     struct Cad {
         parts: Vec<Vec<[f32; 2]>>,
+        alternate: Vec<Vec<[f32; 2]>>,
+        changed: Value<bool>,
         pan: Value<[f32; 2]>,
         angle: Value<f32>,
         cursor: Value<f32>,
     }
 
     impl Cad {
-        fn new(edges: usize) -> Self {
-            let parts = (0..200)
+        fn new(edges: usize, deform: bool) -> Self {
+            let parts: Vec<Vec<_>> = (0..200)
                 .map(|i| {
                     let x = 27. + (i % 20) as f32 * 54.;
                     let y = 26. + (i / 20) as f32 * 52.;
@@ -53,8 +55,32 @@ fn main() {
                         .collect()
                 })
                 .collect();
+            // Alternate two sets of points to measure reconstruction without
+            // timing model generation or reusing the last frame's contours.
+            let alternate = if deform {
+                parts
+                    .iter()
+                    .map(|part| {
+                        part.iter()
+                            .enumerate()
+                            .map(|(i, &[x, y])| {
+                                [
+                                    x,
+                                    y + 2.
+                                        * (i as f32 * std::f32::consts::TAU * 3. / edges as f32)
+                                            .sin(),
+                                ]
+                            })
+                            .collect()
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             Self {
                 parts,
+                alternate,
+                changed: Value::default(),
                 pan: Value::default(),
                 angle: Value::default(),
                 cursor: Value::default(),
@@ -63,7 +89,12 @@ fn main() {
         fn outlines(&self, c: &mut Canvas) {
             let stroke = Stroke::new(1.25, Color::hex(0x78cade));
             c.transformed(Transform::rotation(self.angle.get()), |c| {
-                for part in &self.parts {
+                let parts = if self.changed.get() {
+                    &self.alternate
+                } else {
+                    &self.parts
+                };
+                for part in parts {
                     c.polygon(part, stroke);
                 }
             });
@@ -112,7 +143,8 @@ fn main() {
         let (mut core, mut all) = (0, 0);
         let mut counts = Default::default();
         let mut gpu_before = 0.;
-        let mut times = Vec::new();
+        let mut times = Vec::with_capacity(frames);
+        let mut build = Vec::with_capacity(frames);
         for t in 0..WARM + frames {
             if t == WARM {
                 gpu_before = gpu.gpu_seconds();
@@ -122,6 +154,7 @@ fn main() {
             view.read(|v| change(v, t));
             counts = window.frame(&mut engine);
             let middle = usage::instructions();
+            let built = clock.elapsed();
             gpu.set_glyphs(&mut engine);
             gpu.draw(&window.scene());
             gpu.wait();
@@ -129,28 +162,31 @@ fn main() {
                 core += middle - start;
                 all += usage::instructions() - start;
                 times.push(clock.elapsed().as_secs_f64() * 1e6);
+                build.push(built.as_secs_f64() * 1e6);
             }
         }
         let each = |sum: u64| sum as f64 / frames as f64 / 1000.;
         let (core, all) = (each(core), each(all));
         times.sort_by(f64::total_cmp);
+        build.sort_by(f64::total_cmp);
         let time = (gpu.gpu_seconds() - gpu_before) * 1e6 / frames as f64;
         println!(
-            "{name:26} {scale} {backend:6} {core:8.1} {all:9.1} {:7.0} {:7.0} {time:7.0}   {counts:?}",
+            "{name:26} {scale} {backend:6} {core:8.1} {all:9.1} {:7.0} {:7.0} {time:7.0} {:7.0}   {counts:?}",
             times[times.len() / 2],
-            times[(times.len() * 95).div_ceil(100) - 1]
+            times[(times.len() * 95).div_ceil(100) - 1],
+            build[frames / 2],
         );
     }
 
     usage::start();
     println!(
-        "{:26} scale and backend, core and whole frame, µs median, p95 and GPU mean",
+        "{:26} scale and backend, core and whole frame, µs median, p95, GPU mean and build median",
         ""
     );
     for backend in gpu::Gpu::names() {
         for scale in [1., 2.] {
             for edges in [50, 500] {
-                for action in ["cursor", "pan", "rebuild"] {
+                for action in ["cursor", "pan", "rebuild", "deform"] {
                     let name = format!("CAD {}k {action}", edges / 5);
                     if std::env::args()
                         .nth(1)
@@ -162,10 +198,11 @@ fn main() {
                         &name,
                         backend,
                         scale,
-                        Cad::new(edges),
+                        Cad::new(edges, action == "deform"),
                         |v, t| match action {
                             "cursor" => v.cursor.set(100. + (t % 900) as f32),
                             "pan" => v.pan.set([(t % 16) as f32, 0.]),
+                            "deform" => v.changed.set(t % 2 == 0),
                             _ => v.angle.set((t % 20) as f32 * 0.0005),
                         },
                     );
