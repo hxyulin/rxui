@@ -113,8 +113,33 @@ The command builds for the Rust host with `--locked`. It refuses builds that ena
 | Windows | ZIP made by Windows `tar.exe` | The release `.exe` |
 | Linux | `.tar.gz` made by `tar` | A directory with `bin` and `share/applications` |
 
-Each archive starts with a clean bundle. Include assets at compile time or add a separate staging
-step for runtime files and shared libraries. Test the result on a clean machine.
+To ship an icon and files loaded at runtime, add these optional entries to the existing section
+in the application's `Cargo.toml`. Paths are relative to that file.
+
+```toml
+[package.metadata.rxui]
+id = "org.example.counter"
+icon = "art/app.png"
+assets = "data"
+```
+
+Use a square PNG, ideally 1024 × 1024. macOS uses `iconutil` to make a bundle icon. Linux installs
+a 256 px icon under `share/icons/hicolor` and names it in the desktop entry. On Windows, build with
+MSVC and the Windows SDK. The resource compiler embeds the icon as resource 1.
+
+`rxui bundle` copies the contents of `data` recursively. Choose a dedicated directory without symlinks
+or private files. In a packaged app, `rxui::App::assets_dir()` locates these files relative to the
+executable. For example, to read `data/help/start.txt` both during development and after installation:
+
+```rust,no_run
+let assets = rxui::App::assets_dir()
+    .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data"));
+let text = std::fs::read_to_string(assets.join("help/start.txt"))?;
+# Ok::<(), std::io::Error>(())
+```
+
+Each archive starts with a clean bundle. Keep the executable and its assets together. Windows archives
+with assets have a top-level application directory. Test the result on a clean machine.
 On Linux, build on the oldest distribution you intend to support and check the runtime dependencies.
 The command leaves installer creation, distribution signing and notarization to you.
 

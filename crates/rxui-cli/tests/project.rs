@@ -203,6 +203,26 @@ fn a_standalone_project_tests_and_bundles() {
     } else if cfg!(windows) {
         assert!(output.ends_with("my-counter.exe") && output.is_file());
     }
+    // The installed application must find its assets from an unrelated working directory.
+    let manifest = dir.join("Cargo.toml");
+    let config = fs::read_to_string(&manifest).unwrap().replace(
+        "[package.metadata.rxui]",
+        "[package.metadata.rxui]\nassets = \"data\"\nicon = \"my icon.png\"",
+    );
+    fs::write(manifest, config).unwrap();
+    fs::create_dir_all(dir.join("data/nested")).unwrap();
+    fs::write(dir.join("data/nested/greeting.txt"), "Hello").unwrap();
+    image::RgbaImage::from_pixel(256, 256, image::Rgba([0, 80, 255, 255]))
+        .save(dir.join("my icon.png"))
+        .unwrap();
+    fs::write(
+        dir.join("src/main.rs"),
+        r#"fn main() {
+        let root = rxui::App::assets_dir().expect("assets beside executable");
+        assert_eq!(std::fs::read_to_string(root.join("nested/greeting.txt")).unwrap(), "Hello");
+    }"#,
+    )
+    .unwrap();
     let archive = rxui()
         .args(["bundle", "--archive"])
         .current_dir(&dir)
@@ -218,6 +238,47 @@ fn a_standalone_project_tests_and_bundles() {
             .to_str()
             .unwrap()
             .starts_with("my-counter-0.1.0-")
+    );
+    let unpack = tmp.path().join("installed app");
+    extract(&file, &unpack);
+    let executable = if cfg!(target_os = "macos") {
+        let app = unpack.join("my-counter.app");
+        assert!(app.join("Contents/Resources/App.icns").is_file());
+        assert!(
+            fs::read_to_string(app.join("Contents/Info.plist"))
+                .unwrap()
+                .contains("CFBundleIconFile")
+        );
+        assert!(
+            Command::new("codesign")
+                .args(["--verify", "--strict"])
+                .arg(&app)
+                .status()
+                .unwrap()
+                .success()
+        );
+        app.join("Contents/MacOS/my-counter")
+    } else if cfg!(windows) {
+        unpack.join("my-counter/my-counter.exe")
+    } else {
+        let root = unpack.join("my-counter");
+        assert!(
+            root.join("share/icons/hicolor/256x256/apps/org.example.my-counter.png")
+                .is_file()
+        );
+        assert!(
+            fs::read_to_string(root.join("share/applications/org.example.my-counter.desktop"))
+                .unwrap()
+                .contains("Icon=org.example.my-counter")
+        );
+        root.join("bin/my-counter")
+    };
+    assert!(
+        Command::new(executable)
+            .current_dir(tmp.path())
+            .status()
+            .unwrap()
+            .success()
     );
 }
 
@@ -283,21 +344,7 @@ id = "org.example.sample"
         assert!(bytes.starts_with(b"PK\x03\x04"));
     }
     let unpack = tmp.path().join("unpacked");
-    fs::create_dir(&unpack).unwrap();
-    let status = if cfg!(target_os = "macos") {
-        Command::new("ditto")
-            .args(["-x", "-k"])
-            .arg(&file)
-            .arg(&unpack)
-            .status()
-    } else {
-        Command::new("tar")
-            .arg("-xf")
-            .arg(&file)
-            .current_dir(&unpack)
-            .status()
-    };
-    assert!(status.unwrap().success());
+    extract(&file, &unpack);
     assert_eq!(fs::read_dir(&unpack).unwrap().count(), 1);
     let executable = if cfg!(target_os = "macos") {
         let app = unpack.join("sample-app.app");
@@ -334,4 +381,22 @@ id = "org.example.sample"
     assert!(!unsafe_build.status.success());
     assert!(String::from_utf8_lossy(&unsafe_build.stderr).contains("disable devtools"));
     assert_eq!(fs::read(file).unwrap(), bytes);
+}
+
+fn extract(file: &Path, unpack: &Path) {
+    fs::create_dir(unpack).unwrap();
+    let status = if cfg!(target_os = "macos") {
+        Command::new("ditto")
+            .args(["-x", "-k"])
+            .arg(file)
+            .arg(unpack)
+            .status()
+    } else {
+        Command::new("tar")
+            .arg("-xf")
+            .arg(file)
+            .current_dir(unpack)
+            .status()
+    };
+    assert!(status.unwrap().success());
 }

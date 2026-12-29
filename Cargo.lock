@@ -2508,6 +2508,7 @@ name = "rxui-cli"
 version = "0.3.0-rc.1"
 dependencies = [
  "gimli",
+ "image",
  "object",
  "png",
  "rustc-demangle",

@@ -1,4 +1,6 @@
 //! Create a standalone application and build a local release with Cargo.
+mod assets;
+use assets::Assets;
 use serde_json::Value;
 use std::{
     env, fs, io,
@@ -295,6 +297,10 @@ fn bundle(archive: bool) -> Result<PathBuf, Failure> {
     {
         return Err("use letters, digits, dashes and dots in package.metadata.rxui.id".into());
     }
+    let assets = Assets::read(
+        manifest.parent().ok_or("missing package directory")?,
+        &package["metadata"]["rxui"],
+    )?;
     let documents = document_types(&package["metadata"]["rxui"]["document_types"])?;
     let name = name(Path::new(
         package["name"].as_str().ok_or("missing package name")?,
@@ -316,9 +322,10 @@ fn bundle(archive: bool) -> Result<PathBuf, Failure> {
     let version = package["version"]
         .as_str()
         .ok_or("missing package version")?;
+    let resource = assets.windows_icon()?;
     let mut build = Command::new("cargo");
     build.args([
-        "build",
+        if resource.is_some() { "rustc" } else { "build" },
         "--release",
         "--bin",
         name,
@@ -339,6 +346,11 @@ fn bundle(archive: bool) -> Result<PathBuf, Failure> {
     } else {
         None
     };
+    if let Some(resource) = &resource {
+        let mut arg = std::ffi::OsString::from("link-arg=");
+        arg.push(resource.path().join("app.res"));
+        build.args(["--", "-C"]).arg(arg);
+    }
     let output = build
         .stderr(Stdio::inherit())
         .output()
@@ -384,18 +396,27 @@ fn bundle(archive: bool) -> Result<PathBuf, Failure> {
         .ok_or("missing executable directory")?
         .join("bundle");
     let Some(host) = host else {
-        return package_binary(&out, &binary, name, id, version, &documents);
+        return package_binary(&out, &binary, name, id, version, &documents, &assets);
     };
     // Never ship files left in the local bundle by an earlier build.
     fs::create_dir_all(&out)?;
     let stage = tempfile::tempdir_in(&out)?;
-    let app = package_binary(stage.path(), &binary, name, id, version, &documents)?;
-    archive_bundle(
-        &out,
+    let app = package_binary(
         stage.path(),
-        &app,
-        &format!("{name}-{version}-{host}"),
-    )
+        &binary,
+        name,
+        id,
+        version,
+        &documents,
+        &assets,
+    )?;
+    let app = if cfg!(windows) && assets.has_files() {
+        app.parent()
+            .ok_or("missing Windows application directory")?
+    } else {
+        &app
+    };
+    archive_bundle(&out, stage.path(), app, &format!("{name}-{version}-{host}"))
 }
 
 fn archive_bundle(out: &Path, stage: &Path, app: &Path, stem: &str) -> Result<PathBuf, Failure> {
@@ -492,10 +513,14 @@ fn package_binary(
     id: &str,
     version: &str,
     documents: &str,
+    assets: &Assets,
 ) -> Result<PathBuf, Failure> {
     if cfg!(target_os = "macos") {
         let app = out.join(format!("{name}.app"));
         let contents = app.join("Contents");
+        let resources = contents.join("Resources");
+        assets.install(&resources)?;
+        let icon = assets.mac_icon(&resources)?;
         let executable = contents.join("MacOS");
         fs::create_dir_all(&executable)?;
         fs::copy(binary, executable.join(name))?;
@@ -514,6 +539,7 @@ fn package_binary(
     <key>CFBundleVersion</key><string>{version}</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    {icon}
     {documents}
 </dict>
 </plist>
@@ -532,6 +558,8 @@ fn package_binary(
         Ok(app)
     } else if cfg!(target_os = "linux") {
         let root = out.join(name);
+        assets.install(&root.join("share").join(name))?;
+        let icon = assets.linux_icon(&root, id)?;
         let apps = root.join("share/applications");
         fs::create_dir_all(root.join("bin"))?;
         fs::create_dir_all(&apps)?;
@@ -539,10 +567,16 @@ fn package_binary(
         fs::write(
             apps.join(format!("{id}.desktop")),
             format!(
-                "[Desktop Entry]\nType=Application\nName={name}\nExec={name}\nStartupWMClass={id}\nTerminal=false\n"
+                "[Desktop Entry]\nType=Application\nName={name}\nExec={name}\nStartupWMClass={id}\nTerminal=false\n{icon}"
             ),
         )?;
         Ok(root)
+    } else if assets.has_files() {
+        let root = out.join(name);
+        assets.install(&root)?;
+        let exe = root.join(format!("{name}.exe"));
+        fs::copy(binary, &exe)?;
+        Ok(exe)
     } else {
         Ok(binary.to_owned())
     }

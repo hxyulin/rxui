@@ -77,6 +77,24 @@ impl App {
     pub fn state_dir(&self) -> Option<PathBuf> {
         super::places::state_dir(&self.id)
     }
+    /// The read-only directory installed by `rxui bundle` for `package.metadata.rxui.assets`.
+    ///
+    /// Locates the files relative to this executable even if the app was launched from
+    /// another directory. Returns `None` when the directory does not exist. In a development
+    /// build you can fall back to a path under `env!("CARGO_MANIFEST_DIR")`.
+    pub fn assets_dir() -> Option<PathBuf> {
+        let exe = std::env::current_exe().ok()?;
+        let dir = exe.parent()?;
+        let root = if cfg!(target_os = "macos") {
+            dir.parent()?.join("Resources")
+        } else if cfg!(target_os = "linux") {
+            dir.parent()?.join("share").join(exe.file_name()?)
+        } else {
+            dir.to_owned()
+        };
+        let assets = root.join("assets");
+        assets.is_dir().then_some(assets)
+    }
     /// Sets the icon of the windows on X11 and Windows. Without it, Windows shows the icon with the
     /// number 1 in the resources of the program.
     ///
