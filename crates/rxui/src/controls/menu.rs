@@ -340,74 +340,74 @@ impl<V: 'static> Control<V> for Level {
 }
 fn level(ui: &mut Ui<'_, Level>, this: &Level) {
     ui.scroll()
-                .fill_width()
-                .reference(&this.here.element)
-                .min_width(160.)
-                .padding(PADDING)
-                .focus_border_color(Color::NONE)
-                .focusable(true)
-                .accessibility_role(Role::Menu)
-                .accessibility_label(this.menu.title())
-                // So the lit item in it counts for assistive technology.
-                .accessibility_controls(&this.here.element)
-                .on_key(|this, e, cx| {
-                    let m = e.modifiers;
-                    if !(m.control || m.meta || m.alt) {
-                        this.key(e, cx);
-                        // The keys belong to the menu, also Tab.
-                        cx.prevent_default();
-                        cx.stop_propagation();
+        .fill_width()
+        .reference(&this.here.element)
+        .min_width(160.)
+        .padding(PADDING)
+        .focus_border_color(Color::NONE)
+        .focusable(true)
+        .accessibility_role(Role::Menu)
+        .accessibility_label(this.menu.title())
+        // So the lit item in it counts for assistive technology.
+        .accessibility_controls(&this.here.element)
+        .on_key(|this, e, cx| {
+            let m = e.modifiers;
+            if !(m.control || m.meta || m.alt) {
+                this.key(e, cx);
+                // The keys belong to the menu, also Tab.
+                cx.prevent_default();
+                cx.stop_propagation();
+            }
+        })
+        .on_hover(|this, inside, _| {
+            if !inside {
+                this.state.pointer.set(None);
+                this.state.wait.take();
+                if this.state.open.get().is_none() {
+                    this.here.lit.set(None);
+                }
+            }
+        })
+        // What is around the menu gets none of these.
+        .on_click(|_, _| {})
+        .on_context_menu(|_, _, _| {})
+        .on_window(|this, event, _| {
+            if *event == WindowEvent::Focus(false) {
+                this.opening.close();
+            }
+        })
+        .show(|ui| {
+            let entries = this.menu.entries();
+            let has = |f: fn(&MenuItem) -> bool| {
+                let mut all = entries.iter();
+                all.any(|e| matches!(e, MenuEntry::Item(item) if f(item)))
+            };
+            let columns = if has(|i| i.has_check_mark() && i.shown_icon().is_some()) {
+                Columns::Two
+            } else if has(|i| i.has_check_mark() || i.shown_icon().is_some()) {
+                Columns::One
+            } else {
+                Columns::None
+            };
+            for at in shown(entries) {
+                match &entries[at] {
+                    MenuEntry::Separator => {
+                        ui.divider().key(at).margin_y(PADDING);
                     }
-                })
-                .on_hover(|this, inside, _| {
-                    if !inside {
-                        this.state.pointer.set(None);
-                        this.state.wait.take();
-                        if this.state.open.get().is_none() {
-                            this.here.lit.set(None);
-                        }
+                    MenuEntry::Heading(text) => {
+                        ui.label(text)
+                            .key(at)
+                            .padding_x(theme::ROW_PADDING)
+                            .margin_top(PADDING)
+                            .font_size(theme::CAPTION)
+                            .font_weight(600)
+                            .color(theme::TEXT_MUTED)
+                            .accessibility_role(Role::Heading);
                     }
-                })
-                // What is around the menu gets none of these.
-                .on_click(|_, _| {})
-                .on_context_menu(|_, _, _| {})
-                .on_window(|this, event, _| {
-                    if *event == WindowEvent::Focus(false) {
-                        this.opening.close();
-                    }
-                })
-                .show(|ui| {
-                    let entries = this.menu.entries();
-                    let has = |f: fn(&MenuItem) -> bool| {
-                        let mut all = entries.iter();
-                        all.any(|e| matches!(e, MenuEntry::Item(item) if f(item)))
-                    };
-                    let columns = if has(|i| i.has_check_mark() && i.shown_icon().is_some()) {
-                        Columns::Two
-                    } else if has(|i| i.has_check_mark() || i.shown_icon().is_some()) {
-                        Columns::One
-                    } else {
-                        Columns::None
-                    };
-                    for at in shown(entries) {
-                        match &entries[at] {
-                            MenuEntry::Separator => {
-                                ui.divider().key(at).margin_y(PADDING);
-                            }
-                            MenuEntry::Heading(text) => {
-                                ui.label(text)
-                                    .key(at)
-                                    .padding_x(theme::ROW_PADDING)
-                                    .margin_top(PADDING)
-                                    .font_size(theme::CAPTION)
-                                    .font_weight(600)
-                                    .color(theme::TEXT_MUTED)
-                                    .accessibility_role(Role::Heading);
-                            }
-                            entry => row(ui, this, at, entry, columns),
-                        }
-                    }
-                });
+                    entry => row(ui, this, at, entry, columns),
+                }
+            }
+        });
 }
 /// The room before the titles.
 #[derive(Clone, Copy, PartialEq)]

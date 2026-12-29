@@ -43,26 +43,25 @@ impl AreaView {
             })
             .on_drop_outside(move |this, e: &DragEvent<Dragged>, _| this.detach(&outside, e))
             .show(|ui| {
-                    ui.scroll()
-                        .axes(ScrollAxes::Horizontal)
-                        .bars(ScrollBars::None)
-                        .scroll_handle(&group.scroll)
-                        .fill_width()
-                        .height(theme::CONTROL_HEIGHT)
-                        .show(|ui| self.tabs(group, title, ui));
-                    self.more(group, ui);
-                    if self.set.actions.is_some() {
-                        let group = group.clone();
-                        ui.part(move |this, ui| {
-                            if let (Some(actions), Some(name)) =
-                                (&this.set.actions, group.active.get())
-                            {
-                                for item in actions(&name) {
-                                    action(&item, ui);
-                                }
+                ui.scroll()
+                    .axes(ScrollAxes::Horizontal)
+                    .bars(ScrollBars::None)
+                    .scroll_handle(&group.scroll)
+                    .fill_width()
+                    .height(theme::CONTROL_HEIGHT)
+                    .show(|ui| self.tabs(group, title, ui));
+                self.more(group, ui);
+                if self.set.actions.is_some() {
+                    let group = group.clone();
+                    ui.part(move |this, ui| {
+                        if let (Some(actions), Some(name)) = (&this.set.actions, group.active.get())
+                        {
+                            for item in actions(&name) {
+                                action(&item, ui);
                             }
-                        });
-                    }
+                        }
+                    });
+                }
             });
     }
     fn tabs(&self, group: &Rc<Group>, title: Derived<String>, ui: &mut Ui<'_, Self>) {
