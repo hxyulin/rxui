@@ -7,7 +7,7 @@ version may contain breaking changes. The independently versioned
 ## [0.3.0-rc.1] - Unreleased
 
 The first release candidate targets macOS, Linux and the web. Windows support is experimental.
-Wayland file drops require the independently versioned `draglet` 0.2.1.
+Wayland file drops use [`draglet` 0.2.1](https://crates.io/crates/draglet/0.2.1).
 
 Version 0.3 replaces `View::view` with `View::build` and reactive values.
 [From 0.2 to 0.3](docs/migrating-to-0.3.md) walks through the changes to an existing application.

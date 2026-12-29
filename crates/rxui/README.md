@@ -3,8 +3,14 @@
 User interfaces for desktop applications and browsers. A view creates its elements once. After that, a `Value`
 updates what shows it.
 
+To use the crates.io release candidate, pin the exact version in `Cargo.toml`.
+
+```toml
+[dependencies]
+rxui = "=0.3.0-rc.1"
+```
+
 For a source checkout, run `cargo add rxui --path /path/to/rxui/crates/rxui` in your app.
-Once the candidate is published, put `rxui = "=0.3.0-rc.1"` in `[dependencies]`.
 
 ```rust,no_run
 use rxui::*;

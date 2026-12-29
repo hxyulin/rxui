@@ -5,19 +5,20 @@ The `rxui` command creates and bundles desktop applications. It also applies edi
 
 ## Starting an application
 
-To use a local RXUI checkout, run these commands from the repository root.
+To use the crates.io release candidate, install the matching CLI. It pins the library to the
+same candidate in the new application's `Cargo.toml`.
 
 ```sh
-cargo install --locked --path crates/rxui-cli
-rxui new ../counter --path crates/rxui
-cd ../counter
+cargo install rxui-cli --version 0.3.0-rc.1 --locked
+rxui new counter
+cd counter
 cargo test
 cargo run
 rxui bundle
 ```
 
-Once the release candidate is published, install it with `cargo install rxui-cli --version 0.3.0-rc.1 --locked`.
-Run `rxui new counter` without `--path` to pin the library to the same candidate.
+For a source checkout, run `cargo install --locked --path crates/rxui-cli` from the repository
+root, then `rxui new ../counter --path crates/rxui`. The application will use the local library.
 
 `rxui bundle` builds a local release for the current system. With a committed `Cargo.lock`,
 `rxui bundle --archive` creates a versioned native ZIP on macOS and Windows or a compressed
