@@ -1,10 +1,13 @@
-//! Compositor-mediated same-client dragging on an existing winit Wayland connection.
+//! Window drags and incoming file drops on an existing winit Wayland connection.
 //!
 //! Register before the initiating press. Pump this adapter from the application's
 //! event loop before beginning a drag and while it is active. It creates its own
 //! event queue on the existing connection; it never opens a second client connection
 //! or steals winit's event handlers. Targets are compositor-provided surface-local
 //! coordinates. Global pointer queries and explicit capture are not available.
+mod files;
+pub use files::FileEvent;
+
 use crate::{Capabilities, CaptureState, Error, Target};
 use std::{
     collections::{HashMap, VecDeque},
@@ -71,6 +74,7 @@ struct Gesture {
 struct Offer {
     proxy: wl_data_offer::WlDataOffer,
     accepted: bool,
+    has_files: bool,
     action: Option<wl_data_device_manager::DndAction>,
 }
 #[derive(Default)]
@@ -79,6 +83,7 @@ struct State {
     mime: Option<String>,
     offers: HashMap<ObjectId, Offer>,
     active_offer: Option<ObjectId>,
+    files: files::Files,
     registrations: HashMap<ObjectId, Registration>,
     seats: HashMap<u32, Seat>,
     manager: Option<wl_data_device_manager::WlDataDeviceManager>,
@@ -94,6 +99,7 @@ impl State {
         if let Some(source) = self.source.take() {
             source.destroy();
         }
+        self.files.cancel();
         self.mime = None;
         self.active_offer = None;
         for (_, offer) in self.offers.drain() {
@@ -152,10 +158,11 @@ impl State {
 /// It retains registered windows until unregister/drop to keep borrowed native handles
 /// alive. Unregister before application-controlled window removal.
 ///
-/// This backend supports same-client compositor drag routing, not OS data transfer
-/// or unrestricted pointer capture. Winit's connection must use libwayland (its
+/// File drops are opt-in via [`Self::enable_file_drops`].
+/// Winit's connection must use libwayland (its
 /// normal system backend), and remain owned by the application event-loop thread.
 pub struct WaylandAdapter {
+    watcher: Option<files::Watcher>,
     queue: EventQueue<State>,
     state: State,
     connection: Connection,
@@ -197,6 +204,7 @@ impl WaylandAdapter {
             ));
         }
         Ok(Self {
+            watcher: None,
             queue,
             state,
             connection,
@@ -240,6 +248,7 @@ impl WaylandAdapter {
     }
     /// Cancels a source gesture and removes stale destination identity before window removal.
     pub fn unregister(&mut self, window: WindowId) {
+        self.state.files.unregister(window);
         if self.state.gesture.is_some_and(|g| {
             g.source == window
                 || matches!(g.target, Target::Window {window: id, ..} if id == window)
@@ -282,7 +291,7 @@ impl WaylandAdapter {
     /// The serial is consumed once, and is never synthesized from winit events.
     pub fn begin_capture(&mut self, source: WindowId) -> Result<(), Error> {
         self.pump()?;
-        if self.state.gesture.is_some() {
+        if self.state.gesture.is_some() || self.state.files.active() {
             return Err(error("drag session already active; end it first"));
         }
         let (&seat_name, seat) = self
@@ -364,10 +373,8 @@ impl WaylandAdapter {
 }
 impl Drop for WaylandAdapter {
     fn drop(&mut self) {
+        self.watcher = None;
         self.state.cancel();
-        for (_, offer) in self.state.offers.drain() {
-            offer.proxy.destroy();
-        }
         for seat in self.state.seats.values() {
             if let Some(device) = &seat.device
                 && device.version() >= 2
@@ -429,6 +436,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 if state.gesture.is_some_and(|g| g.seat == name) || state.manager_name == Some(name)
                 {
                     state.cancel();
+                }
+                if state.files.on_seat(name) {
+                    state.files.cancel();
                 }
                 if let Some(seat) = state.seats.remove(&name) {
                     if let Some(device) = seat.device
@@ -547,6 +557,7 @@ impl Dispatch<wl_data_device::WlDataDevice, u32> for State {
                     Offer {
                         proxy: id,
                         accepted: false,
+                        has_files: false,
                         action: None,
                     },
                 );
@@ -566,6 +577,22 @@ impl Dispatch<wl_data_device::WlDataDevice, u32> for State {
                 let own_session = state
                     .gesture
                     .is_some_and(|g| g.seat == *name && matches!(g.phase, CaptureState::Held(_)));
+                if state.gesture.is_none()
+                    && let Some(window) = state.window(&surface.id())
+                    && let Some(proxy) = &id
+                    && state.offers.get(&proxy.id()).is_some_and(|o| o.has_files)
+                    && state.files.enter(*name, window, [x, y], serial, proxy)
+                {
+                    state.offers.remove(&proxy.id());
+                    return;
+                }
+                // Another seat's offer cannot replace an active application drag.
+                if state.gesture.is_some_and(|g| g.seat != *name) {
+                    if let Some(offer) = id.and_then(|o| state.offers.remove(&o.id())) {
+                        offer.proxy.destroy();
+                    }
+                    return;
+                }
                 let target = if own_session {
                     state
                         .window(&surface.id())
@@ -608,6 +635,7 @@ impl Dispatch<wl_data_device::WlDataDevice, u32> for State {
                 );
             }
             wl_data_device::Event::Motion { x, y, .. } => {
+                state.files.motion(*name, [x, y]);
                 let target = state
                     .gesture
                     .map_or(Target::Unavailable, |g| match g.target {
@@ -620,6 +648,10 @@ impl Dispatch<wl_data_device::WlDataDevice, u32> for State {
                 state.update_target(*name, target);
             }
             wl_data_device::Event::Leave => {
+                state.files.leave(*name);
+                if !state.gesture.is_some_and(|g| g.seat == *name) {
+                    return;
+                }
                 if let Some(offer) = state
                     .active_offer
                     .take()
@@ -630,6 +662,13 @@ impl Dispatch<wl_data_device::WlDataDevice, u32> for State {
                 state.update_target(*name, Target::Unavailable);
             }
             wl_data_device::Event::Drop => {
+                if state.files.on_seat(*name) {
+                    state.files.drop_received();
+                    return;
+                }
+                if !state.gesture.is_some_and(|g| g.seat == *name) {
+                    return;
+                }
                 let offer = state
                     .active_offer
                     .take()
@@ -662,9 +701,16 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let wl_data_offer::Event::Action {
+            dnd_action: WEnum::Value(action),
+        } = &event
+        {
+            state.files.action(proxy, *action);
+        }
         if let Some(offer) = state.offers.get_mut(&proxy.id()) {
             match event {
                 wl_data_offer::Event::Offer { mime_type } => {
+                    offer.has_files |= mime_type == files::MIME;
                     if state.mime.as_ref() == Some(&mime_type) {
                         offer.accepted = true;
                     }

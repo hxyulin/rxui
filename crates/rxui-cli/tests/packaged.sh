@@ -4,10 +4,12 @@ set -eu
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-cargo package --locked "$@" -p rxui-text -p rxui-core -p rxui -p rxui-cli
+cargo package --locked "$@" -p draglet -p rxui-text -p rxui-core -p rxui -p rxui-cli
 metadata=$(cargo metadata --no-deps --locked --format-version 1)
 packages=$(printf '%s' "$metadata" | jq -er .target_directory)/package
 version=$(printf '%s' "$metadata" | jq -er '.packages[] | select(.name == "rxui") | .version')
+draglet=$(printf '%s' "$metadata" | jq -er '.packages[] | select(.name == "draglet") | .version')
+tar -xzf "$packages/draglet-$draglet.crate" -C "$scratch"
 for crate in rxui rxui-core rxui-text rxui-cli; do
     tar -xzf "$packages/$crate-$version.crate" -C "$scratch"
 done
@@ -27,6 +29,7 @@ cd counter
 cat >>Cargo.toml <<PATCH
 
 [patch.crates-io]
+draglet = { path = "../draglet-$draglet" }
 rxui = { path = "../rxui-$version" }
 rxui-core = { path = "../rxui-core-$version" }
 rxui-text = { path = "../rxui-text-$version" }

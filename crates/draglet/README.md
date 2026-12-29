@@ -28,7 +28,7 @@ also be built from a copy of its crate directory alone.
 | `appkit` | `draglet::Adapter` | macOS AppKit windows |
 | `win32` | `draglet::Adapter` | Windows Win32 windows |
 | `x11` | `draglet::x11::X11Adapter` | A standalone X11 server, including Xorg or Xvfb |
-| `wayland` | `draglet::wayland::WaylandAdapter` | Compositor-routed drags between registered surfaces on one Wayland connection |
+| `wayland` | `draglet::wayland::WaylandAdapter` | Drags between registered surfaces and incoming file drops |
 
 All four features are enabled by default. These switches select draglet's
 implementations; winit's platform features are configured independently. For a
@@ -174,11 +174,25 @@ surfaces does not identify which foreign application is underneath. The adapter
 retains registered windows until unregister/drop to keep borrowed handles alive.
 A pointer-capable seat and data-device manager version 3 are required.
 
-This is **same-connection application drag routing**, not an external file,
-clipboard or arbitrary OS data-transfer API. Application payloads remain in your
-application; the compositor sees only a private handshake MIME type. RXUI's docking
-host does not yet automatically integrate this backend.
+Application payloads stay inside your application. The compositor sees a private
+handshake MIME type. RXUI uses this route for docking.
 See [`wayland_drag`](https://github.com/hxyulin/rxui/blob/main/crates/draglet/examples/wayland_drag.rs) for a complete standalone application.
+
+### Incoming files on Wayland
+
+Since 0.2.1, `enable_file_drops(wake)` lets a registered window receive local
+files from another application. Bind the adapter after any clipboard data device
+on the same connection. Some compositors route drags to the last device bound.
+Use an event loop proxy for `wake`. It runs on a worker thread.
+
+Call `dispatch_files` after each `pump`. Return whether the target accepts the
+paths on `FileEvent::Entered` and `Moved`. Return whether it took them on
+`Dropped`. Clear hover state on `Left`. Schedule another pump while
+`dispatch_files` returns true, even when the pointer stays still.
+
+Only copy offers with `text/uri-list` are supported. Remote hosts, non-file
+URLs and malformed entries are skipped. A transfer over 1 MiB or five seconds
+is cancelled. The adapter never opens the paths or asks the source to delete them.
 
 ### Coordinates and lifetime rules
 

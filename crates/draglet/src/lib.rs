@@ -167,7 +167,7 @@ mod tests {
     }
 }
 
-/// Compositor-driven same-client Wayland dragging on the application's connection.
+/// Wayland dragging between windows and incoming file drops.
 #[cfg(all(feature = "wayland", unix, not(target_os = "macos")))]
 #[allow(unsafe_code)]
 pub mod wayland;

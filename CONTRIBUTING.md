@@ -30,7 +30,8 @@ and run `cargo fmt`. On push, they run clippy with warnings denied.
 
 On Linux or macOS with `jq`, run `crates/rxui-cli/tests/packaged.sh` from a clean checkout
 to check a release. It installs the CLI into a temporary directory, creates a counter from the
-four packaged crates, tests it and builds a local bundle. Use `--allow-dirty` to try local edits.
+four RXUI packages and the independent `draglet` package, tests it and builds a local bundle.
+Use `--allow-dirty` to try local edits. Release `draglet` before `rxui-core` when its requirement changes.
 
 To rehearse a candidate without changing a development checkout, export the committed tree to
 a temporary directory. Set the workspace version, both exact workspace requirements and the four
