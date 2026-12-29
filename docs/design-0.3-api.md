@@ -548,6 +548,10 @@ itself, then `on_key` of the elements around it. What is left does Tab, Escape a
 
 | Entry | Draws |
 | --- | --- |
+| `ui.canvas_layers().layer(draw).layer(overlay)` | [Independently retained drawings with shared pointer targets](drawing.md#retained-layers) |
+| `c.clipped(rect, \|c\| ..)` | Nested bounds for drawing and picking |
+| `c.fill_gradient(rect, radius, gradient)` | A horizontal or vertical gradient |
+| `c.mesh(&vertices, &indices)` | Triangles using `MeshVertex::new(position, color)` |
 | `c.size()` | The size of the element |
 | `c.line(a, b, stroke)`, `c.polyline(points, stroke)`, `c.arc(center, radius, angles, stroke)` | Lines |
 | `CanvasPath::new(start)`, `line_to`, `quadratic_to`, `cubic_to`, `close` | A reusable contour |

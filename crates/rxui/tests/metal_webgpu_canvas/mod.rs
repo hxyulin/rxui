@@ -293,3 +293,54 @@ fn tessellated_contours_match_at_different_scales() {
         assert_ne!(at(220., 160.), at(60., 160.));
     }
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn moving_layer_clips_inherit_round_corners() {
+    use rxui::{MeshVertex, Value};
+    struct Panel {
+        offset: Value<[f32; 2]>,
+        width: Value<f32>,
+    }
+    impl View for Panel {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas_layers()
+                .width(160.)
+                .height(160.)
+                .radius(32.)
+                .clip()
+                .translate(&self.offset)
+                .layer(|_, c| c.fill_rect([0., 0., 160., 160.], 0., Color::rgb(80, 40, 20)))
+                .layer(|s, c| {
+                    let verts = [[0., 0.], [160., 0.], [160., 160.], [0., 160.]]
+                        .map(|p| MeshVertex::new(p, WHITE));
+                    let draw = |c: &mut Canvas| c.mesh(&verts, &[0, 1, 2, 0, 2, 3]);
+                    if s.width.get() > 0. {
+                        c.clipped([0., 0., s.width.get(), 160.], draw);
+                    } else {
+                        draw(c);
+                    }
+                });
+        }
+    }
+    let view = Entity::new(Panel {
+        offset: Value::new([0.; 2]),
+        width: Value::new(100.),
+    });
+    let mut shown = Shown::new(&view, 1.);
+    for (step, (x, w)) in [(0., 100.), (40., 100.), (40., 60.), (40., 0.), (60., 80.)]
+        .into_iter()
+        .enumerate()
+    {
+        view.read(|s| {
+            s.offset.set([x, 0.]);
+            s.width.set(w);
+        });
+        shown.draw();
+        let p = shown.compare(&format!("moving-layer-{step}"));
+        let at = |dx, y| pixel(&p, shown.size[0], [x as u32 + dx, y]);
+        assert_ne!(at(1, 1), [255; 4]);
+        assert_eq!(at(40, 40), [255; 4]);
+        assert_eq!(at(80, 40) == [255; 4], w == 0. || w > 80.);
+    }
+}

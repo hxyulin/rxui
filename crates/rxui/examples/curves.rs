@@ -26,8 +26,13 @@ impl Editor {
         }
     }
 
-    fn draw(&self, c: &mut Canvas) {
+    fn grid(&self, c: &mut Canvas) {
         let [w, h] = c.size().map(|v| (v - 2. * INSET).max(1.));
+        c.fill_gradient(
+            [INSET, INSET, w, h],
+            0.,
+            Gradient::down(theme::ACCENT.with_alpha(0.055), Color::NONE),
+        );
         let at = |x: f32, y: f32| [INSET + x * w, INSET + (1. - y) * h];
         for i in 0..=8 {
             let step = i as f32 / 8.;
@@ -35,6 +40,12 @@ impl Editor {
             c.line(at(step, 0.), at(step, 1.), grid);
             c.line(at(0., step), at(1., step), grid);
         }
+        c.line(at(0., 0.), at(1., 1.), Stroke::new(1., theme::BORDER));
+    }
+
+    fn draw(&self, c: &mut Canvas) {
+        let [w, h] = c.size().map(|v| (v - 2. * INSET).max(1.));
+        let at = |x: f32, y: f32| [INSET + x * w, INSET + (1. - y) * h];
         let [x1, y1, x2, y2] = self.coords.each_ref().map(Value::get);
         let (start, end) = (at(0., 0.), at(1., 1.));
         let (a, b) = (at(x1, y1), at(x2, y2));
@@ -43,7 +54,6 @@ impl Editor {
         let mut area = curve.clone();
         area.line_to(at(1., 0.));
         c.fill_path(&area, Color::rgba(26, 165, 150, 36));
-        c.line(start, end, Stroke::new(1., theme::BORDER));
         for (id, anchor, handle) in [(1, start, a), (2, end, b)] {
             c.line(anchor, handle, Stroke::new(1.5, theme::TEXT_MUTED));
             c.fill_circle(anchor, 4., theme::TEXT);
@@ -70,8 +80,10 @@ impl View for Editor {
                 ui.button("Linear")
                     .on_click(|s, _| s.set([0.25, 0.25, 0.75, 0.75]));
             });
-            ui.canvas(Self::draw)
+            ui.canvas_layers()
                 .fill()
+                .layer(Self::grid)
+                .layer(Self::draw)
                 .key("curve")
                 .accessibility_label(
                     "Easing curve. Adjust the control points with the sliders below.",

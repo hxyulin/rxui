@@ -702,3 +702,44 @@ fn long_contours_draw_and_pick_past_the_analytic_limit() {
         assert_eq!(t.read(|s| s.0.get()), want);
     }
 }
+
+#[test]
+fn retained_layers_redraw_independently_and_share_targets() {
+    struct Layers(Value<f32>, Value<Option<u32>>);
+    impl View for Layers {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas_layers()
+                .padding(5.)
+                .fill()
+                .layer(|_, c| {
+                    assert_eq!(c.size(), [90., 70.]);
+                    c.target(1, |c| c.fill_rect([0., 0., 110., 90.], 0., RED));
+                })
+                .layer(|s, c| {
+                    c.clipped([0., 0., 75., 70.], |c| {
+                        c.target(2, |c| {
+                            c.fill_circle([s.0.get(), 20.], 15., Color::rgb(0, 255, 0))
+                        })
+                    })
+                })
+                .on_pointer_down(|s, e, _| s.1.set(e.target));
+        }
+    }
+    let mut t = crate::TestUi::new(Layers(Value::new(20.), Value::default()), [100., 80.]);
+    assert_eq!(t.picture(1.).pixel([25, 25]), [0, 255, 0, 255]);
+    t.read(|s| s.0.clone()).set(70.);
+    let frame = t.frame();
+    assert_eq!((frame.canvases, frame.laid_out), (1, 0));
+    let p = t.picture(1.);
+    assert_eq!(p.pixel([25, 25]), [255, 0, 0, 255]);
+    assert_eq!(p.pixel([75, 25]), [0, 255, 0, 255]);
+    for (at, want) in [
+        ([25., 25.], Some(1)),
+        ([75., 25.], Some(2)),
+        ([82., 25.], Some(1)),
+        ([97., 25.], None),
+    ] {
+        t.click_at(at);
+        assert_eq!(t.read(|s| s.1.get()), want);
+    }
+}

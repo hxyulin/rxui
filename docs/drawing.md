@@ -38,6 +38,9 @@ The origin is the top left corner of the element. Angles are in radians.
 | `stroke_path`, `fill_path` | A contour of lines and quadratic or cubic Bézier curves |
 | `rect`, `circle`, `polygon` | Outlines |
 | `fill_rect`, `fill_circle`, `fill_polygon` | Surfaces |
+| `fill_gradient(rect, radius, gradient)` | A rounded fill with `Gradient::right` or `Gradient::down` |
+| `mesh(vertices, indices)` | Indexed triangles with a color at each vertex |
+| `clipped(rect, \|c\| ..)` | Only the content and pointer targets inside the rectangle |
 | `text(at, text, style)` | A short text |
 | `lay_out(style, \|out\| ..)`, `text_line(at, &line)` | A line with several styles that knows where its letters are |
 | `image(&image, rect, radius)` | An [image](images.md) |
@@ -49,8 +52,49 @@ smooths edges by distance. For longer contours it uses Lyon to build triangles.
 Those edges use pixel centers, so fine diagonal lines can look stepped.
 For a stream of equally spaced samples, prefer `series` for incremental updates.
 
-The function describes the whole canvas again each time. Put what moves, such as a mark at the pointer, into a second
-canvas above the first one, in a `ui.stack()`.
+## Retained layers
+
+Put expensive geometry and a moving overlay in separate layers. RXUI tracks each closure's
+reads independently. A change to `cursor` below rebuilds only the second drawing.
+A resize updates both. The renderer can still repaint pixels where the layers overlap.
+
+```rust
+use rxui::*;
+
+struct Chart {
+    cursor: Value<[f32; 2]>,
+}
+
+impl View for Chart {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas_layers().fill()
+            .layer(|_, c| {
+                let [w, h] = c.size();
+                c.fill_gradient([0., 0., w, h], 8.,
+                    Gradient::down(theme::SURFACE, theme::DIVIDER));
+                let vertices = [
+                    MeshVertex::new([0., h], theme::ACCENT),
+                    MeshVertex::new([w * 0.6, 0.], theme::DANGER),
+                    MeshVertex::new([w, h], theme::ACCENT),
+                ];
+                c.clipped([8., 8., w - 16., h - 16.], |c| {
+                    c.target(1, |c| c.mesh(&vertices, &[0, 1, 2]));
+                });
+            })
+            .layer(|s, c| c.fill_circle(s.cursor.get(), 4., theme::TEXT))
+            .on_pointer_move(|s, e, _| s.cursor.set(e.local));
+    }
+}
+```
+
+The uppermost numbered shape under the pointer supplies `e.target`. An unnumbered
+overlay lets a target below it through. Clips nest by intersection. A rotated clip uses
+the axis-aligned bounds of its transformed corners. An empty clip skips its closure.
+
+Each group of three mesh indices draws a triangle. Either winding works.
+RXUI interpolates premultiplied colors in linear light. Adjacent triangles share
+edges without double blending. Invalid triangles are skipped. Meshes work on CPU
+and Metal with the default features and use the same API on WebGPU.
 
 ## Curves
 

@@ -194,6 +194,8 @@ pub mod kinds {
         Wrap,
         /// Children above each other.
         Stack,
+        /// Independently retained canvases with a shared pointer target.
+        CanvasLayers,
         /// A decorated area without children.
         Block,
         /// A text.
@@ -715,6 +717,18 @@ impl<'a, V: 'static> Ui<'a, V> {
         add(self.rec, Kind::Canvas).content = Some(NodeContent::Canvas(Rc::new(move |canvas| {
             entity.read(|view| f(view, canvas));
         })));
+        self.element()
+    }
+
+    /// A stack of independently retained drawings with one set of pointer listeners.
+    /// Add layers from back to front with [`Element::layer`]. Each layer fills the
+    /// content area and tracks its own reads, just like [`Self::canvas`].
+    /// The topmost hit in any layer supplies [`PointerEvent::target`](crate::PointerEvent::target).
+    ///
+    /// Give the stack a size with `.fill()` or explicit dimensions.
+    #[track_caller]
+    pub fn canvas_layers(&mut self) -> Element<'_, Self, kinds::CanvasLayers> {
+        add(self.rec, Kind::Stack).style.look.focusable |= Look::CANVAS_LAYERS;
         self.element()
     }
 
@@ -1480,6 +1494,18 @@ impl<U: AnyUi> Element<'_, U, kinds::Label> {
         }
     }
 }
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::CanvasLayers> {
+    /// Adds a retained drawing above the previous layers. Changing a value read by
+    /// this layer leaves the geometry of layers that do not read it intact.
+    #[track_caller]
+    pub fn layer(self, draw: impl Fn(&V, &mut Canvas<'_>) + 'static) -> Self {
+        let parent = self.ui.rec.open(self.at);
+        self.ui.canvas(draw).fill().pointer_events(false);
+        self.ui.rec.close(parent);
+        self
+    }
+}
+
 impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Label> {
     /// A link of the text was clicked, or opened with Enter. `f` gets the number that
     /// [`Out::link`] got. The elements around the label get no click then.

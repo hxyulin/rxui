@@ -398,6 +398,8 @@ impl Placed for kinds::TextArea {}
 impl crate::seal::Sealed for kinds::TextArea {}
 impl Placed for kinds::Scroll {}
 impl crate::seal::Sealed for kinds::Scroll {}
+impl Placed for kinds::CanvasLayers {}
+impl crate::seal::Sealed for kinds::CanvasLayers {}
 impl Placed for kinds::Area {}
 impl crate::seal::Sealed for kinds::Area {}
 impl Placed for kinds::List {}

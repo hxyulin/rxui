@@ -395,6 +395,8 @@ impl Look {
     pub const CURSORS: u32 = 0xff << Self::CURSOR;
     /// Tab does not stop at the element, although it can have the focus.
     pub const NO_TAB: u32 = 1 << 16;
+    /// Pointer targets come from the uppermost canvas layer with a hit.
+    pub const CANVAS_LAYERS: u32 = 1 << 17;
     /// A press on it leaves the focus where it is.
     pub const KEEPS_FOCUS: u32 = 64;
     /// The user can select the texts inside.

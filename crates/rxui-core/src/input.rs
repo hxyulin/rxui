@@ -539,6 +539,21 @@ impl Tree {
         }
         None
     }
+    /// All layers are untransformed children. Padding can offset the drawing area.
+    fn layer_target(&self, e: u32, at: [f32; 2]) -> Option<u32> {
+        let mut child = self.links[e as usize].last;
+        while child != NONE {
+            let g = &self.geometry[child as usize];
+            let p = [0, 1].map(|i| at[i] - g.place[i]);
+            if (0..2).all(|i| p[i] >= 0. && p[i] < g.size[i])
+                && let Some(target) = self.drawing(child).and_then(|d| d.target_at(p))
+            {
+                return Some(target);
+            }
+            child = self.links[child as usize].previous;
+        }
+        None
+    }
     /// Whether an element itself stops the pointer. A container without a look does not, so
     /// that a layer above others leaves them usable.
     fn is_solid(&self, e: u32) -> bool {
@@ -690,7 +705,11 @@ impl Window {
                 new.drag = (self.pointer.captured.is_some())
                     .then(|| [0, 1].map(|a| (new.position[a] - from[a]) / scale));
                 let drawing = self.tree.drawing(e);
-                new.target = drawing.and_then(|d| d.target_at(new.local));
+                new.target = if self.tree.style(e).look.focusable & Look::CANVAS_LAYERS != 0 {
+                    self.tree.layer_target(e, new.local)
+                } else {
+                    drawing.and_then(|d| d.target_at(new.local))
+                };
                 if drawing.is_some_and(|d| !d.lines.is_empty()) {
                     new.text = self.tree.document_position(e, new.local);
                 }
