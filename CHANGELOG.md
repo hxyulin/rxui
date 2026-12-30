@@ -10,6 +10,7 @@ version may contain breaking changes. The independently versioned
   the element that handles them. Commands also stay enabled while the bar itself has the focus.
 - [`Ui::content_from`](docs/state.md#content-for-a-part-of-a-view) makes content that runs again only when
   something selected from its view changes. `Ui::content` runs after each `cx.notify()` of the view.
+- Web applications download about 40 kB less after compression. Icons and glyphs now share one copy of the rasterizer.
 
 ## [0.3.0-rc.2] - 2026-12-30
 

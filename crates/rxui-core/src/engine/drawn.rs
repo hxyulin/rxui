@@ -2,7 +2,7 @@
 use crate::icon::{Icon, Segment};
 use swash::{
     scale::image::{Content, Image},
-    zeno::{Cap, Command, Fill, Join, Mask, Placement, Stroke, Style, Vector},
+    zeno::{Cap, Fill, Join, Mask, Placement, Stroke, Style, Vector, Verb},
 };
 
 /// Draws an icon into a square with sides of `size` pixels. The place of the image is that of its
@@ -13,22 +13,38 @@ pub(super) fn icon(icon: Icon, size: f32) -> Image {
     let scale = (size / w).min(size / h);
     let [x, y] = [w, h].map(|side| (size - side * scale) / 2.);
     let at = |p: [f32; 2]| Vector::new(p[0] * scale + x, p[1] * scale + y);
-    let path: Vec<Command> = (shapes.segments.iter())
-        .map(|segment| match *segment {
-            Segment::Move(p) => Command::MoveTo(at(p)),
-            Segment::Line(p) => Command::LineTo(at(p)),
-            Segment::Quad(c, p) => Command::QuadTo(at(c), at(p)),
-            Segment::Cubic(a, b, p) => Command::CurveTo(at(a), at(b), at(p)),
-            Segment::Close => Command::Close,
-        })
-        .collect();
+    // Points and verbs apart, as the outlines of glyphs have them. With a list of commands, all of
+    // the rasterizer would be in the program twice, which is 148 kB of WebAssembly.
+    let (mut points, mut verbs) = (Vec::new(), Vec::new());
+    for segment in shapes.segments.iter() {
+        let verb = match *segment {
+            Segment::Move(p) => {
+                points.push(at(p));
+                Verb::MoveTo
+            }
+            Segment::Line(p) => {
+                points.push(at(p));
+                Verb::LineTo
+            }
+            Segment::Quad(c, p) => {
+                points.extend([c, p].map(at));
+                Verb::QuadTo
+            }
+            Segment::Cubic(a, b, p) => {
+                points.extend([a, b, p].map(at));
+                Verb::CurveTo
+            }
+            Segment::Close => Verb::Close,
+        };
+        verbs.push(verb);
+    }
     let mut stroke = Stroke::new(w.min(h) * scale / 12.);
     stroke.cap(Cap::Round).join(Join::Round);
     let style = match icon.is_filled() {
         true => Style::Fill(Fill::NonZero),
         false => Style::Stroke(stroke),
     };
-    let (data, placement) = Mask::new(&path[..]).style(style).render();
+    let (data, placement) = Mask::new((&points[..], &verbs[..])).style(style).render();
     Image {
         content: Content::Mask,
         placement,
