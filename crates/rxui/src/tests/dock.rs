@@ -1084,3 +1084,57 @@ fn a_panel_decides_about_its_window() {
     t.settle();
     assert_eq!(state.layout().windows[0].size, [500., 350.]);
 }
+
+#[test]
+fn custom_strip_content_follows_the_active_panel_and_leaves_tabs_reachable() {
+    struct Editor(DockState, Value<String>, Log);
+    impl View for Editor {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let tools = ui.content(|s, ui| {
+                ui.text_input(&s.1).width(86.).accessibility_label("Filter");
+            });
+            let pin = MenuItem::new("Pin").on_click(ui, |s, _| s.2.add("pin"));
+            ui.add(
+                dock(&self.0)
+                    .tab_height(36.)
+                    .tab_content(move |name| (name == "a").then(|| tools.clone()))
+                    .tab_actions(move |name| {
+                        if name == "a" {
+                            vec![pin.clone()]
+                        } else {
+                            vec![]
+                        }
+                    }),
+            );
+        }
+    }
+    let state = state();
+    let log = Log::default();
+    let text = Value::default();
+    let mut t = TestUi::new(
+        Editor(state.clone(), text.clone(), log.clone()),
+        [601., 400.],
+    );
+    let filter = (Role::TextInput, "Filter");
+    assert_eq!(t.find(filter).rect[1], t.find(tab("A")).rect[1]);
+    t.click(filter);
+    t.write("speed");
+    assert_eq!(text.get(), "speed");
+    t.click("Pin");
+    assert_eq!(log.take(), "pin");
+    t.click((Role::Button, "All tabs"));
+    t.click((Role::MenuItem, "Panel B"));
+    assert!(!t.has(filter));
+    assert!(!t.has("Pin"));
+    state.open("a");
+    t.settle();
+    assert!(t.has(filter));
+    assert_eq!(text.get(), "speed");
+    t.click(tab("A"));
+    t.key(Key::Menu);
+    t.click((Role::MenuItem, "Move to a new window"));
+    assert!(!t.has(filter));
+    t.switch_to(t.windows()[1]);
+    assert!(t.has(filter));
+    assert!(t.warnings().is_empty(), "{:?}", t.warnings());
+}

@@ -23,6 +23,7 @@ const EDGE: f32 = 0.25;
 const HOLD: [f32; 2] = [40., 12.];
 
 pub(super) type TabMenu = Rc<dyn Fn(&str, Menu) -> Menu>;
+pub(super) type TabContent = Rc<dyn Fn(&str) -> Option<Content>>;
 pub(super) type TabActions = Rc<dyn Fn(&str) -> Vec<MenuItem>>;
 /// What the application wrote for the dock.
 pub(super) struct Settings {
@@ -33,6 +34,7 @@ pub(super) struct Settings {
     pub empty: Option<Content>,
     pub menu: Option<TabMenu>,
     pub actions: Option<TabActions>,
+    pub tab_content: Option<TabContent>,
     pub close: Option<Listener<String>>,
     pub commit: Option<Listener<DockLayout>>,
 }

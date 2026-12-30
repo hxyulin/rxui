@@ -51,6 +51,16 @@ impl AreaView {
                     .height(self.set.tab_height)
                     .show(|ui| self.tabs(group, title, ui));
                 self.more(group, ui);
+                if self.set.tab_content.is_some() {
+                    // A new active panel must not inherit another toolbar's focus or undo.
+                    ui.switch(&group.active, |this, active, ui| {
+                        if let (Some(content), Some(name)) = (&this.set.tab_content, active)
+                            && let Some(tools) = content(name)
+                        {
+                            ui.insert(&tools);
+                        }
+                    });
+                }
                 if self.set.actions.is_some() {
                     let group = group.clone();
                     ui.part(move |this, ui| {

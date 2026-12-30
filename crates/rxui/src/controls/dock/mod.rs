@@ -95,6 +95,7 @@ pub fn dock(state: &DockState) -> Dock {
         empty: None,
         menu: None,
         actions: None,
+        tab_content: None,
         close: None,
         commit: None,
     })
@@ -129,6 +130,17 @@ impl Dock {
     /// come from [`Cx::set_texts`](crate::Cx::set_texts).
     pub fn tab_menu(mut self, f: impl Fn(&str, Menu) -> Menu + 'static) -> Self {
         self.0.menu = Some(Rc::new(f));
+        self
+    }
+    /// Custom controls for the active panel, between the tab overflow menu and
+    /// [`Self::tab_actions`]. Return `None` for panels without controls.
+    ///
+    /// Build the content with [`Ui::content`]. Its elements share a row with the
+    /// scrolling tabs. Use a horizontal scroll area for a wide toolbar and
+    /// [`Self::tab_height`] to give it enough height. Switching panels unmounts
+    /// these controls, so keep persistent state in the view.
+    pub fn tab_content(mut self, f: impl Fn(&str) -> Option<Content> + 'static) -> Self {
+        self.0.tab_content = Some(Rc::new(f));
         self
     }
     /// Buttons at the end of the strip for the panel that shows there. An item with an icon is a

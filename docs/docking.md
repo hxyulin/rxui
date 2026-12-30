@@ -143,11 +143,28 @@ A dock with separate panel entities, as in the first example, can live in the wo
 | `divider_size(5.)` | Thickness of the divider in logical pixels. Defaults to one |
 | `tab_height(32.)` | Height of the tab strip and its actions. Defaults to `theme::CONTROL_HEIGHT` |
 | `tab_menu(\|name, menu\| ..)`, `tab_actions(\|name\| ..)` | More entries in the menu of a tab, and buttons in its strip |
+| `tab_content(\|name\| ..)` | Custom controls for the active panel, between the overflow menu and action buttons |
 
-The sizing options `divider_size` and `tab_height` are available after 0.3.0-rc.1.
-They apply to this dock and its detached windows. A fractional split divides the space left
+`divider_size`, `tab_height` and `tab_content` are available after 0.3.0-rc.1.
+These settings also apply to detached windows. A fractional split divides the space left
 after subtracting the divider. The grab area extends three pixels past each side of the divider
 without taking space from either panel.
+
+For example, add a search field only while the editor is active.
+
+```rust
+# use rxui::{controls::*, *};
+# fn add<V: View>(ui: &mut Ui<'_, V>, dock_state: &DockState, query: Value<String>) {
+let search = ui.content(move |_, ui| {
+    ui.text_input(&query).width(120.).accessibility_label("Find");
+});
+ui.add(dock(dock_state).tab_content(move |name| (name == "editor").then(|| search.clone())));
+# }
+```
+
+Switching tabs unmounts the controls. Keep the query in the view so it survives a switch.
+For a wide toolbar, put the controls in a horizontal scroll area and use
+`fill_width_weight` to divide the available width with the tabs.
 
 Everything that the pointer does, the keys and the menu of a tab do too. The documentation of
 [`dock`](https://docs.rs/rxui/0.3.0-rc.1/rxui/controls/fn.dock.html) lists the keys.
