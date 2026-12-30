@@ -854,8 +854,55 @@ impl<'a, V: 'static> Ui<'a, V> {
         Listener::new(self.entity.downgrade(), f)
     }
     /// Makes content of this view that a control can show with [`Self::insert`].
+    ///
+    /// Like a [`Self::part`], it runs again after each `cx.notify()` of this view, because `f` can
+    /// read any plain field. For content that needs little of a large view, use
+    /// [`Self::content_from`].
     pub fn content(&self, f: impl Fn(&V, &mut Ui<'_, V>) + 'static) -> Content {
         Content(self.fill(f))
+    }
+    /// Makes content that depends only on what `select` takes from this view, such as a key or a
+    /// tuple of fields. `select` runs after each `cx.notify()` of the view and for the values that
+    /// it reads. `f` runs again only if the result differs, or for the values that it reads itself.
+    ///
+    /// `f` does not get the view, so it cannot miss a change of a plain field. Listeners and
+    /// bindings inside still get the view, and `ui.entity().read(..)` follows its notifications.
+    ///
+    /// ```
+    /// # extern crate rxui_core as rxui;
+    /// use rxui::{TestUi, Ui, View};
+    ///
+    /// struct Page { file: u32, has_dialog: bool }
+    /// impl View for Page {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         let editor = ui.content_from(|this| this.file, |file, ui| {
+    ///             // Not again when `has_dialog` changes.
+    ///             ui.label(format!("File {file}"));
+    ///         });
+    ///         ui.insert(&editor);
+    ///     }
+    /// }
+    /// let mut t = TestUi::new(Page { file: 1, has_dialog: false }, [300., 200.]);
+    /// t.update(|page, cx| {
+    ///     page.file = 2;
+    ///     cx.notify();
+    /// });
+    /// assert!(t.has("File 2"));
+    /// ```
+    #[track_caller]
+    pub fn content_from<K: PartialEq + 'static>(
+        &self,
+        select: impl Fn(&V) -> K + 'static,
+        f: impl Fn(&K, &mut Ui<'_, V>) + 'static,
+    ) -> Content {
+        let (entity, place) = (self.entity.clone(), self.place);
+        let key = crate::derive({
+            let entity = entity.clone();
+            move || entity.read(&select)
+        });
+        Content(Rc::new(move |rec| {
+            key.with(|key| f(key, &mut Ui::at(rec, &entity, place)));
+        }))
     }
     /// Shows content of another view here. It is a part of its own: it runs again for what it
     /// reads, or if the code that made it runs again, but not if only the control does.
@@ -2041,7 +2088,8 @@ listeners! {
     /// letters.
     ///
     /// The control `menu_bar` of `rxui` does all of this. This is for a bar of your own, together
-    /// with [`Cx::borrow_focus`].
+    /// with [`Cx::borrow_focus`]. Give the bar [`Role::MenuBar`](crate::Role::MenuBar): then keys and
+    /// commands without a focus go to the next outermost element of the view.
     on_menu_key MenuKey, MenuKey false menu_key;
 }
 /// Bindings whose functions can give another type, such as a number for a size.

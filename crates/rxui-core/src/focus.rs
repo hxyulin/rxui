@@ -673,13 +673,19 @@ impl Window {
         }
         self.outermost_path()
     }
-    /// The outermost element of the view, and the root.
+    /// The outermost element of the view, and the root. A menu bar at the top of the view only
+    /// counts if there is nothing else, because the application's own elements are beside it.
     pub(crate) fn outermost_path(&self) -> Vec<Named> {
-        let first = self.tree.first_child(self.tree.root);
+        let tree = &self.tree;
+        let first = tree.first_child(tree.root);
         if first == NONE {
             return Vec::new();
         }
-        self.tree.path(first)
+        let mut e = first;
+        while e != NONE && self.role(e) == Role::MenuBar {
+            e = tree.next_child(e, tree.root);
+        }
+        tree.path(if e == NONE { first } else { e })
     }
     /// A key went down or up. The caller does this before [`Self::key_pressed`], and leaves that
     /// out if this returns true.

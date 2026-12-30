@@ -6,6 +6,11 @@ version may contain breaking changes. The independently versioned
 
 ## [Unreleased]
 
+- Shortcuts and commands work without a focus when a [menu bar](docs/controls.md#the-menu-bar) comes before
+  the element that handles them. Commands also stay enabled while the bar itself has the focus.
+- [`Ui::content_from`](docs/state.md#content-for-a-part-of-a-view) makes content that runs again only when
+  something selected from its view changes. `Ui::content` runs after each `cx.notify()` of the view.
+
 ## [0.3.0-rc.2] - 2026-12-30
 
 - Dock tabs use the space of the hidden overflow button. Resizing the dock or changing a title

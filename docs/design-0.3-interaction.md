@@ -476,7 +476,7 @@ A `Command` is a handle that the application makes once. It has a name and a key
 buttons and keys only name it. Elements say what it does.
 
 - The closest element around the focus that handles the command gets it. Without a focus, only the outermost element
-  of the view gets commands. RXUI does not guess: with two editors, "Save" could save the wrong one. Debug builds
+  of the view gets commands. That is the first one at the top of the view, without a menu bar. RXUI does not guess: with two editors, "Save" could save the wrong one. Debug builds
   warn once if a command does nothing for this reason, and name the element that would have got it.
 - An element whose condition is false keeps its place: the command is disabled, and no element around it gets
   it. So "Save" in one editor never saves another one.

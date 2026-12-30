@@ -130,6 +130,9 @@ impl View for Notes {
 }
 ```
 
+`ui.content` runs again after each `cx.notify()` of the workspace, for every open panel. If the workspace changes
+often, use [`ui.content_from`](state.md#content-for-a-part-of-a-view), which depends only on the fields that it names.
+
 The content retains its owner. Storing this dock in `Notes` would create a reference cycle.
 A dock with separate panel entities, as in the first example, can live in the workspace itself.
 

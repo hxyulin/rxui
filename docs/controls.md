@@ -255,6 +255,9 @@ can have it at its top.
 - Each menu gets the first letter of its title that no menu before it has. A shortcut of the application with the same
   key comes first.
 - A command from the bar goes to the element that had the focus before.
+- Without a focus, keys and commands go to the outermost element of the view. The bar does not count as that element.
+  It can be inside the element with the handlers or directly before it. If a toolbar is between them, or the bar is in
+  a row with other things, put all of it into one element with the handlers.
 - Items of `MenuBar::app_item`, such as "Settings…", are at the end of the first menu.
 - Desktop menus offer "Minimize" and "Zoom". In the window bar, "Zoom" toggles maximization.
 - A browser needs Alt and F10 itself. In a page, Tab goes to the bar.
@@ -342,7 +345,7 @@ impl<V: 'static> Control<V> for Stepper {
 | `Text`, `Prop<T>` | A text or a property that can follow a value |
 | `Listener<E>` | A function of the view that a control stores. `ui.listener(f)` makes it from the function of a method such as `on_propose`, and `call(event)` runs it |
 | `Listens` | What such a method takes before the function: `ui` or `cx` |
-| `Content` | Elements of the view, from `ui.content(..)`. `ui.insert(&content)` shows them |
+| `Content` | Elements of the view, from `ui.content(..)` or [`ui.content_from(..)`](state.md#content-for-a-part-of-a-view). `ui.insert(&content)` shows them |
 | `ui.keep(key, \|\| ..)` | State that the control keeps while it is shown, such as whether it is open |
 
 Inside of `ui.control`, `this` is the struct of the control. The ready-made controls are written in the same way with

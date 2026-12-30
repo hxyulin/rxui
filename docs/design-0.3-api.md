@@ -500,6 +500,7 @@ impl<V: 'static> Control<V> for Stepper {
 | `Listener<E>`, `ui.listener(\|this, event, cx\| ..)`, `cx.listener(..)` | A function of the view that a control can store and `call`. It does not keep the view alive |
 | `Listens` | What gives a listener its view: `Ui`, `Cx`, `Setup` or `WeakEntity`. A method of a control takes it before the function |
 | `Content`, `ui.content(\|this, ui\| ..)`, `ui.insert(&content)` | Elements of the application inside a control |
+| `ui.content_from(\|this\| key, \|key, ui\| ..)` | The same, but it runs again only if `key` differs |
 | `ui.keep(key, \|\| init)` | State that the control keeps while it is shown. Two keys with the same `Hash` are the same key |
 | `ui.add_keyed(key, control)` | In a loop: the state of the control follows the key |
 

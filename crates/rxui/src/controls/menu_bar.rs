@@ -20,8 +20,13 @@ pub struct MenuBarRow {
 /// menu before it has. Left and Right move between the menus, and the other keys work as in a
 /// [`menu`](super::menu()). A shortcut of the application comes before these letters.
 ///
-/// The bar gives the focus back, so a command goes to the element that had it before. A browser needs
-/// Alt and F10 itself, so in a page the bar is reached with Tab.
+/// The bar gives the focus back, so a command goes to the element that had it before. If nothing had
+/// it, keys and commands go to the outermost element of the view. The bar does not count as that
+/// element, so it can be inside the element with the handlers or directly before it. With something
+/// else between them at the top of the view, such as a toolbar, put all of it into one element with
+/// the handlers. The same applies to a bar inside a row with other things.
+///
+/// A browser needs Alt and F10 itself, so in a page the bar is reached with Tab.
 ///
 /// ```
 /// use rxui::{Key, Menu, MenuBar, MenuItem, TestUi, Ui, Value, View, controls::*};

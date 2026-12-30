@@ -1,5 +1,6 @@
 //! Commands: what a menu item, a key and a button of a toolbar have in common.
 use crate::{
+    access::Role,
     entity::{Cx, Entity},
     focus::KeyEvent,
     input::{Data, EventState, Named, On},
@@ -209,6 +210,7 @@ impl Call {
 impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
     /// Runs `f` for a command while the focus is in this element. Without a focus, only the
     /// outermost element of the view gets commands. So a command that always works belongs there.
+    /// This is the first element at the top of the view that is not a menu bar.
     /// One for a part of the window needs something in it that can have the focus. Debug builds
     /// warn if a command does nothing because nothing has the focus.
     ///
@@ -437,8 +439,9 @@ impl Window {
         }
     }
     /// The elements that can handle a command. From a popup, this goes on with those that had the
-    /// focus before it opened, and then with those around the place where it was written. Also
-    /// returns whether something had the focus.
+    /// focus before it opened, and then with those around the place where it was written. From a
+    /// menu bar, those that lent it the focus come first, or the outermost element. Also returns
+    /// whether something had the focus.
     fn command_path(&mut self) -> (Vec<Named>, bool) {
         let mut all = Vec::new();
         let mut path = self.key_path();
@@ -454,7 +457,17 @@ impl Window {
             path.clone_from(&popup.before);
             path.retain(|p| self.tree.is_live(p.0, p.1));
         }
-        let had_focus = !self.focus.is_empty() && !path.is_empty();
+        let mut had_focus = !self.focus.is_empty() && !path.is_empty();
+        // A menu bar is only on the way to what had the focus.
+        if path.iter().any(|p| self.role(p.0) == Role::MenuBar) {
+            let mut lent = self.lent_focus().to_vec();
+            lent.retain(|p| self.tree.is_live(p.0, p.1));
+            if lent.is_empty() {
+                had_focus = false;
+                lent = self.outermost_path();
+            }
+            all.extend(lent);
+        }
         // Without a former focus, a popup acts as if it had not opened.
         if path.is_empty() && !around.is_empty() {
             path = self.outermost_path();
