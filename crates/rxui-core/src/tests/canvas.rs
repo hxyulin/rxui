@@ -1374,3 +1374,26 @@ fn subpixel_periods_average_the_ink_and_still_advance() {
     assert_eq!(p.pixel([15, 10]), p.pixel([15, 20]));
     assert_ne!(p.pixel([15, 10])[0], 0);
 }
+
+#[test]
+fn small_dash_steps_match_a_single_segment_through_every_phase() {
+    for offset in -10..=10 {
+        let mut split = crate::Dash::new(6., 4.).offset(offset as f32);
+        let mut whole = split;
+        let mut expected = Vec::new();
+        whole.segments([0., 0.], [48., 0.], |a, b| expected.push((a, b)));
+        let mut actual = Vec::new();
+        for x in (0..48).step_by(3) {
+            split.segments([x as f32, 0.], [(x + 3) as f32, 0.], |a, b| {
+                if let Some((_, last)) = actual.last_mut()
+                    && *last == a
+                {
+                    *last = b;
+                } else {
+                    actual.push((a, b));
+                }
+            });
+        }
+        assert_eq!(actual, expected, "offset {offset}");
+    }
+}

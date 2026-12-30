@@ -81,6 +81,24 @@ impl Dash {
             return;
         }
         let mut visible = *self;
+        let end = self.phase + length;
+        if end <= self.period && lo == 0. && hi == 1. {
+            // Most sampled segments stay in one cycle. At most one
+            // interpolation is needed, where the ink ends.
+            self.phase = if end == self.period { 0. } else { end };
+            if visible.phase < self.ink {
+                let last = if end <= self.ink {
+                    to
+                } else {
+                    let t = (self.ink - visible.phase) / length;
+                    [(x + dx * t) as f32, (y + dy * t) as f32]
+                };
+                if from != last {
+                    paint(from, last);
+                }
+            }
+            return;
+        }
         self.advance(length);
         let span = (hi - lo) * length;
         // A sub-ULP period would repeatedly emit the same f32 coordinates.
@@ -92,9 +110,6 @@ impl Dash {
             visible.advance(lo * length);
         }
         let phase = visible.phase;
-        if phase + span <= self.ink && lo == 0. && hi == 1. {
-            return paint(from, to);
-        }
         let first = if phase < self.ink {
             -phase
         } else {
@@ -229,6 +244,21 @@ impl Canvas<'_> {
         let bounds = [l - margin, t - margin, r + margin, b + margin];
         let join =
             points.len() > 2 && (stroke.join != StrokeJoin::Round || self.needs_contour(stroke));
+        // A fully visible chart in canvas coordinates needs neither
+        // per-segment clipping nor transforms on each painted piece.
+        if !join
+            && transform == super::Transform::NONE
+            && points
+                .iter()
+                .all(|&[x, y]| x >= bounds[0] && y >= bounds[1] && x <= bounds[2] && y <= bounds[3])
+        {
+            for &[a, b] in points.array_windows() {
+                dash.segments(a, b, |from, to| {
+                    self.line_instance(from, to, width, stroke.color)
+                });
+            }
+            return;
+        }
         let mut run = Vec::new();
         for &[a, b] in points.array_windows() {
             let range = visible(transform.apply(a), transform.apply(b), bounds);
