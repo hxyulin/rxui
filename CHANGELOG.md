@@ -8,6 +8,8 @@ version may contain breaking changes. The independently versioned
 
 - Shortcuts and commands work without a focus when a [menu bar](docs/controls.md#the-menu-bar) comes before
   the element that handles them. Commands also stay enabled while the bar itself has the focus.
+- The first time a key opens a menu of a menu bar in the window, its first command is highlighted. Until now
+  it counted as disabled.
 - [`Ui::content_from`](docs/state.md#content-for-a-part-of-a-view) makes content that runs again only when
   something selected from its view changes. `Ui::content` runs after each `cx.notify()` of the view.
 - Web applications download about 40 kB less after compression. Icons and glyphs now share one copy of the rasterizer.
