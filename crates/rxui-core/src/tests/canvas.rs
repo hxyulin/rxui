@@ -1244,7 +1244,10 @@ fn dash_handles_offsets_degenerate_input_and_excessive_expansion() {
         d.segments([0., 0.], [1e30, 0.], |_, _| panic!());
     }
     let mut dash = Dash::new(1., 1.);
-    dash.segments([0., 0.], [1_000_001., 0.], |_, _| panic!());
+    // A long segment with representable boundaries keeps its final dash.
+    let mut count = 0;
+    dash.segments([0., 0.], [1_000_001., 0.], |_, _| count += 1);
+    assert_eq!(count, 500_001);
     dash.segments([0., 0.], [1., 0.], |_, _| panic!());
 }
 
@@ -1289,4 +1292,85 @@ fn translucent_traces_have_one_coverage_at_chunk_boundaries_and_dash_bends() {
             assert_eq!(p.pixel([40, y + 31])[0], 0);
         }
     }
+}
+
+#[test]
+fn a_long_lived_dash_cursor_keeps_painting_and_skips_hidden_lengths() {
+    let mut d = crate::Dash::new(6., 4.);
+    let mut count = 0;
+    for _ in 0..100_000 {
+        d.segments([0., 0.], [10., 0.], |a, b| {
+            assert_eq!((a, b), ([0., 0.], [6., 0.]));
+            count += 1;
+        });
+    }
+    assert_eq!(count, 100_000);
+    d.advance(-3.);
+    d.advance(10_000_000_000_000_000.);
+    d.advance(f64::NAN);
+    let mut pieces = vec![];
+    d.segments([0., 0.], [10., 0.], |a, b| pieces.push((a, b)));
+    assert_eq!(pieces, [([3., 0.], [9., 0.])]);
+}
+
+#[test]
+fn offscreen_dash_lengths_keep_phase_across_scales_clips_and_reversals() {
+    struct Long;
+    impl View for Long {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                let pen = Stroke::new(2., RED).flat();
+                c.transformed(Transform::scale(2.), |c| {
+                    c.clipped([3., 0., 22., 30.], |c| {
+                        let mut d = crate::Dash::new(6., 4.);
+                        c.dashed_trace(&[[-1_000_000., 5.], [1_000_000., 5.]], pen, &mut d);
+                        c.dashed_trace(&[[1_000_000., 15.], [0., 15.]], pen, &mut d);
+                        c.dashed_trace(&[[-1_000_003., -2.], [0., -2.]], pen, &mut d);
+                        c.dashed_trace(&[[0., 25.], [32., 25.]], pen, &mut d);
+                    });
+                });
+            })
+            .fill();
+        }
+    }
+    let mut t = crate::TestUi::new(Long, [64., 64.]);
+    let p = t.picture(1.);
+    let red = [255, 0, 0, 255];
+    for x in 0..64 {
+        for (y, phase) in [(10, x % 20), (30, 19 - x % 20), (50, (x + 6) % 20)] {
+            assert_eq!(
+                p.pixel([x, y]) == red,
+                (6..50).contains(&x) && phase < 12,
+                "at {x},{y}"
+            );
+        }
+    }
+}
+
+#[test]
+fn subpixel_periods_average_the_ink_and_still_advance() {
+    struct Tiny;
+    impl View for Tiny {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                c.fill_rect([0., 0., 80., 40.], 0., Color::hex(0));
+                let mut d = crate::Dash::new(0.125, 0.375);
+                let stroke = Stroke::new(4., RED.with_alpha(0.5)).flat();
+                c.dashed_trace(&[[0., 10.], [64.125, 10.]], stroke, &mut d);
+                c.line(
+                    [0., 20.],
+                    [64., 20.],
+                    Stroke::new(4., RED.with_alpha(0.125)).flat(),
+                );
+                let mut pieces = vec![];
+                d.segments([0., 0.], [0.5, 0.], |a, b| pieces.push((a, b)));
+                assert_eq!(pieces, [([0.375, 0.], [0.5, 0.])]);
+            })
+            .fill();
+        }
+    }
+    let mut t = crate::TestUi::new(Tiny, [80., 40.]);
+    let p = t.picture(1.);
+    assert_eq!(p.pixel([15, 10]), p.pixel([15, 20]));
+    assert_ne!(p.pixel([15, 10])[0], 0);
 }

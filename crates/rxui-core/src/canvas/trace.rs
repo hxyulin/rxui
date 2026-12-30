@@ -9,19 +9,22 @@ pub struct Dash {
     ink: f64,
     period: f64,
     phase: f64,
-    remaining: usize,
 }
 
 impl Dash {
     /// Starts at the beginning of an ink interval. Nonpositive or nonfinite
-    /// lengths draw nothing. One cursor emits at most 65,536 pieces.
+    /// lengths draw nothing. The cursor stores only the repeating pattern
+    /// and its position, independent of how many pieces have been drawn.
     pub fn new(ink: f32, gap: f32) -> Self {
         let valid = ink > 0. && gap > 0. && ink.is_finite() && gap.is_finite();
         Self {
             ink: ink.into(),
-            period: f64::from(ink) + f64::from(gap),
+            period: if valid {
+                f64::from(ink) + f64::from(gap)
+            } else {
+                f64::NAN
+            },
             phase: 0.,
-            remaining: if valid { 65_536 } else { 0 },
         }
     }
 
@@ -32,11 +35,41 @@ impl Dash {
         self
     }
 
+    /// Advances the pattern without drawing, for example across a section
+    /// culled by an application. Negative distances go backwards.
+    pub fn advance(&mut self, distance: f64) {
+        if distance.is_finite() {
+            // Reduce long distances before adding a small existing phase.
+            let delta = if distance.abs() >= self.period {
+                distance % self.period
+            } else {
+                distance
+            };
+            self.phase += delta;
+            if self.phase >= self.period {
+                self.phase -= self.period;
+            } else if self.phase < 0. {
+                self.phase += self.period;
+            }
+        }
+    }
+
     /// Visits the painted parts of a line and advances by its length.
-    /// Invalid and zero-length segments do nothing. A segment that would
-    /// exceed the remaining budget is skipped and still advances the phase.
-    pub fn segments(&mut self, from: Point, to: Point, mut paint: impl FnMut(Point, Point)) {
-        if self.remaining == 0 || !self.phase.is_finite() {
+    /// Invalid and zero-length segments do nothing. If a period is too
+    /// small to resolve relative to the segment length at `f32` precision,
+    /// only the phase advances. [`Canvas::dashed_trace`] clips before splitting.
+    pub fn segments(&mut self, from: Point, to: Point, paint: impl FnMut(Point, Point)) {
+        self.split(from, to, [0., 1.], paint);
+    }
+
+    fn split(
+        &mut self,
+        from: Point,
+        to: Point,
+        [lo, hi]: [f64; 2],
+        mut paint: impl FnMut(Point, Point),
+    ) {
+        if !self.period.is_finite() || !self.phase.is_finite() {
             return;
         }
         let [x, y] = from.map(f64::from);
@@ -47,15 +80,19 @@ impl Dash {
         if length == 0. || !length.is_finite() {
             return;
         }
-        let phase = self.phase;
-        let end = phase + length;
-        self.phase = if end < self.period {
-            end
-        } else {
-            end % self.period
-        };
-        if end <= self.ink {
-            self.remaining -= 1;
+        let mut visible = *self;
+        self.advance(length);
+        let span = (hi - lo) * length;
+        // A sub-ULP period would repeatedly emit the same f32 coordinates.
+        // Bound the work by representable detail, independently for each span.
+        if span <= 0. || self.period <= span * f64::from(f32::EPSILON) {
+            return;
+        }
+        if lo != 0. {
+            visible.advance(lo * length);
+        }
+        let phase = visible.phase;
+        if phase + span <= self.ink && lo == 0. && hi == 1. {
             return paint(from, to);
         }
         let first = if phase < self.ink {
@@ -63,19 +100,15 @@ impl Dash {
         } else {
             self.period - phase
         };
-        let count = ((length - first) / self.period).ceil() as usize;
-        if count > self.remaining {
-            return;
-        }
-        self.remaining -= count;
+        let count = ((span - first) / self.period).ceil() as usize;
         let at = |distance: f64| {
-            if distance <= 0. {
+            let t = lo + distance.clamp(0., span) / length;
+            if t <= 0. {
                 return from;
             }
-            if distance >= length {
+            if t >= 1. {
                 return to;
             }
-            let t = distance / length;
             [(x + dx * t) as f32, (y + dy * t) as f32]
         };
         for i in 0..count {
@@ -87,6 +120,28 @@ impl Dash {
             }
         }
     }
+}
+
+// Intersect the segment's parameter interval with both slabs. Work in canvas
+// coordinates for clipping, but measure the dash pattern before the transform.
+fn visible(a: Point, b: Point, bounds: [f32; 4]) -> [f64; 2] {
+    let mut lo = 0_f64;
+    let mut hi = 1_f64;
+    for i in 0..2 {
+        let (min, max) = (bounds[i], bounds[i + 2]);
+        if a[i] >= min && a[i] <= max && b[i] >= min && b[i] <= max {
+            continue;
+        }
+        if a[i].max(b[i]) < min || a[i].min(b[i]) > max {
+            return [0.; 2];
+        }
+        let start = f64::from(a[i]);
+        let delta = f64::from(b[i]) - start;
+        let [u, v] = [min, max].map(|edge| (f64::from(edge) - start) / delta);
+        lo = lo.max(u.min(v));
+        hi = hi.min(u.max(v));
+    }
+    [lo, hi]
 }
 
 impl Canvas<'_> {
@@ -126,6 +181,8 @@ impl Canvas<'_> {
     /// Draws a sampled line with a continuing pattern. Within one call,
     /// translucent strokes and explicit joins keep each dash together at bends.
     /// Opaque round joins use independent lines with the requested caps.
+    /// Offscreen lengths still advance the pattern. Periods below a physical
+    /// pixel use a continuous stroke with an estimated average coverage.
     /// Use [`Self::stroke_dashed`] for curves or more complex patterns.
     pub fn dashed_trace(&mut self, points: &[Point], stroke: Stroke, dash: &mut Dash) {
         if !stroke.is_shown() {
@@ -133,11 +190,49 @@ impl Canvas<'_> {
         }
         let width = self.width(stroke);
         let transform = self.transform;
+        let pixel_scale = self.scale_factor();
+        let scale = transform.size() * pixel_scale;
+        if !dash.period.is_finite() || !dash.phase.is_finite() || !scale.is_finite() || scale <= 0.
+        {
+            return;
+        }
+        // Below a display pixel there is no resolvable pattern. Average
+        // the ink coverage instead of emitting thousands of tiny pieces.
+        if dash.period * f64::from(scale) < 1. {
+            let caps = if stroke.flat {
+                0.
+            } else {
+                f64::from(stroke.width)
+            };
+            let coverage = ((dash.ink + caps) / dash.period).min(1.) as f32;
+            self.trace(
+                points,
+                Stroke {
+                    color: stroke.ink(coverage),
+                    ..stroke
+                },
+            );
+            for &[a, b] in points.array_windows() {
+                let [dx, dy] = [0, 1].map(|i| f64::from(b[i]) - f64::from(a[i]));
+                dash.advance((dx * dx + dy * dy).sqrt());
+            }
+            return;
+        }
+        let [w, h] = self.size;
+        let mut bounds = [0., 0., w, h];
+        if let Some(i) = self.clip {
+            bounds = crate::spaces::overlap(bounds, self.drawing.clips[i].rect);
+        }
+        // Include cap coverage, antialiasing and the extra pointer hit area.
+        let margin = width.abs().max(super::EASY) * 0.5 + 1. / pixel_scale;
+        let [l, t, r, b] = bounds;
+        let bounds = [l - margin, t - margin, r + margin, b + margin];
         let join =
             points.len() > 2 && (stroke.join != StrokeJoin::Round || self.needs_contour(stroke));
         let mut run = Vec::new();
         for &[a, b] in points.array_windows() {
-            dash.segments(a, b, |from, to| {
+            let range = visible(transform.apply(a), transform.apply(b), bounds);
+            dash.split(a, b, range, |from, to| {
                 if !join {
                     return self.line_instance(
                         transform.apply(from),

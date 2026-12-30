@@ -276,10 +276,15 @@ fn traces(c: &mut Canvas, samples: &[[f32; 2]], reference: &[[f32; 2]]) {
 ```
 
 Reuse the same `Dash` for successive segments of one trace. It carries the phase
-around bends and across calls. Start a new one at a break in the data. A cursor
-emits up to 65,536 pieces. Pass each uninterrupted run in one call to join
-translucent dashes at bends. Use `stroke_dashed` for more complex patterns. `trace`, `dashed_trace` and `Dash`
-are available after 0.3.0-rc.1.
+around bends and across calls. Start a new one at a break in the data. Pass
+each uninterrupted run in one call to join translucent dashes at bends.
+The canvas clips long segments before splitting them. Hidden portions still
+advance the pattern. If you cull samples yourself, call `dash.advance(length)`
+for the skipped distance. A period smaller than one display pixel becomes a
+continuous stroke with estimated average coverage.
+
+Use `stroke_dashed` for curves and more complex patterns. `trace`,
+`dashed_trace` and `Dash` are available after 0.3.0-rc.1.
 
 A `Series` holds the newest samples, up to its capacity. A `Plot` says where they are. A new sample does not run the
 function again.

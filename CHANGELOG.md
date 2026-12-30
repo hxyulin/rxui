@@ -9,6 +9,7 @@ version may contain breaking changes. The independently versioned
 - [Dock tab strips](docs/docking.md#settings-of-the-dock) can host custom controls for the active panel.
 - [Timed animations](docs/animation.md) support fixed durations and cubic Bézier easing.
 - [Canvas traces](docs/drawing.md#charts) draw dense samples and carry dash spacing across segments.
+  Translucent joins keep even coverage. Long traces retain the dash phase across clipped regions.
   Flat lines now limit pointer hits to the length of the stroke.
 - Cut waits for clipboard confirmation. A failed write leaves the selection intact.
 - The default Cmd/Ctrl+W shortcut leaves a window open while a modal dialog has focus.

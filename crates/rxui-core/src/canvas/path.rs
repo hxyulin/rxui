@@ -352,12 +352,7 @@ impl Canvas<'_> {
         let result = if stroke.is_shown() {
             let thickness = stroke.width * scale;
             let ink = if thickness < 1. {
-                let alpha = if stroke.color.theme_index().is_some() {
-                    stroke.color.share()
-                } else {
-                    stroke.color.srgb()[3]
-                };
-                stroke.color.with_alpha(alpha * thickness)
+                stroke.ink(thickness)
             } else {
                 stroke.color
             };

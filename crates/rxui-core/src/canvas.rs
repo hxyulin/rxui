@@ -149,6 +149,15 @@ impl Stroke {
     pub const fn flat(self) -> Self {
         Self { flat: true, ..self }
     }
+    // Scale the stored alpha without resolving theme names to fixed colors.
+    fn ink(self, coverage: f32) -> Color {
+        let alpha = if self.color.theme_index().is_some() {
+            self.color.share()
+        } else {
+            self.color.srgb()[3]
+        };
+        self.color.with_alpha(alpha * coverage)
+    }
     fn is_shown(&self) -> bool {
         self.width > 0. && self.width.is_finite() && self.color != Color::NONE
     }
