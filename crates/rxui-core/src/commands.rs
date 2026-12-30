@@ -440,11 +440,21 @@ impl Window {
     }
     /// The elements that can handle a command. From a popup, this goes on with those that had the
     /// focus before it opened, and then with those around the place where it was written. From a
-    /// menu bar, those that lent it the focus come first, or the outermost element. Also returns
-    /// whether something had the focus.
+    /// menu bar, those that lent it the focus come first. Without them, the outermost element comes
+    /// last. Also returns whether something had the focus.
     fn command_path(&mut self) -> (Vec<Named>, bool) {
         let mut all = Vec::new();
         let mut path = self.key_path();
+        // A menu bar is only on the way to what had the focus.
+        let mut bar = Vec::new();
+        if self.is_in_menu_bar(&path) {
+            let mut lent = self.lent_focus().to_vec();
+            lent.retain(|p| self.tree.is_live(p.0, p.1));
+            // One title of the bar can borrow the focus from another.
+            if !lent.is_empty() && !self.is_in_menu_bar(&lent) {
+                bar = std::mem::replace(&mut path, lent);
+            }
+        }
         let mut around = Vec::new();
         while let Some(popup) = path.first().map(|p| self.tree.popup_around(p.0)) {
             let popup = popup.and_then(|e| self.tree.popups.iter().find(|p| p.element == e));
@@ -457,21 +467,8 @@ impl Window {
             path.clone_from(&popup.before);
             path.retain(|p| self.tree.is_live(p.0, p.1));
         }
-        let mut had_focus = !self.focus.is_empty() && !path.is_empty();
-        // A menu bar is only on the way to what had the focus.
-        if path.iter().any(|p| self.role(p.0) == Role::MenuBar) {
-            let mut lent = self.lent_focus().to_vec();
-            lent.retain(|p| self.tree.is_live(p.0, p.1));
-            // One title of the bar can borrow the focus from another.
-            if lent.iter().any(|p| self.role(p.0) == Role::MenuBar) {
-                lent.clear();
-            }
-            if lent.is_empty() {
-                had_focus = false;
-                lent = self.outermost_path();
-            }
-            all.extend(lent);
-        }
+        let had_focus = !self.focus.is_empty() && !path.is_empty();
+        let is_in_bar = self.is_in_menu_bar(&path);
         // Without a former focus, a popup acts as if it had not opened.
         if path.is_empty() && !around.is_empty() {
             path = self.outermost_path();
@@ -483,7 +480,14 @@ impl Window {
                 all.extend(self.tree.path(parent));
             }
         }
+        all.extend(bar);
+        if is_in_bar {
+            all.extend(self.outermost_path());
+        }
         (all, had_focus)
+    }
+    fn is_in_menu_bar(&self, path: &[Named]) -> bool {
+        path.iter().any(|p| self.role(p.0) == Role::MenuBar)
     }
     /// This window got an event of the user, so its focus decides about commands from now on.
     pub(crate) fn make_active(&mut self) {

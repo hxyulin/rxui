@@ -258,6 +258,8 @@ can have it at its top.
 - Without a focus, keys and commands go to the outermost element of the view. The bar does not count as that element.
   It can be inside the element with the handlers or directly before it. If a toolbar is between them, or the bar is in
   a row with other things, put all of it into one element with the handlers.
+- While a title of the bar has the focus, other keys and shortcuts go only to the bar and the elements around it. The
+  shortcuts of commands in its menus still work.
 - Items of `MenuBar::app_item`, such as "Settings…", are at the end of the first menu.
 - Desktop menus offer "Minimize" and "Zoom". In the window bar, "Zoom" toggles maximization.
 - A browser needs Alt and F10 itself. In a page, Tab goes to the bar.
