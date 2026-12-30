@@ -27,7 +27,8 @@ pub struct MenuBarRow {
 /// the handlers. The same applies to a bar inside a row with other things.
 ///
 /// While a title of the bar has the focus, other keys and shortcuts go only to the bar and the elements
-/// around it. The shortcuts of commands in its menus still work.
+/// around it. So the shortcut of a command works only if one of those elements handles the command, or
+/// if its menu item has a function of its own.
 ///
 /// A browser needs Alt and F10 itself, so in a page the bar is reached with Tab.
 ///
