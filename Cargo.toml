@@ -4,7 +4,7 @@ members = ["crates/rxui", "crates/rxui-core", "crates/rxui-text", "crates/rxui-c
 default-members = ["crates/rxui"]
 
 [workspace.package]
-version = "0.3.0-rc.1"
+version = "0.3.0-rc.2"
 edition = "2024"
 rust-version = "1.98.1"
 license = "MIT OR Apache-2.0"
@@ -14,8 +14,8 @@ repository = "https://github.com/hxyulin/rxui"
 [workspace.dependencies]
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12", "webgpu"] }
 winit = "0.30.13"
-rxui-core = { path = "crates/rxui-core", version = "=0.3.0-rc.1", default-features = false }
-rxui-text = { path = "crates/rxui-text", version = "=0.3.0-rc.1" }
+rxui-core = { path = "crates/rxui-core", version = "=0.3.0-rc.2", default-features = false }
+rxui-text = { path = "crates/rxui-text", version = "=0.3.0-rc.2" }
 draglet = { path = "crates/draglet", version = "0.2.1", default-features = false }
 taffy = { version = "0.17.0", default-features = false, features = ["std", "flexbox", "grid", "content_size"] }
 
