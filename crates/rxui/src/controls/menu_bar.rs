@@ -26,6 +26,9 @@ pub struct MenuBarRow {
 /// else between them at the top of the view, such as a toolbar, put all of it into one element with
 /// the handlers. The same applies to a bar inside a row with other things.
 ///
+/// While a title of the bar has the focus, other keys and shortcuts go only to the bar and the elements
+/// around it. The shortcuts of commands in its menus still work.
+///
 /// A browser needs Alt and F10 itself, so in a page the bar is reached with Tab.
 ///
 /// ```

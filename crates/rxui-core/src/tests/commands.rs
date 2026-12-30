@@ -472,3 +472,89 @@ fn a_command_of_a_dialog_reaches_the_outermost_element() {
     assert_eq!(t.read(|this| this.saves), 2);
     assert_eq!(t.warnings(), []);
 }
+
+/// A bar in an inner element, and one beside an element with a popup.
+struct Bars {
+    close: Command,
+    save: Command,
+    is_inside: bool,
+    bar: crate::ElementRef,
+    editor: crate::ElementRef,
+    input: crate::ElementRef,
+    is_open: Value<bool>,
+    log: Vec<&'static str>,
+}
+impl Bars {
+    fn new(is_inside: bool) -> Self {
+        Self {
+            close: Command::new("Close"),
+            save: Command::new("Save").with_shortcut(Key::F(2)),
+            is_inside,
+            bar: crate::ElementRef::new(),
+            editor: crate::ElementRef::new(),
+            input: crate::ElementRef::new(),
+            is_open: Value::new(false),
+            log: Vec::new(),
+        }
+    }
+    fn bar(&self, ui: &mut Ui<'_, Self>) {
+        ui.row()
+            .accessibility_role(crate::Role::MenuBar)
+            .show(|ui| {
+                ui.button("File").reference(&self.bar);
+            });
+    }
+}
+impl View for Bars {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        if !self.is_inside {
+            self.bar(ui);
+        }
+        ui.column()
+            .on_command(&self.close, |this, _| this.log.push("window"))
+            .on_command(&self.save, |this, _| this.log.push("save"))
+            .show(|ui| {
+                if self.is_inside {
+                    ui.column()
+                        .on_command(&self.close, |this, _| this.log.push("tab"))
+                        .show(|ui| self.bar(ui));
+                }
+                ui.button("Editor")
+                    .reference(&self.editor)
+                    .on_command(&self.close, |this, _| this.log.push("editor"));
+                ui.popup(&self.is_open, |this, ui| {
+                    ui.button("Input").reference(&this.input);
+                });
+            });
+    }
+}
+#[test]
+fn the_closest_element_around_a_menu_bar_gets_its_command() {
+    let mut t = TestUi::new(Bars::new(true), [300., 200.]);
+    let close = t.read(|this| this.close.clone());
+    t.update(|this, cx| cx.borrow_focus(&this.bar));
+    t.window().run_command(&close);
+    t.settle();
+    assert_eq!(t.read(|this| this.log.clone()), ["tab"]);
+}
+#[test]
+fn a_menu_bar_reaches_what_had_the_focus_before_a_popup() {
+    let mut t = TestUi::new(Bars::new(false), [300., 200.]);
+    let close = t.read(|this| this.close.clone());
+    t.update(|this, cx| cx.focus(&this.editor));
+    t.update(|this, cx| {
+        this.is_open.set(true);
+        cx.focus(&this.input);
+    });
+    t.update(|this, cx| cx.borrow_focus(&this.bar));
+    t.window().run_command(&close);
+    t.settle();
+    assert_eq!(t.read(|this| this.log.clone()), ["editor"]);
+}
+#[test]
+fn a_shortcut_in_a_menu_bar_gives_no_wrong_advice() {
+    let mut t = TestUi::new(Bars::new(false), [300., 200.]);
+    t.update(|this, cx| cx.borrow_focus(&this.bar));
+    t.key(Key::F(2));
+    assert_eq!(t.warnings(), []);
+}
