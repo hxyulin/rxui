@@ -20,6 +20,8 @@ impl<V: 'static> Ui<'_, V> {
     /// Until it closes, nothing behind it gets the pointer, keys or the focus. Its events end
     /// here, so the elements around this place do not get them. Listeners for the whole dialog
     /// belong to the element that this returns.
+    /// While the dialog is open, the default close-window shortcut is consumed.
+    /// An explicit close request or a quit request still reaches the application.
     ///
     /// Escape sets the value to `None`, unless [`Element::on_close_request`] refuses. Afterwards
     /// the focus returns to where it was.

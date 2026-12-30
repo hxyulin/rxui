@@ -522,3 +522,28 @@ fn enter_on_a_checkbox_presses_the_default_button() {
     t.key(Key::Char(' '));
     assert_eq!(state(&t), (true, 4));
 }
+
+#[test]
+fn a_modal_keeps_the_close_shortcut_inside_the_window() {
+    let close = Key::Char('w').with_command();
+    let mut t = page();
+    t.click("edit");
+    assert!(t.key(close));
+    assert!(t.has("Edit one"));
+    t.click("next");
+    assert!(t.key(close));
+    assert!(t.has("Second 1"));
+    t.key(Key::Escape);
+    t.click("choose");
+    assert!(t.key(close));
+    assert!(t.has("choice"));
+    t.key(Key::Escape);
+    t.key(Key::Escape);
+    assert!(t.key(close));
+    assert!(t.has_quit());
+
+    let mut t = page();
+    t.click("edit");
+    assert!(t.request_close());
+    assert!(t.has_quit());
+}

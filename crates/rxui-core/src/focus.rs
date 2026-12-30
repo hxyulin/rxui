@@ -823,6 +823,11 @@ impl Window {
             ..event
         };
         let is = |key: char| self.has_shortcuts && first == Key::Char(key).with_command();
+        // A dialog hides the application's Close Tab command. Its shortcut
+        // must not fall through to closing the entire window.
+        if is('w') && self.front_dialog().is_some() {
+            return true;
+        }
         if is('w') || is('q') {
             if !event.is_repeat {
                 match is('w') {
