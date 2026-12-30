@@ -4,8 +4,8 @@ use super::{
     typed::Typed,
 };
 use crate::{
-    Align, Binding, Control, Cursor, Cx, DragEvent, ElementRef, Icon, Justify, Key, KeyEvent,
-    Listener, Listens, Modifiers, Out, PointerButton, Role, Row, RowHeight, RowId, RowUi,
+    Align, Binding, Color, Control, Cursor, Cx, DragEvent, ElementRef, Icon, Justify, Key,
+    KeyEvent, Listener, Listens, Modifiers, Out, PointerButton, Role, Row, RowHeight, RowId, RowUi,
     ScrollAxes, ScrollHandle, Text, Ui, Value, derive, theme,
 };
 use std::{fmt, rc::Rc};
@@ -109,6 +109,7 @@ pub struct Table<V: 'static, R: TableRows, K: 'static> {
     rows: R,
     height: RowHeight<R::Item>,
     columns: Vec<Column<V, R::Item, K>>,
+    header_background: Color,
     sort: Option<Binding<Option<Sort<K>>>>,
     commit: Option<Listener<(K, f32)>>,
     reorder: Option<Listener<Vec<K>>>,
@@ -178,6 +179,7 @@ pub fn table<V: 'static, R: TableRows, K: Clone + PartialEq + 'static>(
         rows: rows.clone(),
         height: row_height.into(),
         columns: Vec::new(),
+        header_background: theme::BACKGROUND,
         sort: None,
         commit: None,
         reorder: None,
@@ -199,6 +201,11 @@ impl<V: 'static, R: TableRows, K: Clone + PartialEq + 'static> Table<V, R, K> {
             },
             cell,
         });
+        self
+    }
+    /// Sets the background of this table's header row. Defaults to [`theme::BACKGROUND`].
+    pub fn header_background(mut self, color: Color) -> Self {
+        self.header_background = color;
         self
     }
     /// Adds a column with a text. `key` names it for [`Self::sort`] and [`Self::on_commit`].
@@ -336,6 +343,7 @@ impl<V: 'static, R: TableRows, K: Clone + PartialEq + 'static> Control<V> for Ta
             least.max(view.area_size()[0])
         });
         let head = Header {
+            background: self.header_background,
             elements: heads.iter().map(|_| ElementRef::new()).collect(),
             heads,
             sort: self.sort,
@@ -438,6 +446,7 @@ struct Moving<K> {
 }
 /// The headers. They do not know the view.
 struct Header<K: 'static> {
+    background: Color,
     heads: Vec<Head<K>>,
     identity: Rc<()>,
     elements: Vec<ElementRef>,
@@ -572,7 +581,7 @@ impl<V: 'static, K: Clone + PartialEq + 'static> Control<V> for Header<K> {
             ui.row()
                 .fill_width()
                 .height(theme::CONTROL_HEIGHT)
-                .background(theme::BACKGROUND)
+                .background(this.background)
                 .border_bottom(1.)
                 .border_color(theme::DIVIDER)
                 .show(|ui| {

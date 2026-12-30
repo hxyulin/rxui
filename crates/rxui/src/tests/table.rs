@@ -392,3 +392,25 @@ fn moving_headers_moves_the_cells_by_key() {
     assert_eq!(t.read(|f| f.keys.get()), [1, 2]);
     assert!(t.find("demo").rect[0] < t.find("7").rect[0]);
 }
+
+#[test]
+fn the_header_background_is_local_to_one_table() {
+    let rows: ListValue<String> = ["item".to_owned()].into_iter().collect();
+    let mut t = super::testing::page(move |ui| {
+        for title in ["Custom", "Default"] {
+            let grid =
+                table(&rows, 24.).column(0, title, Width::fill(100.), |_, row, out| out.push(row));
+            let grid = if title == "Custom" {
+                grid.header_background(crate::Color::rgb(255, 0, 255))
+            } else {
+                grid
+            };
+            ui.add(grid).height(100.).fill_width();
+        }
+    });
+    let picture = t.picture(1.);
+    let magenta = [255, 0, 255, 255];
+    assert_eq!(picture.pixel([200, 8]), magenta);
+    assert_ne!(picture.pixel([200, 48]), magenta);
+    assert_ne!(picture.pixel([200, 108]), magenta);
+}
