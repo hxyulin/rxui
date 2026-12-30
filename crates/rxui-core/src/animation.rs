@@ -1,6 +1,6 @@
 //! Sources and elements that move to a new state over some time.
 //!
-//! All movements are damped springs, computed from the time since their start, so the result does not
+//! Springs and timed curves use elapsed time since their start, so the result does not
 //! depend on the frames. The clock is that of [`crate::timer`].
 //!
 //! An opacity and a translation of an element change only its entry in the table of spaces, and
@@ -130,10 +130,100 @@ macro_rules! arrays {
 }
 arrays!(2 3 4);
 
+/// A timing curve from (0, 0) to (1, 1). Use it with [`Value::animate_over`],
+/// [`Element::transition_over`] or sample it directly for a timeline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Easing([f32; 4]);
+
+impl Easing {
+    /// Constant speed.
+    pub const LINEAR: Self = Self([0., 0., 1., 1.]);
+    /// Starts slowly.
+    pub const EASE_IN: Self = Self([0.42, 0., 1., 1.]);
+    /// Ends slowly.
+    pub const EASE_OUT: Self = Self([0., 0., 0.58, 1.]);
+    /// Starts and ends slowly.
+    pub const EASE_IN_OUT: Self = Self([0.42, 0., 0.58, 1.]);
+
+    /// CSS cubic Bézier control points. Both time coordinates must lie in
+    /// `0..=1` and all coordinates must be finite. The output may overshoot.
+    pub fn cubic_bezier([x1, y1]: [f32; 2], [x2, y2]: [f32; 2]) -> Option<Self> {
+        ((0. ..=1.).contains(&x1) && (0. ..=1.).contains(&x2) && y1.is_finite() && y2.is_finite())
+            .then_some(Self([x1, y1, x2, y2]))
+    }
+
+    /// Samples at a fraction of the duration. Times outside the interval
+    /// give the nearest endpoint. A NaN gives the starting value.
+    pub fn sample(self, progress: f32) -> f32 {
+        if progress.is_nan() {
+            return 0.;
+        }
+        let x = progress.clamp(0., 1.);
+        let [a, b, c, d] = self.0.map(f64::from);
+        if x == 0. || x == 1. || (a == b && c == d) {
+            return x;
+        }
+        // Invert the time coordinate. Keep a bracket for flat tangents,
+        // including the stationary point of cubic-bezier(1, y1, 0, y2).
+        let x = f64::from(x);
+        let (mut low, mut high) = (0., 1.);
+        let mut t = x;
+        for _ in 0..32 {
+            let u = 1. - t;
+            let error = 3. * u * t * (a * u + c * t) + t * t * t - x;
+            if error == 0. {
+                break;
+            }
+            if error > 0. {
+                high = t;
+            } else {
+                low = t;
+            }
+            let slope = 3. * (a * u * u + 2. * (c - a) * u * t + (1. - c) * t * t);
+            let next = t - error / slope;
+            if (next - t).abs() < 1e-10 {
+                break;
+            }
+            t = if next > low && next < high {
+                next
+            } else {
+                (low + high) * 0.5
+            };
+        }
+        let u = 1. - t;
+        (3. * u * t * (b * u + d * t) + t * t * t) as f32
+    }
+
+    /// Samples elapsed time. A zero duration finishes immediately.
+    pub fn at(self, elapsed: Duration, duration: Duration) -> f32 {
+        if elapsed >= duration {
+            1.
+        } else {
+            self.sample(elapsed.div_duration_f64(duration) as f32)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Timing {
+    Spring(Spring),
+    Timed(Duration, Easing),
+}
+impl Default for Timing {
+    fn default() -> Self {
+        Self::Spring(Spring::default())
+    }
+}
+impl Timing {
+    fn immediate(self) -> bool {
+        matches!(self, Self::Timed(Duration::ZERO, _))
+    }
+}
+
 /// A movement of four numbers.
 #[derive(Clone, Copy, Debug)]
 struct Movement {
-    spring: Spring,
+    timing: Timing,
     target: [f32; 4],
     /// The way that was left at the start, and the speed.
     start: [[f32; 2]; 4],
@@ -142,42 +232,55 @@ struct Movement {
     since: Duration,
 }
 impl Movement {
-    fn new(from: [f32; 4], target: [f32; 4], spring: Spring) -> Self {
+    fn new(from: [f32; 4], target: [f32; 4], timing: Timing) -> Self {
         let mut new = Self {
-            spring,
+            timing,
             target: from,
             start: [[0.; 2]; 4],
             rest: [0.; 4],
             since: timer::now(),
         };
-        new.turn_to(target, spring);
+        new.turn_to(target, timing);
         new
     }
     fn at(&self, now: Duration) -> [[f32; 2]; 4] {
-        let seconds = now.saturating_sub(self.since).as_secs_f32();
-        self.start.map(|start| self.spring.after(seconds, start))
+        let elapsed = now.saturating_sub(self.since);
+        match self.timing {
+            Timing::Spring(spring) => self
+                .start
+                .map(|start| spring.after(elapsed.as_secs_f32(), start)),
+            Timing::Timed(duration, curve) => {
+                let remaining = 1. - curve.at(elapsed, duration);
+                self.start.map(|[way, _]| [way * remaining, 0.])
+            }
+        }
     }
     /// The numbers now, and whether they are there.
     fn step(&self, now: Duration) -> ([f32; 4], bool) {
         let left = self.at(now);
-        // The speed counts as the way that it would go without the spring.
-        let is_over = (0..4).all(|i| {
-            let [way, speed] = left[i];
-            way.abs() + (speed / self.spring.omega).abs() <= self.rest[i]
-        });
+        let is_over = match self.timing {
+            Timing::Spring(spring) => (0..4).all(|i| {
+                let [way, speed] = left[i];
+                way.abs() + (speed / spring.omega).abs() <= self.rest[i]
+            }),
+            Timing::Timed(duration, _) => now.saturating_sub(self.since) >= duration,
+        };
         match is_over || is_reduced() {
             true => (self.target, true),
             false => (std::array::from_fn(|i| self.target[i] + left[i][0]), false),
         }
     }
-    /// Goes to another target from where it is now, with the same speed.
-    fn turn_to(&mut self, target: [f32; 4], spring: Spring) {
+    /// Goes to another target from where it is now. Springs also inherit speed.
+    fn turn_to(&mut self, target: [f32; 4], timing: Timing) {
         let now = timer::now();
         let left = self.at(now);
         self.start = std::array::from_fn(|i| [self.target[i] + left[i][0] - target[i], left[i][1]]);
-        let rest = |[way, speed]: [f32; 2]| (way.abs() + (speed / spring.omega).abs()) * REST;
-        self.rest = self.start.map(rest);
-        (self.target, self.spring, self.since) = (target, spring, now);
+        if let Timing::Spring(spring) = timing {
+            self.rest = self
+                .start
+                .map(|[way, speed]| (way.abs() + (speed / spring.omega).abs()) * REST);
+        }
+        (self.target, self.timing, self.since) = (target, timing, now);
     }
 }
 
@@ -198,7 +301,7 @@ trait Step {
     /// Returns whether it goes on.
     fn step(&self, now: Duration) -> bool;
     fn is_of(&self, value: *const ()) -> bool;
-    fn turn_to(&self, target: [f32; 4], spring: Spring) -> bool;
+    fn turn_to(&self, target: [f32; 4], timing: Timing) -> bool;
 }
 struct ValueMovement<T> {
     value: WeakValue<T>,
@@ -223,11 +326,11 @@ impl<T: Animate> Step for ValueMovement<T> {
     fn is_of(&self, value: *const ()) -> bool {
         self.value.address() == value
     }
-    fn turn_to(&self, target: [f32; 4], spring: Spring) -> bool {
+    fn turn_to(&self, target: [f32; 4], timing: Timing) -> bool {
         let is_own = (self.value.upgrade()).is_some_and(|value| value.now() == self.last.get());
         if is_own {
             let mut movement = self.movement.get();
-            movement.turn_to(target, spring);
+            movement.turn_to(target, timing);
             self.movement.set(movement);
         }
         is_own
@@ -240,19 +343,34 @@ impl<T: Animate> Value<T> {
     /// movement. The followers run in each frame. For an opacity or a translation this is one
     /// binding and one entry in a table. For a width it is a layout.
     pub fn animate_to(&self, target: T, spring: Spring) {
+        self.animate(target, Timing::Spring(spring));
+    }
+
+    /// Moves from the current position to `target` over a fixed duration.
+    /// Retargeting restarts the curve. A zero duration or reduced motion
+    /// applies the target immediately. [`Self::set`] cancels a movement.
+    pub fn animate_over(&self, target: T, duration: Duration, easing: Easing) {
+        self.animate(target, Timing::Timed(duration, easing));
+    }
+
+    fn animate(&self, target: T, timing: Timing) {
         let now = self.now();
         let address = self.address();
+        if timing.immediate() || is_reduced() {
+            change_values(|all| all.retain(|m| !m.is_of(address)));
+            return self.set(target);
+        }
         let known = VALUES.with_borrow(|all| all.iter().find(|m| m.is_of(address)).cloned());
-        if known.is_some_and(|known| known.turn_to(target.parts(), spring)) {
+        if known.is_some_and(|known| known.turn_to(target.parts(), timing)) {
             return;
         }
         change_values(|all| all.retain(|m| !m.is_of(address)));
-        if is_reduced() || now == target {
+        if now == target {
             return self.set(target);
         }
         let new: Rc<dyn Step> = Rc::new(ValueMovement {
             value: self.downgrade(),
-            movement: Cell::new(Movement::new(now.parts(), target.parts(), spring)),
+            movement: Cell::new(Movement::new(now.parts(), target.parts(), timing)),
             last: Cell::new(now),
         });
         change_values(|all| {
@@ -330,12 +448,12 @@ impl Pose {
 /// The movements that an element wants.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Motion {
-    transition: Option<Spring>,
+    transition: Option<Timing>,
     enter: Option<Pose>,
     exit: Option<Pose>,
 }
 impl Motion {
-    fn spring(&self) -> Spring {
+    fn timing(&self) -> Timing {
         self.transition.unwrap_or_default()
     }
 }
@@ -348,11 +466,17 @@ impl<U: AnyUi, K> Element<'_, U, K> {
     /// technology work with the new state. Sizes do not take part. For those, use
     /// [`Value::animate_to`], which lays out in each frame.
     pub fn transition(mut self, spring: Spring) -> Self {
-        self.motion().transition = Some(spring);
+        self.motion().transition = Some(Timing::Spring(spring));
         self
     }
-    /// How the element looks before it appears. It moves from there to its own look, with the spring of
-    /// [`Self::transition`] or the default one.
+    /// Like [`Self::transition`] with a fixed duration and timing curve.
+    /// This also controls [`Self::enter_from`] and [`Self::exit_to`].
+    pub fn transition_over(mut self, duration: Duration, easing: Easing) -> Self {
+        self.motion().transition = Some(Timing::Timed(duration, easing));
+        self
+    }
+    /// How the element looks before it appears. It moves from there to its own look, with the chosen
+    /// transition or the default spring.
     ///
     /// This is for the outermost elements in a [`Ui::when`](crate::Ui::when), a part or a row of
     /// [`Ui::each`](crate::Ui::each). It does nothing if what is around the element appears at the
@@ -395,6 +519,7 @@ pub(crate) struct Running {
 struct Tint {
     /// Before the first step, which knows the colors of the theme.
     from: Color,
+    since: Duration,
     movement: Option<Movement>,
     shown: Color,
 }
@@ -497,13 +622,14 @@ impl Tree {
     #[cold]
     #[inline(never)]
     pub(crate) fn note_look(&mut self, e: u32, before: &Look, after: &Look) {
-        let Some(spring) = self.motions.get(&e).and_then(|m| m.transition) else {
+        let Some(timing) = self.motions.get(&e).and_then(|m| m.transition) else {
             return;
         };
         let (from, to) = (pose_of(before, &self.theme), pose_of(after, &self.theme));
         let colors = [paints(before), paints(after)];
         // What nobody sees does not move.
-        if is_reduced()
+        if timing.immediate()
+            || is_reduced()
             || from == to && colors[0] == colors[1]
             || !self.has(e, flag::WRITTEN)
             || !self.is_here(e)
@@ -514,8 +640,8 @@ impl Tree {
         let running = (self.running.entry(e)).or_insert_with(|| Running::new(birth, from));
         if from != to {
             match &mut running.pose {
-                Some(movement) => movement.turn_to(to, spring),
-                None => running.pose = Some(Movement::new(from, to, spring)),
+                Some(movement) => movement.turn_to(to, timing),
+                None => running.pose = Some(Movement::new(from, to, timing)),
             }
         }
         for (part, tint) in running.colors.iter_mut().enumerate() {
@@ -527,6 +653,7 @@ impl Tree {
             // The first step finds the colors.
             *tint = Some(Tint {
                 from,
+                since: timer::now(),
                 movement: None,
                 shown: from,
             });
@@ -536,13 +663,17 @@ impl Tree {
     #[cold]
     #[inline(never)]
     pub(crate) fn note_enter(&mut self, e: u32) {
-        let Some((pose, spring)) =
-            (self.motions.get(&e)).and_then(|motion| Some((motion.enter?, motion.spring())))
+        let Some((pose, timing)) =
+            (self.motions.get(&e)).and_then(|motion| Some((motion.enter?, motion.timing())))
         else {
             return;
         };
         let parent = self.links[e as usize].parent;
-        if is_reduced() || self.has(parent, flag::FRESH) || !self.is_here(parent) {
+        if timing.immediate()
+            || is_reduced()
+            || self.has(parent, flag::FRESH)
+            || !self.is_here(parent)
+        {
             return;
         }
         let head = &self.heads[e as usize];
@@ -551,7 +682,7 @@ impl Tree {
         let [opacity, x, y, _] = running.shown;
         let [dx, dy] = pose.translate;
         let from = [opacity * pose.opacity, x + dx, y + dy, 0.];
-        running.pose = Some(Movement::new(from, running.shown, spring));
+        running.pose = Some(Movement::new(from, running.shown, timing));
         running.shown = from;
         self.running.insert(e, running);
         self.queue_spaces(e);
@@ -560,14 +691,14 @@ impl Tree {
     #[cold]
     #[inline(never)]
     pub(crate) fn note_exit(&mut self, e: u32) {
-        let Some((pose, spring)) =
-            (self.motions.get(&e)).and_then(|motion| Some((motion.exit?, motion.spring())))
+        let Some((pose, timing)) =
+            (self.motions.get(&e)).and_then(|motion| Some((motion.exit?, motion.timing())))
         else {
             return;
         };
         let parent = self.links[e as usize].parent;
         let is_shown = self.has(e, flag::WRITTEN) && !self.has(e, flag::FRESH);
-        if is_reduced() || !is_shown || !self.is_here(parent) {
+        if timing.immediate() || is_reduced() || !is_shown || !self.is_here(parent) {
             return;
         }
         let (space, at) = self.outer(e);
@@ -586,7 +717,7 @@ impl Tree {
         let from = [opacity, x, y, 0.];
         let to = [opacity * pose.opacity, x + dx, y + dy, 0.];
         let mut running = Running::new(self.heads[copy as usize].birth, from);
-        running.pose = Some(Movement::new(from, to, spring));
+        running.pose = Some(Movement::new(from, to, timing));
         running.left = Some(Left { around, at });
         self.running.insert(copy, running);
         self.enter(copy, self.layer, next);
@@ -706,10 +837,13 @@ impl Window {
                 let Some(moving) = tint else {
                     continue;
                 };
-                let spring = tree.motions.get(&e).map(|m| m.spring());
+                let timing = tree.motions.get(&e).map(|m| m.timing());
                 let movement = *moving.movement.get_or_insert_with(|| {
                     let [from, to] = [moving.from, target].map(|paint| mixable(paint, theme));
-                    Movement::new(from, to, spring.unwrap_or_default())
+                    Movement {
+                        since: moving.since,
+                        ..Movement::new(from, to, timing.unwrap_or_default())
+                    }
                 });
                 let (shown, is_over) = movement.step(now);
                 let shown = if is_over { target } else { paint_of(shown) };

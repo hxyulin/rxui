@@ -431,3 +431,66 @@ fn an_animation_starts_before_the_time_passes() {
     t.advance(Duration::from_secs(2));
     assert!(shown == t.picture(1.).pixels, "it still moves");
 }
+
+#[test]
+fn curves_solve_for_time_and_allow_overshoot() {
+    use crate::Easing;
+    assert!((Easing::EASE_IN_OUT.sample(0.25) - 0.1291619).abs() < 1e-6);
+    assert_eq!(Easing::LINEAR.sample(-1.), 0.);
+    assert_eq!(Easing::LINEAR.sample(2.), 1.);
+    assert_eq!(Easing::EASE_IN.at(Duration::ZERO, Duration::ZERO), 1.);
+    assert!(Easing::cubic_bezier([-0.1, 0.], [1., 1.]).is_none());
+    assert!(Easing::cubic_bezier([0., 0.], [1., f32::NAN]).is_none());
+    let flat = Easing::cubic_bezier([1., 2.], [0., 2.]).unwrap();
+    assert_eq!(flat.sample(0.5), 1.625);
+    assert!((flat.sample(0.500001) - 1.63).abs() < 0.001);
+}
+
+#[test]
+fn timed_values_restart_from_the_current_position_and_stop_on_time() {
+    use crate::Easing;
+    let mut t = page();
+    let fade = t.read(|p| p.fade.clone());
+    fade.animate_over(0., FRAME * 4, Easing::LINEAR);
+    t.advance(FRAME);
+    assert_eq!(fade.get(), 0.75);
+    fade.animate_over(1., FRAME * 2, Easing::LINEAR);
+    t.advance(FRAME);
+    assert_eq!(fade.get(), 0.875);
+    t.advance(FRAME);
+    assert_eq!(fade.get(), 1.);
+    assert!(is_idle(&mut t));
+    fade.animate_over(0., FRAME * 4, Easing::EASE_OUT);
+    t.advance(FRAME);
+    fade.animate_over(0.5, Duration::ZERO, Easing::LINEAR);
+    assert_eq!(fade.get(), 0.5);
+    t.advance(FRAME * 5);
+    assert_eq!(fade.get(), 0.5);
+    t.set_system(SystemState {
+        reduce_motion: true,
+        ..Default::default()
+    });
+    fade.animate_over(1., FRAME, Easing::LINEAR);
+    assert_eq!(fade.get(), 1.);
+}
+
+#[test]
+fn timed_pose_and_color_finish_together() {
+    struct Timed(Value<bool>);
+    impl View for Timed {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.label("timed")
+                .transition_over(FRAME * 2, crate::Easing::LINEAR)
+                .bind_opacity(|this| if this.0.get() { 0. } else { 1. })
+                .bind_background(|this| Color::rgba(if this.0.get() { 255 } else { 0 }, 0, 0, 255));
+        }
+    }
+    let mut t = TestUi::new(Timed(Value::new(false)), [100., 100.]);
+    let e = element(&mut t, "timed");
+    t.update(|p, _| p.0.set(true));
+    t.advance(FRAME);
+    assert_eq!(space(&mut t, e).opacity, 0.5);
+    t.advance(FRAME);
+    assert_eq!(space(&mut t, e).opacity, 0.);
+    assert!(is_idle(&mut t));
+}
