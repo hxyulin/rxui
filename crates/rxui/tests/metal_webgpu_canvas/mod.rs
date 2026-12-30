@@ -568,3 +568,56 @@ fn vector_artwork_and_gradient_bands_match() {
         shown.compare("vector-artwork");
     }
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn clipped_dashes_and_translucent_trace_joins_match_at_each_scale() {
+    use rxui::Dash;
+
+    struct Traces;
+    impl View for Traces {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                let ink = WHITE.with_alpha(0.5);
+                let points: Vec<_> = (0..=64).map(|i| [24. + 6. * i as f32, 40.]).collect();
+                c.trace(&points, Stroke::new(6., ink));
+                c.dashed_trace(
+                    &[[24., 80.], [120., 80.], [120., 120.]],
+                    Stroke::new(6., ink),
+                    &mut Dash::new(110., 10.),
+                );
+                c.clipped([24., 130., 380., 100.], |c| {
+                    let mut dash = Dash::new(8., 8.);
+                    let pen = Stroke::new(6., WHITE).flat();
+                    c.dashed_trace(&[[-2_000_000., 160.], [2_000_000., 160.]], pen, &mut dash);
+                    c.dashed_trace(&[[2_000_000., 200.], [0., 200.]], pen, &mut dash);
+                    c.dashed_trace(
+                        &[[24., 220.], [400., 220.]],
+                        pen,
+                        &mut Dash::new(0.125, 0.25),
+                    );
+                });
+            })
+            .fill();
+        }
+    }
+    let view = Entity::new(Traces);
+    for scale in [1., 1.25, 2.] {
+        let mut shown = Shown::new(&view, scale);
+        shown.draw();
+        let image = shown.compare(&format!("traces-{scale}"));
+        let at = |x: f32, y: f32| {
+            pixel(
+                &image,
+                shown.size[0],
+                [(x * scale) as u32, (y * scale) as u32],
+            )
+        };
+        assert_eq!(at(120., 40.), at(60., 40.));
+        assert_eq!(at(120., 80.), at(60., 40.));
+        assert_ne!(at(60., 40.), at(8., 40.));
+        assert_eq!(at(36., 160.), at(44., 200.));
+        assert_ne!(at(36., 160.), at(44., 160.));
+        assert_ne!(at(36., 220.), at(8., 220.));
+    }
+}
