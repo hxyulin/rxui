@@ -56,6 +56,9 @@ them.
   and references add up.
 - **Inserted content is a part of its own.** `ui.content(...)` makes it and `ui.insert(&slot)` shows it. It runs
   only for what it reads itself, and not when the control runs again with the same content.
+- **`ui.content` follows every `cx.notify()` of its view,** because its function gets `&this` and can read any plain
+  field without RXUI seeing it. `ui.content_from(select, f)` gives `f` only the result of `select`. So nothing can be
+  missed, and `f` runs again only if that result differs.
 - **`ui.keep`, `ui.listener` and `ui.content` take `&self`,** so they work inside of `ui.add(...)`.
 
 The place contains the line in the source. If an edit moves a line, [hot reload](hot-reload.md) finds the control by

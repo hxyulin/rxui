@@ -111,6 +111,12 @@ impl Window {
             _ => self.focus.clone(),
         }
     }
+    /// What lent the focus to the element that has it now.
+    pub(crate) fn lent_focus(&self) -> &[Named] {
+        let borrowed = self.borrowed.as_ref();
+        let borrowed = borrowed.filter(|b| self.focus.first() == Some(&b.by));
+        borrowed.map_or(&[], |b| &b.before)
+    }
     /// Ends [`Self::borrow_focus`], if the element still has the focus.
     pub(crate) fn return_focus(&mut self) {
         let Some(borrowed) = self.borrowed.take() else {

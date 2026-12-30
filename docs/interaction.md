@@ -119,7 +119,8 @@ So a page with the shortcut `d` does not react while the user types in an input.
 on macOS and Control elsewhere.
 
 **Without a focus,** a key goes only to the outermost element of the window. So put shortcuts of a page on its
-outermost element.
+outermost element. If a view has several elements at its top, only the first one gets keys. A
+[menu bar](controls.md#the-menu-bar) does not count.
 
 ## Commands
 

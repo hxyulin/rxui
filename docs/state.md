@@ -149,6 +149,44 @@ impl View for Log {
 
 `cx.notify()` looks at all elements of the view. For something that changes in each frame, a `Value` is better.
 
+### Content for a part of a view
+
+`ui.part` and `ui.content` run again after each `cx.notify()`, because RXUI cannot see which plain fields they read.
+For content that needs little of a large view, such as a dock panel, name what it needs with `ui.content_from`:
+
+```rust
+use rxui::*;
+
+struct Workspace {
+    signal: Option<u32>,
+    has_dialog: bool,
+}
+
+impl View for Workspace {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let details = ui.content_from(
+            |this| this.signal,
+            |signal, ui| {
+                ui.label(match signal {
+                    Some(id) => format!("Signal {id}"),
+                    None => "Nothing selected".to_owned(),
+                });
+                ui.button("Close").on_click(|this, cx| {
+                    this.signal = None;
+                    cx.notify();
+                });
+            },
+        );
+        ui.insert(&details);
+    }
+}
+```
+
+- The first function runs after each `cx.notify()`, so keep it cheap. Return a tuple if the content needs several fields.
+- The second one runs again only if the result differs, or if a `Value` that it reads changes. It does not get the
+  view, so it cannot miss a change. Listeners and bindings inside get the view as always.
+- Debug builds run each part a second time to find mistakes. So count runs in a release build.
+
 A parent can listen for a child's explicit `cx.notify()` calls with
 `cx.observe(&child, |parent, child, cx| { /* read the child here */ })`.
 It runs once for a batch of notifications before the next frame's bindings.

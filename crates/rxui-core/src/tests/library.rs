@@ -1127,3 +1127,106 @@ fn plain_settings_of_a_control_are_new_after_each_run() {
         Color::rgba(255, 0, 0, 255)
     );
 }
+
+/// Content that takes a plain field, and other state of the view.
+struct Selecting {
+    file: u32,
+    other: u32,
+    word: Value<&'static str>,
+    log: Log,
+}
+impl View for Selecting {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let log = self.log.clone();
+        let word = self.word.clone();
+        // As a dock keeps its panels.
+        let content = ui.keep("content", || {
+            Entity::new(ui.content_from(
+                |this| this.file,
+                move |file, ui| {
+                    log.add(format!("{file}"));
+                    ui.label(format!("file {file} {}", word.get()));
+                    ui.text(|this, out| write!(out, "other {}", this.other));
+                    ui.button("next").on_click(|this, cx| {
+                        this.file += 1;
+                        cx.notify();
+                    });
+                    let entity = ui.entity().clone();
+                    ui.part(move |_, ui| {
+                        ui.label(format!("read {}", entity.read(|this| this.other)));
+                    });
+                },
+            ))
+        });
+        ui.column().show(|ui| {
+            ui.view(&content);
+        });
+    }
+}
+fn selecting() -> (TestUi<Selecting>, Log) {
+    logged();
+    let log = log();
+    let view = Selecting {
+        file: 1,
+        other: 0,
+        word: Value::new("a"),
+        log: log.clone(),
+    };
+    (once(TestUi::new(view, [300., 200.])), log)
+}
+#[test]
+fn selected_content_runs_only_for_what_it_needs() {
+    let (mut t, log) = selecting();
+    log.take();
+    for other in 1..5 {
+        t.update(|this, cx| {
+            this.other = other;
+            cx.notify();
+        });
+        // What is inside follows the view as always.
+        assert!(t.has(format!("other {other}").as_str()));
+        assert!(t.has(format!("read {other}").as_str()));
+    }
+    assert_eq!(log.take(), "");
+    // The selected field, from outside and from a listener inside.
+    t.update(|this, cx| {
+        this.file = 2;
+        cx.notify();
+    });
+    assert!(t.has("file 2 a"));
+    t.click("next");
+    assert!(t.has("file 3 a"));
+    // A value that the content reads itself.
+    t.read(|this| this.word.set("b"));
+    t.settle();
+    assert!(t.has("file 3 b"));
+    assert_eq!(log.take(), "2 3 3");
+}
+#[test]
+fn selected_content_misses_no_change_while_it_is_hidden() {
+    struct Hiding(Value<bool>, u32);
+    impl View for Hiding {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let content = ui.content_from(
+                |this| this.1,
+                |n, ui| {
+                    ui.label(format!("n {n}"));
+                },
+            );
+            ui.when(|this| this.0.get(), move |_, ui| ui.insert(&content));
+        }
+    }
+    logged();
+    let mut t = TestUi::new(Hiding(Value::new(true), 1), [300., 200.]);
+    assert!(t.has("n 1"));
+    t.read(|this| this.0.set(false));
+    t.settle();
+    t.update(|this, cx| {
+        this.1 = 2;
+        cx.notify();
+    });
+    t.read(|this| this.0.set(true));
+    t.settle();
+    assert!(t.has("n 2") && !t.has("n 1"));
+    assert_eq!(t.warnings(), []);
+}

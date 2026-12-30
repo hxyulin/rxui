@@ -272,3 +272,91 @@ fn new_menus_replace_the_old_ones() {
     // The keys mean nothing then.
     assert!(!t.key(Key::F(10)));
 }
+
+/// The bar is beside the element that handles commands and keys, and not in it.
+struct Beside {
+    save: Command,
+    log: Value<String>,
+    /// Something else comes between the bar and the handlers.
+    has_toolbar: bool,
+}
+impl View for Beside {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.on_mount(|this, cx| {
+            let file = Menu::new("File").item(MenuItem::command(&this.save));
+            cx.set_menus(MenuBar::new().menu(file));
+        });
+        let write = |what: &'static str| {
+            move |this: &mut Self, _: &mut Cx<'_, Self>| this.log.update(|log| log.push_str(what))
+        };
+        ui.add(menu_bar());
+        if self.has_toolbar {
+            ui.row().show(|ui| {
+                ui.label("tools");
+            });
+        }
+        ui.column()
+            .on_command(&self.save, write("save "))
+            .on_shortcut(Key::F(5), write("reload "))
+            .on_key(|this, e, _| {
+                if e.key == Key::Char('x') {
+                    this.log.update(|log| log.push_str("x "));
+                }
+            })
+            .show(|ui| {
+                ui.button("Disk").command(&self.save);
+            });
+    }
+}
+fn beside(has_toolbar: bool) -> TestUi<Beside> {
+    let page = Beside {
+        save: Command::new("Save").with_shortcut(Key::Char('s').with_command()),
+        log: Value::default(),
+        has_toolbar,
+    };
+    TestUi::new(page, [500., 400.])
+}
+#[test]
+fn keys_and_commands_without_a_focus_go_past_the_bar() {
+    let mut t = beside(false);
+    assert!(t.has(Role::MenuBar) && t.focused().is_none());
+    t.key(Key::Char('s').with_command());
+    t.key(Key::F(5));
+    t.key(Key::Char('x'));
+    t.click("Disk");
+    // From the bar itself, with the pointer and with keys.
+    t.click((Role::MenuItem, "File"));
+    t.click((Role::MenuItem, "Save"));
+    for key in [Key::F(10), Key::Down, Key::Enter] {
+        t.key(key);
+    }
+    let log = t.read(|this| this.log.get());
+    assert_eq!(log, "save reload x save save save ");
+    assert_eq!(t.warnings(), []);
+    // The same without menus, as on macOS.
+    t.update(|_, cx| cx.set_menus(MenuBar::new()));
+    assert!(!t.has(Role::MenuBar));
+    t.key(Key::F(5));
+    assert!(t.read(|this| this.log.get()).ends_with("save reload "));
+}
+#[test]
+fn only_the_first_element_after_the_bar_gets_keys_without_a_focus() {
+    let mut t = beside(true);
+    t.key(Key::Char('s').with_command());
+    t.key(Key::F(5));
+    assert_eq!(t.read(|this| this.log.get()), "");
+}
+/// The first item is a command that only the element with the focus knows.
+#[test]
+fn a_command_stays_enabled_while_the_bar_has_the_focus() {
+    let mut t = page();
+    let save = t.read(|page| page.save.clone());
+    t.update(move |_, cx| {
+        cx.set_menus(MenuBar::new().menu(Menu::new("File").item(MenuItem::command(&save))));
+    });
+    for key in [Key::F(10), Key::Down, Key::Enter] {
+        t.key(key);
+    }
+    assert_eq!(log(&t), "save ");
+    assert!(has_focus(&t, "Text"));
+}
