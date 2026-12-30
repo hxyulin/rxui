@@ -377,10 +377,11 @@ impl Theme {
     fn with_disabled_style(mut self) -> Self {
         let light = |name| luminance(self.linear(name));
         let dark = self.is_dark();
-        let new = match (dark, light(ACCENT_TEXT) < light(ACCENT)) {
-            (true, true) => [ACCENT_SUBTLE, FOCUS],
-            (false, false) => [ACCENT_SUBTLE, TEXT],
-            _ => [ACCENT, ACCENT_TEXT],
+        let new = if dark == (light(ACCENT_TEXT) < light(ACCENT)) {
+            // A focus ring can be a different hue, or invisible on this fill.
+            [ACCENT_SUBTLE, TEXT]
+        } else {
+            [ACCENT, ACCENT_TEXT]
         };
         let new = new.map(|name| self.color(name));
         let data = Arc::make_mut(&mut self.0);

@@ -186,6 +186,14 @@ fn a_disabled_primary_button_stays_readable() {
         let fill = over(of(fill, opacity), of(SURFACE, 1.));
         contrast(over(of(text, opacity), fill), fill)
     };
+    let graphite = Theme::dark()
+        .with_color(SURFACE, Color::hex(0x090909))
+        .with_color(ACCENT, Color::hex(0xebebeb))
+        .with_color(ACCENT_TEXT, Color::hex(0x111111))
+        .with_color(ACCENT_SUBTLE, Color::hex(0x202020))
+        .with_color(FOCUS, Color::hex(0xd1afff));
+    assert_eq!(graphite.color(DISABLED_ACCENT_TEXT), graphite.color(TEXT));
+    assert!(faded(&graphite, [DISABLED_ACCENT, DISABLED_ACCENT_TEXT]) > 3.);
     let yellow = ThemeSeed::new(ColorScheme::Dark, Color::hex(0xffc600));
     for theme in [
         Theme::light(),
