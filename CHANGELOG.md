@@ -11,7 +11,8 @@ version may contain breaking changes. The independently versioned
 - The first time a key opens a menu of a menu bar in the window, its first command is highlighted. Until now
   it counted as disabled.
 - [`Ui::content_from`](docs/state.md#content-for-a-part-of-a-view) makes content that runs again only when
-  something selected from its view changes. `Ui::content` runs after each `cx.notify()` of the view.
+  something selected from its view changes, or a value that it reads. `Ui::content` also runs after each
+  `cx.notify()` of the view.
 - Web applications download about 40 kB less after compression. Icons and glyphs now share one copy of the rasterizer.
 
 ## [0.3.0-rc.2] - 2026-12-30
