@@ -175,6 +175,7 @@ impl Tree {
 pub(crate) enum Request {
     Focus(Named),
     Blur,
+    FinishCut(Named),
     /// The focus for now, see [`crate::Cx::borrow_focus`].
     Borrow(Named),
     /// The end of that.
@@ -266,6 +267,10 @@ pub(crate) fn request_here(request: Request) {
         window => window,
     };
     REQUESTS.with_borrow_mut(|r| r.push((window, request)));
+}
+pub(crate) fn finish_cut(window: u16, input: Named) {
+    REQUESTS.with_borrow_mut(|r| r.push((window, Request::FinishCut(input))));
+    crate::value::wake();
 }
 pub(crate) fn request_blur() {
     let window = CURRENT.get();

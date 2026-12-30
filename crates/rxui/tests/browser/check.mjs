@@ -255,6 +255,36 @@ const cases = [
     await t.expect("first", "", 0);
     equal("cut text", await t.run(() => navigator.clipboard.readText()), "secondfirst");
   }],
+  ["asynchronous cut waits for the clipboard", async (t) => {
+    await t.click(FIRST);
+    await t.press("ControlOrMeta+a");
+    await t.run(() => {
+      Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: (text) => new Promise((resolve, reject) => {
+          window.pendingCut = { text, resolve, reject };
+        }),
+      } });
+    });
+    // A cut without clipboardData takes the asynchronous fallback.
+    for (const ok of [false, true]) {
+      const offered = await t.run(() => {
+        document.activeElement.dispatchEvent(new ClipboardEvent("cut", {
+          bubbles: true, cancelable: true,
+        }));
+        return pendingCut.text;
+      });
+      equal("text offered", offered, "first");
+      await t.expect("first", "second", 0);
+      await t.run((ok) => {
+        if (ok) pendingCut.resolve();
+        else pendingCut.reject(new DOMException("denied", "NotAllowedError"));
+        delete window.pendingCut;
+      }, ok);
+      await t.expect(ok ? "" : "first", "second", 0);
+    }
+    await t.press("ControlOrMeta+z");
+    await t.expect("first", "second", 0);
+  }, { together: true }],
   ["an input method composes", async (t) => {
     const input = await t.page.context().newCDPSession(t.page);
     const compose = (text) => input.send("Input.imeSetComposition",

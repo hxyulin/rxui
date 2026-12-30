@@ -611,6 +611,7 @@ impl Window {
                         }
                     }
                     Request::Focus(_) => {}
+                    Request::FinishCut(input) => self.finish_cut(input),
                     Request::Blur => self.set_focus(None, false),
                     Request::Borrow((e, birth)) if self.tree.is_live(e, birth) => {
                         self.borrow_focus((e, birth));

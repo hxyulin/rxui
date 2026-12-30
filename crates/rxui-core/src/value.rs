@@ -630,7 +630,6 @@ pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
 }
 /// Wakes this thread for a change that did not come from a [`Writer`]. In a browser, any code of
 /// the page can set a value, and no event loop looks afterwards what changed.
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn wake() {
     INBOX.with(|inbox| inbox.wake());
 }

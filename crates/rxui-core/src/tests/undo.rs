@@ -292,3 +292,57 @@ fn cut_deletes_only_what_the_clipboard_took() {
         assert_eq!(text(&t), if is_accepted { "" } else { "important" });
     }
 }
+
+#[test]
+fn a_late_cut_needs_success_and_the_original_selection() {
+    use std::{cell::RefCell, io, rc::Rc};
+    type Done = Box<dyn FnOnce(io::Result<()>)>;
+    #[derive(Clone, Default)]
+    struct Late(Rc<RefCell<Vec<Done>>>);
+    impl crate::edit::Clipboard for Late {
+        fn read(&mut self) -> Option<String> {
+            None
+        }
+        fn write(&mut self, _: &str) -> bool {
+            panic!("cut needs confirmation")
+        }
+        fn write_with_result(&mut self, text: &str, done: Done) {
+            assert_eq!(text, "α+β");
+            self.0.borrow_mut().push(done);
+        }
+    }
+    let mut t = field(Field::new("α+β"));
+    let late = Late::default();
+    crate::embed::set_clipboard(late.clone());
+    let cut = |t: &mut TestUi<Field>| {
+        t.key(Key::Char('a').with_command());
+        t.key(Key::Char('x').with_command());
+        assert_eq!(text(t), "α+β");
+        late.0.borrow_mut().pop().unwrap()
+    };
+    cut(&mut t)(Err(io::Error::other("refused")));
+    t.settle();
+    assert_eq!(text(&t), "α+β");
+    let done = cut(&mut t);
+    t.key(Key::Left);
+    t.key(Key::Char('a').with_command());
+    done(Ok(()));
+    t.settle();
+    assert_eq!(text(&t), "α+β");
+    let first = cut(&mut t);
+    let second = cut(&mut t);
+    first(Ok(()));
+    t.settle();
+    assert_eq!(text(&t), "α+β");
+    second(Ok(()));
+    assert!(t.window().needs_frame());
+    t.settle();
+    assert_eq!(text(&t), "");
+    t.key(undo());
+    assert_eq!(text(&t), "α+β");
+    let done = cut(&mut t);
+    t.read(|f| f.text.set("new".into()));
+    done(Ok(()));
+    t.settle();
+    assert_eq!(text(&t), "new");
+}

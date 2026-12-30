@@ -28,6 +28,9 @@ pub(crate) fn read() -> Option<String> {
 pub(crate) fn write(text: &str) -> bool {
     CLIPBOARD.with_borrow_mut(|board| board.write(text))
 }
+pub(crate) fn write_then(text: &str, done: impl FnOnce(std::io::Result<()>) + 'static) {
+    CLIPBOARD.with_borrow_mut(|board| board.write_with_result(text, Box::new(done)));
+}
 /// Reads now, or in a browser as soon as it permits that.
 fn read_then(run: impl FnOnce(Option<String>) + 'static) {
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
@@ -68,6 +71,9 @@ impl<V: 'static> Cx<'_, V> {
     /// during a click or key press. The callback waits for the browser's clipboard promise,
     /// so a success message can follow the actual write.
     ///
+    /// For Cut, delete only on success and only if the editor, text and selection
+    /// still match the original request.
+    ///
     /// Keep the task or call [`crate::Task::detach`]. Dropping it stops the callback only.
     pub fn try_write_clipboard(
         &mut self,
@@ -75,9 +81,7 @@ impl<V: 'static> Cx<'_, V> {
         done: impl FnOnce(&mut V, std::io::Result<()>, &mut Cx<'_, V>) + 'static,
     ) -> crate::Task {
         let (reply, task) = crate::tasks::Reply::new(self, done);
-        CLIPBOARD.with_borrow_mut(|board| {
-            board.write_with_result(text, Box::new(move |result| reply.send(result)));
-        });
+        write_then(text, move |result| reply.send(result));
         task
     }
     /// Gives the text of the clipboard to `f` after the current listener, or `None` if there is no

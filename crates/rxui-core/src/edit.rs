@@ -21,7 +21,7 @@ use crate::{
     window::Window,
     words::Words,
 };
-use std::{borrow::Cow, ops::Range, rc::Rc, time::Duration};
+use std::{borrow::Cow, cell::Cell, ops::Range, rc::Rc, time::Duration};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// The caret is visible and hidden for this long.
@@ -33,10 +33,11 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 pub trait Clipboard {
     /// The text that was copied last.
     fn read(&mut self) -> Option<String>;
-    /// Copies a text. Returns whether the clipboard accepted it. Cut deletes the text only then.
+    /// Copies a text. Returns whether the clipboard accepted the request.
     fn write(&mut self, text: &str) -> bool;
     /// Reports completion, including a later failure on an asynchronous clipboard.
-    /// Synchronous clipboards can use the default implementation.
+    /// Cut waits for success before deleting the selection. Asynchronous hosts
+    /// must override this method and call `done` on the UI thread.
     fn write_with_result(&mut self, text: &str, done: Box<dyn FnOnce(std::io::Result<()>)>) {
         done(if self.write(text) {
             Ok(())
@@ -136,6 +137,13 @@ pub(crate) struct AreaSpec {
 /// One for each character of a password.
 const DOT: char = '•';
 
+#[derive(Clone, Copy, PartialEq)]
+enum Cut {
+    Writing,
+    Waiting,
+    Confirmed,
+}
+
 /// What one input keeps. Positions are bytes of the text.
 pub(crate) struct Input {
     pub spec: InputSpec,
@@ -154,6 +162,8 @@ pub(crate) struct Input {
     refused: u8,
     /// None before the first edit.
     history: Option<Box<History>>,
+    /// Owned only while the original selection remains current.
+    cut: Option<Rc<Cell<Cut>>>,
     /// The places in the shown text, which differs while composing and for a password.
     lines: Lines,
     /// `lines` belong to an older text or style.
@@ -201,6 +211,7 @@ impl Input {
             #[cfg(debug_assertions)]
             refused: 0,
             history: None,
+            cut: None,
             lines: Lines::default(),
             stale: true,
             follows: true,
@@ -410,6 +421,7 @@ impl Tree {
             }
             input.is_end = false;
             // Its steps belong to another text.
+            input.cut = None;
             input.history = None;
             if input.range.is_some() {
                 let birth = self.heads[e as usize].birth;
@@ -830,6 +842,7 @@ impl Window {
         }
         let text = input.clean(text);
         let caret = text.floor_char_boundary(caret);
+        input.cut = None;
         input.composition = (!text.is_empty()).then_some((text, caret));
         self.show_caret(e, true);
         true
@@ -866,6 +879,7 @@ impl Window {
     /// Tells an input that it got the focus or lost it.
     pub(crate) fn focus_input(&mut self, e: u32, has_focus: bool) {
         if let Some(input) = self.tree.input_mut(e) {
+            input.cut = None;
             let brought = std::mem::replace(&mut input.has_focus, has_focus) && has_focus;
             // A movable can bring the focus along, and then its input method goes on.
             let composed = !brought && input.composition.take().is_some();
@@ -886,6 +900,7 @@ impl Window {
     }
     pub(crate) fn select(&mut self, e: u32, anchor: usize, caret: usize) {
         if let Some(input) = self.tree.input_mut(e) {
+            input.cut = None;
             (input.anchor, input.caret, input.is_end) = (anchor, caret, false);
             self.show_caret(e, false);
             self.tell_range(e);
@@ -1153,6 +1168,44 @@ impl Window {
         }
         true
     }
+    fn cut(&mut self, e: u32, selected: &str) {
+        let window = self.id;
+        let named = (e, self.tree.heads[e as usize].birth);
+        let state = Rc::new(Cell::new(Cut::Writing));
+        let pending = Rc::downgrade(&state);
+        clipboard::write_then(selected, move |result| {
+            if result.is_ok()
+                && let Some(cut) = pending.upgrade()
+                && cut.replace(Cut::Confirmed) == Cut::Waiting
+            {
+                crate::refs::finish_cut(window, named);
+            }
+        });
+        // Native writes and browser clipboard events finish inside the key listener.
+        if state.get() == Cut::Confirmed {
+            if let Some(input) = self.tree.input(e) {
+                self.edit(e, input.selection(), "", EditKind::Separate);
+            }
+        } else if let Some(input) = self.tree.input_mut(e) {
+            state.set(Cut::Waiting);
+            input.cut = Some(state);
+        }
+    }
+    pub(crate) fn finish_cut(&mut self, (e, birth): crate::input::Named) {
+        // Re-read external text and selection changes before checking the token.
+        if self.tree.is_live(e, birth)
+            && self.current_input() == Some(e)
+            && let Some(input) = self.tree.input(e)
+            && input
+                .cut
+                .as_ref()
+                .is_some_and(|cut| cut.get() == Cut::Confirmed)
+            && !input.spec.is_password
+            && !input.is_read_only()
+        {
+            self.edit(e, input.selection(), "", EditKind::Separate);
+        }
+    }
     fn shortcut(
         &mut self,
         e: u32,
@@ -1171,9 +1224,10 @@ impl Window {
             'c' if selection.is_empty() && !self.tree.selected.is_empty() => return false,
             'c' | 'x' => {
                 if !selection.is_empty() {
-                    let has_copy = clipboard::write(&text[selection.clone()]);
-                    if key == 'x' && has_copy {
-                        self.edit(e, selection, "", EditKind::Separate);
+                    if key == 'x' && input.is_some_and(|i| !i.is_read_only()) {
+                        self.cut(e, &text[selection]);
+                    } else {
+                        clipboard::write(&text[selection]);
                     }
                 }
             }
