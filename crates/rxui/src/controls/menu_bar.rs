@@ -1,8 +1,8 @@
 //! The menus of the application in a row, for systems without a menu bar of their own.
 use super::menu::menu_of_bar;
 use crate::{
-    Align, Color, Control, Cx, ElementRef, Key, KeyEvent, Menu, MenuBar, MenuKey, Role, ScrollAxes,
-    ScrollBars, Ui, Value, WindowEvent, theme,
+    Align, Color, Control, Cx, ElementRef, Key, KeyEvent, Menu, MenuBar, MenuEntry, MenuKey, Role,
+    ScrollAxes, ScrollBars, Ui, Value, WindowEvent, derive, theme,
 };
 use std::{cell::Cell, fmt::Write, rc::Rc};
 
@@ -98,6 +98,18 @@ fn letters<'a>(titles: impl Iterator<Item = &'a str>) -> Vec<Option<(usize, char
     titles.map(choose).collect()
 }
 
+/// Asks which items are enabled, so that this is known before a menu opens. Otherwise a key that
+/// opens it for the first time finds no item to go to.
+fn ask_items(menu: &Menu) {
+    for entry in menu.entries() {
+        match entry {
+            MenuEntry::Item(item) => _ = item.is_enabled(),
+            MenuEntry::Submenu(menu) => ask_items(menu),
+            _ => {}
+        }
+    }
+}
+
 struct Bar {
     menus: Vec<Menu>,
     letters: Vec<Option<(usize, char)>>,
@@ -162,6 +174,9 @@ impl<V: 'static> Control<V> for MenuBarRow {
                     return;
                 }
                 state.count.set(menus.len());
+                // As a derived value, so that this part does not follow the answers.
+                let asked = menus.clone();
+                derive(move || asked.iter().for_each(ask_items));
                 let titles = (0..menus.len()).map(|at| ui.keep(("title", at), ElementRef::new));
                 ui.add(Bar {
                     letters: letters(menus.iter().map(Menu::title)),

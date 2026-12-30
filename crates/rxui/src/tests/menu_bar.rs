@@ -360,3 +360,35 @@ fn a_command_stays_enabled_while_the_bar_has_the_focus() {
     assert_eq!(log(&t), "save ");
     assert!(has_focus(&t, "Text"));
 }
+/// Alt with a letter opens a menu without giving the bar the focus first.
+#[test]
+fn a_letter_opens_a_new_menu_at_its_first_command() {
+    struct Editor {
+        save: Command,
+        saves: Value<u32>,
+    }
+    impl View for Editor {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column()
+                .on_command(&self.save, |this, _| this.saves.update(|n| *n += 1))
+                .show(|ui| {
+                    ui.add(menu_bar());
+                    // On a Mac, Option writes characters into an input.
+                    ui.button("Other");
+                });
+        }
+    }
+    let save = Command::new("Save");
+    let editor = Editor {
+        save: save.clone(),
+        saves: Value::default(),
+    };
+    let mut t = TestUi::new(editor, [500., 400.]);
+    t.click("Other");
+    t.update(move |_, cx| {
+        cx.set_menus(MenuBar::new().menu(Menu::new("File").item(MenuItem::command(&save))));
+    });
+    assert!(t.key(Key::Char('f').with_alt()));
+    t.key(Key::Enter);
+    assert_eq!(t.read(|editor| editor.saves.get()), 1);
+}
