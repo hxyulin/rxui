@@ -177,6 +177,8 @@ pub(super) struct Group {
     /// The one that shows.
     pub active: Derived<Option<Name>>,
     pub strip: ElementRef,
+    /// Space shared by the scrolling tabs and the overflow button.
+    pub tab_area: ElementRef,
     pub scroll: ScrollHandle,
     /// A key was the last thing that the strip got.
     pub shows_focus: Value<bool>,
@@ -927,6 +929,7 @@ fn new_group(
         tabs,
         active,
         strip: ElementRef::new(),
+        tab_area: ElementRef::measured(),
         scroll: ScrollHandle::new(),
         shows_focus: Value::default(),
         is_pressed: Cell::default(),

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     Align, Color, Control, Cx, Derived, DragEvent, ElementRef, Icon, Key, KeyEvent, Menu, MenuItem,
-    PointerButton, Role, ScrollAxes, ScrollBars, StandardText, Ui, Value, theme,
+    PointerButton, Role, ScrollAxes, ScrollBars, StandardText, Ui, Value, derive, theme,
 };
 use std::rc::Rc;
 
@@ -44,20 +44,19 @@ impl AreaView {
             .on_drop_outside(move |this, e: &DragEvent<Dragged>, _| this.detach(&outside, e))
             .show(|ui| {
                 // Share space with the toolbar once, independently of the overflow button.
-                let tabs = group.clone();
-                ui.sized(move |this, [width, _], ui| {
-                    ui.row().fill().show(|ui| {
+                ui.row()
+                    .fill_width()
+                    .height(self.set.tab_height)
+                    .reference(&group.tab_area)
+                    .show(|ui| {
                         ui.scroll()
                             .axes(ScrollAxes::Horizontal)
                             .bars(ScrollBars::None)
-                            .scroll_handle(&tabs.scroll)
+                            .scroll_handle(&group.scroll)
                             .fill()
-                            .show(|ui| this.tabs(&tabs, title.clone(), ui));
-                        this.more(&tabs, width, ui);
+                            .show(|ui| self.tabs(group, title, ui));
+                        self.more(group, ui);
                     });
-                })
-                .fill_width()
-                .height(self.set.tab_height);
                 if self.set.tab_content.is_some() {
                     // A new active panel must not inherit another toolbar's focus or undo.
                     ui.switch(&group.active, |this, active, ui| {
@@ -238,8 +237,15 @@ impl AreaView {
             });
     }
     /// Compare with the entire slot so that showing the button cannot keep itself visible.
-    fn more(&self, group: &Rc<Group>, width: f32, ui: &mut Ui<'_, Self>) {
-        let scroll = group.scroll.clone();
+    fn more(&self, group: &Rc<Group>, ui: &mut Ui<'_, Self>) {
+        let is_needed = derive({
+            let area = group.tab_area.clone();
+            let scroll = group.scroll.clone();
+            move || {
+                area.rect()
+                    .is_some_and(|r| scroll.content_size()[0] as f32 > r[2] + 0.5)
+            }
+        });
         let group = group.clone();
         let content = move |this: &Self, ui: &mut Ui<'_, Self>| {
             if let Some(name) = group.active.get()
@@ -248,7 +254,7 @@ impl AreaView {
                 // Recheck the selection when the viewport shrinks or earlier tabs grow.
                 let key = (
                     name,
-                    width.to_bits(),
+                    group.scroll.area_size()[0].to_bits(),
                     group.scroll.content_size()[0].to_bits(),
                 );
                 ui.add_keyed(key, Reveal(panel.tab.clone()));
@@ -279,7 +285,7 @@ impl AreaView {
             ui.add(menu(&is_open, &all));
         };
         ui.when(
-            move |_| scroll.content_size()[0] as f32 > width + 0.5,
+            move |_| is_needed.get(),
             move |this, ui| {
                 ui.stack()
                     .width(this.set.tab_height)
