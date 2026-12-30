@@ -153,13 +153,14 @@ without taking space from either panel.
 For example, add a search field only while the editor is active.
 
 ```rust
-# use rxui::{controls::*, *};
-# fn add<V: View>(ui: &mut Ui<'_, V>, dock_state: &DockState, query: Value<String>) {
-let search = ui.content(move |_, ui| {
-    ui.text_input(&query).width(120.).accessibility_label("Find");
-});
-ui.add(dock(dock_state).tab_content(move |name| (name == "editor").then(|| search.clone())));
-# }
+use rxui::{controls::*, *};
+
+fn workspace<V: View>(ui: &mut Ui<'_, V>, state: &DockState, query: Value<String>) {
+    let search = ui.content(move |_, ui| {
+        ui.text_input(&query).width(120.).accessibility_label("Find");
+    });
+    ui.add(dock(state).tab_content(move |name| (name == "editor").then(|| search.clone())));
+}
 ```
 
 Switching tabs unmounts the controls. Keep the query in the view so it survives a switch.
