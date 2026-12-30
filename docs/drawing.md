@@ -260,9 +260,9 @@ many stops costs more because each band covers the same bounding rectangle.
 ## Charts
 
 For irregular samples that change each frame, `trace` splits a round stroke into
-short paths that share an endpoint. It keeps every sample. For dense measurements,
-first keep the extrema in each screen column. Use `polyline` when overlapping
-caps would darken a translucent line.
+short paths that share an endpoint. It keeps every sample. Translucent and
+subpixel strokes retain a continuous contour so their joins stay even. For dense
+measurements, first keep the extrema in each screen column.
 
 ```rust
 use rxui::*;
@@ -277,8 +277,8 @@ fn traces(c: &mut Canvas, samples: &[[f32; 2]], reference: &[[f32; 2]]) {
 
 Reuse the same `Dash` for successive segments of one trace. It carries the phase
 around bends and across calls. Start a new one at a break in the data. A cursor
-emits up to 65,536 pieces. Each piece has its own caps, so use `stroke_dashed`
-for continuous joins or more complex patterns. `trace`, `dashed_trace` and `Dash`
+emits up to 65,536 pieces. Pass each uninterrupted run in one call to join
+translucent dashes at bends. Use `stroke_dashed` for more complex patterns. `trace`, `dashed_trace` and `Dash`
 are available after 0.3.0-rc.1.
 
 A `Series` holds the newest samples, up to its capacity. A `Plot` says where they are. A new sample does not run the

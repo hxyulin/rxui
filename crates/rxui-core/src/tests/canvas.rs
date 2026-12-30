@@ -1247,3 +1247,46 @@ fn dash_handles_offsets_degenerate_input_and_excessive_expansion() {
     dash.segments([0., 0.], [1_000_001., 0.], |_, _| panic!());
     dash.segments([0., 0.], [1., 0.], |_, _| panic!());
 }
+
+#[test]
+fn translucent_traces_have_one_coverage_at_chunk_boundaries_and_dash_bends() {
+    use crate::{Dash, Theme, theme};
+
+    struct Samples;
+    impl View for Samples {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                c.fill_rect([0., 0., 96., 88.], 0., Color::hex(0));
+                for (row, ink) in [RED.with_alpha(0.5), theme::ACCENT].into_iter().enumerate() {
+                    let y = 8. + 40. * row as f32;
+                    let pen = Stroke::new(6., ink);
+                    let points: Vec<_> = (0..=32).map(|i| [8. + 2. * i as f32, y]).collect();
+                    c.trace(&points, pen);
+                    c.dashed_trace(
+                        &[[8., y + 14.], [40., y + 14.], [40., y + 30.]],
+                        pen,
+                        &mut Dash::new(44., 12.),
+                    );
+                }
+            })
+            .fill();
+        }
+    }
+    let mut t = crate::TestUi::new(Samples, [96., 88.]);
+    for ink in [RED, RED.with_alpha(0.5), RED] {
+        t.window()
+            .set_theme(Theme::dark().with_color(theme::ACCENT, ink));
+        t.settle();
+        let p = t.picture(1.);
+        for y in [8, 48] {
+            let interior = p.pixel([20, y]);
+            assert_ne!(interior[0], 0);
+            if y == 8 || ink != RED {
+                assert!(interior[0] < 255);
+            }
+            assert_eq!(p.pixel([40, y]), interior, "solid at {y}");
+            assert_eq!(p.pixel([40, y + 14]), interior, "dash at {y}");
+            assert_eq!(p.pixel([40, y + 31])[0], 0);
+        }
+    }
+}

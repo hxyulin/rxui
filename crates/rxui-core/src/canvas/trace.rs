@@ -90,43 +90,78 @@ impl Dash {
 }
 
 impl Canvas<'_> {
-    /// Draws dense samples in short analytic paths with shared endpoints.
-    /// Round strokes keep every sample without tessellating the whole line.
-    /// The caps overlap at chunk boundaries. Prefer [`Self::polyline`] for
-    /// translucent strokes. Flat ends and non-round joins use that method.
+    // Drawing adjacent caps separately would composite their alpha twice.
+    // Thin strokes acquire alpha in the renderer even for opaque ink.
+    fn needs_contour(&self, stroke: Stroke) -> bool {
+        let color = stroke.color;
+        let alpha = if color.theme_index().is_some() {
+            self.theme().color(color)[3]
+        } else {
+            color.srgb()[3]
+        };
+        alpha < 1. || stroke.width * self.transform.size() * self.scale_factor() < 1.
+    }
+
+    /// Draws dense samples, keeping every vertex. Opaque round strokes use
+    /// short analytic paths. Translucent and subpixel strokes use one contour
+    /// so their caps do not build up at the boundaries of those paths.
     pub fn trace(&mut self, points: &[Point], stroke: Stroke) {
         if !stroke.is_shown() {
             return;
         }
-        if stroke.flat || stroke.join != StrokeJoin::Round {
-            return self.polyline(points, stroke);
+        const SEGMENTS: usize = 16;
+        if stroke.flat
+            || stroke.join != StrokeJoin::Round
+            || (points.len() > SEGMENTS + 1 && self.needs_contour(stroke))
+        {
+            return self.polyline(points, stroke.preserve_points());
         }
         // Small bounds keep the number of segments tested per pixel low.
-        const SEGMENTS: usize = 16;
         for start in (0..points.len().saturating_sub(1)).step_by(SEGMENTS) {
             let end = (start + SEGMENTS + 1).min(points.len());
             self.path(&points[start..end], super::Color::NONE, stroke, false);
         }
     }
 
-    /// Draws a sampled line as independent analytic dash pieces. The stroke's
-    /// cap applies at every segment end, including bends. Use [`Self::stroke_dashed`]
-    /// for joined outlines, curves or more complex patterns.
+    /// Draws a sampled line with a continuing pattern. Within one call,
+    /// translucent strokes and explicit joins keep each dash together at bends.
+    /// Opaque round joins use independent lines with the requested caps.
+    /// Use [`Self::stroke_dashed`] for curves or more complex patterns.
     pub fn dashed_trace(&mut self, points: &[Point], stroke: Stroke, dash: &mut Dash) {
         if !stroke.is_shown() {
             return;
         }
         let width = self.width(stroke);
         let transform = self.transform;
+        let join =
+            points.len() > 2 && (stroke.join != StrokeJoin::Round || self.needs_contour(stroke));
+        let mut run = Vec::new();
         for &[a, b] in points.array_windows() {
             dash.segments(a, b, |from, to| {
-                self.line_instance(
-                    transform.apply(from),
-                    transform.apply(to),
-                    width,
-                    stroke.color,
-                );
+                if !join {
+                    return self.line_instance(
+                        transform.apply(from),
+                        transform.apply(to),
+                        width,
+                        stroke.color,
+                    );
+                }
+                if run.last() != Some(&from) {
+                    self.finish_dash(&mut run, stroke);
+                    run.push(from);
+                }
+                run.push(to);
             });
         }
+        self.finish_dash(&mut run, stroke);
+    }
+
+    fn finish_dash(&mut self, run: &mut Vec<Point>, stroke: Stroke) {
+        match run.as_slice() {
+            [] => return,
+            &[a, b] => self.line(a, b, stroke),
+            points => self.polyline(points, stroke.preserve_points()),
+        }
+        run.clear();
     }
 }
