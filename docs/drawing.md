@@ -37,6 +37,7 @@ The origin is the top left corner of the element. Angles are in radians.
 | `line`, `polyline`, `arc` | Lines. `Stroke::new(width, color)` has round ends, and `.flat()` flat ones |
 | `stroke_path`, `fill_path` | A contour of lines and quadratic or cubic Bézier curves |
 | `fill_paths(paths, color)` | Compound even-odd fills with holes |
+| `trace(points, stroke)`, `dashed_trace(points, stroke, &mut dash)` | Short analytic paths and lines for dense samples |
 | `stroke_dashed(path, stroke, pattern, offset)` | Alternating ink and space measured along a curve |
 | `fill_gradient_stops(rect, radius, gradient, stops)` | Additional colors between gradient endpoints |
 | `rect`, `circle`, `polygon` | Outlines |
@@ -257,6 +258,28 @@ bands share one draw and preserve translucent stops. A large radial fill with
 many stops costs more because each band covers the same bounding rectangle.
 
 ## Charts
+
+For irregular samples that change each frame, `trace` splits a round stroke into
+short paths that share an endpoint. It keeps every sample. For dense measurements,
+first keep the extrema in each screen column. Use `polyline` when overlapping
+caps would darken a translucent line.
+
+```rust
+use rxui::*;
+
+fn traces(c: &mut Canvas, samples: &[[f32; 2]], reference: &[[f32; 2]]) {
+    let pen = Stroke::new(1.5, theme::ACCENT);
+    c.trace(samples, pen);
+    let mut dash = Dash::new(6., 4.);
+    c.dashed_trace(reference, pen.flat(), &mut dash);
+}
+```
+
+Reuse the same `Dash` for successive segments of one trace. It carries the phase
+around bends and across calls. Start a new one at a break in the data. A cursor
+emits up to 65,536 pieces. Each piece has its own caps, so use `stroke_dashed`
+for continuous joins or more complex patterns. `trace`, `dashed_trace` and `Dash`
+are available after 0.3.0-rc.1.
 
 A `Series` holds the newest samples, up to its capacity. A `Plot` says where they are. A new sample does not run the
 function again.

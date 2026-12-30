@@ -18,7 +18,9 @@ use std::{
 };
 
 mod path;
+mod trace;
 pub use path::{CanvasPath, SvgPathError};
+pub use trace::Dash;
 
 type Point = [f32; 2];
 
@@ -875,7 +877,9 @@ impl<'a> Canvas<'a> {
             return;
         }
         let [a, b] = [from, to].map(|p| self.transform.apply(p));
-        let width = self.width(stroke);
+        self.line_instance(a, b, self.width(stroke), stroke.color);
+    }
+    fn line_instance(&mut self, a: Point, b: Point, width: f32, color: Color) {
         let rect = around([a, b], width.abs() / 2.);
         self.add(
             Kind::Line,
@@ -887,7 +891,7 @@ impl<'a> Canvas<'a> {
                     b[0] - rect[0],
                     b[1] - rect[1],
                 ],
-                color: stroke.color,
+                color,
                 border: width,
                 ..Instance::default()
             },
@@ -1427,6 +1431,16 @@ impl Drawing {
             }
             kind if kind == Kind::Line as u32 => {
                 let [ax, ay, bx, by] = instance.shape;
+                if instance.border < 0. {
+                    // Widen the pick area across a flat stroke, but leave gaps
+                    // between dashes open along its length.
+                    let (dx, dy) = (bx - ax, by - ay);
+                    let along = (p[0] - ax) * dx + (p[1] - ay) * dy;
+                    let length2 = dx * dx + dy * dy;
+                    if length2 == 0. || along < 0. || along > length2 {
+                        return false;
+                    }
+                }
                 distance(p, [ax, ay], [bx, by]) <= reach
             }
             kind if kind == Kind::Arc as u32 => {

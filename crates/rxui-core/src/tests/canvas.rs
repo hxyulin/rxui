@@ -1147,3 +1147,103 @@ fn gradient_bands_share_one_translucent_stop_and_reject_invalid_order() {
     assert_eq!(p.pixel([15, 40]), [0, 0, 0, 255]);
     assert_eq!(p.pixel([0, 0]), [0, 0, 0, 255]);
 }
+
+#[test]
+fn dense_traces_use_short_analytic_paths_and_lines_without_triangles() {
+    struct Dense;
+    impl View for Dense {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                let points: Vec<_> = (0..=1024)
+                    .map(|i| [i as f32 / 4., if i % 2 == 0 { 10. } else { 20. }])
+                    .collect();
+                let stroke = Stroke::new(2., RED);
+                c.trace(&points, stroke);
+                c.dashed_trace(
+                    &[[0., 30.], [200., 30.]],
+                    stroke.flat(),
+                    &mut crate::Dash::new(6., 4.),
+                );
+            })
+            .fill();
+        }
+    }
+    let test = Test::new(Dense);
+    let mut lines = 0;
+    let mut segments = 0;
+    for draw in &test.screen.draws {
+        let Draw::Instances(range) = draw else {
+            continue;
+        };
+        for i in range.clone() {
+            let instance = &test.screen.buffer[i as usize];
+            let kind = instance.space_kind >> 24;
+            assert_ne!(kind, Shape::Triangle as u32);
+            if kind == Shape::Path as u32 {
+                assert!(instance.shape[0] <= 17.);
+                segments += instance.shape[0] as usize - 1;
+            } else if kind == Shape::Line as u32 {
+                lines += 1;
+            }
+        }
+    }
+    assert_eq!((segments, lines), (1024, 20));
+}
+
+#[test]
+fn dashed_traces_keep_phase_across_turns_and_leave_flat_gaps_unpicked() {
+    struct Trace(Value<Option<u32>>);
+    impl View for Trace {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|_, c| {
+                let stroke = Stroke::new(2., RED).flat();
+                c.target(7, |c| {
+                    c.transformed(Transform::scale(2.), |c| {
+                        let mut dash = crate::Dash::new(6., 4.);
+                        c.dashed_trace(&[[2., 5.], [6., 5.]], stroke, &mut dash);
+                        c.dashed_trace(&[[6., 5.], [6., 10.], [6., 22.]], stroke, &mut dash);
+                    })
+                });
+            })
+            .fill()
+            .on_pointer_down(|s, e, _| s.0.set(e.target));
+        }
+    }
+    let mut t = crate::TestUi::new(Trace(Value::default()), [60., 60.]);
+    let p = t.picture(1.);
+    let red = [255, 0, 0, 255];
+    for (at, expected) in [
+        ([6, 10], true),
+        ([12, 13], true),
+        ([12, 15], false),
+        ([12, 21], false),
+        ([12, 23], true),
+    ] {
+        assert_eq!(p.pixel(at) == red, expected, "{at:?}");
+        t.click_at(at.map(|v| v as f32));
+        assert_eq!(t.read(|s| s.0.get()), expected.then_some(7), "{at:?}");
+    }
+}
+
+#[test]
+fn dash_handles_offsets_degenerate_input_and_excessive_expansion() {
+    use crate::Dash;
+    let mut dash = Dash::new(6., 4.).offset(-2.);
+    for to in [[0., 0.], [f32::INFINITY, 0.], [f32::NAN, 1.]] {
+        dash.segments([0., 0.], to, |_, _| panic!());
+    }
+    let mut drawn = Vec::new();
+    dash.segments([0., 0.], [10., 0.], |a, b| drawn.push((a, b)));
+    assert_eq!(drawn, [([2., 0.], [8., 0.])]);
+    for mut d in [
+        Dash::new(0., 4.),
+        Dash::new(1., f32::NAN),
+        Dash::new(0.001, 0.001),
+        Dash::new(1., 2.).offset(f32::INFINITY),
+    ] {
+        d.segments([0., 0.], [1e30, 0.], |_, _| panic!());
+    }
+    let mut dash = Dash::new(1., 1.);
+    dash.segments([0., 0.], [1_000_001., 0.], |_, _| panic!());
+    dash.segments([0., 0.], [1., 0.], |_, _| panic!());
+}
