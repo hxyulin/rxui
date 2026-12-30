@@ -6,6 +6,12 @@ version may contain breaking changes. The independently versioned
 
 ## [Unreleased]
 
+- Cut waits for clipboard confirmation. A failed write leaves the selection intact.
+- The default Cmd/Ctrl+W shortcut leaves a window open while a modal dialog has focus.
+- [Splitters](docs/controls.md#resizing-panes) support custom scrolling layouts and reset gestures.
+  Two-pane splits can opt into a reset position.
+- [Table headers](docs/lists.md#tables) accept a local background color.
+- Disabled primary buttons use the theme text color when a light accent needs a tint on a dark surface.
 - An idle WebCanvas redraws when JavaScript changes the effective theme or loads a font.
 - A [dock](docs/docking.md#settings-of-the-dock) can set its own divider thickness and tab height.
   Drop previews account for the divider.

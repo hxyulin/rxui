@@ -68,6 +68,24 @@ A floating-point `number_field` keeps fractions by default. The arrow keys still
 Use `.decimals(2)` to display and round to two decimal places. With an explicit `.step(0.25)`,
 the field infers the precision from the step and the range limits unless you set it yourself.
 
+## Resizing panes
+
+On the development branch after 0.3.0-rc.1, add `.reset_to(SplitPosition::Fraction(0.5))`
+to a two-pane split to let users restore equal sizes with a double-click or Enter.
+
+For a scrolling stack, put a `splitter(SplitAxis::Rows, ...)` between each pair of rows.
+Use `SplitAxis::Columns` for side-by-side panes. Give each divider a stable key with
+`ui.add_keyed` and an accessibility label. Bind the pane sizes to the layout you store.
+
+Save the original sizes on `SplitEvent::Begin`. Each `Drag` gives the total distance from
+that starting point. To keep the total height fixed, add the distance to the first row
+and subtract it from the next. Clamp the distance so both rows keep their minimum height.
+For a stack that can grow, resize just the first row.
+
+Arrow keys send incremental `Nudge` events. Save the starting sizes on the first nudge.
+Record one undo step on `End` if anything changed. Restore the saved sizes on `Cancel`.
+A double-click or Enter sends `Reset`.
+
 ## Buttons with custom content
 
 On the development branch after 0.3.0-rc.1, use `row_button` for an action with an icon,

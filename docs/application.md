@@ -268,6 +268,8 @@ impl Importer {
   `Interrupted` if the entity still exists. Test these paths with `TestUi::choose_files` and
   `TestUi::fail_file_dialog`.
 - `try_write_clipboard` waits for the browser's write promise. Start the write in a click or key listener.
+  Built-in inputs wait for confirmation before deleting a cut selection. In a custom editor,
+  delete only on `Ok(())`. Drop the pending task on a new Cut, edit, selection change or focus loss.
 - `try_open_url`, `try_open_file` and `try_reveal_file` report whether the host accepted the request.
   The destination application can still fail. A browser can silently block a new tab.
   Finder does not confirm that it selected the file.

@@ -271,6 +271,8 @@ impl View for Files {
 }
 ```
 
+- On the development branch after 0.3.0-rc.1, `.header_background(theme::RAISED)` changes
+  just this table's header row. The default is `theme::BACKGROUND`.
 - A click on a header changes the value of `sort`. The application sorts, as above.
 - `Width::pixels(&value)` is a column that the user can make wider. The application can store the value.
   `Width::fixed(80.)` stays, and `Width::fill(80.)` takes the space that is left.
