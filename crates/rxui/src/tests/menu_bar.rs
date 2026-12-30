@@ -346,6 +346,22 @@ fn only_the_first_element_after_the_bar_gets_keys_without_a_focus() {
     t.key(Key::F(5));
     assert_eq!(t.read(|this| this.log.get()), "");
 }
+/// In a page, Tab gives the focus to the first title, which then lends it to the next one.
+#[cfg(feature = "accessibility")]
+#[test]
+fn commands_stay_enabled_from_one_title_to_the_next() {
+    let mut t = beside(false);
+    let save = t.read(|this| this.save.clone());
+    t.update(|_, cx| {
+        let menu = |name: &str| Menu::new(name).item(MenuItem::new("Item"));
+        cx.set_menus(MenuBar::new().menu(menu("File")).menu(menu("Edit")));
+    });
+    assert!(t.semantic_action(title("File"), crate::SemanticAction::Focus));
+    assert!(save.is_enabled());
+    t.key(Key::Right);
+    assert_eq!(t.focused().unwrap().name, "Edit");
+    assert!(save.is_enabled());
+}
 /// The first item is a command that only the element with the focus knows.
 #[test]
 fn a_command_stays_enabled_while_the_bar_has_the_focus() {

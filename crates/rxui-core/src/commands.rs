@@ -462,6 +462,10 @@ impl Window {
         if path.iter().any(|p| self.role(p.0) == Role::MenuBar) {
             let mut lent = self.lent_focus().to_vec();
             lent.retain(|p| self.tree.is_live(p.0, p.1));
+            // One title of the bar can borrow the focus from another.
+            if lent.iter().any(|p| self.role(p.0) == Role::MenuBar) {
+                lent.clear();
+            }
             if lent.is_empty() {
                 had_focus = false;
                 lent = self.outermost_path();
