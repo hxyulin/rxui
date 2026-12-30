@@ -7,11 +7,10 @@ Test mouse capture and Direct3D 12 on your target desktop before shipping.
 
 ## The first program
 
-The published CLI and library are at 0.3.0-rc.1. For the changes in 0.3.0-rc.2, use the
-local checkout instructions below. To try the published version, create an application in a new directory.
+Install the CLI and create a counter in a new directory.
 
 ```sh
-cargo install rxui-cli --version 0.3.0-rc.1 --locked
+cargo install rxui-cli --version 0.3.0-rc.2 --locked
 rxui new counter
 cd counter
 cargo test
@@ -21,7 +20,7 @@ cargo run
 Click More and Less. Close the window and run the application again to check its saved size.
 The test in `src/main.rs` clicks the same buttons without opening a window.
 The CLI pins the library to its own release candidate. In an existing application, use
-`rxui = "=0.3.0-rc.1"` in `[dependencies]`. The requirement `"0.3"` selects stable releases only.
+`rxui = "=0.3.0-rc.2"` in `[dependencies]`. The requirement `"0.3"` selects stable releases only.
 
 To work from a local RXUI checkout, run these commands from its root instead.
 

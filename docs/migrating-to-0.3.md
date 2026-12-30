@@ -27,12 +27,12 @@ If your application depends on Windows, test it on a native desktop before migra
 
 ## Updating an early 0.3 port
 
-On the development branch after 0.3.0-rc.1, use [the service callbacks](application.md#handling-service-errors)
+In 0.3.0-rc.2, use [the service callbacks](application.md#handling-service-errors)
 when migrating a `DialogTask` or reporting a copy or launch error. Keep the returned `Task` to cancel
 a stale reply. [Dock sizing](docking.md#settings-of-the-dock) can now match an existing workspace
 without changing the whole theme. A theme change from JavaScript wakes an idle WebCanvas automatically.
 
-| Migrating a 0.2 feature | On the development branch after 0.3.0-rc.1 |
+| Migrating a 0.2 feature | In 0.3.0-rc.2 |
 | --- | --- |
 | Fallible startup and new windows | Use [`App::try_run` and `cx.try_open_window`](application.md#reporting-startup-and-window-errors). A window request can fail after startup returns. |
 | A button containing a row, or a `kbd` caption | Give [`ui.row_button`](controls.md#buttons-with-custom-content) an accessible name. Show `command.hint()` for a shortcut. Use `roving_focus()` on a toolbar for one Tab stop. |

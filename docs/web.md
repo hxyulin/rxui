@@ -3,8 +3,8 @@
 Two hosts can show a Rust view in a browser. Try `WebDom` for forms and lists with browser controls.
 Use [`WebCanvas`](#canvas) for RXUI drawing, custom editors, docks and GPU rendering.
 
-The manifests below use the published rc.1. To test rc.2 from a checkout, replace
-`version = "=0.3.0-rc.1"` with `path = "/path/to/rxui/crates/rxui"`.
+To use a local checkout with the manifests below, replace
+`version = "=0.3.0-rc.2"` with `path = "/path/to/rxui/crates/rxui"`.
 
 ## HTML
 
@@ -20,7 +20,7 @@ the browser preference when it starts. Set `.theme(Theme::light())` to choose on
 
 ```toml
 [dependencies]
-rxui = { version = "=0.3.0-rc.1", default-features = false, features = ["dom"] }
+rxui = { version = "=0.3.0-rc.2", default-features = false, features = ["dom"] }
 ```
 
 ```rust,ignore
@@ -381,7 +381,7 @@ fn main() {
 
 ```toml
 [dependencies]
-rxui = { version = "=0.3.0-rc.1", default-features = false, features = ["web"] }
+rxui = { version = "=0.3.0-rc.2", default-features = false, features = ["web"] }
 ```
 
 - **A font is necessary.** A browser gives no access to the fonts of the system.
@@ -404,7 +404,7 @@ If necessary, it installs `wasm-bindgen-cli` under `target/web-tools`.
 The CPU draws by default. The feature `wgpu` adds WebGPU, and `webgl` adds WebGL2 for browsers without it. WebGL2
 makes the download much larger. `.rendering(Rendering::Gpu)` then tries WebGPU, WebGL2 and the CPU in this order.
 
-After 0.3.0-rc.1, inspect `app.backend()` for the actual `WebBackend::Cpu`, `WebBackend::WebGpu`
+In 0.3.0-rc.2, inspect `app.backend()` for the actual `WebBackend::Cpu`, `WebBackend::WebGpu`
 or `WebBackend::WebGl2` on that canvas. To handle fallback yourself, call
 `.require_backend(WebBackend::WebGpu)` before `.mount(...).await`. If the backend is unavailable,
 mounting fails before the view is created. A browser can reserve the canvas context even on failure,

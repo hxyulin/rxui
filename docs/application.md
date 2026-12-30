@@ -90,7 +90,7 @@ Two windows can show the same entity. Each has elements of its own, and both fol
 
 ### Reporting startup and window errors
 
-On the development branch after 0.3.0-rc.1, `App::try_run` lets startup code use `?`.
+In 0.3.0-rc.2, `App::try_run` lets startup code use `?`.
 Returning an error discards pending window requests and ends the application with
 `AppError::Startup`. Its source is the original error.
 
@@ -236,7 +236,7 @@ Both `open_file` and `try_open_file` can start a program. Check paths that come 
 
 ### Handling service errors
 
-On the development branch after 0.3.0-rc.1, the `try_*` methods report the result in a callback.
+In 0.3.0-rc.2, the `try_*` methods report the result in a callback.
 Keep the returned `Task` while the caller still wants the reply, or call `.detach()`.
 Dropping the task cancels the callback. An open dialog or a write that already started can still finish.
 

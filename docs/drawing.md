@@ -284,7 +284,7 @@ for the skipped distance. A period smaller than one display pixel becomes a
 continuous stroke with estimated average coverage.
 
 Use `stroke_dashed` for curves and more complex patterns. `trace`,
-`dashed_trace` and `Dash` are available after 0.3.0-rc.1.
+`dashed_trace` and `Dash` are available in 0.3.0-rc.2.
 
 A `Series` holds the newest samples, up to its capacity. A `Plot` says where they are. A new sample does not run the
 function again.

@@ -9,7 +9,7 @@ To use the crates.io release candidate, install the matching CLI. It pins the li
 same candidate in the new application's `Cargo.toml`.
 
 ```sh
-cargo install rxui-cli --version 0.3.0-rc.1 --locked
+cargo install rxui-cli --version 0.3.0-rc.2 --locked
 rxui new counter
 cd counter
 cargo test

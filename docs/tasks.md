@@ -61,7 +61,7 @@ In a browser, all tasks run on the thread of the page. A blocking job stops the 
 
 Use `rxui::sleep` between attempts in a `cx.spawn` or `cx.spawn_local` future.
 The delay leaves the worker or UI thread free to run other work. Dropping the
-task cancels the wait. This API is available after 0.3.0-rc.1 on desktop and
+task cancels the wait. This API is available in 0.3.0-rc.2 on desktop and
 with the `web` or `dom` feature in browsers.
 
 ```rust

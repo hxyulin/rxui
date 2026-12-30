@@ -6,9 +6,10 @@ version may contain breaking changes. The independently versioned
 
 ## [Unreleased]
 
+## [0.3.0-rc.2] - 2026-12-30
+
 - Dock tabs use the space of the hidden overflow button. Resizing the dock or changing a title
   keeps the selected tab in view without resizing an adjacent toolbar.
-
 - [Dock tab strips](docs/docking.md#settings-of-the-dock) can host custom controls for the active panel.
 - [Timed animations](docs/animation.md) support fixed durations and cubic Bézier easing.
 - [Canvas traces](docs/drawing.md#charts) draw dense samples and carry dash spacing across segments.
@@ -484,7 +485,8 @@ Version 0.3 replaces `View::view` with `View::build` and reactive values.
 
 Initial release.
 
-[Unreleased]: https://github.com/hxyulin/rxui/compare/v0.3.0-rc.1...HEAD
+[Unreleased]: https://github.com/hxyulin/rxui/compare/v0.3.0-rc.2...HEAD
+[0.3.0-rc.2]: https://github.com/hxyulin/rxui/compare/v0.3.0-rc.1...v0.3.0-rc.2
 [0.3.0-rc.1]: https://github.com/hxyulin/rxui/compare/v0.2.0...v0.3.0-rc.1
 [0.2.0]: https://github.com/hxyulin/rxui/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hxyulin/rxui/releases/tag/v0.1.0

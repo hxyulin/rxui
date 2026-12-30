@@ -40,7 +40,7 @@ impl View for Panel {
 | `.transition_over(duration, easing)` | The same properties as `transition` over a fixed duration |
 | `.enter_from(pose)`, `.exit_to(pose)` | An element of `ui.when`, `ui.part` or `ui.each` that comes or goes. Uses the chosen transition or the default spring |
 
-The fixed-duration methods and `Easing` are available after 0.3.0-rc.1.
+The fixed-duration methods and `Easing` are available in 0.3.0-rc.2.
 Choose `LINEAR`, `EASE_IN`, `EASE_OUT` or `EASE_IN_OUT`, or supply two control points.
 For a timeline, sample the same curve directly.
 

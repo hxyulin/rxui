@@ -7,7 +7,7 @@ To use the crates.io release candidate, pin the exact version in `Cargo.toml`.
 
 ```toml
 [dependencies]
-rxui = "=0.3.0-rc.1"
+rxui = "=0.3.0-rc.2"
 ```
 
 For a source checkout, run `cargo add rxui --path /path/to/rxui/crates/rxui` in your app.

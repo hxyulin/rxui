@@ -31,7 +31,7 @@ wins, even when it is `theme::TEXT`. A binding on the container updates the labe
 Buttons and inputs retain their own colors.
 
 `theme::SURFACE` is a color like others. It gets its value from the theme, so an element follows light and dark
-without code. [`theme`](https://docs.rs/rxui/0.3.0-rc.1/rxui/theme/index.html) lists all names. These are the most
+without code. [`theme`](https://docs.rs/rxui/0.3.0-rc.2/rxui/theme/index.html) lists all names. These are the most
 important:
 
 | Names | For |

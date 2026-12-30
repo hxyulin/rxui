@@ -109,7 +109,7 @@ let frame = t.frame();
 assert_eq!((frame.bindings, frame.laid_out, frame.draws), (1, 0, 1));
 ```
 
-[`FrameCounts`](https://docs.rs/rxui/0.3.0-rc.1/rxui/embed/struct.FrameCounts.html) lists all counts. The
+[`FrameCounts`](https://docs.rs/rxui/0.3.0-rc.2/rxui/embed/struct.FrameCounts.html) lists all counts. The
 [inspector](inspector.md) shows them for a running application.
 
 ## Pictures

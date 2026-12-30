@@ -67,7 +67,7 @@ on every layout pass can prevent the dock from settling.
 
 When a saved layout predates a new panel, `set_layout` adds the panel in its default place.
 If the old format lists only open panels, use `set_layout_hiding_missing` instead
-(available after 0.3.0-rc.1). It records omitted default panels in `closed` and gives them
+(available in 0.3.0-rc.2). It records omitted default panels in `closed` and gives them
 a place to reopen. A panel in a detached window already has a place and stays open unless
 it was explicitly closed.
 
@@ -100,7 +100,7 @@ A panel is built when it is visible for the first time.
 
 ### Inline panels
 
-After 0.3.0-rc.1, `Content` implements `View`. An inline panel can use the workspace's
+In 0.3.0-rc.2, `Content` implements `View`. An inline panel can use the workspace's
 fields and listeners directly. Create the dock and register the panel once with `ui.keep`.
 Put that call outside the part that switches pages so the editor keeps its selection and undo
 history. Each panel already owns a `Movable`.
@@ -145,7 +145,7 @@ A dock with separate panel entities, as in the first example, can live in the wo
 | `tab_menu(\|name, menu\| ..)`, `tab_actions(\|name\| ..)` | More entries in the menu of a tab, and buttons in its strip |
 | `tab_content(\|name\| ..)` | Custom controls for the active panel, between the overflow menu and action buttons |
 
-`divider_size`, `tab_height` and `tab_content` are available after 0.3.0-rc.1.
+`divider_size`, `tab_height` and `tab_content` are available in 0.3.0-rc.2.
 These settings also apply to detached windows. A fractional split divides the space left
 after subtracting the divider. The grab area extends three pixels past each side of the divider
 without taking space from either panel.
@@ -168,7 +168,7 @@ For a wide toolbar, put the controls in a horizontal scroll area and use
 `fill_width_weight` to divide the available width with the tabs.
 
 Everything that the pointer does, the keys and the menu of a tab do too. The documentation of
-[`dock`](https://docs.rs/rxui/0.3.0-rc.1/rxui/controls/fn.dock.html) lists the keys.
+[`dock`](https://docs.rs/rxui/0.3.0-rc.2/rxui/controls/fn.dock.html) lists the keys.
 
 ## Windows
 

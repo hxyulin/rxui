@@ -70,7 +70,7 @@ the field infers the precision from the step and the range limits unless you set
 
 ## Resizing panes
 
-On the development branch after 0.3.0-rc.1, add `.reset_to(SplitPosition::Fraction(0.5))`
+In 0.3.0-rc.2, add `.reset_to(SplitPosition::Fraction(0.5))`
 to a two-pane split to let users restore equal sizes with a double-click or Enter.
 
 For a scrolling stack, put a `splitter(SplitAxis::Rows, ...)` between each pair of rows.
@@ -88,7 +88,7 @@ A double-click or Enter sends `Reset`.
 
 ## Buttons with custom content
 
-On the development branch after 0.3.0-rc.1, use `row_button` for an action with an icon,
+In 0.3.0-rc.2, use `row_button` for an action with an icon,
 a second line of text or a keyboard hint. Give it an accessible name. Keep its children
 noninteractive so a click anywhere in the row runs the same action.
 
