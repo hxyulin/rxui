@@ -728,12 +728,65 @@ fn tabs_without_room_are_in_a_menu() {
     t.click((Role::MenuItem, "panel 11"));
     assert!(state.is_visible("panel 11"));
     assert!(is_whole(&t, "panel 11"), "{:?}", t.find(tab("panel 11")));
+    // Overflow persists, but its viewport can change under the selected tab.
+    t.resize([290., 400.]);
+    assert!(is_whole(&t, "panel 11"));
     state.open("panel 0");
     t.settle();
     assert!(is_whole(&t, "panel 0"));
     // With enough room, there is no menu.
     t.resize([1600., 400.]);
     assert!(!t.has((Role::Button, "All tabs")));
+    // The tabs fit only if the hidden button gives its space back.
+    let width = t.find(Role::TabList).rect[2].ceil() + 1.;
+    t.resize([width, 400.]);
+    assert!(!t.has((Role::Button, "All tabs")));
+    assert!(is_whole(&t, "panel 11"));
+    assert_eq!(t.warnings(), []);
+}
+#[test]
+fn a_flexible_toolbar_keeps_its_share_as_the_overflow_menu_appears() {
+    struct Tools(DockState);
+    impl View for Tools {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let tools = ui.content(|_, ui| {
+                ui.block().fill_width_weight(2.).height(24.).key("tools");
+            });
+            ui.add(dock(&self.0).tab_content(move |_| Some(tools.clone())));
+        }
+    }
+    let state = DockState::new(DockNode::tabs(["first", "second"]));
+    let title = Value::new("Analysis".to_owned());
+    state.add("first", DockPanel::new(&title, &note("a")));
+    state.add("second", DockPanel::new("Watches", &note("b")));
+    let mut t = TestUi::new(Tools(state), [1200., 400.]);
+    let width = t.find(Role::TabList).rect[2].ceil() + 1.;
+    t.resize([3. * width, 400.]);
+    let toolbar = t.find(Find::key("tools")).rect;
+    assert_eq!(toolbar[0], width);
+    assert!(!t.has((Role::Button, "All tabs")));
+    let watches = t.find(tab("Watches"));
+    assert_eq!(watches.visible, watches.rect);
+    t.click(tab("Watches"));
+    for name in [
+        "Analysis of the entire project",
+        "A longer analysis of the entire project",
+    ] {
+        title.set(name.to_owned());
+        t.settle();
+        assert!(t.has((Role::Button, "All tabs")));
+        assert_eq!(t.find(Find::key("tools")).rect, toolbar);
+        let watches = t.find(tab("Watches"));
+        assert_eq!(watches.visible, watches.rect);
+    }
+    title.set("Analysis".into());
+    t.settle();
+    assert!(!t.has((Role::Button, "All tabs")));
+    assert_eq!(t.find(Find::key("tools")).rect, toolbar);
+    t.key(Key::Home);
+    let first = t.find(tab("Analysis"));
+    assert_eq!(first.selected, Some(true));
+    assert_eq!(first.visible, first.rect);
     assert_eq!(t.warnings(), []);
 }
 #[test]
