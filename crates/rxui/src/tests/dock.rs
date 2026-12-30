@@ -134,7 +134,7 @@ fn inline_content_retains_the_editor_across_page_switches_and_releases_the_owner
     let weak = root.downgrade();
     let mut t = TestUi::of(&root, [500., 300.]);
     t.click((Role::TextInput, "Note"));
-    t.commit("hello");
+    t.commit("ping!");
     t.key(Key::Left);
     t.key(with(Key::Left, |m| m.shift = true));
     assert_eq!(t.selected_range(), Some(3..4));
@@ -145,9 +145,9 @@ fn inline_content_retains_the_editor_across_page_switches_and_releases_the_owner
     t.settle();
     assert_eq!(t.selected_range(), Some(3..4));
     t.commit("X");
-    assert_eq!(t.read(|view| view.text.get()), "helXo");
+    assert_eq!(t.read(|view| view.text.get()), "pinX!");
     t.key(Key::Char('z').with_command());
-    assert_eq!(t.read(|view| view.text.get()), "hello");
+    assert_eq!(t.read(|view| view.text.get()), "ping!");
     t.click("Save");
     t.find("Saved 1");
     assert!(t.warnings().is_empty(), "{:?}", t.warnings());
