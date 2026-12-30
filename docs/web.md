@@ -3,7 +3,7 @@
 Two hosts can show a Rust view in a browser. Try `WebDom` for forms and lists with browser controls.
 Use [`WebCanvas`](#canvas) for RXUI drawing, custom editors, docks and GPU rendering.
 
-The manifests below show the crates.io version for rc.1. Until publication, build from the checkout. Replace
+The manifests below use the published rc.1. To test rc.2 from a checkout, replace
 `version = "=0.3.0-rc.1"` with `path = "/path/to/rxui/crates/rxui"`.
 
 ## HTML

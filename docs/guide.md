@@ -7,7 +7,8 @@ Test mouse capture and Direct3D 12 on your target desktop before shipping.
 
 ## The first program
 
-Install the matching CLI from crates.io and create an application in a new directory.
+The published CLI and library are at 0.3.0-rc.1. For the changes in 0.3.0-rc.2, use the
+local checkout instructions below. To try the published version, create an application in a new directory.
 
 ```sh
 cargo install rxui-cli --version 0.3.0-rc.1 --locked

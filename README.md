@@ -18,7 +18,9 @@
   <img alt="The gallery with buttons, choices, numbers, fields and messages" src="docs/images/gallery-controls-light.png">
 </picture>
 
-**RXUI 0.3.0-rc.1** is the first release candidate for 0.3. The [0.2 branch](https://github.com/hxyulin/rxui/tree/release/0.2)
+**RXUI 0.3.0-rc.1** is available on crates.io. This checkout prepares **0.3.0-rc.2**.
+To try the [unreleased changes](CHANGELOG.md#unreleased), [build from source](docs/guide.md#the-first-program).
+The [0.2 branch](https://github.com/hxyulin/rxui/tree/release/0.2)
 keeps the previous API and its documentation. See the [migration guide](docs/migrating-to-0.3.md)
 before upgrading an existing app.
 

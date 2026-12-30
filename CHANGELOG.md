@@ -6,6 +6,9 @@ version may contain breaking changes. The independently versioned
 
 ## [Unreleased]
 
+- Dock tabs use the space of the hidden overflow button. Resizing the dock or changing a title
+  keeps the selected tab in view without resizing an adjacent toolbar.
+
 - [Dock tab strips](docs/docking.md#settings-of-the-dock) can host custom controls for the active panel.
 - [Timed animations](docs/animation.md) support fixed durations and cubic Bézier easing.
 - [Canvas traces](docs/drawing.md#charts) draw dense samples and carry dash spacing across segments.
