@@ -1,8 +1,9 @@
-//! Two panes with a bar between them.
+//! Two panes with a bar between them, or a divider for a custom layout.
 use crate::{
-    Align, Binding, Content, Control, Cursor, Cx, Key, Listener, Listens, PointerButton, Role,
-    Text, Ui, Value, theme,
+    Align, Binding, Content, Control, Cursor, Cx, Element, Key, KeyCode, Listener, Listens,
+    PointerButton, Role, Text, Ui, Value, theme,
 };
+use std::{cell::Cell, rc::Rc};
 
 /// Where the bar of a split is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -20,6 +21,7 @@ const KEY_STEP: f32 = 16.;
 pub struct Split {
     position: Binding<SplitPosition>,
     min: [f32; 2],
+    reset: Option<SplitPosition>,
     label: Option<Text>,
     commit: Option<Listener<SplitPosition>>,
     panes: [Content; 2],
@@ -50,6 +52,7 @@ pub fn split_row(
     Split {
         position: position.into(),
         min: [40.; 2],
+        reset: None,
         label: None,
         commit: None,
         panes: [first, second],
@@ -71,6 +74,12 @@ impl Split {
     /// The least size of each pane, 40 by default. If there is no room for both, the first one wins.
     pub fn min(mut self, first: f32, second: f32) -> Self {
         self.min = [first, second];
+        self
+    }
+    /// Propose this position on double-click or Enter. The minimum sizes still
+    /// apply when laying out the panes. By default neither gesture resets them.
+    pub fn reset_to(mut self, position: SplitPosition) -> Self {
+        self.reset = Some(position);
         self
     }
     /// The name of the bar for assistive technology.
@@ -155,84 +164,273 @@ impl<V: 'static> Control<V> for Split {
 }
 fn bar(ui: &mut Ui<'_, Scope>, set: &Split, room: f32) {
     let axis = set.axis;
-    let [less, more] = match axis {
-        0 => [Key::Left, Key::Right],
-        _ => [Key::Up, Key::Down],
-    };
+    let gesture = ui.keep("gesture", Gesture::default);
     let mut bar = ui.stack().key("bar");
-    bar = match axis {
-        0 => bar.width(BAR).fill_height().cursor(Cursor::ColumnResize),
-        _ => bar.height(BAR).fill_width().cursor(Cursor::RowResize),
-    };
     if let Some(label) = &set.label {
         bar = bar.accessibility_label(label);
     }
-    bar.focusable(true)
-        .hover_background(theme::ACCENT_SUBTLE)
+    gestures(
+        bar,
+        axis,
+        gesture,
+        set.reset.is_some(),
+        move |this, event, _| match event {
+            SplitEvent::Begin => this
+                .held
+                .set(Some((this.set.position.get(), this.set.first(room)))),
+            SplitEvent::Drag(by) => {
+                if let Some((_, first)) = this.held.get() {
+                    this.set.move_to(first + by, room);
+                }
+            }
+            SplitEvent::End => {
+                if let Some((before, _)) = this.held.take()
+                    && before != this.set.position.get()
+                {
+                    this.set.commit();
+                }
+            }
+            SplitEvent::Cancel => {
+                if let Some((before, _)) = this.held.take() {
+                    this.set.position.propose(before);
+                }
+            }
+            SplitEvent::Nudge(by) => {
+                this.set.move_to(this.set.first(room) + by, room);
+                this.set.commit();
+            }
+            SplitEvent::Reset => {
+                if let Some(reset) = this.set.reset {
+                    this.set.position.propose(reset);
+                    this.set.commit();
+                }
+            }
+        },
+    )
+    .hover_background(theme::ACCENT_SUBTLE)
+    .bind_accessibility_number(
+        move |this| this.set.first(room),
+        [set.min[0], (room - set.min[1]).max(set.min[0])],
+        KEY_STEP,
+    )
+    .on_accessibility_change(move |this, first, _| {
+        this.set.move_to(first, room);
+        this.set.commit();
+    })
+    .show(|ui| {
+        let line = ui
+            .block()
+            .bind_background(|this| match this.held.get().is_some() {
+                true => theme::ACCENT,
+                false => theme::DIVIDER,
+            });
+        match axis {
+            0 => line
+                .width(1.)
+                .fill_height()
+                .align_self(Align::Center, Align::Start),
+            _ => line
+                .height(1.)
+                .fill_width()
+                .align_self(Align::Start, Align::Center),
+        };
+    });
+}
+
+/// Which neighbours a [`splitter`] separates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitAxis {
+    /// A horizontal bar between rows moves up and down.
+    Rows,
+    /// A vertical bar between columns moves left and right.
+    Columns,
+}
+
+/// One step of a resize in a custom layout. Distances are logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SplitEvent {
+    /// Save the current sizes at the start of a pointer drag.
+    Begin,
+    /// Total movement since [`Self::Begin`], positive towards the right or bottom.
+    Drag(f32),
+    /// An arrow key moved the bar by this much. Repeats are incremental.
+    Nudge(f32),
+    /// Finish a drag or a sequence of arrow keys. Record one undo step here.
+    End,
+    /// Escape or a cancelled pointer. Restore the original sizes.
+    Cancel,
+    /// Double-click or Enter. Choose the default sizes for the layout.
+    Reset,
+}
+
+/// A focusable bar between neighbours in a row, column or scrolling stack.
+/// The application owns the sizes and decides which neighbours can move.
+/// Use [`Ui::add_keyed`] for multiple bars in a loop. Give each a descriptive
+/// accessibility label. The default thickness is eight logical pixels.
+///
+/// ```
+/// # use rxui::{Ui, View, controls::{splitter, SplitAxis, SplitEvent}};
+/// # struct Stack { heights: [f32; 3], before: Option<[f32; 3]> }
+/// # impl View for Stack {
+/// # fn build(&self, ui: &mut Ui<'_, Self>) {
+/// ui.scroll().fill().show(|ui| {
+///     ui.column().fill_width().show(|ui| {
+///         for i in 0..3 {
+///             ui.label(format!("Plot {i}")).bind_height(move |s| s.heights[i]);
+///             if i == 2 { break; }
+///             ui.add_keyed(i, splitter(SplitAxis::Rows, move |s: &mut Self, event, cx| {
+///                 match event {
+///                     SplitEvent::Begin => s.before = Some(s.heights),
+///                     SplitEvent::Drag(d) => {
+///                         if let Some(old) = s.before { s.heights[i] = (old[i] + d).max(40.); }
+///                     }
+///                     SplitEvent::Nudge(d) => {
+///                         s.before.get_or_insert(s.heights);
+///                         s.heights[i] = (s.heights[i] + d).max(40.);
+///                     }
+///                     SplitEvent::Cancel => {
+///                         if let Some(old) = s.before.take() { s.heights = old; }
+///                     }
+///                     SplitEvent::End => s.before = None,
+///                     SplitEvent::Reset => s.heights[i] = 120.,
+///                 }
+///                 cx.notify();
+///             })).accessibility_label(format!("Height of plot {i}"));
+///         }
+///     });
+/// });
+/// # }}
+/// ```
+pub fn splitter<V: 'static>(
+    axis: SplitAxis,
+    on_resize: impl Fn(&mut V, SplitEvent, &mut Cx<'_, V>) + 'static,
+) -> impl Control<V> {
+    Divider(axis, on_resize)
+}
+
+struct Divider<F>(SplitAxis, F);
+
+impl<V: 'static, F: Fn(&mut V, SplitEvent, &mut Cx<'_, V>) + 'static> Control<V> for Divider<F> {
+    fn show(self, ui: &mut Ui<'_, V>) {
+        let gesture = ui.keep("gesture", Gesture::default);
+        let resize = Rc::new(self.1);
+        let axis = usize::from(self.0 == SplitAxis::Rows);
+        gestures(ui.block(), axis, gesture, true, move |v, event, cx| {
+            resize(v, event, cx)
+        })
+        .hover_background(theme::ACCENT_SUBTLE);
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Phase {
+    #[default]
+    Idle,
+    Pointer,
+    Key(KeyCode),
+}
+type Gesture = Rc<Cell<Phase>>;
+
+fn gestures<'a, 'u, V: 'static, K: crate::kinds::Placed>(
+    bar: Element<'a, Ui<'u, V>, K>,
+    axis: usize,
+    phase: Gesture,
+    can_reset: bool,
+    send: impl Fn(&mut V, SplitEvent, &mut Cx<'_, V>) + Clone + 'static,
+) -> Element<'a, Ui<'u, V>, K> {
+    let (bar, less, more) = match axis {
+        0 => (
+            bar.width(BAR).fill_height().cursor(Cursor::ColumnResize),
+            (Key::Left, KeyCode::Left),
+            (Key::Right, KeyCode::Right),
+        ),
+        _ => (
+            bar.height(BAR).fill_width().cursor(Cursor::RowResize),
+            (Key::Up, KeyCode::Up),
+            (Key::Down, KeyCode::Down),
+        ),
+    };
+    let handler = || (phase.clone(), send.clone());
+    let (down, start) = handler();
+    let (moving, drag) = handler();
+    let (up, finish) = handler();
+    let (keys, key) = handler();
+    let (raw, release) = handler();
+    let reset = send.clone();
+    let bar = bar
+        .focusable(true)
         .accessibility_role(Role::Splitter)
-        .bind_accessibility_number(
-            move |this| this.set.first(room),
-            [set.min[0], (room - set.min[1]).max(set.min[0])],
-            KEY_STEP,
-        )
-        .on_accessibility_change(move |this, first, _| {
-            this.set.move_to(first, room);
-            this.set.commit();
-        })
-        .on_pointer_down(move |this, e, cx| {
+        .on_pointer_down(move |v, e, cx| {
             if e.button == Some(PointerButton::Primary) {
-                let at = (this.set.position.get(), this.set.first(room));
-                this.held.set(Some(at));
                 cx.capture_pointer();
+                if matches!(down.replace(Phase::Pointer), Phase::Key(_)) {
+                    start(v, SplitEvent::End, cx);
+                }
+                start(v, SplitEvent::Begin, cx);
             }
         })
-        .on_pointer_move(move |this, e, _| {
-            if let (Some((_, first)), Some(drag)) = (this.held.get(), e.drag) {
-                this.set.move_to(first + drag[axis], room);
-            }
-        })
-        .on_pointer_up(|this, e, _| {
-            if e.button == Some(PointerButton::Primary)
-                && let Some((before, _)) = this.held.take()
+        .on_pointer_move(move |v, e, cx| {
+            if moving.get() == Phase::Pointer
+                && let Some(d) = e.drag
             {
-                if e.is_cancelled {
-                    this.set.position.propose(before);
-                } else {
-                    this.set.commit();
-                }
+                drag(v, SplitEvent::Drag(d[axis]), cx);
             }
         })
-        .on_key(move |this, e, cx| {
-            match (e.key, this.held.get()) {
-                (Key::Escape, Some((before, _))) => {
-                    this.held.set(None);
-                    this.set.position.propose(before);
+        .on_pointer_up(move |v, e, cx| {
+            if e.button == Some(PointerButton::Primary) && up.get() == Phase::Pointer {
+                up.set(Phase::Idle);
+                finish(
+                    v,
+                    if e.is_cancelled {
+                        SplitEvent::Cancel
+                    } else {
+                        SplitEvent::End
+                    },
+                    cx,
+                );
+            }
+        })
+        .on_key(move |v, e, cx| {
+            let event = match e.key {
+                Key::Escape if keys.get() != Phase::Idle => {
+                    keys.set(Phase::Idle);
+                    SplitEvent::Cancel
                 }
-                (key, None) if key == less || key == more => {
-                    let by = if key == less { -KEY_STEP } else { KEY_STEP };
-                    this.set.move_to(this.set.first(room) + by, room);
-                    this.set.commit();
+                _ if keys.get() == Phase::Pointer => return,
+                Key::Enter if can_reset => {
+                    if keys.take() != Phase::Idle {
+                        key(v, SplitEvent::End, cx);
+                    }
+                    SplitEvent::Reset
+                }
+                k if k == less.0 || k == more.0 => {
+                    let (code, by) = if k == less.0 {
+                        (less.1, -KEY_STEP)
+                    } else {
+                        (more.1, KEY_STEP)
+                    };
+                    keys.set(Phase::Key(code));
+                    SplitEvent::Nudge(by)
                 }
                 _ => return,
-            }
-            cx.prevent_default();
-        })
-        .show(|ui| {
-            let line = ui
-                .block()
-                .bind_background(|this| match this.held.get().is_some() {
-                    true => theme::ACCENT,
-                    false => theme::DIVIDER,
-                });
-            match axis {
-                0 => line
-                    .width(1.)
-                    .fill_height()
-                    .align_self(Align::Center, Align::Start),
-                _ => line
-                    .height(1.)
-                    .fill_width()
-                    .align_self(Align::Start, Align::Center),
             };
+            cx.prevent_default();
+            key(v, event, cx);
+        })
+        .on_raw_key(move |v, e, cx| {
+            if !e.is_pressed && raw.get() == Phase::Key(e.code) {
+                raw.set(Phase::Idle);
+                release(v, SplitEvent::End, cx);
+            }
+        })
+        .on_focus(move |v, focused, cx| {
+            if !focused && phase.take() != Phase::Idle {
+                send(v, SplitEvent::End, cx);
+            }
         });
+    if can_reset {
+        bar.on_double_click(move |v, cx| reset(v, SplitEvent::Reset, cx))
+    } else {
+        bar
+    }
 }

@@ -69,7 +69,7 @@ pub use rows::{RowSelection, TableRows};
 pub use segmented::{Segmented, segmented};
 pub use select::{Select, select};
 pub use slider::{Slider, slider};
-pub use split::{Split, SplitPosition, split_column, split_row};
+pub use split::{Split, SplitAxis, SplitEvent, SplitPosition, split_column, split_row, splitter};
 pub use switch::{Switch, switch};
 pub use table::{Sort, Table, Width, table};
 pub use tabs::{Tabs, tabs};
