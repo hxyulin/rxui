@@ -209,7 +209,7 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"], opt
 # The state of a window and relative motion on X11, which winit does not tell well. softbuffer uses it too.
 x11rb = { version = "0.14.0", default-features = false, features = ["xinput"], optional = true }
 # The settings of the desktop. The adapter for accessibility already has it.
-zbus = { version = "5.19.1", default-features = false, features = ["async-io", "blocking-api"], optional = true }
+zbus = { version = "5.19.2", default-features = false, features = ["async-io", "blocking-api"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 uds_windows = { version = "1.2.1", optional = true }
